@@ -1,0 +1,27 @@
+<fieldset>
+  <legend>Scope</legend>
+  <p><label for="scope-home">Home location</label>
+  <select id="scope-home" name="home_location_id">{% for value, label in homes %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+  <p class="hint">Property whose home location is this location or beneath it.</p>
+  <p><label for="scope-narrowing">Narrow to (optional)</label>
+  <select id="scope-narrowing" name="narrowing">
+    <option value="">No narrowing</option>
+    <option value="category">One category</option>
+    <option value="location">A physical location</option>
+    <option value="vehicle">A vehicle</option>
+    <option value="vehicle_text">A vehicle, by name</option>
+    <option value="custodian">A custodian</option>
+    <option value="responsible">A responsible party</option>
+  </select></p>
+  <p><label for="scope-category">Category</label> <input id="scope-category" name="category" maxlength="100"></p>
+  <p><label for="scope-location">Physical location</label>
+  <select id="scope-location" name="location_id"><option value="">—</option>{% for value, label in locations %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+  <p><label for="scope-vehicle">Vehicle</label>
+  <select id="scope-vehicle" name="vehicle_id"><option value="">—</option>{% for value, label in vehicles %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+  <p><label for="scope-vehicle-text">Vehicle name</label> <input id="scope-vehicle-text" name="vehicle_text" maxlength="200"></p>
+  <p><label for="scope-custodian">Custodian</label>
+  <select id="scope-custodian" name="custodian_id"><option value="">—</option>{% for value, label in recipients %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+  <p><label for="scope-responsible">Responsible party</label>
+  <select id="scope-responsible" name="responsible_id"><option value="">—</option>{% for value, label in recipients %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+  <p class="hint">Only the field of the narrowing you choose is used.</p>
+</fieldset>

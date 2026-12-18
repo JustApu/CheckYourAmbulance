@@ -78,6 +78,10 @@ ROUTES = frozenset(
         "inventory-incident-file",
         "inventory-incident-file-remove",
         "inventory-incident-file-purge",
+        "inventory-property-audits",
+        "inventory-property-audit-new",
+        "inventory-property-audit-schedules",
+        "inventory-property-audit",
     }
 )
 # The access page is served from cya/inventory/urls.py but is a core route: core marks it itself
@@ -208,6 +212,12 @@ VIEW_AS_READABLE = frozenset(
         # show what the target user may see.
         "inventory-scan",
         "inventory-labels",
+        # Property audits (issue #616): readable as the target user; every change is a POST,
+        # refused under view-as by the middleware.
+        "inventory-property-audits",
+        "inventory-property-audit-new",
+        "inventory-property-audit-schedules",
+        "inventory-property-audit",
         ACCESS_ROUTE,
     }
 )
@@ -272,6 +282,10 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-discrepancy",
         "inventory-scan",
         "inventory-labels",
+        "inventory-property-audits",
+        "inventory-property-audit-new",
+        "inventory-property-audit-schedules",
+        "inventory-property-audit",
     }
 )
 
@@ -308,6 +322,9 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         # A guided correction's CORRECTION transaction (LCR-1, issue #596).
         "LEDGER_CORRECTION": "LedgerTransaction",
         "STOCK_THRESHOLD": "StockThreshold",
+        # Property audits and their schedules (PROP-10, PROP-11, issue #616).
+        "PROPERTY_AUDIT": "PropertyAudit",
+        "PROPERTY_AUDIT_SCHEDULE": "PropertyAuditSchedule",
     }
 )
 
@@ -338,6 +355,9 @@ APPEND_ONLY_TABLES = frozenset(
         "inventory_count_group",  # issue #598: blind session worklist, fixed at opening (CNT-1)
         "inventory_count_line",  # issue #598: count lines, never edited (SPEC 10.10 CNT-1)
         "inventory_count_event",  # issue #598: count history (SPEC 10.10 CNT-3, AUD-1)
+        "inventory_count_reconciliation",  # issue #599: reconciliation runs (SPEC 10.10 CNT-4)
+        "inventory_count_line_result",  # issue #599: expected and difference per line (CNT-4)
+        "inventory_count_recount_request",  # issue #599: lines marked for recount (CNT-4)
         "inventory_return",  # issue #593: posted return, written once (SPEC 10.8 MOV-9)
         "inventory_return_line",  # issue #593: return lines, written once (MOV-9, LED-2)
         "inventory_return_event",  # issue #593: return history (SPEC 10.8 MOV-9, AUD-1)
@@ -355,6 +375,11 @@ APPEND_ONLY_TABLES = frozenset(
         "property_incident_file_event",  # issue #617: file removals with a reason (PHO-10)
         "stock_hold",  # issue #595: immutable hold placements (MOV-12)
         "stock_hold_event",  # issue #595: release and disposal history (MOV-12)
+        "property_audit_expected",  # issue #616: what an audit expects, fixed at opening
+        "property_audit_finding",  # issue #616: audit findings, replaced never edited (PROP-10)
+        "property_audit_resolution",  # issue #616: how a finding was reconciled (PROP-11)
+        "property_audit_event",  # issue #616: audit history (PROP-10, AUD-1)
+        "property_audit_schedule_event",  # issue #616: schedule history (PROP-10, AUD-1)
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -387,6 +412,8 @@ MUTABLE_TABLES = frozenset(
         "inventory_disposition_pick",  # issue #594: confirmed stock groups (MOV-2)
         "property_condition",  # issue #617: agency condition values, never deleted (PROP-12)
         "property_incident",  # issue #617: loss and damage reports, resolved once (PROP-12)
+        "property_audit",  # issue #616: audit header, closed once (SPEC 10.13 PROP-10)
+        "property_audit_schedule",  # issue #616: recurring audit scopes, stopped never deleted
     }
 )
 # Versioned tables: each change is a new revision row that names its prior one.
@@ -404,6 +431,13 @@ VERSIONED_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "property_audit_event",
+    "property_audit_resolution",
+    "property_audit_finding",
+    "property_audit_expected",
+    "property_audit",
+    "property_audit_schedule_event",
+    "property_audit_schedule",
     "inspection_item_catalog_map",
     "property_incident_file_event",
     "property_incident_file",
@@ -434,6 +468,9 @@ TEST_TRUNCATE_TABLES = (
     "inventory_withdrawal",
     "inventory_destination_event",
     "inventory_destination",
+    "inventory_count_recount_request",
+    "inventory_count_line_result",
+    "inventory_count_reconciliation",
     "inventory_count_event",
     "inventory_count_line",
     "inventory_count_group",

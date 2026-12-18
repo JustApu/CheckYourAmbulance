@@ -12,6 +12,7 @@
     <dt>Recorded</dt><dd><time datetime="{{ row.recorded_at|utc_iso }}">{{ row.recorded_at|station_time }}</time> by {{ row.actor_user.display_name|default:row.actor_user.email }}</dd>
     {% if destination_label %}<dt>Destination</dt><dd>{{ destination_label }}</dd>{% endif %}
     {% if row.reason %}<dt>Reason</dt><dd>{{ row.reason }}</dd>{% endif %}
+    {% if row.count_line_id %}<dt>Count</dt><dd>{% if adjusted_count %}Count adjustment of a line of <a href="{% url 'inventory-count' adjusted_count.pk %}">{{ adjusted_count.title|default:"this count" }}</a>{% else %}Count adjustment of a counted line{% endif %}</dd>{% endif %}
     {% if row.corrects %}<dt>Corrects</dt><dd><a href="{% url 'inventory-transaction' row.corrects_id %}">{{ row.corrects.type_label }} <code>{{ row.corrects_id }}</code></a></dd>{% endif %}
     <dt>Transaction</dt><dd><code>{{ row.pk }}</code></dd>
   </dl>

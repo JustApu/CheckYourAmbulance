@@ -209,8 +209,12 @@ def _line(value, transaction_type):
 
 
 def _request(transaction_type, lines, effective_at, destination, destination_text, reason):
-    # A CORRECTION takes back named lines; only cya.inventory.corrections writes one (#596).
-    if transaction_type not in LEDGER_TRANSACTION_TYPES or transaction_type == "CORRECTION":
+    # A CORRECTION takes back named lines; only cya.inventory.corrections writes one (#596). A
+    # COUNT_ADJUSTMENT names its count line; only cya.inventory.reconciliation writes one (#599).
+    if transaction_type not in LEDGER_TRANSACTION_TYPES or transaction_type in (
+        "CORRECTION",
+        "COUNT_ADJUSTMENT",
+    ):
         raise CommandRefused("INVALID_TRANSACTION_TYPE")
     if not isinstance(lines, list | tuple) or not 1 <= len(lines) <= MAX_LINES:
         raise CommandRefused("INVALID_LINES")

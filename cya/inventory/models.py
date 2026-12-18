@@ -725,6 +725,10 @@ LEDGER_TRANSACTION_TYPES = (
     # A guided correction's reversal (LCR-1, issue #596): each line takes back all or part of one
     # line of the transaction it corrects (``corrects``), named by ``reverses_line``.
     "CORRECTION",
+    # A count adjustment (CNT-4, issue #599): one line, effective when posted, bringing a stock
+    # group to what a reconciled count line found. It names that line (``count_line``); only the
+    # INVENTORY_COUNT_LINE_ADJUST command posts one.
+    "COUNT_ADJUSTMENT",
 )
 PROPERTY_LEDGER_TYPES = ("PROPERTY_ASSIGN", "PROPERTY_RETURN")
 # MOV-4 destinations of a withdrawal. CUSTOM is one of the agency's own destinations
@@ -809,6 +813,11 @@ class LedgerTransaction(models.Model):
     corrects = models.ForeignKey(
         "self", null=True, on_delete=models.PROTECT, related_name="corrections"
     )
+    # The reconciled count line a COUNT_ADJUSTMENT brings its stock group to (CNT-4, issue #599);
+    # one adjustment per line, and set on nothing else.
+    count_line = models.OneToOneField(
+        "InventoryCountLine", null=True, on_delete=models.PROTECT, related_name="adjustment"
+    )
 
     class Meta:
         db_table = "ledger_transaction"
@@ -843,6 +852,23 @@ class LedgerTransaction(models.Model):
             models.CheckConstraint(
                 condition=~models.Q(transaction_type="DISPOSITION") | models.Q(reason__regex=r"\S"),
                 name="ledger_txn_disposal_reason",
+            ),
+            # CNT-4: a count adjustment names its count line and carries its reason, effective
+            # when it is posted; nothing else names a count line.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        transaction_type="COUNT_ADJUSTMENT",
+                        count_line__isnull=False,
+                        reason__regex=r"\S",
+                        effective_at=models.F("recorded_at"),
+                    )
+                    | (
+                        ~models.Q(transaction_type="COUNT_ADJUSTMENT")
+                        & models.Q(count_line__isnull=True)
+                    )
+                ),
+                name="ledger_txn_count_adjustment",
             ),
         ]
         indexes = [
@@ -1126,6 +1152,15 @@ class InventoryDiscrepancy(models.Model):
     source_transaction = models.ForeignKey(
         LedgerTransaction, null=True, on_delete=models.PROTECT, related_name="+"
     )
+    # A COUNT_DIFFERENCE's source: the count line whose reconciliation found it (CNT-4, #599).
+    source_count_line = models.ForeignKey(
+        "InventoryCountLine", null=True, on_delete=models.PROTECT, related_name="discrepancies"
+    )
+    # A PROPERTY_FINDING's source: the audit finding whose audit's finish opened it (PROP-11,
+    # #616).
+    source_audit_finding = models.ForeignKey(
+        "PropertyAuditFinding", null=True, on_delete=models.PROTECT, related_name="discrepancies"
+    )
     assignee = models.ForeignKey(
         "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
     )
@@ -1162,6 +1197,39 @@ class InventoryDiscrepancy(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(revision__gte=1), name="inv_discrepancy_revision"
+            ),
+            # At most one source; a count difference always comes from its count line (#599).
+            models.CheckConstraint(
+                condition=models.Q(source_transaction__isnull=True)
+                | models.Q(source_count_line__isnull=True),
+                name="inv_discrepancy_one_source",
+            ),
+            # A property finding always comes from its audit finding (PROP-11, #616), and names no
+            # other source.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        kind="PROPERTY_FINDING",
+                        source_audit_finding__isnull=False,
+                        source_transaction__isnull=True,
+                        source_count_line__isnull=True,
+                    )
+                    | (
+                        ~models.Q(kind="PROPERTY_FINDING")
+                        & models.Q(source_audit_finding__isnull=True)
+                    )
+                ),
+                name="inv_discrepancy_audit_source",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(kind="COUNT_DIFFERENCE", source_count_line__isnull=False)
+                    | (
+                        ~models.Q(kind="COUNT_DIFFERENCE")
+                        & models.Q(source_count_line__isnull=True)
+                    )
+                ),
+                name="inv_discrepancy_count_source",
             ),
         ]
         indexes = [
@@ -2914,7 +2982,16 @@ class InventoryWithdrawalEvent(models.Model):
 COUNT_KINDS = ("SPOT", "SESSION")
 COUNT_STATUSES = ("OPEN", "FINISHED", "CANCELLED")
 COUNT_FINDINGS = ("COUNTED", "UNEXPECTED", "NOT_FOUND")
-COUNT_EVENT_TYPES = ("OPENED", "LINES_RECORDED", "FINISHED", "CANCELLED")
+COUNT_EVENT_TYPES = (
+    "OPENED",
+    "LINES_RECORDED",
+    "FINISHED",
+    "CANCELLED",
+    # CNT-4 (issue #599): reviewing a finished count.
+    "RECONCILED",
+    "ADJUSTED",
+    "RECOUNT_REQUESTED",
+)
 MAX_COUNT_TITLE = 200
 MAX_COUNT_NOTE = 2000
 MAX_COUNT_CANCEL_REASON = 2000
@@ -3156,7 +3233,7 @@ class InventoryCountEvent(models.Model):
     actor_roles_at_time = models.JSONField(default=list)
     actor_custom_roles_at_time = models.JSONField(default=list)
     sequence = models.PositiveBigIntegerField()
-    event_type = models.CharField(max_length=14)
+    event_type = models.CharField(max_length=17)
     snapshot = models.JSONField()
     recorded_at = models.DateTimeField()
 
@@ -3176,6 +3253,120 @@ class InventoryCountEvent(models.Model):
 
     def __str__(self):
         return f"InventoryCountEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Count reconciliation (SPEC 10.10 CNT-4, DSC-1; issue #599). A finished count is reconciled
+# against the ledger: each current line's expected quantity is the stock group's balance at that
+# line's counted_at, as the ledger records it when read. Each run is kept, with one result per
+# current line; lines and counts are never edited. Adjustments are COUNT_ADJUSTMENT ledger
+# transactions naming their line (ledger_transaction.count_line); a recount request marks a line.
+MAX_RECOUNT_REASON = 2000
+
+
+class InventoryCountReconciliation(models.Model):
+    """One reconciliation run of a finished count, by its command, at its instant (CNT-4).
+
+    ``recorded_at`` is the instant the ledger was read; ``run_number`` counts the count's runs
+    from 1.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    count = models.ForeignKey(
+        InventoryCount, on_delete=models.PROTECT, related_name="reconciliations"
+    )
+    run_number = models.PositiveIntegerField()
+    command = models.OneToOneField(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_count_reconciliation"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_rec_org_id"),
+            models.UniqueConstraint(fields=["count", "run_number"], name="inv_count_rec_run"),
+            models.CheckConstraint(
+                condition=models.Q(run_number__gte=1), name="inv_count_rec_run_min"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountReconciliation #{self.run_number} ({self.pk})"
+
+
+class InventoryCountLineResult(models.Model):
+    """One current line's result in one run (CNT-4): expected and difference in base units.
+
+    ``discrepancy`` is the COUNT_DIFFERENCE discrepancy covering a non-zero difference: opened by
+    this run, or kept open from the line's previous run when the difference is unchanged.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    reconciliation = models.ForeignKey(
+        InventoryCountReconciliation, on_delete=models.PROTECT, related_name="results"
+    )
+    count = models.ForeignKey(InventoryCount, on_delete=models.PROTECT, related_name="+")
+    line = models.ForeignKey(InventoryCountLine, on_delete=models.PROTECT, related_name="results")
+    expected_quantity = models.BigIntegerField()
+    difference = models.BigIntegerField()
+    discrepancy = models.ForeignKey(
+        "InventoryDiscrepancy", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        db_table = "inventory_count_line_result"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_res_org_id"),
+            models.UniqueConstraint(
+                fields=["reconciliation", "line"], name="inv_count_res_line_once"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(discrepancy__isnull=True) | ~models.Q(difference=0),
+                name="inv_count_res_discrepancy",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountLineResult {self.difference} ({self.pk})"
+
+
+class InventoryCountRecountRequest(models.Model):
+    """A current line of a finished count marked for recount, with a reason (CNT-4).
+
+    Satisfied, as read, by any later line of a finished count with the same stock group.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    count = models.ForeignKey(InventoryCount, on_delete=models.PROTECT, related_name="+")
+    line = models.OneToOneField(
+        InventoryCountLine, on_delete=models.PROTECT, related_name="recount_request"
+    )
+    reason = models.TextField()
+    command = models.OneToOneField(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_count_recount_request"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_count_rcr_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="inv_count_rcr_reason"
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryCountRecountRequest ({self.pk})"
 
 
 # Returns (SPEC 10.8 MOV-9, 10.7 CST-2, LOT-1, issue #593). A return brings stock back into a
@@ -4454,3 +4645,541 @@ class StockThresholdEvent(models.Model):
 
     def __str__(self):
         return f"StockThresholdEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+# Accountable property audits (SPEC 10.13 PROP-10, PROP-11, PROP-12, IAZ-2, IAZ-5, issue #616).
+# An audit checks the accountable property recorded under a home location (its subtree; NULL is
+# the whole agency), optionally narrowed by exactly one of a category, a physical location, a
+# vehicle, a custodian or a responsible party. Opening it snapshots what is expected; auditors
+# record findings; finishing writes MISSING for what was not found and opens one PROPERTY_FINDING
+# discrepancy per finding that needs attention. Reconciling a finding records what was done
+# through the existing workflows: the audit itself never reassigns, moves, returns or writes off
+# anything (PROP-11).
+MAX_AUDIT_TITLE = 200
+MAX_AUDIT_NOTE = 2000
+MAX_AUDIT_CATEGORY = 100
+MAX_AUDIT_EXPECTED = 2000
+MAX_AUDIT_FINDINGS = 100
+AUDIT_STATUSES = ("OPEN", "FINISHED", "CANCELLED", "RECONCILED")
+AUDIT_FINDING_KINDS = (
+    "FOUND_OK",
+    "UNEXPECTED",
+    "DAMAGED",
+    "WRONG_ASSIGNMENT",
+    "QUANTITY_SHORT",
+    "QUANTITY_OVER",
+    "MISSING",
+)
+AUDIT_ATTENTION_KINDS = tuple(kind for kind in AUDIT_FINDING_KINDS if kind != "FOUND_OK")
+AUDIT_OUTCOMES = ("CONFIRMED_RECORD", "RECORDS_CORRECTED", "NO_ACTION")
+AUDIT_EVENT_TYPES = (
+    "OPENED",
+    "FINDINGS_RECORDED",
+    "FINISHED",
+    "CANCELLED",
+    "FINDING_RECONCILED",
+)
+AUDIT_INTERVAL_UNITS = ("DAYS", "WEEKS", "MONTHS")
+MAX_AUDIT_INTERVAL = 365
+AUDIT_SCHEDULE_EVENT_TYPES = ("SET", "STOPPED")
+
+
+def _audit_scope_fields():
+    """The scope columns an audit and a schedule share."""
+    return {
+        "home_location": models.ForeignKey(
+            StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+        ),
+        "category": models.CharField(
+            max_length=MAX_AUDIT_CATEGORY, default="", blank=True, db_collation="utf8mb4_bin"
+        ),
+        "location": models.ForeignKey(
+            StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+        ),
+        "vehicle": models.ForeignKey(
+            "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
+        ),
+        "vehicle_text": models.CharField(
+            max_length=MAX_ASSIGNMENT_VEHICLE_TEXT,
+            default="",
+            blank=True,
+            db_collation="utf8mb4_bin",
+        ),
+        "custodian": models.ForeignKey(
+            Recipient, null=True, on_delete=models.PROTECT, related_name="+"
+        ),
+        "responsible": models.ForeignKey(
+            Recipient, null=True, on_delete=models.PROTECT, related_name="+"
+        ),
+    }
+
+
+def _audit_scope_one(prefix):
+    """At most one narrowing (PROP-10, #616)."""
+    narrowings = [
+        ~models.Q(category=""),
+        models.Q(location__isnull=False),
+        models.Q(vehicle__isnull=False) | ~models.Q(vehicle_text=""),
+        models.Q(custodian__isnull=False),
+        models.Q(responsible__isnull=False),
+    ]
+    allowed = models.Q(*[~narrowing for narrowing in narrowings])
+    for chosen in narrowings:
+        allowed |= models.Q(chosen, *[~other for other in narrowings if other is not chosen])
+    return [
+        models.CheckConstraint(condition=allowed, name=f"{prefix}_scope_one"),
+        models.CheckConstraint(
+            condition=models.Q(vehicle__isnull=True) | models.Q(vehicle_text=""),
+            name=f"{prefix}_scope_vehicle",
+        ),
+    ]
+
+
+class PropertyAuditSchedule(models.Model):
+    """A recurring audit scope (PROP-10): every ``interval_count`` ``interval_unit`` from
+    ``anchor_on``. Set and stopped with property at its scope home location.
+
+    One schedule per scope: the rules migration adds a stored generated ``scope_key`` over the
+    scope columns, unique in the agency, so setting a scope again changes its schedule. Next due is
+    derived on read from the anchor and the last audit opened from it; reminders are #602.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    locals().update(_audit_scope_fields())
+    title = models.CharField(max_length=MAX_AUDIT_TITLE, default="", blank=True)
+    interval_unit = models.CharField(max_length=6)
+    interval_count = models.PositiveIntegerField()
+    anchor_on = models.DateField()
+    active = models.BooleanField(default=True)
+    created_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "property_audit_schedule"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="prop_audit_sched_org_id"),
+            *_audit_scope_one("prop_audit_sched"),
+            models.CheckConstraint(
+                condition=models.Q(interval_unit__in=AUDIT_INTERVAL_UNITS),
+                name="prop_audit_sched_unit",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(interval_count__gte=1, interval_count__lte=MAX_AUDIT_INTERVAL),
+                name="prop_audit_sched_count",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="prop_audit_sched_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyAuditSchedule ({self.pk})"
+
+
+class PropertyAuditScheduleEvent(models.Model):
+    """A schedule's history: each set or stop, with the schedule after it (AUD-1)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    schedule = models.ForeignKey(
+        PropertyAuditSchedule, on_delete=models.PROTECT, related_name="events"
+    )
+    command = models.OneToOneField(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveIntegerField()
+    event_type = models.CharField(max_length=7)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_audit_schedule_event"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="prop_audit_sched_evt_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["schedule", "sequence"], name="prop_audit_sched_evt_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=AUDIT_SCHEDULE_EVENT_TYPES),
+                name="prop_audit_sched_evt_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyAuditScheduleEvent {self.event_type} ({self.pk})"
+
+
+class PropertyAudit(models.Model):
+    """One property audit (PROP-10): its scope, status and attribution. The scope never changes.
+
+    ``OPEN`` until finished or cancelled; a finished audit becomes ``RECONCILED`` once each of its
+    findings that needs attention is reconciled (at once, when none does).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    schedule = models.ForeignKey(
+        PropertyAuditSchedule, null=True, on_delete=models.PROTECT, related_name="audits"
+    )
+    due_on = models.DateField(null=True)
+    locals().update(_audit_scope_fields())
+    title = models.CharField(max_length=MAX_AUDIT_TITLE, default="", blank=True)
+    status = models.CharField(max_length=10, default="OPEN")
+    opened_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    opened_at = models.DateTimeField()
+    finished_by = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    finished_at = models.DateTimeField(null=True)
+    cancelled_by = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    cancelled_at = models.DateTimeField(null=True)
+    cancel_reason = models.TextField(default="", blank=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "property_audit"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="prop_audit_org_id"),
+            *_audit_scope_one("prop_audit"),
+            models.CheckConstraint(
+                condition=models.Q(status__in=AUDIT_STATUSES), name="prop_audit_status"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(schedule__isnull=False) | models.Q(due_on__isnull=True),
+                name="prop_audit_due_schedule",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status="OPEN",
+                        finished_by__isnull=True,
+                        finished_at__isnull=True,
+                        cancelled_by__isnull=True,
+                        cancelled_at__isnull=True,
+                        cancel_reason="",
+                    )
+                    | models.Q(
+                        status__in=("FINISHED", "RECONCILED"),
+                        finished_by__isnull=False,
+                        finished_at__isnull=False,
+                        cancelled_by__isnull=True,
+                        cancelled_at__isnull=True,
+                        cancel_reason="",
+                    )
+                    | models.Q(
+                        status="CANCELLED",
+                        finished_by__isnull=True,
+                        finished_at__isnull=True,
+                        cancelled_by__isnull=False,
+                        cancelled_at__isnull=False,
+                        cancel_reason__regex=r"\S",
+                    )
+                ),
+                name="prop_audit_closing",
+            ),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="prop_audit_revision"),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "status", "opened_at"], name="prop_audit_status_at"
+            )
+        ]
+
+    def __str__(self):
+        return f"PropertyAudit {self.status} ({self.pk})"
+
+
+class PropertyAuditExpected(models.Model):
+    """What an audit expects, captured when it opens (PROP-10): each in-scope accountable asset
+    (in service or out of service) with its record, or each open returnable quantity assignment
+    with its outstanding quantity (PROP-5). Never changed."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    audit = models.ForeignKey(PropertyAudit, on_delete=models.PROTECT, related_name="expected")
+    entry_number = models.PositiveIntegerField()
+    asset = models.ForeignKey(PropertyAsset, null=True, on_delete=models.PROTECT, related_name="+")
+    assignment = models.ForeignKey(
+        PropertyAssignment, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    home_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    custodian = models.ForeignKey(Recipient, null=True, on_delete=models.PROTECT, related_name="+")
+    responsible = models.ForeignKey(
+        Recipient, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    vehicle = models.ForeignKey(
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    vehicle_text = models.CharField(
+        max_length=MAX_ASSIGNMENT_VEHICLE_TEXT, default="", blank=True, db_collation="utf8mb4_bin"
+    )
+    open_assignment = models.ForeignKey(
+        PropertyAssignment, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    outstanding_quantity = models.BigIntegerField(null=True)
+
+    class Meta:
+        db_table = "property_audit_expected"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="prop_audit_exp_org_id"),
+            models.UniqueConstraint(fields=["audit", "entry_number"], name="prop_audit_exp_number"),
+            models.UniqueConstraint(fields=["audit", "asset"], name="prop_audit_exp_asset"),
+            models.UniqueConstraint(
+                fields=["audit", "assignment"], name="prop_audit_exp_assignment"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        asset__isnull=False,
+                        assignment__isnull=True,
+                        outstanding_quantity__isnull=True,
+                    )
+                    | models.Q(
+                        asset__isnull=True,
+                        assignment__isnull=False,
+                        open_assignment__isnull=True,
+                        outstanding_quantity__gt=0,
+                    )
+                ),
+                name="prop_audit_exp_subject",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(entry_number__gte=1), name="prop_audit_exp_number_min"
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyAuditExpected #{self.entry_number} ({self.pk})"
+
+
+class PropertyAuditFinding(models.Model):
+    """One finding of an audit, attributed to its auditor and instant (PROP-10). Several auditors
+    record findings; a finding is replaced, never edited. ``MISSING`` is written by the finish
+    command for each expected entry left without a current finding. A condition is recorded on
+    an asset's finding only, through the asset's CONDITION_CHANGED event (PROP-12)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    audit = models.ForeignKey(PropertyAudit, on_delete=models.PROTECT, related_name="findings")
+    finding_number = models.PositiveIntegerField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+    expected = models.ForeignKey(
+        PropertyAuditExpected, null=True, on_delete=models.PROTECT, related_name="findings"
+    )
+    asset = models.ForeignKey(PropertyAsset, null=True, on_delete=models.PROTECT, related_name="+")
+    assignment = models.ForeignKey(
+        PropertyAssignment, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    home_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=16)
+    counted_quantity = models.BigIntegerField(null=True)
+    found_location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    found_recipient = models.ForeignKey(
+        Recipient, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    found_vehicle = models.ForeignKey(
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    damaged = models.BooleanField(default=False)
+    note = models.TextField(default="", blank=True)
+    condition = models.ForeignKey(
+        "PropertyCondition", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    condition_event = models.OneToOneField(
+        PropertyAssetEvent, null=True, on_delete=models.PROTECT, related_name="audit_finding"
+    )
+    replaces = models.OneToOneField(
+        "self", null=True, on_delete=models.PROTECT, related_name="replaced_by"
+    )
+
+    class Meta:
+        db_table = "property_audit_finding"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="prop_audit_fnd_org_id"),
+            models.UniqueConstraint(
+                fields=["audit", "finding_number"], name="prop_audit_fnd_number"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=AUDIT_FINDING_KINDS), name="prop_audit_fnd_kind"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(asset__isnull=False, assignment__isnull=True)
+                    & models.Q(counted_quantity__isnull=True)
+                    & ~models.Q(kind__in=("QUANTITY_SHORT", "QUANTITY_OVER"))
+                )
+                | (
+                    models.Q(asset__isnull=True, assignment__isnull=False)
+                    & models.Q(condition__isnull=True)
+                    & (
+                        models.Q(kind="MISSING", counted_quantity__isnull=True)
+                        | models.Q(counted_quantity__gte=0)
+                    )
+                ),
+                name="prop_audit_fnd_subject",
+            ),
+            # Only what was not expected is unexpected; MISSING is never recorded with details.
+            models.CheckConstraint(
+                condition=(models.Q(kind="UNEXPECTED") & models.Q(expected__isnull=True))
+                | (~models.Q(kind="UNEXPECTED") & models.Q(expected__isnull=False)),
+                name="prop_audit_fnd_expected",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(kind="MISSING")
+                | models.Q(
+                    found_location__isnull=True,
+                    found_recipient__isnull=True,
+                    found_vehicle__isnull=True,
+                    damaged=False,
+                    condition__isnull=True,
+                    replaces__isnull=True,
+                ),
+                name="prop_audit_fnd_missing",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(condition_event__isnull=True)
+                | models.Q(condition__isnull=False),
+                name="prop_audit_fnd_condition",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(found_recipient__isnull=True)
+                | models.Q(found_vehicle__isnull=True),
+                name="prop_audit_fnd_holder",
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyAuditFinding {self.kind} #{self.finding_number} ({self.pk})"
+
+
+class PropertyAuditResolution(models.Model):
+    """How a finding that needed attention was reconciled (PROP-11): the record was right
+    (``CONFIRMED_RECORD``), the records were corrected through their own workflow, linked here
+    (``RECORDS_CORRECTED``), or nothing was done, with a reason (``NO_ACTION``)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    audit = models.ForeignKey(PropertyAudit, on_delete=models.PROTECT, related_name="+")
+    finding = models.OneToOneField(
+        PropertyAuditFinding, on_delete=models.PROTECT, related_name="resolution"
+    )
+    outcome = models.CharField(max_length=17)
+    reason = models.TextField(default="", blank=True)
+    asset_event = models.ForeignKey(
+        PropertyAssetEvent, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    assignment_event = models.ForeignKey(
+        "PropertyAssignmentEvent", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    incident = models.ForeignKey(
+        "PropertyIncident", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    command = models.OneToOneField(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_audit_resolution"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="prop_audit_res_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(outcome__in=AUDIT_OUTCOMES), name="prop_audit_res_outcome"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        outcome="RECORDS_CORRECTED",
+                        asset_event__isnull=False,
+                        assignment_event__isnull=True,
+                        incident__isnull=True,
+                    )
+                    | models.Q(
+                        outcome="RECORDS_CORRECTED",
+                        asset_event__isnull=True,
+                        assignment_event__isnull=False,
+                        incident__isnull=True,
+                    )
+                    | models.Q(
+                        outcome="RECORDS_CORRECTED",
+                        asset_event__isnull=True,
+                        assignment_event__isnull=True,
+                        incident__isnull=False,
+                    )
+                    | (
+                        models.Q(outcome__in=("CONFIRMED_RECORD", "NO_ACTION"))
+                        & models.Q(
+                            asset_event__isnull=True,
+                            assignment_event__isnull=True,
+                            incident__isnull=True,
+                        )
+                    )
+                ),
+                name="prop_audit_res_link",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(outcome="NO_ACTION") | models.Q(reason__regex=r"\S"),
+                name="prop_audit_res_reason",
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyAuditResolution {self.outcome} ({self.pk})"
+
+
+class PropertyAuditEvent(models.Model):
+    """An audit's history (AUD-1): one event per command, with the header after it."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    audit = models.ForeignKey(PropertyAudit, on_delete=models.PROTECT, related_name="events")
+    command = models.OneToOneField(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    sequence = models.PositiveIntegerField()
+    event_type = models.CharField(max_length=18)
+    snapshot = models.JSONField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_audit_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="prop_audit_evt_org_id"),
+            models.UniqueConstraint(fields=["audit", "sequence"], name="prop_audit_evt_sequence"),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=AUDIT_EVENT_TYPES), name="prop_audit_evt_type"
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyAuditEvent {self.event_type} #{self.sequence} ({self.pk})"

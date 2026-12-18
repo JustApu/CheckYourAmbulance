@@ -164,6 +164,12 @@
   <p><a href="{% url 'inventory-incident' incident.pk %}">{{ incident.kind_label }}, reported <time datetime="{{ incident.reported_at|utc_iso }}">{{ incident.reported_at|station_time }}</time></a>{% if incident.status == "OPEN" %} (open){% endif %}</p>
   {% empty %}<p>No incidents.</p>{% endfor %}
 </section>
+<section aria-labelledby="asset-audits-heading">
+  <h2 id="asset-audits-heading">Audit findings</h2>
+  {% for finding in audit_findings %}
+  <p>{% if finding.audit_visible %}<a href="{% url 'inventory-property-audit' finding.audit_id %}">{{ finding.kind_label }}</a>{% else %}{{ finding.kind_label }}{% endif %}, <time datetime="{{ finding.recorded_at|utc_iso }}">{{ finding.recorded_at|station_time }}</time></p>
+  {% empty %}<p>No audit findings.</p>{% endfor %}
+</section>
 <section aria-labelledby="asset-home-heading">
   <h2 id="asset-home-heading">Home location</h2>
   <p>The home location decides who may manage the asset and view its cost. Moving it needs property at both locations.</p>

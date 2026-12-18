@@ -6,6 +6,9 @@
 {% elif saved == "spot" %}<p class="banner" role="status">The spot count was recorded.</p>
 {% elif saved == "finished" %}<p class="banner" role="status">The count was finished. It awaits review; no balance was changed.</p>
 {% elif saved == "cancelled" %}<p class="banner" role="status">The count was cancelled.</p>
+{% elif saved == "reconciled" %}<p class="banner" role="status">The count was reconciled. Each new difference opened a discrepancy.</p>
+{% elif saved == "adjusted" %}<p class="banner" role="status">The count adjustment was posted.</p>
+{% elif saved == "recount" %}<p class="banner" role="status">The line was marked for recount.</p>
 {% elif saved %}<p class="banner" role="status">Counts saved.</p>{% endif %}
 {% if not unavailable %}
 <p><a href="{% url 'inventory-counts' %}">All counts</a></p>
@@ -149,6 +152,65 @@
   {% endif %}
 </section>
 {% endif %}
+{% if row.status == "FINISHED" %}
+<section class="panel" aria-labelledby="count-review">
+  <h2 id="count-review">Reconciliation</h2>
+  <p class="hint">Each current line is compared with the ledger's balance of its stock group at the moment it was counted, so stock that moved after the count does not count as a difference. A difference opens a discrepancy. Adjusting posts a count adjustment effective now; nothing posted is ever edited.</p>
+  {% if hidden_lines %}<p class="hint">Some lines are at locations where you may not view stock. They are not shown{% if may_reconcile %}, and you cannot reconcile this count{% endif %}.</p>{% endif %}
+  {% if may_reconcile and not hidden_lines %}
+  <form method="post" aria-label="Reconcile the count">
+    {% csrf_token %}<input type="hidden" name="action" value="reconcile"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><button type="submit" class="button">{% if reconciled %}Reconcile again{% else %}Reconcile{% endif %}</button></p>
+  </form>
+  {% endif %}
+  {% if review %}
+  <table>
+    <caption class="visually-hidden">Lines and their differences, in base units</caption>
+    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Counted</th><th scope="col">Expected</th><th scope="col">Difference</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+    <tbody>
+    {% for item in review %}
+    <tr>
+      <th scope="row">{{ item.line.shown_number }}</th>
+      <td>{{ item.line.target_label }}</td>
+      <td>{{ item.line.location.name }}</td>
+      <td>{{ item.line.group_label }}</td>
+      <td>{{ item.line.counted_quantity }} {{ item.line.item.base_unit }}</td>
+      <td>{% if item.result %}{{ item.result.expected_quantity }}{% else %}Not reconciled{% endif %}</td>
+      <td>{% if item.result %}{{ item.result.difference }}{% else %}—{% endif %}</td>
+      <td><ul class="plain">
+        {% if item.needs_review %}<li>Needs review: the ledger at this count has changed since it was reconciled (expected now {{ item.expected_now }}).</li>{% endif %}
+        {% if item.conflict %}<li>Conflict: another finished count of this stock disagrees by more than the ledger moved between them.</li>{% endif %}
+        {% if item.recount %}<li>{% if item.recount_done %}Recount done{% else %}Recount pending{% endif %}: {{ item.recount.reason }}</li>{% endif %}
+        {% if item.adjustment %}<li><a href="{% url 'inventory-transaction' item.adjustment.pk %}">Adjusted by {{ item.adjustment.lines.first.base_quantity|default:"" }}</a></li>{% endif %}
+        {% for discrepancy in item.discrepancies %}<li><a href="{% url 'inventory-discrepancy' discrepancy.pk %}">Discrepancy: {{ discrepancy.status|title }}</a></li>{% endfor %}
+        {% if item.result and not item.result.difference and not item.needs_review %}<li>Matches the ledger</li>{% endif %}
+      </ul></td>
+      <td>
+        {% if item.adjustable %}
+        <form method="post" aria-label="Adjust line {{ item.line.shown_number }}">
+          {% csrf_token %}<input type="hidden" name="action" value="adjust"><input type="hidden" name="line_id" value="{{ item.line.pk }}"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+          <p><label for="adjust-{{ item.line.pk }}-reason">Reason for adjusting line {{ item.line.shown_number }} by {{ item.result.difference }}</label>
+          <textarea id="adjust-{{ item.line.pk }}-reason" name="reason" maxlength="2000" required></textarea></p>
+          <p><button type="submit" class="button">Adjust</button></p>
+        </form>
+        {% endif %}
+        {% if item.recountable %}
+        <form method="post" aria-label="Mark line {{ item.line.shown_number }} for recount">
+          {% csrf_token %}<input type="hidden" name="action" value="recount"><input type="hidden" name="line_id" value="{{ item.line.pk }}"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+          <p><label for="recount-{{ item.line.pk }}-reason">Reason for recounting line {{ item.line.shown_number }}</label>
+          <textarea id="recount-{{ item.line.pk }}-reason" name="reason" maxlength="2000" required></textarea></p>
+          <p><button type="submit" class="button">Mark for recount</button></p>
+        </form>
+        {% endif %}
+        {% if not item.adjustable and not item.recountable %}—{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endif %}
 {% if history %}
 <section class="panel" aria-labelledby="count-history">
   <h2 id="count-history">History</h2>
@@ -157,6 +219,8 @@
     <summary>{{ forloop.counter }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
     {% if event.group_count is not None %}<p>{{ event.group_count }} stock group{{ event.group_count|pluralize }} listed on the sheet at locations where you may view stock.</p>{% endif %}
     {% if event.reason %}<p>Reason: {{ event.reason|linebreaksbr }}</p>{% endif %}
+    {% if event.reconciled is not None %}<p>{{ event.reconciled }} line{{ event.reconciled|pluralize }} reconciled at locations where you may view stock; {{ event.differences }} with a difference.</p>{% endif %}
+    {% if event.subject %}<p>Line {{ event.subject }}.</p>{% endif %}
     {% if event.lines %}
     <table>
       <caption class="visually-hidden">Lines recorded by change {{ forloop.parentloop.counter }}</caption>

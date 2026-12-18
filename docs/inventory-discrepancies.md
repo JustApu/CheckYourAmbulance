@@ -17,7 +17,7 @@ A discrepancy records a difference in stock to be looked into. Each kind comes f
 | `TRANSFER_SHORT` | A short or failed transfer receipt (MOV-8) | two-stage transfers, #592 |
 | `COUNT_DIFFERENCE` | A count difference (CNT-4) | counts, #598 and #599 |
 | `REVERSAL_IMPOSSIBLE` | A reversal that could not be made (LCR-2) | corrections, #596 |
-| `PROPERTY_FINDING` | A property finding (PROP-11) | property audits, #616 |
+| `PROPERTY_FINDING` | A property finding (PROP-11) | [property audits](inventory-property-audits.md): finishing an audit opens one per finding that needs attention, at its home location (#616) |
 
 **A discrepancy is not a deficiency (DSC-2).**
 - It has no deadline, no due date and no escalation, and the pages show none.
@@ -32,7 +32,7 @@ A discrepancy names:
 - optionally the item or variant, lot and expiration date it concerns;
 - the size of the difference in base units, when it has one (always positive);
 - a short summary;
-- its source ledger transaction, when there is one.
+- its source: a ledger transaction, or for `COUNT_DIFFERENCE` the count line whose reconciliation found it (`source_count_line`, #599); at most one.
 
 These facts never change. There is no command to open a discrepancy by hand: every discrepancy has a source.
 
@@ -50,7 +50,7 @@ Each change is an audited command. Each one:
 | `INVENTORY_DISCREPANCY_SET_STATUS` | Moves the status among *open*, *investigating*, *resolved* and *dismissed*. Dismissing needs a reason (`DISMISSAL_REASON_REQUIRED`), which becomes the dismissal reason. A reason may be given with any change. A resolved or dismissed discrepancy may be reopened when the closing turns out to be wrong; reopening clears the dismissal reason, and the history keeps it. |
 | `INVENTORY_DISCREPANCY_ASSIGN` | Assigns the discrepancy to an active user of the agency, or to nobody. Assignment is optional. |
 | `INVENTORY_DISCREPANCY_NOTE` | Adds a note of up to 2,000 characters. Notes are never edited. |
-| `INVENTORY_DISCREPANCY_LINK_CORRECTION` | Links a posted ledger transaction that corrects the difference. The link records the relationship only, and changes no balance and no status. Only a transaction that corrects another (LCR-1, `corrects`; #596) may be linked (`NOT_A_CORRECTION`), and the database checks it too. Issues that add other correcting postings, such as count adjustments (#599) or found transit stock (#592), extend this. A correction is linked once, and is never the source itself. |
+| `INVENTORY_DISCREPANCY_LINK_CORRECTION` | Links a posted ledger transaction that corrects the difference. The link records the relationship only, and changes no balance and no status. Only a transaction that corrects another (LCR-1, `corrects`; #596) or a count adjustment (#599) may be linked (`NOT_A_CORRECTION`), and the database checks it too. Count adjustments are linked by the adjustment itself. Issues that add other correcting postings, such as found transit stock (#592), extend this. A correction is linked once, and is never the source itself. A `PROPERTY_FINDING` discrepancy takes no correction (`NOT_LINKABLE`; it is reconciled through its audit, #616), and the database refuses that link too. |
 
 ## Viewing
 
@@ -65,6 +65,7 @@ Each change is an audited command. Each one:
 - **Tenant references:** every reference stays in the agency. A variant belongs to its item.
 - **Opening state:** a discrepancy opens *open*, unassigned and at revision 1.
 - **Fixed facts:** these never change: agency, kind, location, item, variant, lot, expiry, quantity, summary, source and opening time.
+- **Count sources (`0064_count_reconciliation_rules`, #599):** a discrepancy names a count line exactly when it is a `COUNT_DIFFERENCE`, never with a source transaction too; it is opened only by the running `INVENTORY_COUNT_RECONCILE` of that line's finished count, with the line's stock group, at the command's instant. `INVENTORY_COUNT_LINE_ADJUST` may write `CORRECTION_LINKED` only for its own `COUNT_ADJUSTMENT` of the discrepancy's line.
 - **Revisions:** each update moves the revision by one.
 - **Dismissal:** a dismissed discrepancy has a reason, and only a dismissed one has one (a CHECK).
 - **Deletion:** discrepancies are never deleted.

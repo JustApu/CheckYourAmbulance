@@ -22,7 +22,7 @@ REVERSAL_IMPOSSIBLE discrepancy and changes no stock (DSC-1).
 
 Two-stage transfer legs, transit shortfalls and property issues and returns are corrected by their
 own workflows, never here (SPEC 18.6.0, OQ-111): ``workflow`` names which, and the command refuses
-them (``NOT_CORRECTABLE``).
+them (``NOT_CORRECTABLE``). A count adjustment (CNT-4, #599) is answered by a recount instead.
 
 **Holds (MOV-12).** Taking a disposition back gives the held units it disposed back to their
 quantity holds, held units first (cya.inventory.holds.plan_restorations), unless a hold has been
@@ -77,6 +77,9 @@ def workflow(transaction):
     kind = transaction.transaction_type
     if kind in ("PROPERTY_ASSIGN", "PROPERTY_RETURN"):
         return "PROPERTY"
+    if kind == "COUNT_ADJUSTMENT":
+        # CNT-4 (#599): a count adjustment is answered by a recount, never corrected here.
+        return "COUNT"
     if kind == "TRANSIT_SHORTFALL" or transaction.command.command_type in TWO_STAGE_COMMANDS:
         return "TWO_STAGE_TRANSFER"
     if kind not in CORRECTABLE_TYPES:

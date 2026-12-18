@@ -8,7 +8,10 @@
 <nav aria-label="Filter counts"><p>
   {% if shown == "open" %}<strong aria-current="page">Open</strong>{% else %}<a href="?show=open">Open</a>{% endif %} ·
   {% if shown == "finished" %}<strong aria-current="page">Finished</strong>{% else %}<a href="?show=finished">Finished</a>{% endif %} ·
-  {% if shown == "cancelled" %}<strong aria-current="page">Cancelled</strong>{% else %}<a href="?show=cancelled">Cancelled</a>{% endif %}
+  {% if shown == "cancelled" %}<strong aria-current="page">Cancelled</strong>{% else %}<a href="?show=cancelled">Cancelled</a>{% endif %} ·
+  {% if shown == "unreconciled" %}<strong aria-current="page">Awaiting reconciliation</strong>{% else %}<a href="?show=unreconciled">Awaiting reconciliation</a>{% endif %} ·
+  {% if shown == "review" %}<strong aria-current="page">Needs review</strong>{% else %}<a href="?show=review">Needs review</a>{% endif %} ·
+  {% if shown == "recount" %}<strong aria-current="page">Needs recount</strong>{% else %}<a href="?show=recount">Needs recount</a>{% endif %}
 </p></nav>
 {% if rows %}
 <table>

@@ -27,9 +27,15 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import corrections, costs, recall
+from cya.inventory import corrections, costs, counts, recall
 from cya.inventory.catalog_views import _context, _operation_id, _run
-from cya.inventory.models import LEDGER_DESTINATIONS, CostLayer, LedgerLine, LedgerTransaction
+from cya.inventory.models import (
+    LEDGER_DESTINATIONS,
+    CostLayer,
+    InventoryCount,
+    LedgerLine,
+    LedgerTransaction,
+)
 from cya.inventory.receiving import Access
 from cya.routing.modules import INVENTORY, require_module
 
@@ -46,8 +52,14 @@ TYPE_LABELS = {
     "PROPERTY_ASSIGN": "Property issued",
     "PROPERTY_RETURN": "Property returned",
     "CORRECTION": "Correction",
+    "COUNT_ADJUSTMENT": "Count adjustment",
 }
 WORKFLOWS = {
+    "COUNT": (
+        "This is a count adjustment. It is not corrected: mark its count line for recount, then "
+        "reconcile and adjust the recount.",
+        "inventory-counts",
+    ),
     "TWO_STAGE_TRANSFER": (
         "This is part of a two-stage transfer. Correct it from the transfer: receive or close it, "
         "or return the stock.",
@@ -335,6 +347,14 @@ def transaction_detail(request, transaction_id):
         )
         for other in [*corrected_by, *([row.corrects] if row.corrects else [])]:
             other.type_label = TYPE_LABELS.get(other.transaction_type, other.transaction_type)
+        # CNT-4 (#599): a count adjustment names its count, linked where the user may see it.
+        adjusted_count = None
+        if row.count_line_id is not None:
+            count_row = InventoryCount.objects.filter(
+                organization_id=user.organization_id, lines__pk=row.count_line_id
+            ).first()
+            if count_row is not None and counts.may_view(access, count_row):
+                adjusted_count = count_row
         context = {
             "title": f"Transaction: {TYPE_LABELS.get(row.transaction_type, row.transaction_type)}",
             "row": row,
@@ -342,6 +362,7 @@ def transaction_detail(request, transaction_id):
             "destination_label": recall._destination(row) if row.destination else "",
             "lines": _shown_lines(access, row, lines, taken),
             "corrected_by": corrected_by,
+            "adjusted_count": adjusted_count,
             "workflow": WORKFLOWS.get(workflow) if workflow else None,
             "can_correct": can_correct,
             "can_replace": can_correct and row.transaction_type != "CORRECTION",

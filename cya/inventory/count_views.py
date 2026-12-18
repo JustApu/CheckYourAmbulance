@@ -6,10 +6,16 @@ grants again.
 
 The **count sheet** is blind: it lists the worklist captured when the session opened (each stock
 group's location, item or variant, lot and expiry) and never a balance or an expected quantity
-(CNT-4 is issue #599). A user enters a counted quantity or marks a listed group not found, adds
+while it is open. A user enters a counted quantity or marks a listed group not found, adds
 stock that is not listed as an unexpected line, and corrects a recorded line by entering it again,
 which records a new line that replaces it. Each save is one command, so several people count
 together and progress is kept as they go.
+
+A **finished** count is reviewed here (CNT-4, issue #599): a user with adjust and view stock at its
+scope location reconciles it, and each current line the user may see shows its counted, expected
+and difference from the latest run, its discrepancies and adjustment, and the derived badges
+(needs review, conflict, recount pending or done), with *Adjust* and *Mark for recount* where the
+user has adjust at the line's location (cya.inventory.reconciliation).
 
 A refused list or form is audited (section 3.4); reading is not.
 """
@@ -28,7 +34,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import counts, stock
+from cya.inventory import counts, reconciliation, stock
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import (
     CatalogItem,
@@ -51,9 +57,13 @@ EVENT_LABELS = {
     "LINES_RECORDED": "Counts recorded",
     "FINISHED": "Finished",
     "CANCELLED": "Cancelled",
+    "RECONCILED": "Reconciled",
+    "ADJUSTED": "Line adjusted",
+    "RECOUNT_REQUESTED": "Recount requested",
 }
 FILTERS = {"open": ("OPEN",), "finished": ("FINISHED",), "cancelled": ("CANCELLED",)}
 COUNT_ACTIONS = frozenset({"record", "finish", "cancel"})
+REVIEW_ACTIONS = frozenset({"reconcile", "adjust", "recount"})
 WHOLE = re.compile(r"^[0-9]{1,12}$")
 INVALID_REQUEST = "The request was not valid. Reload the page and try again."
 REFUSALS = {
@@ -104,6 +114,29 @@ REFUSALS = {
     "VARIANT_REQUIRED": "Choose a variant for an item that has variants.",
     "ITEM_NOT_STOCKED": "Only inventory items are counted.",
     "ITEM_IS_ASSET": "Individually tracked property is not counted as stock.",
+    "COUNT_NOT_FINISHED": "Only a finished count is reconciled.",
+    "LINES_NOT_VISIBLE": (
+        "Some lines are at locations where you may not view stock, so you cannot reconcile this "
+        "count. Ask someone who may view them all."
+    ),
+    "LINE_NOT_CURRENT": "That line was corrected. Review the current line instead.",
+    "NOT_RECONCILED": "Reconcile the count before adjusting it.",
+    "RECONCILIATION_STALE": (
+        "The ledger changed at or before this line's count. Reconcile again, then adjust."
+    ),
+    "NO_DIFFERENCE": "This line has no difference to adjust.",
+    "LINE_ALREADY_ADJUSTED": "This line is already adjusted.",
+    "SUPERSEDED_BY_LATER_COUNT": (
+        "A later count counted this stock. Adjust from the later count instead."
+    ),
+    "ADJUSTED_SINCE_COUNTED": (
+        "This stock was adjusted after this line was counted. Mark it for recount instead."
+    ),
+    "WOULD_GO_NEGATIVE": "This adjustment would take the stock below zero. Nothing was changed.",
+    "STOCK_HELD": "This adjustment would take held stock. Release the hold first.",
+    "ADJUSTMENT_REASON_REQUIRED": "Enter the reason for the adjustment.",
+    "RECOUNT_REASON_REQUIRED": "Enter the reason for the recount.",
+    "RECOUNT_ALREADY_REQUESTED": "This line is already marked for recount.",
 }
 
 
@@ -187,9 +220,14 @@ def count_list(request):
         ):
             return _deny(request, user, "VIEW_INVENTORY_COUNTS")
         shown = request.GET.get("show", "open")
-        if shown not in FILTERS:
+        if shown not in FILTERS and shown not in reconciliation.REVIEW_FILTERS:
             shown = "open"
-        rows, more = counts.visible_counts(user, FILTERS[shown])
+        if shown in FILTERS:
+            rows, more = counts.visible_counts(user, FILTERS[shown])
+        else:
+            # CNT-4: finished counts awaiting reconciliation, needing review, or with a recount
+            # pending, as the viewer may see them (IAZ-5).
+            rows, more = reconciliation.filtered_counts(user, shown)
         rows = [_label(row) for row in rows]
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("count list unavailable (%s)", type(error).__name__)
@@ -565,6 +603,21 @@ def _history(access, row, numbers):
             )
         if event.event_type == "LINES_RECORDED" and not lines:
             continue
+        subject = None
+        if event.event_type in ("ADJUSTED", "RECOUNT_REQUESTED"):
+            # A line the user may not see is not shown or counted (IAZ-5).
+            if values.get("line_id") not in numbers:
+                continue
+            subject = numbers[values["line_id"]]
+        reconciled = differences = None
+        if event.event_type == "RECONCILED":
+            seen = [
+                result
+                for result in values["results"]
+                if access.may("view_stock", result["location_id"])
+            ]
+            reconciled = len(seen)
+            differences = sum(1 for result in seen if result["difference"])
         group_count = None
         if event.event_type == "OPENED":
             group_count = sum(
@@ -579,6 +632,9 @@ def _history(access, row, numbers):
                 "group_count": group_count,
                 "reason": values["cancel_reason"] if event.event_type == "CANCELLED" else "",
                 "lines": lines,
+                "subject": subject,
+                "reconciled": reconciled,
+                "differences": differences,
             }
         )
     return shown
@@ -658,6 +714,19 @@ def _command(request, user, row, groups, lines, action):
         values = _record_values(request, groups, lines)
         return lambda: counts.record_lines(count_id=str(row.pk), lines=values, **context)
     revision = int(request.POST.get("revision") or 0)
+    if action == "reconcile":
+        return lambda: reconciliation.reconcile_count(
+            count_id=str(row.pk), revision=revision, **context
+        )
+    if action in ("adjust", "recount"):
+        command = (
+            reconciliation.adjust_line if action == "adjust" else reconciliation.request_recount
+        )
+        line_id = request.POST.get("line_id", "")
+        reason = request.POST.get("reason", "")
+        return lambda: command(
+            count_id=str(row.pk), line_id=line_id, revision=revision, reason=reason, **context
+        )
     if action == "finish":
         return lambda: counts.finish_count(count_id=str(row.pk), revision=revision, **context)
     if action == "cancel":
@@ -686,10 +755,14 @@ def count_detail(request, count_id):
         return _unavailable(request, "inventory/count.html")
     if request.method == "POST":
         action = request.POST.get("action", "")
-        if not (row.kind == "SESSION" and row.status == "OPEN"):
+        if action in REVIEW_ACTIONS:
+            # CNT-4: only a finished count is reviewed.
+            if row.status != "FINISHED":
+                return _forbidden(request)
+        elif not (row.kind == "SESSION" and row.status == "OPEN"):
             return _forbidden(request)
         try:
-            if action not in COUNT_ACTIONS:
+            if action not in COUNT_ACTIONS | REVIEW_ACTIONS:
                 raise ValueError("unknown action")
             command = _command(request, user, row, groups, shown_lines, action)
         except (CommandRefused, ValueError):
@@ -701,7 +774,13 @@ def count_detail(request, count_id):
             if refused == 403:
                 return _forbidden(request)
             if error is None:
-                done = {"finish": "finished", "cancel": "cancelled"}
+                done = {
+                    "finish": "finished",
+                    "cancel": "cancelled",
+                    "reconcile": "reconciled",
+                    "adjust": "adjusted",
+                    "recount": "recount",
+                }
                 target = reverse("inventory-count", args=[row.pk])
                 return HttpResponseRedirect(f"{target}?saved={done.get(action, 'recorded')}")
             status = refused
@@ -713,6 +792,8 @@ def count_detail(request, count_id):
             return _unavailable(request, "inventory/count.html")
     try:
         open_session = row.kind == "SESSION" and row.status == "OPEN"
+        reviews = reconciliation.review(access, row, lines)
+        review_rows = [reviews[str(line.pk)] for line in shown_lines if str(line.pk) in reviews]
         may_record = open_session and any(
             counts.may_count_at(access, pk) and counts.within(access, pk, row.location_id)
             for pk in access.active
@@ -728,6 +809,11 @@ def count_detail(request, count_id):
             "operation_id": str(uuid.uuid4()),
             "error": error,
             "saved": request.GET.get("saved") if error is None else None,
+            "review": review_rows,
+            "may_reconcile": reconciliation.may_reconcile(access, row),
+            "hidden_lines": row.status == "FINISHED"
+            and len(counts.current_lines(lines)) != len(review_rows),
+            "reconciled": bool(review_rows) and any(item.result for item in review_rows),
             "history": _history(
                 access, row, {str(line.pk): line.shown_number for line in shown_lines}
             ),

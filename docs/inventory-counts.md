@@ -1,14 +1,15 @@
 # Inventory counts
 
-SPEC 10.10 CNT-1 to CNT-3, with STO-2, IAZ-1, IAZ-5 and AUD-1; [issue #598](https://github.com/JustApu/CheckYourAmbulance/issues/598).
+SPEC 10.10 CNT-1 to CNT-4, with STO-2, IAZ-1, IAZ-5 and AUD-1; [issue #598](https://github.com/JustApu/CheckYourAmbulance/issues/598) (counting) and [issue #599](https://github.com/JustApu/CheckYourAmbulance/issues/599) (reconciliation, see [Reconciliation](#reconciliation-cnt-4)).
 
 Code:
 - `cya/inventory/counts.py`: rules and commands;
 - `cya/inventory/count_views.py`: pages;
 - `cya/testing/counts.py`: a synthetic open session for route and isolation fixtures;
-- migrations `0033_counts` and `0034_count_rules`. Both are numbered after withdrawals (#590: `0030`, `0031`) and supplier binding (#675: `0032`). Until those merge, `0033_counts` depends on `0029_receipt_cost_author_rules`; renumber or re-point the dependency when they land, and rebuild the audit target CHECK in `0034` from the newest one.
+- `cya/inventory/reconciliation.py`: reconciliation, adjustments and recounts (#599);
+- migrations `0033_counts` and `0034_count_rules`; `0063_count_reconciliation` and `0064_count_reconciliation_rules` (#599). Both are numbered after withdrawals (#590: `0030`, `0031`) and supplier binding (#675: `0032`). Until those merge, `0033_counts` depends on `0029_receipt_cost_author_rules`; renumber or re-point the dependency when they land, and rebuild the audit target CHECK in `0034` from the newest one.
 
-What #598 does **not** do: expected quantities, differences and their review (CNT-4) are [issue #599](https://github.com/JustApu/CheckYourAmbulance/issues/599). No count page, snapshot or audit event shows or stores an expected or on-hand quantity, and finishing a count opens no discrepancy.
+While a count is open nothing shows or stores an expected or on-hand quantity, and finishing a count opens no discrepancy. Expected quantities and differences appear only when a finished count is reconciled (CNT-4, #599).
 
 ## Kinds
 
@@ -17,7 +18,7 @@ What #598 does **not** do: expected quantities, differences and their review (CN
 | `SESSION` | A formal count of a scope, possibly by several people over time (CNT-1) | `OPEN`, then `FINISHED` or `CANCELLED` |
 | `SPOT` | One observation of one stock group, recorded and finished at once (CNT-2) | created `FINISHED` |
 
-**A count never changes stock.** None of the five commands takes a balance or stock lock or writes the ledger, and stock keeps moving while a session is open (CNT-3). Adjustments from counts are made later, through the review that #599 adds.
+**A count never changes stock.** None of the five commands takes a balance or stock lock or writes the ledger, and stock keeps moving while a session is open (CNT-3). Adjustments from counts are made later, through the [review](#reconciliation-cnt-4).
 
 ## Scope
 
@@ -76,12 +77,46 @@ A count is visible to users with *view stock* at its scope location (IAZ-1); to 
 
 ## Pages
 
-- **Counts** (`/inventory/counts/`): open, finished or cancelled counts the user may see, newest first.
+- **Counts** (`/inventory/counts/`): open, finished or cancelled counts the user may see, newest first; and finished counts awaiting reconciliation, needing review, or with a recount pending (#599).
 - **Open a count session** (`/inventory/counts/new/`): the scope picker (location; everything, one category, or one item or variant), title and note.
 - **Record a spot count** (`/inventory/counts/spot/`): location, item, lot, expiry and quantity found.
-- **A count** (`/inventory/counts/<id>/`): the facts, and for an open session the **count sheet**: the worklist groups without quantities, each with its recorded count if any, a quantity field and a not-found box; rows for stock not on the sheet; corrections of unexpected lines; finish and cancel. Then the recorded lines and the history.
+- **A count** (`/inventory/counts/<id>/`): the facts, and for an open session the **count sheet**: the worklist groups without quantities, each with its recorded count if any, a quantity field and a not-found box; rows for stock not on the sheet; corrections of unexpected lines; finish and cancel. For a finished count, the **reconciliation** panel. Then the recorded lines and the history.
 
 The Inventory page links to Counts for users with *view stock* somewhere. The buttons to open a session or record a spot count, and the locations offered, need *manage stock* and *view stock* at the same location (or both at the agency root).
+
+## Reconciliation (CNT-4)
+
+Issue #599. Reconciling compares each current line of a **finished** count with the ledger: its **expected quantity** is the balance of the line's stock group (location, item or variant, lot and expiry) from every posted ledger line with `effective_at` at or before the line's `counted_at`, as the ledger records it when read. Stock that moved after the line was counted is therefore not a difference, and a worklist is never a baseline. A group that never existed expects 0. The **difference** is counted minus expected.
+
+| Command | Does | Needs |
+|---|---|---|
+| `INVENTORY_COUNT_RECONCILE` | Records a run (numbered from 1) with one result per current line: expected and difference. Each non-zero difference opens a `COUNT_DIFFERENCE` [discrepancy](inventory-discrepancies.md) naming the line, unless the previous run's open discrepancy has the same difference (it is kept) or the line is already adjusted. A changed difference opens a new discrepancy and leaves the old one open for people to close. | *adjust* and *view stock* at the scope location, and *view stock* at every line's location (`LINES_NOT_VISIBLE` otherwise: no one reconciles lines they cannot see) |
+| `INVENTORY_COUNT_LINE_ADJUST` | Posts a `COUNT_ADJUSTMENT` ledger transaction of one line, **effective now**, by the latest run's difference, with a reason, and links it to the line's open discrepancies (`CORRECTION_LINKED`). Statuses stay for people to decide (DSC-1). | *adjust* and *view stock* at the line's location |
+| `INVENTORY_COUNT_LINE_RECOUNT` | Marks a current line for recount, with a reason; once per line. A later finished count of the same stock group satisfies it. | *adjust* and *view stock* at the line's location |
+
+Every command takes the count's revision (`STALE_REVISION`), and each adds one to it. A finished count stays finished.
+
+An adjustment is refused when the line was not reconciled (`NOT_RECONCILED`), the ledger at its `counted_at` has changed since (`RECONCILIATION_STALE`: reconcile again), it has no difference (`NO_DIFFERENCE`), it is already adjusted (`LINE_ALREADY_ADJUSTED`), a later finished count counted the same stock group (`SUPERSEDED_BY_LATER_COUNT`), the stock group was adjusted by a count after this line was counted (`ADJUSTED_SINCE_COUNTED`: recount instead), the location is retired (`LOCATION_RETIRED`), or the stock would go below zero (`WOULD_GO_NEGATIVE`) or take held units (`STOCK_HELD`, MOV-12).
+
+A `COUNT_ADJUSTMENT` cannot be posted through `LEDGER_POST` and is not corrected by `INVENTORY_CORRECT` (`NOT_CORRECTABLE`): a wrong adjustment is answered by a recount and a further adjustment. A positive adjustment has **unknown cost**: it creates no cost layer, and the replay holds its units as unrecorded stock; a negative one takes the oldest layers first (CST-1, CST-2). The transaction page links the adjustment to its count.
+
+**Derived on read**, for the lines the viewer may see:
+- **Needs review**: the line's expected quantity, recomputed now, differs from the latest run's (a backdated posting or correction changed the ledger at or before `counted_at`). Reconcile again.
+- **Conflict**: the nearest earlier or later finished count of the same stock group disagrees with this line by more than the ledger moved between them.
+- **Recount pending** or **done**.
+
+The panel shows only lines at locations where the viewer may view stock, and the history shows a reconciliation as the number of visible lines it reconciled and how many differed; adjustments and recount requests of lines the viewer may not see are left out (IAZ-5).
+
+### Database rules (`0064_count_reconciliation_rules`)
+
+- `inventory_count_reconciliation` is inserted only by its running `INVENTORY_COUNT_RECONCILE` (response `count_id` and `reconciliation_id`), for a finished count, numbered next.
+- `inventory_count_line_result` is inserted only within its running reconciliation, for a current line of the count, with the expected quantity the ledger gives at the line's `counted_at` and difference = counted − expected; its discrepancy, when set, is an open `COUNT_DIFFERENCE` of that line for the size of the difference.
+- `inventory_count_recount_request` is inserted only by its running `INVENTORY_COUNT_LINE_RECOUNT`, for a current line of a finished count; one per line.
+- All three are append-only.
+- A finished count changes only by these three commands, at the next revision, and stays finished.
+- `RECONCILED`, `ADJUSTED` and `RECOUNT_REQUESTED` events bind `results` (the run's results, in line order) and `line_id` (the adjusted or marked line) to the live rows.
+- A `COUNT_ADJUSTMENT` names its count line (and nothing else does), has one line, no counterpart, a reason and `effective_at` = `recorded_at`; the line's base quantity is the latest result's difference of a current line of a finished count. `LEDGER_POST` refuses the type.
+- Reversing the migration is refused once any reconciliation, result, recount request, adjustment or command receipt of these commands exists.
 
 ## Locations (STO-2)
 
