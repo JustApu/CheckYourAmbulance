@@ -155,6 +155,6 @@ Each receipt command appends exactly one `inventory_receipt_event` in the same t
 ## Boundaries
 
 - **Corrections (#596):** a posted receipt is corrected by a linked ledger transaction (LCR-1, `LedgerTransaction.corrects`). That includes a cost: a layer's cost is corrected with `COST_CORRECT` (see [inventory-costs.md](inventory-costs.md)).
-- **Backdating (#597):** posting is effective now. `received_on` does not backdate the posting; posting effective at an earlier instant within the agency's backdating window belongs to #597.
+- **Backdating (#597):** posting is effective now. `received_on` does not backdate the posting; the ledger's [backdating window](inventory-backdating.md) applies to postings given an effective instant, and entering one on this page is part B of issue #597.
 - **Imports (#605):** receipts are not imported yet. An import must apply the same validation and permissions.
 - **Scanning (CAT-9):** filling lines by scanning is not part of this page yet.

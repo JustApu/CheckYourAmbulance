@@ -155,6 +155,67 @@ class CostLayerTests(CostCase):
         self.assertEqual(self.held(self.shelf), [])
         self.assertEqual(self.value(self.cabinet).rounded, Decimal("10.00"))
 
+    def test_an_accepted_backdated_posting_re_derives_later_takes_with_no_unknown_cost(self):
+        # LCR-2, LCR-4 (issue #597): a backdated posting is accepted only when no group goes
+        # below zero at any instant, so the replay in effective order re-derives what a later
+        # withdrawal took, oldest layer first, and never pads a take with unknown cost.
+        now = timezone.now()
+        late = "Synthetic late entry"
+        first = self.post(
+            "RECEIPT",
+            [self.line(self.shelf, 5, unit_cost="1")],
+            effective_at=now - datetime.timedelta(hours=4),
+            reason=late,
+        )
+        second = self.post(
+            "RECEIPT",
+            [self.line(self.shelf, 5, unit_cost="2")],
+            effective_at=now - datetime.timedelta(hours=3),
+            reason=late,
+        )
+        self.post("WITHDRAWAL", [self.line(self.shelf, 4)])
+        self.assertEqual(self.held(self.shelf), [(first, 1, False), (second, 5, False)])
+        taken = []
+        real_take = costs._take
+
+        def take(queue, quantity, pad=True):
+            result = real_take(queue, quantity, pad)
+            taken.extend(result)
+            return result
+
+        def replayed():
+            taken.clear()
+            with mock.patch.object(costs, "_take", take):
+                entries = self.held(self.shelf)
+                value = self.value(self.shelf)
+            self.assertTrue(taken)
+            self.assertTrue(all(entry.layer is not None for entry in taken))
+            self.assertEqual(value.unknown_quantity, 0)
+            self.assertEqual(
+                sum(quantity for _layer, quantity, _moved in entries),
+                self.group(self.shelf).quantity,
+            )
+            return entries, value.rounded
+
+        # A withdrawal effective between the receipts takes from the first layer, so the later
+        # withdrawal now takes the rest of it and one unit of the second.
+        self.post(
+            "WITHDRAWAL",
+            [self.line(self.shelf, 2)],
+            effective_at=now - datetime.timedelta(hours=3, minutes=30),
+            reason=late,
+        )
+        self.assertEqual(replayed(), ([(second, 4, False)], Decimal("8.00")))
+        # A receipt effective before both is taken first by both withdrawals.
+        earliest = self.post(
+            "RECEIPT",
+            [self.line(self.shelf, 3, unit_cost="5")],
+            effective_at=now - datetime.timedelta(hours=5),
+            reason=late,
+        )
+        self.assertEqual(replayed(), ([(first, 2, False), (second, 5, False)], Decimal("12.00")))
+        self.assertNotIn(earliest, [entry[0] for entry in self.held(self.shelf)])
+
     def test_one_transfer_moves_each_group_once_and_keeps_each_groups_layers(self):
         shelf_first = self.post("RECEIPT", [self.line(self.shelf, 3, unit_cost="1")])
         other_lot = self.post("RECEIPT", [self.line(self.shelf, 4, lot="L2", unit_cost="5")])

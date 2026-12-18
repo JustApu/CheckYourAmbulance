@@ -286,6 +286,17 @@ def _replay(organization_id, item_id, variant_id, lot, expiry):
     return _replay_all(organization_id, item_id, variant_id, lot, expiry)[0]
 
 
+# The order in which ledger lines are replayed: by effective instant, then by when they were
+# recorded, then by transaction and line. ``ledger._never_negative`` walks a group's history in
+# this same order, so the balances it checks are the ones this replay derives costs from.
+REPLAY_ORDER = (
+    "effective_at",
+    "ledger_transaction__recorded_at",
+    "ledger_transaction_id",
+    "line_number",
+)
+
+
 def _replay_all(organization_id, item_id, variant_id, lot, expiry):
     """``_replay``'s groups, and what each returnable quantity assignment holds of this identity:
     {assignment id: {OUTSTANDING: [Held], ISSUED: [Held]}} (CST-2)."""
@@ -296,9 +307,7 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
         lot=lot,
         expiry=expiry,
         ledger_transaction__recorded_at__isnull=False,
-    ).order_by(
-        "effective_at", "ledger_transaction__recorded_at", "ledger_transaction_id", "line_number"
-    )
+    ).order_by(*REPLAY_ORDER)
     if variant_id is None:
         lines = lines.filter(variant_id__isnull=True)
     if expiry is None:

@@ -48,6 +48,11 @@
   <h2 id="transaction-workflow">Correcting this transaction</h2>
   <p>{{ workflow.0 }} <a href="{% url workflow.1 %}">Go there</a>.</p>
 </section>
+{% elif needs_override and not can_correct %}
+<section class="panel" aria-labelledby="transaction-override">
+  <h2 id="transaction-override">Correcting this transaction</h2>
+  <p>A correction takes this transaction's effective date, which is earlier than the agency's backdating window allows. Correcting it needs the <em>backdate beyond the configured window</em> permission at each location the correction touches, and you do not have it at any location this transaction touched.</p>
+</section>
 {% elif can_correct %}
 <form method="post" class="panel" aria-labelledby="transaction-correct">
   {% csrf_token %}
@@ -55,6 +60,7 @@
   <input type="hidden" name="revision" value="{{ revision }}">
   <h2 id="transaction-correct">Correct this transaction</h2>
   <p>The correction takes back what you enter below, at this transaction's effective date, and can post a replacement. The original stays in the history. A transfer's two legs are taken back together, by the same quantity.</p>
+  {% if needs_override %}<p>This transaction's effective date is earlier than the agency's backdating window allows, so a correction needs the <em>backdate beyond the configured window</em> permission at each location it touches. You have it at only some of this transaction's locations, so correct only lines there.</p>{% endif %}
   <fieldset>
     <legend>Take back (base units)</legend>
     {% for line in lines %}

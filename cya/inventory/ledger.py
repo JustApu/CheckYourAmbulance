@@ -31,8 +31,10 @@ and corrections. It enforces what every posting shares:
   group's balance is refused here, except a withdrawal effective now posted with
   ``floor_at_zero``, which removes only what each group holds (MOV-6: the withdrawal records the
   overdraw and opens its discrepancy, #590);
-- the effective instant: now, or, with the *backdate beyond window* permission at every affected
-  location and a reason, earlier (LCR-3; the agency backdating window, #597, is zero until set);
+- the effective instant (LCR-3, #597): now, or earlier within the agency's backdating window with
+  the posting's own permissions, or earlier still with *backdate beyond window* at every affected
+  location and a reason (cya.inventory.backdating). The window, the reason and the override are
+  judged once, against the posting's recorded instant, when it is applied;
 - serialized postings (LED-4): every Inventory command holds the agency lock, and each posting
   revalidates permissions, catalog state and balances inside it; a replayed operation id returns
   the original result (REC-4).
@@ -58,11 +60,13 @@ import hashlib
 import unicodedata
 from zoneinfo import ZoneInfo
 
+from django.db.models import BooleanField, Case, Q, Value, When
+
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory import catalog, costs, holds, units
+from cya.inventory import backdating, catalog, costs, holds, units
 from cya.inventory.access import current_entries, current_role_ids, location_path, resolve_access
 from cya.inventory.commands import authorizer
 from cya.inventory.models import (
@@ -229,8 +233,6 @@ def _request(transaction_type, lines, effective_at, destination, destination_tex
         raise CommandRefused("INVALID_DESTINATION")
     reason = _text(reason, limit=MAX_REASON, reason="INVALID_REASON", multiline=True)
     effective_at = _effective_at(effective_at)
-    if effective_at is not None and not reason:
-        raise CommandRefused("BACKDATING_REASON_REQUIRED")
     if transaction_type == "DISPOSITION" and not reason:
         # MOV-11: a disposal needs a reason; #594 adds its categories and supplier attribution.
         raise CommandRefused("DISPOSITION_REASON_REQUIRED")
@@ -269,27 +271,13 @@ def _quarantine_sources(organization_id, lines, transaction_type):
     )
 
 
-def _require(
-    actor,
-    organization_id,
-    transaction_type,
-    lines,
-    backdated,
-    quarantined=(),
-    authored=(),
-    transit=None,
-):
-    """IAZ-1 and CST-3 permissions for a posting.
+def _affected(lines, transit=None):
+    """The user-authorized locations a posting affects (IAZ-1, IAZ-2).
 
     With ``transit`` (a two-stage transfer, MOV-8, #592), nobody holds permissions at the
-    in-transit location, so it is not checked. A dispatch is checked at the source only
+    in-transit location, so it is left out. A dispatch is checked at the source only
     (``authority_id`` is None); a receipt or close is checked at the destination,
     ``transit["authority_id"]``.
-
-    ``authored`` holds the indexes of a receipt's lines whose known cost a user with financial
-    manage at the line's location entered or last changed, with no cost-affecting change since
-    (MOV-1, issue #667); posting those costs is not changing them, so they need no financial
-    manage from the poster. Every other known cost does.
     """
     locations = set()
     for line in lines:
@@ -300,11 +288,39 @@ def _require(
         locations.discard(transit["location_id"])
         if transit["authority_id"] is not None:
             locations.add(transit["authority_id"])
+    return locations
+
+
+def require_beyond_window(actor, organization_id, location_ids):
+    """LCR-3, IAZ-2: *backdate beyond window* at every affected location."""
+    for location_id in sorted(location_ids):
+        if not _decide(actor, organization_id, "backdate_beyond_window", location_id):
+            raise CommandDenied(actor)
+
+
+def _require(
+    actor,
+    organization_id,
+    transaction_type,
+    lines,
+    quarantined=(),
+    authored=(),
+    transit=None,
+):
+    """IAZ-1 and CST-3 permissions for a posting, at the locations ``_affected`` names.
+
+    *Backdate beyond window* (LCR-3) is checked when the posting is applied, against its
+    recorded instant (``require_beyond_window``).
+
+    ``authored`` holds the indexes of a receipt's lines whose known cost a user with financial
+    manage at the line's location entered or last changed, with no cost-affecting change since
+    (MOV-1, issue #667); posting those costs is not changing them, so they need no financial
+    manage from the poster. Every other known cost does.
+    """
+    locations = _affected(lines, transit)
     permission = PERMISSIONS[transaction_type]
     for location_id in sorted(locations):
         if not _decide(actor, organization_id, permission, location_id):
-            raise CommandDenied(actor)
-        if backdated and not _decide(actor, organization_id, "backdate_beyond_window", location_id):
             raise CommandDenied(actor)
     # CST-3: entering a cost needs financial manage at the line's location; posting a receipt
     # cost finance authored does not (MOV-1, option B).
@@ -562,25 +578,41 @@ def _balances(org_id, movements, floor_at_zero=False):
             raise CommandRefused("INSUFFICIENT_STOCK")
 
 
-def _never_negative(movement, effective_at):
+def _never_negative(movement, effective_at, recorded_at, transaction_id):
     """LED-3, LCR-2: with a backdated line, no later instant of the group may go negative.
 
-    Lines are ordered by effective instant, then by when they were recorded; the new line comes
-    after every line already recorded at its instant.
+    The group's lines are walked in cost replay's order (``costs.REPLAY_ORDER``: effective
+    instant, recorded instant, transaction, line), and the new line takes its place in that order
+    by its own effective instant, recorded instant (its receipt's) and transaction id, compared by
+    the database as it sorts. So the instants checked are the ones costs are replayed through,
+    even when two transactions share a recorded instant or the clock has moved back.
     """
-    history = sorted(
-        posted_lines()
-        .filter(balance=movement["balance"])
-        .values_list(
-            "effective_at", "ledger_transaction__recorded_at", "line_number", "base_quantity"
+    earlier = (
+        Q(effective_at__lt=effective_at)
+        | Q(effective_at=effective_at, ledger_transaction__recorded_at__lt=recorded_at)
+        | Q(
+            effective_at=effective_at,
+            ledger_transaction__recorded_at=recorded_at,
+            ledger_transaction_id__lt=transaction_id,
         )
     )
-    if not history or history[-1][0] <= effective_at:
+    history = list(
+        posted_lines()
+        .filter(balance=movement["balance"])
+        .annotate(
+            earlier=Case(
+                When(earlier, then=Value(True)), default=Value(False), output_field=BooleanField()
+            )
+        )
+        .order_by(*costs.REPLAY_ORDER)
+        .values_list("earlier", "base_quantity")
+    )
+    if not history or history[-1][0]:
         return
     running = 0
     added = False
-    for instant, _recorded, _number, quantity in history:
-        if not added and instant > effective_at:
+    for before, quantity in history:
+        if not added and not before:
             running += movement["delta"]
             added = True
             if running < 0:
@@ -694,12 +726,14 @@ def prepare_posting(
     ):
         raise ValueError("every line of a two-stage transfer posting moves stock in transit")
     quarantined = _quarantine_sources(org_id, cleaned, transaction_type)
+    # LCR-3 (#597): the window is judged once, at the posting's recorded instant, when it is
+    # applied; a build-time clock reading can differ from it either way.
+    decided = {"window_hours": 0, "beyond_window": False}
     _require(
         actor,
         org_id,
         transaction_type,
         cleaned,
-        effective is not None,
         quarantined,
         authored_costs,
         transit,
@@ -710,6 +744,17 @@ def prepare_posting(
         instant = effective or recorded
         if instant > recorded:
             raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
+        # The revision in force at the recorded instant decides, not the newest one or the one in
+        # force when the posting was built: a clock that went back can record this posting
+        # before a revision that was already set, or under one that the build did not see.
+        window = backdating.window_hours(org_id, recorded) if effective is not None else 0
+        beyond_window = backdating.beyond(effective, recorded, window)
+        decided["window_hours"] = window
+        decided["beyond_window"] = beyond_window
+        if beyond_window:
+            if not why:
+                raise CommandRefused("BACKDATING_REASON_REQUIRED")
+            require_beyond_window(current, org_id, _affected(cleaned, transit))
         targets = _targets(org_id, cleaned, transaction_type)
         rows = _locations(org_id, cleaned, transaction_type, quarantined, transit)
         zone = ZoneInfo(current.user.organization.station_zone)
@@ -719,7 +764,7 @@ def prepare_posting(
             _held_available(org_id, requested)
         if instant < recorded:
             for movement in requested:
-                _never_negative(movement, instant)
+                _never_negative(movement, instant, recorded, transaction_id)
         # MOV-6: a floored movement that removes nothing writes no ledger line.
         movements = [movement for movement in requested if movement["delta"]]
         if floor_at_zero:
@@ -790,6 +835,8 @@ def prepare_posting(
             return created, removed
         return created
 
+    # The window decision, for the caller's audit snapshot; apply sets it at the recorded instant.
+    apply.backdating = decided
     return apply
 
 
@@ -810,7 +857,9 @@ def post_transaction(
     ``lot`` and ``expiry`` as the item's policies allow, and on a receipt or opening balance an
     optional ``unit_cost`` per entered unit (CST-1; it needs financial manage, CST-3). A transfer line also names
     ``destination_location_id``. A withdrawal names a MOV-4 ``destination``; *OTHER* needs
-    ``destination_text``. ``effective_at`` (aware) backdates the posting and needs ``reason``.
+    ``destination_text``. ``effective_at`` (aware) backdates the posting; beyond the agency's
+    backdating window it needs *backdate beyond window* at every affected location and ``reason``
+    (LCR-3, cya.inventory.backdating).
     """
     org_id = context["organization_id"]
     transaction_id = new_id()
@@ -851,6 +900,7 @@ def post_transaction(
                 "values": {
                     "transaction_type": transaction_type,
                     "backdated": effective_at is not None,
+                    "backdating": apply.backdating,
                 },
             },
         )

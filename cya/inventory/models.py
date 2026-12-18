@@ -5183,3 +5183,58 @@ class PropertyAuditEvent(models.Model):
 
     def __str__(self):
         return f"PropertyAuditEvent {self.event_type} #{self.sequence} ({self.pk})"
+
+
+MAX_BACKDATING_WINDOW_HOURS = 720  # 30 days; an implementation choice (SPEC 10.9 LCR-3, OQ-99)
+
+
+class InventoryBackdatingWindow(models.Model):
+    """One revision of the agency's backdating window (SPEC 10.9 LCR-3, OQ-99; issue #597).
+
+    A posting may be effective up to ``window_hours`` before it is recorded with its ordinary
+    permissions; earlier needs *backdate beyond window* at every affected location and a reason.
+    Each change is a new revision (from 1, consecutive per agency) written by its
+    ``INVENTORY_BACKDATING_WINDOW_SET`` command and never changed. A posting uses the newest
+    revision recorded at or before its own recorded instant; with none, the window is 0: no
+    backdating without the permission.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    revision = models.PositiveIntegerField()
+    window_hours = models.PositiveIntegerField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    # The name of each role in ``actor_custom_roles_at_time``, in the same order, as it was when
+    # the revision was recorded: custom roles can be renamed later.
+    actor_custom_role_names_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_backdating_window"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="inventory_backdating_window_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "revision"], name="inventory_backdating_window_rev"
+            ),
+            # One command writes one revision.
+            models.UniqueConstraint(fields=["command"], name="inventory_backdating_window_cmd"),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="inventory_backdating_window_revision"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    window_hours__gte=0, window_hours__lte=MAX_BACKDATING_WINDOW_HOURS
+                ),
+                name="inventory_backdating_window_hours",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryBackdatingWindow r{self.revision} ({self.pk})"
