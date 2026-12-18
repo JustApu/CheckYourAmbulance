@@ -44,7 +44,7 @@ LCR-4 holds wherever postings are made:
 - a backdated posting creates or satisfies no inspection or obligation and sends no notification for the past instant;
 - thresholds and other alerts read the current state when they are computed ([thresholds](inventory-thresholds.md)).
 
-A count already reconciled whose expected quantity a backdated posting changes is marked for review (CNT-4). That follows once count reconciliation ([issue #599](https://github.com/JustApu/CheckYourAmbulance/issues/599)) is in place.
+A count already reconciled whose expected quantity a backdated posting or correction changes is marked for review (CNT-4). Count reconciliation ([issue #599](https://github.com/JustApu/CheckYourAmbulance/issues/599)) derives that mark on read: a line **needs review** when its expected quantity, recomputed from the ledger at its `counted_at`, differs from its latest run's, and it cannot be adjusted until it is reconciled again (see [Reconciliation](inventory-counts.md#reconciliation-cnt-4)). Backdating stores nothing for it.
 
 ## Page
 
