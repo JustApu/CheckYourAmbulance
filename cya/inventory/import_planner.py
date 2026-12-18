@@ -533,6 +533,8 @@ class ImportPlanner:
         existing = CatalogVariant.objects.filter(
             organization_id=self.organization_id, internal_id=values["variant_internal_id"]
         ).first()
+        if existing is not None and str(existing.item_id) != item_context["id"]:
+            raise ImportPlanError("VARIANT_NOT_OF_ITEM")
         self._note(
             "variant",
             values["variant_internal_id"],

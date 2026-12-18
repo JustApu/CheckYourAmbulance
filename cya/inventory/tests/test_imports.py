@@ -702,6 +702,26 @@ class ImportPreviewTests(ImportCase):
         self.assertTrue(LedgerTransaction.objects.filter(pk=opening_id).exists())
         self.assertEqual(InventoryReceipt.objects.get().status, "POSTED")
 
+    def test_variant_from_another_item_is_refused(self):
+        item_a = self.create_item(internal_id="ITEM-A")
+        self.create_item(internal_id="ITEM-B")
+        self.add_variant(item_a, "VAR-X", {"Size": "S"})
+        data = self.files(
+            variants=[
+                {
+                    "item_internal_id": "ITEM-B",
+                    "variant_internal_id": "VAR-X",
+                    "attributes": '{"Size":"S"}',
+                    "active": "TRUE",
+                }
+            ]
+        )
+        parsed = parse_upload("import.zip", data)
+        self.assertTrue(parsed.ok, parsed.errors)
+        plan = build_plan(self.admin, parsed)
+        self.assertIn("VARIANT_NOT_OF_ITEM", {error.code for error in plan.errors})
+        self.assertFalse(plan.records)
+
     def test_same_file_replay_does_not_overwrite_an_external_edit(self):
         from cya.inventory import catalog
 
