@@ -69,7 +69,7 @@ The kind is worked out from the finding, first match wins:
 
 ## Finishing, cancelling and reconciling
 
-**Finishing** (`PROPERTY_AUDIT_FINISH`) writes the missing findings, then opens one `PROPERTY_FINDING` discrepancy for each current finding other than *found as recorded*, at its property's home location (DSC-1). The discrepancy's quantity is the shortfall or excess, or the outstanding quantity of a missing assignment. The audit becomes *finished, to reconcile*, or *reconciled* when nothing needs attention.
+**Finishing** (`PROPERTY_AUDIT_FINISH`) writes the missing findings, then opens one `PROPERTY_FINDING` discrepancy for each current finding other than *found as recorded*, at its property's home location (DSC-1). The discrepancy's quantity is the shortfall or excess, the outstanding quantity of a missing assignment, or the counted quantity of an unexpected one. The audit becomes *finished, to reconcile*, or *reconciled* when nothing needs attention.
 
 **Cancelling** (`PROPERTY_AUDIT_CANCEL`) needs a reason. The findings are kept and no discrepancy is opened.
 
@@ -78,7 +78,7 @@ The kind is worked out from the finding, first match wins:
 - *records corrected*, linking the asset event, assignment event or incident of the same property that corrected them (`LINK_NOT_OF_ASSET` otherwise);
 - *no action*, with a reason.
 
-When every finding that needs attention is reconciled, the audit is *reconciled*. The discrepancies themselves are worked on the discrepancy pages.
+When every finding that needs attention is reconciled, the audit is *reconciled*. The discrepancies themselves are worked on the discrepancy pages, which show the audit, the finding's kind, its asset tag or assignment, and the counted and expected quantities to anyone who may view the discrepancy; the audit is linked only for those who may view it (property at its scope home). A property finding is reconciled here, never by linking a stock correction to its discrepancy (`NOT_LINKABLE`); the page offers no correction link for it.
 
 ## Schedules
 
@@ -93,6 +93,6 @@ An audit opened from a schedule records the date it was due. The next due date i
 - expected entries are inserted only while the opening runs and match their asset or assignment;
 - a finding is inserted only by a running record or finish command (missing findings only by finish) on an open audit, at its property's home location, naming its expected entry when there is one; it replaces only a current finding of the same property, and a recorded condition is that command's own asset event;
 - a resolution is inserted only by its command, for a current finding that needs attention on a finished audit, linking only records of the same property;
-- a `PROPERTY_FINDING` discrepancy is opened only by its audit's finish, at the finding's home location, and keeps its finding;
+- a `PROPERTY_FINDING` discrepancy is opened only by its audit's finish, at the finding's home location, and keeps its finding; no `CORRECTION_LINKED` event is ever written for it (`cya_inv_disc_evt_bi`);
 - audit and schedule events, expected entries, findings and resolutions are append-only;
 - reversing the migration is refused while any audit record exists.

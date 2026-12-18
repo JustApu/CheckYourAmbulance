@@ -354,7 +354,8 @@ def add_discrepancy_note(*, discrepancy_id, note, **context):
 def link_discrepancy_correction(*, discrepancy_id, revision, transaction_id, **context):
     """Link a posted ledger transaction that corrects the difference (DSC-1, LCR-1).
 
-    Linking records the relationship only; it changes no balance and no status.
+    Linking records the relationship only; it changes no balance and no status. A
+    ``PROPERTY_FINDING`` discrepancy takes no correction (``NOT_LINKABLE``).
     """
     discrepancy_id = canonical_id(discrepancy_id)
     transaction_id = canonical_id(transaction_id)
@@ -366,6 +367,10 @@ def link_discrepancy_correction(*, discrepancy_id, revision, transaction_id, **c
 
         def apply(receipt, current):
             row = _locked(org_id, discrepancy_id, expected)
+            if row.kind == "PROPERTY_FINDING":
+                # A property finding is reconciled through its audit (PROP-11, #616), never by a
+                # stock ledger correction; the database refuses the link too.
+                raise CommandRefused("NOT_LINKABLE")
             correction = LedgerTransaction.objects.filter(
                 organization_id=org_id, pk=transaction_id
             ).first()

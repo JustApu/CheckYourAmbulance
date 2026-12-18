@@ -15,7 +15,7 @@
   scope unique in the agency.
 - Expected entries, findings, resolutions and both event histories are append-only.
 - A ``PROPERTY_FINDING`` discrepancy names its audit finding and is opened only by that audit's
-  running finish command (DSC-1).
+  running finish command (DSC-1); no correction is ever linked to it.
 - An asset's ``CONDITION_CHANGED`` event may come from ``PROPERTY_AUDIT_RECORD`` for an asset its
   response names.
 - The audit targets admit ``PROPERTY_AUDIT`` and ``PROPERTY_AUDIT_SCHEDULE``.
@@ -527,7 +527,17 @@ DISCREPANCY_EVENT = _rewrite(
             _COUNT_OPENED[: -len(")) OR\n")] + ")\n"
             "   AND NOT EXISTS (SELECT 1 FROM inventory_discrepancy d WHERE d.id=NEW.discrepancy_id\n"
             f"    AND d.source_audit_finding_id IS NOT NULL AND r.command_type<>'{FINISH}')) OR\n",
-        )
+        ),
+        # A property finding is reconciled through its audit, never by a ledger correction.
+        (
+            "FOR EACH ROW BEGIN\n",
+            "FOR EACH ROW BEGIN\n"
+            "IF NEW.event_type='CORRECTION_LINKED' AND EXISTS (SELECT 1 FROM inventory_discrepancy d\n"
+            " WHERE d.id=NEW.discrepancy_id AND d.kind='PROPERTY_FINDING')\n"
+            "THEN SIGNAL SQLSTATE '45000'\n"
+            " SET MESSAGE_TEXT = 'a property finding discrepancy links no correction';\n"
+            "END IF;\n",
+        ),
     ],
 )
 DISCREPANCY_SQL = [

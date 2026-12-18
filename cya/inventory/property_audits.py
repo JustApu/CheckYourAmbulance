@@ -887,6 +887,9 @@ def _summary(finding, subject):
 def _discrepancy_quantity(finding, expected):
     if finding.assignment_id is None:
         return None
+    if finding.kind == "UNEXPECTED":
+        # Nothing was expected: the whole counted quantity is the difference.
+        return finding.counted_quantity or None
     if finding.kind == "MISSING":
         return expected.outstanding_quantity
     if finding.kind in ("QUANTITY_SHORT", "QUANTITY_OVER"):

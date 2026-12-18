@@ -11,15 +11,19 @@ from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.test import RequestFactory
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory import assignment as assignments
+from cya.inventory import discrepancies
 from cya.inventory import property as assets
 from cya.inventory import property_audits as audits
+from cya.inventory.discrepancy_views import discrepancy_detail
 from cya.inventory.models import (
     CatalogItem,
     InventoryDiscrepancy,
+    InventoryDiscrepancyEvent,
     LedgerTransaction,
     PropertyAssetEvent,
     PropertyAssignment,
@@ -576,6 +580,35 @@ class AuditDatabaseTests(AuditCase):
                     opened_at=finding.recorded_at,
                 )
 
+    def test_no_correction_is_linked_to_a_property_finding_discrepancy(self):
+        audit_id = self.open({"home_location_id": self.station})
+        self.record(audit_id, {"asset_code": "A-100", "damaged": True})
+        self.finish(audit_id)
+        discrepancy = InventoryDiscrepancy.objects.get(kind="PROPERTY_FINDING")
+        opened = InventoryDiscrepancyEvent.objects.get(discrepancy=discrepancy)
+        # A raw insert, attributed like the opening, is refused before any other rule.
+        with self.assertRaisesRegex(DatabaseError, "property finding discrepancy links no"):
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO inventory_discrepancy_event (id, organization_id, "
+                    "discrepancy_id, command_id, actor_user_id, actor_roles_at_time, "
+                    "actor_custom_roles_at_time, sequence, event_type, status, assignee_id, note, "
+                    "correction_transaction_id, recorded_at) VALUES "
+                    "(%s,%s,%s,%s,%s,'[]','[]',2,'CORRECTION_LINKED','OPEN',NULL,'',%s,%s)",
+                    [
+                        str(uuid4()),
+                        str(self.org.pk),
+                        str(discrepancy.pk),
+                        str(opened.command_id),
+                        str(opened.actor_user_id),
+                        str(uuid4()),
+                        opened.recorded_at,
+                    ],
+                )
+        self.assertEqual(
+            InventoryDiscrepancyEvent.objects.filter(discrepancy=discrepancy).count(), 1
+        )
+
     def test_the_reverse_guard_refuses_while_audits_exist(self):
         from django.apps import apps as live_apps
 
@@ -661,9 +694,9 @@ class QuantityAuditTests(QuantityCase):
             ("UNEXPECTED", 4, None, assignment_id),
         )
         self.invoke(audits.finish_audit, audit_id=audit_id, revision=1)
-        self.assertEqual(
-            InventoryDiscrepancy.objects.get(source_audit_finding=finding).kind, "PROPERTY_FINDING"
-        )
+        discrepancy = InventoryDiscrepancy.objects.get(source_audit_finding=finding)
+        # Nothing was expected: the whole counted quantity is the difference.
+        self.assertEqual((discrepancy.kind, discrepancy.quantity), ("PROPERTY_FINDING", 4))
 
     def test_a_quantity_not_expected_is_recorded_from_the_page(self):
         assignment_id = self.assign_quantity(4)["assignment_id"]
@@ -786,6 +819,53 @@ class AuditPageTests(AuditCase):
         self.assertEqual(
             self.call(audit_list, self.crew, "/inventory/property-audits/").status_code, 403
         )
+
+    def finished_discrepancy(self):
+        audit_id = self.open({"home_location_id": self.station})
+        self.record(audit_id, {"asset_code": "A-100", "damaged": True})
+        self.finish(audit_id)
+        return audit_id, InventoryDiscrepancy.objects.get(kind="PROPERTY_FINDING")
+
+    def test_a_property_finding_discrepancy_shows_its_finding_to_an_adjust_only_manager(self):
+        audit_id, row = self.finished_discrepancy()
+        path = f"/inventory/discrepancies/{row.pk}/"
+        audit_path = reverse("inventory-property-audit", args=[audit_id])
+        self.allow("view_stock", self.station)
+        self.allow("adjust", self.station)
+        self.deny("property", None)
+        page = self.call(discrepancy_detail, self.supervisor, path, discrepancy_id=str(row.pk))
+        self.assertContains(page, "Audit finding")
+        self.assertContains(page, "1: Damaged, asset A-100")
+        self.assertContains(page, "Source audit")
+        self.assertNotContains(page, audit_path)
+        # The manager may work it, but is offered no correction link (#616).
+        self.assertContains(page, 'value="note"')
+        self.assertNotContains(page, 'value="correction"')
+        self.assertContains(
+            self.call(discrepancy_detail, self.admin, path, discrepancy_id=str(row.pk)), audit_path
+        )
+
+    def test_a_correction_is_not_linked_to_a_property_finding_discrepancy(self):
+        _audit_id, row = self.finished_discrepancy()
+        with self.assertRaises(CommandRefused) as raised:
+            self.invoke(
+                discrepancies.link_discrepancy_correction,
+                discrepancy_id=str(row.pk),
+                revision=row.revision,
+                transaction_id=str(uuid4()),
+            )
+        self.assertEqual(raised.exception.reason_code, "NOT_LINKABLE")
+        posted = self.call(
+            discrepancy_detail,
+            self.admin,
+            f"/inventory/discrepancies/{row.pk}/",
+            "post",
+            {"action": "correction", "revision": str(row.revision), "transaction_id": str(uuid4())},
+            discrepancy_id=str(row.pk),
+        )
+        self.assertContains(posted, "not by a correction", status_code=posted.status_code)
+        self.assertNotEqual(posted.status_code, 302)
+        self.assertEqual(InventoryDiscrepancyEvent.objects.filter(discrepancy=row).count(), 1)
 
     def test_schedules_are_set_and_stopped_from_their_page(self):
         posted = self.call(
