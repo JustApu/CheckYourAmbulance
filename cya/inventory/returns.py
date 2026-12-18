@@ -362,10 +362,9 @@ def _check_shortfalls(org_id, access, lines):
             raise CommandRefused("RETURN_EXCEEDS_SHORTFALL")
 
 
-def _after_source(effective_at, withdrawal, lines):
-    """Refuse a backdated return effective before what it returns (MOV-9, LCR-3)."""
-    if effective_at is None:
-        return
+def _source_at(withdrawal, lines):
+    """When what a return returns took effect (MOV-9, LCR-3): its withdrawal, and the latest
+    transit shortfall it names; None for neither. The return may never be effective before it."""
     earlier = []
     if withdrawal is not None and withdrawal.posted_transaction_id is not None:
         earlier.append(withdrawal.posted_transaction.effective_at)
@@ -380,7 +379,7 @@ def _after_source(effective_at, withdrawal, lines):
                 "ledger_line__effective_at", flat=True
             )
         )
-    backdating.not_before(effective_at, max(earlier, default=None), "EFFECTIVE_BEFORE_SOURCE")
+    return max(earlier, default=None)
 
 
 def _check_source(org_id, values, withdrawal):
@@ -473,7 +472,8 @@ def post_return(*, header, lines, effective_at=None, reason="", **context):
         if withdrawal is not None:
             _check_links(cleaned, withdrawal_lines)
         _check_shortfalls(org_id, access, cleaned)
-        _after_source(effective_at, withdrawal, cleaned)
+        source_at = _source_at(withdrawal, cleaned)
+        backdating.not_before(effective_at, source_at, "EFFECTIVE_BEFORE_SOURCE")
         post = ledger.prepare_posting(
             actor,
             org_id,
@@ -497,6 +497,11 @@ def post_return(*, header, lines, effective_at=None, reason="", **context):
         audit = {}
 
         def apply(receipt, current):
+            # A return effective now takes effect at its recorded instant, which a clock set
+            # back could put before its source.
+            backdating.not_before(
+                effective_at or receipt.recorded_at, source_at, "EFFECTIVE_BEFORE_SOURCE"
+            )
             created = post(receipt, current)
             row = InventoryReturn.objects.create(
                 id=return_id,

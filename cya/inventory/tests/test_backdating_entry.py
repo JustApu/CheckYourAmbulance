@@ -2,6 +2,8 @@
 MOV-8, MOV-9, MOV-11; issue #597 part B)."""
 
 import datetime
+from types import SimpleNamespace
+from unittest import mock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -28,6 +30,7 @@ from cya.inventory.models import (
     InventoryReceipt,
     InventoryTransfer,
     InventoryTransferReceipt,
+    InventoryTransferShortfall,
     InventoryWithdrawal,
     LedgerTransaction,
 )
@@ -135,6 +138,13 @@ class AsOfFieldTests(SimpleTestCase):
                 backdating_entry.as_of({"when": "at", "at": "yesterday"})
         self.assertEqual(backdating_entry.as_of_query(fields), "&when=at&at=2026-03-01T08%3A30")
         self.assertEqual(backdating_entry.as_of_query({"when": "now"}), "")
+
+
+def clock_at(instant):
+    """The command receipt's clock, set to ``instant`` (as if set back)."""
+    return mock.patch(
+        "cya.core.audit_repository.timezone", SimpleNamespace(now=mock.Mock(return_value=instant))
+    )
 
 
 class BackdatingMixin:
@@ -345,6 +355,43 @@ class BackdatedTwoStageTests(BackdatingMixin, TwoStagePageCase):
         row = InventoryTransfer.objects.get(pk=transfer_id)
         self.assertEqual(row.status, "CLOSED")
         self.assertEqual(self.balance(row.transit_location_id), 0)
+
+    def test_a_receipt_close_or_return_effective_now_is_never_before_its_source(self):
+        """With the clock set back, a posting effective now (at its recorded instant) would
+        come before the dispatch, receipt or shortfall it follows: it is refused."""
+        self.set_window(24)
+        transfer_id = self.two_stage(4, actor=self.supervisor)
+        dispatched = self.ago(hours=4)
+        self.dispatch_at(transfer_id, dispatched)
+        before = dispatched - datetime.timedelta(minutes=1)
+        with clock_at(before):
+            self.assertEqual(
+                self.receive_refusal(transfer_id, [1], None), "EFFECTIVE_BEFORE_DISPATCH"
+            )
+            self.assertEqual(self.close_refusal(transfer_id, None), "EFFECTIVE_BEFORE_DISPATCH")
+        received = self.ago(hours=2)
+        self.receive_at(transfer_id, [1], received)
+        with clock_at(received - datetime.timedelta(minutes=1)):
+            self.assertEqual(self.close_refusal(transfer_id, None), "EFFECTIVE_BEFORE_RECEIPT")
+        closed = self.close_at(transfer_id, None)
+        shortfall = InventoryTransferShortfall.objects.get(transfer_id=transfer_id)
+        line = {
+            "item_id": self.item_id,
+            "location_id": self.cabinet,
+            "quantity": 1,
+            "lot": "L1",
+            "expiry": LATER,
+            "transfer_shortfall_id": str(shortfall.pk),
+        }
+        header = {"source": "OTHER", "source_text": "Synthetic found later"}
+        shorted = self.effective(closed["transaction_id"])
+        with clock_at(shorted - datetime.timedelta(minutes=1)):
+            self.assertEqual(
+                self.refusal(returns.post_return, header=header, lines=[line]),
+                "EFFECTIVE_BEFORE_SOURCE",
+            )
+        self.invoke(returns.post_return, header=header, lines=[line])
+        self.assertEqual(self.balance(self.cabinet), 2)
 
     def test_a_one_stage_transfer_backdated_beyond_the_window_needs_both_ends(self):
         group = self.stock(5)
@@ -701,6 +748,23 @@ class BackdatedWithdrawalAndReturnTests(BackdatingMixin, ReturnCase):
         self.assertEqual(
             LedgerTransaction.objects.get(pk=body["transaction_id"]).effective_at, earlier
         )
+
+    def test_a_return_effective_now_is_never_before_its_withdrawal(self):
+        """With the clock set back, a return effective now (at its recorded instant) would come
+        before the withdrawal it returns: it is refused."""
+        self.set_window(24)
+        withdrawal_id, line, pick = self.withdrawn(3)
+        withdrawn_at = InventoryWithdrawal.objects.get(
+            pk=withdrawal_id
+        ).posted_transaction.effective_at
+        header = self.linked(withdrawal_id)
+        lines = [self.rline(1, line, pick)]
+        with clock_at(withdrawn_at - datetime.timedelta(minutes=1)):
+            self.assertEqual(
+                self.refusal(returns.post_return, header=header, lines=lines),
+                "EFFECTIVE_BEFORE_SOURCE",
+            )
+        self.invoke(returns.post_return, header=header, lines=lines)
 
     def test_a_return_of_an_overdraw_is_never_before_the_withdrawal_was_posted(self):
         self.set_window(24)

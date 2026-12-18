@@ -852,7 +852,7 @@ def receive_transfer(
         expected = _revision(revision)
         text = ledger._text(notes, limit=MAX_TRANSFER_NOTES, reason="INVALID_NOTES", multiline=True)
         row, existing = _locked_in_transit(actor, org_id, transfer_id, expected)
-        _after_dispatch(row, effective_at)
+        dispatched = _after_dispatch(row, effective_at)
         picks = [pick for line in existing for pick in _ordered_picks(line)]
         chosen = _receipt_lines(lines, picks)
         transit_id = str(row.transit_location_id)
@@ -885,6 +885,9 @@ def receive_transfer(
         audit = {}
 
         def apply(receipt, current):
+            backdating.not_before(
+                effective_at or receipt.recorded_at, dispatched, "EFFECTIVE_BEFORE_DISPATCH"
+            )
             post(receipt, current)
             number = InventoryTransferReceipt.objects.filter(transfer=row).count() + 1
             record = InventoryTransferReceipt.objects.create(
@@ -934,13 +937,16 @@ def receive_transfer(
 
 
 def _after_dispatch(row, effective_at):
-    """Refuse a receipt or close effective before the dispatch (MOV-8, LCR-3)."""
+    """Refuse a receipt or close effective before the dispatch (MOV-8, LCR-3); return the
+    dispatch's instant, for ``apply`` to check a posting effective now against its recorded
+    instant, which a clock set back could put before the dispatch."""
     dispatched = (
         LedgerTransaction.objects.filter(pk=row.dispatch_transaction_id)
         .values_list("effective_at", flat=True)
         .first()
     )
     backdating.not_before(effective_at, dispatched, "EFFECTIVE_BEFORE_DISPATCH")
+    return dispatched
 
 
 def _retire_transit(row):
@@ -973,7 +979,7 @@ def close_transfer(*, transfer_id, revision, reason, effective_at=None, **contex
         if not why.strip():
             raise CommandRefused("CLOSE_REASON_REQUIRED")
         row, existing = _locked_in_transit(actor, org_id, transfer_id, expected)
-        _after_dispatch(row, effective_at)
+        dispatched = _after_dispatch(row, effective_at)
         latest = (
             row.receipts.order_by("-ledger_transaction__effective_at")
             .values_list("ledger_transaction__effective_at", flat=True)
@@ -1011,6 +1017,10 @@ def close_transfer(*, transfer_id, revision, reason, effective_at=None, **contex
         audit = {}
 
         def apply(receipt, current):
+            # Effective now is the recorded instant, which a clock set back could put first.
+            instant = effective_at or receipt.recorded_at
+            backdating.not_before(instant, dispatched, "EFFECTIVE_BEFORE_DISPATCH")
+            backdating.not_before(instant, latest, "EFFECTIVE_BEFORE_RECEIPT")
             created = post(receipt, current)
             transaction = LedgerTransaction.objects.get(pk=transaction_id)
             location = StorageLocation.objects.get(pk=destination)
