@@ -20,7 +20,6 @@ from cya.inspections import search_views as inspection_search_views
 from cya.inspections import settings_views as inspection_settings_views
 from cya.inspections import views as inspection_views
 from cya.inspections import workflow_views
-from cya.inventory import item_catalog_map_views as inventory_item_catalog_map_views
 from cya.kits import (
     definition_admin_views,
     inventory_views,
@@ -45,7 +44,7 @@ from cya.operations import (
 )
 from cya.operations import views as operations_views
 from cya.paper import api as paper_api
-from cya.routing import tickets_views, troubleshoot_agency
+from cya.routing import registries, tickets_views, troubleshoot_agency
 from cya.seals import api as seal_api
 from cya.seals import audit_views as seal_audit_views
 from cya.seals import views as seal_views
@@ -54,8 +53,6 @@ from cya.shell import views as shell
 
 urlpatterns = [
     path("", shell.home, name="home"),
-    # The inventory module's pages (cya/inventory/urls.py; issue #692).
-    path("inventory/", include("cya.inventory.urls")),
     path("manifest.webmanifest", brand_views.manifest, name="web-manifest"),
     path("icons/<str:name>", brand_views.icon, name="brand-icon"),
     path("fleet/readiness/", readiness_views.screen, name="fleet-readiness"),
@@ -187,12 +184,6 @@ urlpatterns = [
         "administration/item-names/<str:item_id>/",
         item_alias_views.item_names,
         name="item-alternate-name-detail",
-    ),
-    # SPEC 10.16 INT-1, INT-2 (issue #610): only while the agency has both modules.
-    path(
-        "administration/item-names/<str:item_id>/catalog/",
-        inventory_item_catalog_map_views.item_catalog_map,
-        name="inspection-item-catalog-map",
     ),
     path(
         "administration/inspection-sessions/",
@@ -672,3 +663,9 @@ urlpatterns = [
     path("auth/status/", accounts.status, name="sign-in-status"),
     path("auth/logout/", accounts.sign_out, name="sign-out"),
 ]
+
+# Module URL configurations are appended in catalogue order. Their prefixes are part of the
+# registry so adding a module does not require a core URL import.
+urlpatterns.extend(
+    path(prefix, include(urlconf)) for prefix, urlconf in registries.ordered_values("URLCONFS")
+)

@@ -132,3 +132,19 @@ Inventory registers itself, so a typical inventory pull request touches no core 
 - Route fixtures for the cross-organization isolation and view-as route tests: `cya/inventory/tests/route_fixtures.py`.
 
 The database audit checks and attribution triggers stay migration-owned in `cya/inventory/migrations`.
+
+## Issue #721: module contract
+
+The Inventory lane's owned paths, test labels, migration inputs, documents, UI checks and host
+checks now come from the literal `cya/inventory/manifest.py`; `tools/ci_lanes.py` derives the
+lane labels from it. `tools/module_ownership.py` declares the ownership map, core consumers and
+bounded transitional cross-owner edges. `tools/module_contract.py` validates those declarations
+without executing manifest code and checks imports, model references, migration dependencies and
+template references at module boundaries. See [module boundaries and registries](modules.md) for
+the complete contract and extension guidance.
+
+Core collects module integration data in stable `MODULE_KEYS` order through
+`cya.routing.registries`. Each `cya.<key>.registry` contains plain data and dotted paths, while
+Inventory's `cya.inventory.facade` supplies the core-facing grant and access operations. The
+project keeps every installed application and migration in its shared Django graph; only selected
+test labels are module-specific.

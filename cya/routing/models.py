@@ -8,6 +8,10 @@ only way to write it.
 from django.db import models
 
 from cya.accounts.fields import UUID_PATTERN, IdentityIDField, new_id, new_ordered_id
+from cya.routing.catalog import MODULE_INVENTORY as MODULE_INVENTORY
+from cya.routing.catalog import MODULE_KEYS as MODULE_KEYS
+from cya.routing.catalog import MODULE_VEHICLE_CHECKS as MODULE_VEHICLE_CHECKS
+from cya.routing.catalog import MODULES as MODULES
 
 # A synthetic agency holds only synthetic data and test accounts (SPEC 10.0.0 TEN-12), and its
 # name says so. It does not count as a production agency for the launch gate (#372).
@@ -15,10 +19,6 @@ SYNTHETIC_NAME_PREFIX = "Synthetic test agency"
 
 # The optional modules an agency subscribes to (SPEC 16.0.0 TEN-7, issue #541). Everything else is
 # the core, which every agency has. cya.routing.modules reads them.
-MODULE_VEHICLE_CHECKS = "vehicle_checks"
-MODULE_INVENTORY = "inventory"
-MODULES = ((MODULE_VEHICLE_CHECKS, "Ambulance checks"), (MODULE_INVENTORY, "Inventory"))
-MODULE_KEYS = tuple(key for key, _label in MODULES)
 # A provisioning request's modules: one or more keys, sorted, comma-joined, none repeated (the
 # service sorts and checks them; the pattern keeps the column to known keys).
 MODULES_FIELD_MAX = 64

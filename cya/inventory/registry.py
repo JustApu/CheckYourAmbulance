@@ -310,37 +310,37 @@ READABLE_WHILE_OFFBOARDING = frozenset(
 # (cya.core.audit_repository.append_audit) imports the model only for its own target type.
 AUDIT_TARGET_MODELS = MappingProxyType(
     {
-        "STORAGE_LOCATION": "StorageLocation",
-        "CATALOG_ITEM": "CatalogItem",
-        "SUPPLIER": "Supplier",
-        "RECIPIENT": "Recipient",
-        "LEDGER_TRANSACTION": "LedgerTransaction",
-        "INVENTORY_RECEIPT": "InventoryReceipt",
-        "RECEIPT_TYPE": "ReceiptType",
-        "INVENTORY_DISCREPANCY": "InventoryDiscrepancy",
-        "SCAN_LABEL": "ScanLabel",
-        "PROPERTY_ASSET": "PropertyAsset",
-        "INVENTORY_WITHDRAWAL": "InventoryWithdrawal",
-        "INVENTORY_DESTINATION": "InventoryDestination",
-        "INVENTORY_TRANSFER": "InventoryTransfer",
-        "INVENTORY_COUNT": "InventoryCount",
-        "INVENTORY_RETURN": "InventoryReturn",
-        "INVENTORY_DISPOSITION": "InventoryDisposition",
-        "INVENTORY_DISPOSITION_REASON": "InventoryDispositionReason",
-        "INSPECTION_ITEM_CATALOG_MAP": "InspectionItemCatalogMap",
-        "PROPERTY_ASSIGNMENT": "PropertyAssignment",
-        "PROPERTY_RETURN_POLICY": "PropertyReturnPolicy",
-        "PROPERTY_CONDITION": "PropertyCondition",
-        "PROPERTY_INCIDENT": "PropertyIncident",
-        "PROPERTY_INCIDENT_FILE": "PropertyIncidentFile",
-        "STOCK_HOLD": "StockHold",
+        "STORAGE_LOCATION": "cya.inventory.models.StorageLocation",
+        "CATALOG_ITEM": "cya.inventory.models.CatalogItem",
+        "SUPPLIER": "cya.inventory.models.Supplier",
+        "RECIPIENT": "cya.inventory.models.Recipient",
+        "LEDGER_TRANSACTION": "cya.inventory.models.LedgerTransaction",
+        "INVENTORY_RECEIPT": "cya.inventory.models.InventoryReceipt",
+        "RECEIPT_TYPE": "cya.inventory.models.ReceiptType",
+        "INVENTORY_DISCREPANCY": "cya.inventory.models.InventoryDiscrepancy",
+        "SCAN_LABEL": "cya.inventory.models.ScanLabel",
+        "PROPERTY_ASSET": "cya.inventory.models.PropertyAsset",
+        "INVENTORY_WITHDRAWAL": "cya.inventory.models.InventoryWithdrawal",
+        "INVENTORY_DESTINATION": "cya.inventory.models.InventoryDestination",
+        "INVENTORY_TRANSFER": "cya.inventory.models.InventoryTransfer",
+        "INVENTORY_COUNT": "cya.inventory.models.InventoryCount",
+        "INVENTORY_RETURN": "cya.inventory.models.InventoryReturn",
+        "INVENTORY_DISPOSITION": "cya.inventory.models.InventoryDisposition",
+        "INVENTORY_DISPOSITION_REASON": "cya.inventory.models.InventoryDispositionReason",
+        "INSPECTION_ITEM_CATALOG_MAP": "cya.inventory.models.InspectionItemCatalogMap",
+        "PROPERTY_ASSIGNMENT": "cya.inventory.models.PropertyAssignment",
+        "PROPERTY_RETURN_POLICY": "cya.inventory.models.PropertyReturnPolicy",
+        "PROPERTY_CONDITION": "cya.inventory.models.PropertyCondition",
+        "PROPERTY_INCIDENT": "cya.inventory.models.PropertyIncident",
+        "PROPERTY_INCIDENT_FILE": "cya.inventory.models.PropertyIncidentFile",
+        "STOCK_HOLD": "cya.inventory.models.StockHold",
         # A guided correction's CORRECTION transaction (LCR-1, issue #596).
-        "LEDGER_CORRECTION": "LedgerTransaction",
-        "STOCK_THRESHOLD": "StockThreshold",
+        "LEDGER_CORRECTION": "cya.inventory.models.LedgerTransaction",
+        "STOCK_THRESHOLD": "cya.inventory.models.StockThreshold",
         # Property audits and their schedules (PROP-10, PROP-11, issue #616).
-        "PROPERTY_AUDIT": "PropertyAudit",
-        "PROPERTY_AUDIT_SCHEDULE": "PropertyAuditSchedule",
-        "INVENTORY_BACKDATING_WINDOW": "InventoryBackdatingWindow",
+        "PROPERTY_AUDIT": "cya.inventory.models.PropertyAudit",
+        "PROPERTY_AUDIT_SCHEDULE": "cya.inventory.models.PropertyAuditSchedule",
+        "INVENTORY_BACKDATING_WINDOW": "cya.inventory.models.InventoryBackdatingWindow",
     }
 )
 
@@ -528,3 +528,32 @@ TEST_TRUNCATE_TABLES = (
     "catalog_item",
     "inventory_grant",
 )
+
+# Runtime integration hooks. Dotted strings keep this registry importable by stack-neutral tools;
+# core resolves them only at the point where the integration is used.
+ACTIONS = frozenset({"manage_inventory_catalog_orders", "configure_inventory_expiry_warnings"})
+NOTIFICATION_EVENTS = frozenset()
+COMBINED = {
+    "inventory+vehicle_checks": {
+        "routes": frozenset({"inspection-item-catalog-map"}),
+        "actions": frozenset({"map_inspection_item_catalog_items"}),
+    }
+}
+URLCONFS = (("inventory/", "cya.inventory.urls"), ("", "cya.inventory.combined_urls"))
+ORGANIZATION_SEEDERS = (
+    "cya.inventory.facade.ensure_default_receipt_types",
+    "cya.inventory.facade.ensure_default_disposition_reasons",
+    "cya.inventory.facade.ensure_default_conditions",
+)
+ROUTE_FIXTURES = "cya.inventory.tests.route_fixtures"
+SCHEMA_LINKS = ()
+ROLE_GUARDS = {
+    "removes_last_active_root_access_manager": "cya.inventory.facade.removes_last_active_root_access_manager",
+    "current_role_ids": "cya.inventory.facade.current_role_ids",
+}
+ROLE_BOOTSTRAP = {
+    "inventory_access_grant_definition": "cya.inventory.facade.inventory_access_grant_definition",
+}
+NAVIGATION_ACCESS = "cya.inventory.facade.effective_access"
+APPS = frozenset({"cya.inventory"})
+JOBS = frozenset()

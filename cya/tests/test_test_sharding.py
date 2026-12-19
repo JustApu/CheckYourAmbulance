@@ -1,12 +1,10 @@
 """CI test sharding (issue #158 item 4, option 3): every test class runs in exactly one shard."""
 
 import argparse
-import importlib.util
 import io
 import unittest
 from collections import defaultdict
 from contextlib import redirect_stderr
-from pathlib import Path
 
 from django.test import SimpleTestCase
 from django.test.utils import iter_test_cases
@@ -14,17 +12,12 @@ from django.test.utils import iter_test_cases
 from cya.testing import sharding
 from cya.testing.runner import OfflineTestRunner
 
-ROOT = Path(__file__).resolve().parents[2]
-
 
 def configured_shard_count():
     """DJANGO_SHARDS from tools/ci_lanes.py, the count the CI workflow uses."""
-    spec = importlib.util.spec_from_file_location(
-        "_ci_lanes_for_sharding", ROOT / "tools/ci_lanes.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.DJANGO_SHARDS
+    from tools.ci_lanes import DJANGO_SHARDS
+
+    return DJANGO_SHARDS
 
 
 def load(shard=None, labels=("cya",)):

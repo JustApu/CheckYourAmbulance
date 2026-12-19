@@ -13,6 +13,10 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from cya.routing.catalog import MODULE_KEYS
+from tools.module_contract import load_manifest
+from tools.module_ownership import CONTRACT_TESTS
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
@@ -324,9 +328,36 @@ INVENTORY_CODE = "cya/inventory/receiving.py"
 INVENTORY_MIGRATION = "cya/inventory/migrations/0099_example.py"
 INVENTORY_TEMPLATE = "cya/inventory/templates/inventory/receipt.html"
 
+EXPECTED_INVENTORY_LABELS = frozenset(
+    {
+        "cya.inventory",
+        "cya.tests.test_audit_integrity_db",
+        "cya.tests.test_audit_schema",
+        "cya.tests.test_cross_organization_isolation",
+        "cya.tests.test_shell",
+        "cya.routing.tests",
+        "cya.routing.test_modules",
+        "cya.view_as.test_routes",
+        "cya.authorization.test_custom_role_module",
+        "cya.authorization.test_custom_roles",
+        "cya.routing.test_module_console",
+        "tests.test_contract_manifest",
+        "tests.test_audit_enforcement",
+        "tests.test_audit_grants",
+    }
+)
+
 
 class InventoryLaneTests(unittest.TestCase):
-    """Issue #692: an inventory-only pull request runs the inventory lane, not the full suite."""
+    """The inventory lane stays pinned and runs for inventory-only changes (issues #19, #692)."""
+
+    def test_inventory_manifest_labels_match_the_existing_lane(self):
+        manifest = load_manifest(
+            ROOT / "cya/inventory/manifest.py", root=ROOT, module_keys=MODULE_KEYS
+        )
+        labels = set((*manifest["tests"], *manifest["core_tests"], *CONTRACT_TESTS))
+        self.assertEqual(labels, EXPECTED_INVENTORY_LABELS)
+        self.assertEqual(set(ci_lanes.INVENTORY_LABELS), EXPECTED_INVENTORY_LABELS)
 
     TAG = (ci_lanes.MIGRATION_TAG,)
 
