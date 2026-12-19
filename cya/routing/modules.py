@@ -273,10 +273,7 @@ NOTIFICATION_MODULES = MappingProxyType(
         "vehicle.expiration_warning": VEHICLE_CHECKS,
         "seal_audit.selected": VEHICLE_CHECKS,
         "seal_audit.fulfilled": VEHICLE_CHECKS,
-        **{
-            event: module
-            for event, module in registries.merged_set("NOTIFICATION_EVENTS").items()
-        },
+        **{event: module for event, module in registries.merged_set("NOTIFICATION_EVENTS").items()},
     }
 )
 
@@ -304,9 +301,7 @@ CORE_ACTIONS = frozenset(
     }
 )
 INVENTORY_ACTIONS = frozenset(
-    action
-    for action, module in registries.merged_set("ACTIONS").items()
-    if module == INVENTORY
+    action for action, module in registries.merged_set("ACTIONS").items() if module == INVENTORY
 )
 # §3.3a: "Map an inspection item to equivalent catalog items" needs both modules (INT-1).
 BOTH_ACTIONS = frozenset(
@@ -693,12 +688,8 @@ class ModuleMiddleware:
         ):
             try:
                 bootstrap = registries.registered_hooks("ROLE_BOOTSTRAP")
-                ensure_inventory_access_bootstrap = bootstrap[
-                    "ensure_inventory_access_bootstrap"
-                ]
-                inventory_access_bootstrap_pending = bootstrap[
-                    "inventory_access_bootstrap_pending"
-                ]
+                ensure_inventory_access_bootstrap = bootstrap["ensure_inventory_access_bootstrap"]
+                inventory_access_bootstrap_pending = bootstrap["inventory_access_bootstrap_pending"]
                 pending = inventory_access_bootstrap_pending(selection.agency_id)
             except Exception as exc:
                 logger.error("Inventory access bootstrap unavailable (%s)", type(exc).__name__)

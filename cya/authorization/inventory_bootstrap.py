@@ -53,9 +53,7 @@ def bootstrap_inventory_access(organization_id):
                         actor_custom_roles_at_time=[],
                         recorded_at=receipt.recorded_at,
                     )
-                    for grant_id, permission in zip(
-                        grant_ids, grant_permissions, strict=True
-                    )
+                    for grant_id, permission in zip(grant_ids, grant_permissions, strict=True)
                 ]
             )
 

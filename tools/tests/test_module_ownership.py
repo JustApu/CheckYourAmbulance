@@ -103,5 +103,6 @@ class ModuleOwnershipTests(unittest.TestCase):
             summary, [], f"{len(failures)} undeclared edges; first findings: {summary}"
         )
 
+
 if __name__ == "__main__":
     unittest.main()

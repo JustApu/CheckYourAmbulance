@@ -24,6 +24,7 @@ def ensure_default_disposition_reasons(organization_id, _now):
 def ensure_default_receipt_types(organization_id, _now):
     return _ensure_default_receipt_types(organization_id)
 
+
 __all__ = (
     "effective_access",
     "current_role_ids",

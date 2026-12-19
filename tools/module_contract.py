@@ -329,9 +329,7 @@ def scan_edges(root, owners):
             if not isinstance(node, ast.Call):
                 continue
             function = (
-                node.func.id
-                if isinstance(node.func, ast.Name)
-                else getattr(node.func, "attr", "")
+                node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
             )
             if function in {"import_string", "import_module"} and node.args:
                 value = node.args[0]

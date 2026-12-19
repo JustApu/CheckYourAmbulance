@@ -169,9 +169,7 @@ class EdgeScannerTests(unittest.TestCase):
         manifests = [
             {
                 "key": "inventory",
-                "consumes": (
-                    {"path": "cya/checklists/", "tests": ("cya.inventory",)},
-                )
+                "consumes": ({"path": "cya/checklists/", "tests": ("cya.inventory",)},)
                 if consumed
                 else (),
             }
@@ -202,8 +200,7 @@ class EdgeScannerTests(unittest.TestCase):
         failures = check_edges(edges, self.owners, manifests, private_module_paths=True)
         self.assertTrue(
             any(
-                reason == "core module import bypasses registry or facade"
-                for _, reason in failures
+                reason == "core module import bypasses registry or facade" for _, reason in failures
             )
         )
 
