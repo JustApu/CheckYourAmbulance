@@ -62,7 +62,13 @@ MANIFEST = {
         ),
     },
     "notes": (
-        "Inventory keeps its app and migration graph installed for every agency; the lane selects tests only.",
-        "Catalog, supplier and asset identity remain Inventory-owned shared records under INVM-2 and PROP-3.",
+        (
+            "Inventory keeps its app and migration graph installed for every agency; "
+            "the lane selects tests only."
+        ),
+        (
+            "Catalog, supplier and asset identity remain Inventory-owned shared records "
+            "under INVM-2 and PROP-3."
+        ),
     ),
 }

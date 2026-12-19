@@ -23,9 +23,9 @@ from types import MappingProxyType
 
 from django.http import HttpResponse, HttpResponseNotFound
 
+from cya.routing import registries
 from cya.routing.context import ROUTING_ALIAS, selected
 from cya.routing.models import MODULE_INVENTORY, MODULE_KEYS, MODULE_VEHICLE_CHECKS
-from cya.routing import registries
 
 CORE = "core"
 VEHICLE_CHECKS = MODULE_VEHICLE_CHECKS

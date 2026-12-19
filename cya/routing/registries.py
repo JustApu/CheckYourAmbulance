@@ -1,7 +1,7 @@
 """Django-free collection of the optional module registries."""
 
-from importlib import import_module
 import sys
+from importlib import import_module
 
 from cya.routing.catalog import MODULE_KEYS
 
@@ -34,7 +34,9 @@ def _load_registries():
     loaded = []
     for key in MODULE_KEYS:
         module_name = f"cya.{key}.registry"
-        django_was_loaded = any(name == "django" or name.startswith("django.") for name in sys.modules)
+        django_was_loaded = any(
+            name == "django" or name.startswith("django.") for name in sys.modules
+        )
         try:
             registry = import_module(module_name)
         except ModuleNotFoundError as exc:
@@ -97,7 +99,12 @@ def ordered_values(name):
 
 
 def resolve(dotted_path):
-    """Resolve one registered object by its explicit dotted import path."""
+    """Resolve a module or an object by its explicit dotted import path."""
+    try:
+        return import_module(dotted_path)
+    except ModuleNotFoundError as exc:
+        if exc.name != dotted_path:
+            raise
     module_name, separator, object_name = dotted_path.rpartition(".")
     if not separator or not module_name or not object_name:
         raise ValueError(f"invalid registered import path: {dotted_path!r}")
@@ -107,7 +114,7 @@ def resolve(dotted_path):
 def registered_hooks(name):
     """Return a mapping of hook names to lazily resolved callables."""
     hooks = {}
-    for key, mapping in collect(name):
+    for _key, mapping in collect(name):
         for hook_name, dotted_path in mapping.items():
             if hook_name in hooks:
                 raise ValueError(f"duplicate {name} hook: {hook_name}")

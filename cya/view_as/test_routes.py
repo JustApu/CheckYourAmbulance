@@ -42,12 +42,6 @@ from cya.deficiencies.commands import record_correction, start_work
 from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent
 from cya.deficiencies.severity import ensure_default_severities
 from cya.inspections.commands import open_or_join_session
-from cya.routing.registries import registered_objects
-
-_inventory_route_fixtures = registered_objects("ROUTE_FIXTURES")[0][1]
-INVENTORY_ROUTE_KWARGS = _inventory_route_fixtures.VIEW_AS_ROUTE_KWARGS
-INVENTORY_ROUTE_QUERY = _inventory_route_fixtures.VIEW_AS_ROUTE_QUERY
-seed_view_as_records = _inventory_route_fixtures.seed_view_as_records
 from cya.kits.commands import add_kit_instance
 from cya.kits.definitions import (
     create_kit_definition,
@@ -62,6 +56,7 @@ from cya.paper.commands import record_paper_entry_batch
 from cya.routing import troubleshoot
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import RoutingAuditEvent, RoutingAuditOutbox
+from cya.routing.registries import registered_objects
 from cya.routing.test_troubleshoot_scope import ScopeCase
 from cya.seals.audit_programs import set_audit_program
 from cya.seals.audit_selection import select_audits
@@ -81,6 +76,11 @@ from cya.view_as.routes import (
     mark_websocket_route,
     route_is_readable,
 )
+
+_inventory_route_fixtures = registered_objects("ROUTE_FIXTURES")[0][1]
+INVENTORY_ROUTE_KWARGS = _inventory_route_fixtures.VIEW_AS_ROUTE_KWARGS
+INVENTORY_ROUTE_QUERY = _inventory_route_fixtures.VIEW_AS_ROUTE_QUERY
+seed_view_as_records = _inventory_route_fixtures.seed_view_as_records
 
 UUID = "00000000-0000-4000-8000-000000000001"
 READABLE_URL_ROUTE_NAMES = READABLE_ROUTE_NAMES - WEBSOCKET_ROUTE_NAMES

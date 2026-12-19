@@ -61,7 +61,15 @@ FULL_PATHS = (
 # Core-to-Inventory dependencies are routed through the registry. These entries drive test-lane
 # expansion when a module path used by core changes.
 CORE_CONSUMES = (
-    {"path": "cya/inventory/", "tests": ("cya.authorization.test_custom_role_module", "cya.authorization.test_custom_roles", "cya.routing.test_module_console", "cya.tests.test_shell")},
+    {
+        "path": "cya/inventory/",
+        "tests": (
+            "cya.authorization.test_custom_role_module",
+            "cya.authorization.test_custom_roles",
+            "cya.routing.test_module_console",
+            "cya.tests.test_shell",
+        ),
+    },
 )
 
 # Transitional full-mode ownership for Ambulance checks remains until issue #723 installs its
@@ -73,8 +81,14 @@ TRANSITIONAL_EXCEPTIONS = (
     {"source": "cya/deficiencies/photo_purge.py", "target": "cya/inventory/"},
     {"source": "cya/deficiencies/photo_lifecycle.py", "target": "cya/inventory/"},
     {"source": "cya/deficiencies/models.py", "target": "cya/inventory/"},
-    {"source": "cya/deficiencies/migrations/0012_incident_file_purge_outbox.py", "target": "cya/inventory/"},
-    {"source": "cya/deficiencies/tests/test_photo_retention_command.py", "target": "cya/inventory/"},
+    {
+        "source": "cya/deficiencies/migrations/0012_incident_file_purge_outbox.py",
+        "target": "cya/inventory/",
+    },
+    {
+        "source": "cya/deficiencies/tests/test_photo_retention_command.py",
+        "target": "cya/inventory/",
+    },
 )
 
 CONTRACT_TESTS = (

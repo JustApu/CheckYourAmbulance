@@ -102,7 +102,9 @@ def _label_exists(root: Path, label: str) -> bool:
     if not LABEL_PATTERN.fullmatch(label):
         return False
     relative = Path(*label.split("."))
-    return (root / relative.with_suffix(".py")).is_file() or (root / relative / "__init__.py").is_file()
+    return (root / relative.with_suffix(".py")).is_file() or (
+        root / relative / "__init__.py"
+    ).is_file()
 
 
 def load_manifest(path, *, root=None, module_keys=(), max_shards=4):
@@ -113,7 +115,9 @@ def load_manifest(path, *, root=None, module_keys=(), max_shards=4):
     unknown = manifest.keys() - MANIFEST_FIELDS
     missing = MANIFEST_FIELDS - manifest.keys()
     if unknown or missing:
-        raise ManifestError(f"manifest fields invalid: unknown={sorted(unknown)}, missing={sorted(missing)}")
+        raise ManifestError(
+            f"manifest fields invalid: unknown={sorted(unknown)}, missing={sorted(missing)}"
+        )
     key = manifest["key"]
     if not isinstance(key, str) or not KEY_PATTERN.fullmatch(key):
         raise ManifestError("manifest field 'key' must be a valid module key")
@@ -130,7 +134,9 @@ def load_manifest(path, *, root=None, module_keys=(), max_shards=4):
     for field in ("paths", "documents", "migration_test_inputs"):
         for relative in manifest[field]:
             if _unsafe_relative_path(relative):
-                raise ManifestError(f"manifest field {field!r} contains an unsafe path: {relative!r}")
+                raise ManifestError(
+                    f"manifest field {field!r} contains an unsafe path: {relative!r}"
+                )
             if not _path_exists(root, relative):
                 raise ManifestError(f"manifest field {field!r} names a missing path: {relative!r}")
 
@@ -140,7 +146,10 @@ def load_manifest(path, *, root=None, module_keys=(), max_shards=4):
             raise ManifestError(f"manifest has malformed or missing test label: {label!r}")
     for label in manifest["tests"]:
         label_path = label.replace(".", "/")
-        if not any(label_path == owner.rstrip("/") or label_path.startswith(owner) for owner in manifest["paths"]):
+        if not any(
+            label_path == owner.rstrip("/") or label_path.startswith(owner)
+            for owner in manifest["paths"]
+        ):
             raise ManifestError(f"test label {label!r} is outside the module's paths")
 
     ui = manifest["ui"]
@@ -150,7 +159,8 @@ def load_manifest(path, *, root=None, module_keys=(), max_shards=4):
     _expect_tuple_strings(ui["browser_scripts"], "ui.browser_scripts")
     _expect_tuple_strings(ui["browser_css"], "ui.browser_css")
     if not isinstance(ui["harnesses"], dict) or any(
-        not isinstance(key, str) or not isinstance(value, str) for key, value in ui["harnesses"].items()
+        not isinstance(key, str) or not isinstance(value, str)
+        for key, value in ui["harnesses"].items()
     ):
         raise ManifestError("manifest field 'ui.harnesses' must map strings to strings")
     for label in (*ui["focused"], *ui["harnesses"].values()):
@@ -176,14 +186,19 @@ def load_manifest(path, *, root=None, module_keys=(), max_shards=4):
             or not _path_exists(root, entry["path"])
         ):
             raise ManifestError(f"consumes entry names a missing path: {entry.get('path')!r}")
-        if any(entry["path"].startswith(owned) or owned.startswith(entry["path"]) for owned in manifest["paths"]):
+        if any(
+            entry["path"].startswith(owned) or owned.startswith(entry["path"])
+            for owned in manifest["paths"]
+        ):
             raise ManifestError(f"consumes entry points into its own module: {entry['path']!r}")
         _expect_tuple_strings(entry["tests"], "consumes.tests")
         if not entry["tests"]:
             raise ManifestError("consumes entry must name at least one test")
         for label in entry["tests"]:
             if not _label_exists(root, label):
-                raise ManifestError(f"consumes entry has malformed or missing test label: {label!r}")
+                raise ManifestError(
+                    f"consumes entry has malformed or missing test label: {label!r}"
+                )
     return manifest
 
 
@@ -211,7 +226,12 @@ def _matches(path, pattern):
 
 def owner_for_path(path, owners):
     """Return the unique most-specific owner for a repository-relative path."""
-    matches = [(len(pattern), owner) for owner, patterns in owners.items() for pattern in patterns if _matches(path, pattern)]
+    matches = [
+        (len(pattern), owner)
+        for owner, patterns in owners.items()
+        for pattern in patterns
+        if _matches(path, pattern)
+    ]
     if not matches:
         return None
     specificity = max(length for length, _owner in matches)
@@ -267,7 +287,16 @@ def scan_edges(root, owners):
     """Find declared dependency edge forms in Python, migrations and Django templates."""
     root = Path(root)
     edges = []
-    ignored = {".git", ".venv", "__pycache__", "data", "local", "node_modules", "prototype", "spike"}
+    ignored = {
+        ".git",
+        ".venv",
+        "__pycache__",
+        "data",
+        "local",
+        "node_modules",
+        "prototype",
+        "spike",
+    }
     source_paths = sorted(
         path
         for path in root.rglob("*.py")
@@ -288,44 +317,85 @@ def scan_edges(root, owners):
                     if isinstance(node, ast.ImportFrom) and imported not in {"*", "__init__"}:
                         child = _module_path(f"{module_name}.{imported}", root, allow_parent=False)
                         if child and child != target:
-                            edges.append(Edge(source, child, "import", node.lineno, f"{module_name}.{imported}"))
+                            edges.append(
+                                Edge(
+                                    source,
+                                    child,
+                                    "import",
+                                    node.lineno,
+                                    f"{module_name}.{imported}",
+                                )
+                            )
             if not isinstance(node, ast.Call):
                 continue
-            function = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+            function = (
+                node.func.id
+                if isinstance(node.func, ast.Name)
+                else getattr(node.func, "attr", "")
+            )
             if function in {"import_string", "import_module"} and node.args:
                 value = node.args[0]
                 if isinstance(value, ast.Constant) and isinstance(value.value, str):
                     target = _module_path(value.value, root)
                     if target:
-                        edges.append(Edge(source, target, "dotted-string", node.lineno, value.value))
+                        edges.append(
+                            Edge(source, target, "dotted-string", node.lineno, value.value)
+                        )
             if function == "get_model" and len(node.args) >= 2:
                 label, model = node.args[:2]
-                if isinstance(label, ast.Constant) and isinstance(label.value, str) and isinstance(model, ast.Constant) and isinstance(model.value, str):
+                if (
+                    isinstance(label, ast.Constant)
+                    and isinstance(label.value, str)
+                    and isinstance(model, ast.Constant)
+                    and isinstance(model.value, str)
+                ):
                     path = _app_path(label.value, root)
                     if path:
-                        edges.append(Edge(source, path, "get-model", node.lineno, label.value + "." + model.value))
+                        edges.append(
+                            Edge(
+                                source,
+                                path,
+                                "get-model",
+                                node.lineno,
+                                label.value + "." + model.value,
+                            )
+                        )
             for value in ast.walk(node):
                 if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                    match = re.fullmatch(r"(cya_[A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)", value.value)
+                    match = re.fullmatch(
+                        r"(cya_[A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)",
+                        value.value,
+                    )
                     if match:
                         target = _app_path(match.group(1), root)
                         if target:
-                            edges.append(Edge(source, target, "model-string", value.lineno, value.value))
+                            edges.append(
+                                Edge(source, target, "model-string", value.lineno, value.value)
+                            )
 
         if "/migrations/" in source:
             for node in ast.walk(tree):
                 if isinstance(node, ast.Assign) and any(
-                    isinstance(target, ast.Name) and target.id == "dependencies" for target in node.targets
+                    isinstance(target, ast.Name) and target.id == "dependencies"
+                    for target in node.targets
                 ):
                     try:
                         dependencies = ast.literal_eval(node.value)
                     except (ValueError, TypeError):
                         continue
-                    for dependency in dependencies if isinstance(dependencies, (tuple, list)) else ():
-                        if isinstance(dependency, (tuple, list)) and dependency and isinstance(dependency[0], str):
+                    for dependency in (
+                        dependencies if isinstance(dependencies, (tuple, list)) else ()
+                    ):
+                        if (
+                            isinstance(dependency, (tuple, list))
+                            and dependency
+                            and isinstance(dependency[0], str)
+                        ):
                             target = _app_path(dependency[0], root)
                             if target:
-                                edges.append(Edge(source, target, "migration", node.lineno, dependency[0]))
+                                edges.append(
+                                    Edge(source, target, "migration", node.lineno, dependency[0])
+                                )
 
     template_pattern = re.compile(r"{%-?\s*(extends|include)\s+['\"]([^'\"]+)['\"]")
     templates = sorted(
@@ -341,9 +411,25 @@ def scan_edges(root, owners):
             target = _module_path(f"cya.{namespace}.templates.{namespace}", root)
             target_path = f"cya/{namespace}/templates/{match.group(2)}"
             if (root / target_path).is_file():
-                edges.append(Edge(source, target_path, f"template-{match.group(1)}", content[: match.start()].count("\n") + 1, match.group(2)))
+                edges.append(
+                    Edge(
+                        source,
+                        target_path,
+                        f"template-{match.group(1)}",
+                        content[: match.start()].count("\n") + 1,
+                        match.group(2),
+                    )
+                )
             elif target:
-                edges.append(Edge(source, target, f"template-{match.group(1)}", content[: match.start()].count("\n") + 1, match.group(2)))
+                edges.append(
+                    Edge(
+                        source,
+                        target,
+                        f"template-{match.group(1)}",
+                        content[: match.start()].count("\n") + 1,
+                        match.group(2),
+                    )
+                )
     return tuple(edges)
 
 
@@ -386,7 +472,12 @@ def check_edges(
         ):
             continue
         covered = any(_matches(edge.target, path) for path in consumed.get(source_owner, ()))
-        if target_owner not in module_owners and target_owner in {"core", "shared", "neutral", "tooling"}:
+        if target_owner not in module_owners and target_owner in {
+            "core",
+            "shared",
+            "neutral",
+            "tooling",
+        }:
             continue
         if not covered:
             failures.append((edge, "cross-owner dependency is not declared"))

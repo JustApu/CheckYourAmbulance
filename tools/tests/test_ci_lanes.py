@@ -13,6 +13,10 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from cya.routing.catalog import MODULE_KEYS
+from tools.module_contract import load_manifest
+from tools.module_ownership import CONTRACT_TESTS
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
@@ -327,11 +331,6 @@ INVENTORY_TEMPLATE = "cya/inventory/templates/inventory/receipt.html"
 
 class InventoryLaneTests(unittest.TestCase):
     def test_inventory_manifest_labels_match_the_existing_lane(self):
-        from tools.module_contract import load_manifest
-        from tools.module_ownership import CONTRACT_TESTS
-
-        from cya.routing.catalog import MODULE_KEYS
-
         manifest = load_manifest(
             ROOT / "cya/inventory/manifest.py", root=ROOT, module_keys=MODULE_KEYS
         )

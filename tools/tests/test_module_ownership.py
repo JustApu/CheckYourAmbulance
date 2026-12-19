@@ -5,9 +5,7 @@ from pathlib import Path
 
 from tools.module_contract import check_edges, owner_for_path, scan_edges, validate_manifests
 from tools.module_ownership import (
-    CONTRACT_TESTS,
     CORE_CONSUMES,
-    CORE_LANE,
     CORE_PATHS,
     FULL_PATHS,
     NEUTRAL_PATHS,
@@ -49,7 +47,8 @@ def git_paths():
     )
     if result.returncode:
         raise AssertionError(
-            f"git ls-files failed with {result.returncode}: {result.stderr.decode(errors='replace')}"
+            f"git ls-files failed with {result.returncode}: "
+            f"{result.stderr.decode(errors='replace')}"
         )
     return tuple(path for path in result.stdout.decode("utf-8").split("\0") if path)
 
@@ -100,7 +99,9 @@ class ModuleOwnershipTests(unittest.TestCase):
             (edge.source, edge.line, edge.kind, edge.import_path, reason)
             for edge, reason in failures[:100]
         ]
-        self.assertEqual(summary, [], f"{len(failures)} undeclared edges; first findings: {summary}")
+        self.assertEqual(
+            summary, [], f"{len(failures)} undeclared edges; first findings: {summary}"
+        )
 
 if __name__ == "__main__":
     unittest.main()

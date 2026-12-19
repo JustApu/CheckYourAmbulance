@@ -1,7 +1,9 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from cya.routing.registries import resolve
 from tools.module_contract import (
     ManifestError,
     check_edges,
@@ -152,7 +154,11 @@ class EdgeScannerTests(unittest.TestCase):
         write(self.root, "cya/checklists/migrations/0001_initial.py")
         write(self.root, "cya/checklists/templates/checklists/base.html")
         write(self.root, "cya/inventory/templates/inventory/page.html")
-        self.owners = {"core": ("cya/core/",), "inventory": ("cya/inventory/",), "full": ("cya/checklists/",)}
+        self.owners = {
+            "core": ("cya/core/",),
+            "inventory": ("cya/inventory/",),
+            "full": ("cya/checklists/",),
+        }
 
     def tearDown(self):
         self.temp.cleanup()
@@ -179,17 +185,38 @@ class EdgeScannerTests(unittest.TestCase):
         self.assertEqual(failures[0][0].kind, "import")
 
     def test_dotted_strings_and_private_core_imports(self):
-        write(self.root, "cya/core/use.py", "from importlib import import_module\nimport_module('cya.inventory.facade')\n")
+        write(
+            self.root,
+            "cya/core/use.py",
+            "from importlib import import_module\nimport_module('cya.inventory.facade')\n",
+        )
         edges = scan_edges(self.root, self.owners)
         manifests = [{"key": "inventory", "consumes": ()}]
         self.assertFalse(check_edges(edges, self.owners, manifests, private_module_paths=True))
-        write(self.root, "cya/core/use.py", "from importlib import import_module\nimport_module('cya.inventory.models')\n")
+        write(
+            self.root,
+            "cya/core/use.py",
+            "from importlib import import_module\nimport_module('cya.inventory.models')\n",
+        )
         edges = scan_edges(self.root, self.owners)
         failures = check_edges(edges, self.owners, manifests, private_module_paths=True)
-        self.assertTrue(any(reason == "core module import bypasses registry or facade" for _, reason in failures))
+        self.assertTrue(
+            any(
+                reason == "core module import bypasses registry or facade"
+                for _, reason in failures
+            )
+        )
 
     def test_model_string_and_apps_get_model_edges(self):
-        source = "from django.db import models\nclass X(models.Model):\n    target = models.ForeignKey('cya_checklists.Vehicle', on_delete=models.CASCADE)\n    def load(apps):\n        return apps.get_model('cya_checklists', 'Vehicle')\n"
+        source = (
+            "from django.db import models\n"
+            "class X(models.Model):\n"
+            "    target = models.ForeignKey(\n"
+            "        'cya_checklists.Vehicle', on_delete=models.CASCADE\n"
+            "    )\n"
+            "    def load(apps):\n"
+            "        return apps.get_model('cya_checklists', 'Vehicle')\n"
+        )
         self.assertFalse(self.failures(source))
         self.assertTrue(self.failures(source, consumed=False))
 
@@ -200,10 +227,32 @@ class EdgeScannerTests(unittest.TestCase):
         self.assertTrue(any(edge.kind == "migration" for edge in edges))
 
     def test_template_extends_and_include_edges(self):
-        write(self.root, "cya/inventory/templates/inventory/page.html", "{% extends 'checklists/base.html' %}{% include 'checklists/base.html' %}")
+        write(
+            self.root,
+            "cya/inventory/templates/inventory/page.html",
+            "{% extends 'checklists/base.html' %}{% include 'checklists/base.html' %}",
+        )
         edges = scan_edges(self.root, self.owners)
-        self.assertEqual({edge.kind for edge in edges if edge.kind.startswith("template-")}, {"template-extends", "template-include"})
+        self.assertEqual(
+            {edge.kind for edge in edges if edge.kind.startswith("template-")},
+            {"template-extends", "template-include"},
+        )
         self.assertTrue(check_edges(edges, self.owners, [{"key": "inventory", "consumes": ()}]))
+
+
+class RegistryResolverTests(unittest.TestCase):
+    def test_resolves_dotted_module_or_object_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            module_path = Path(temporary) / "contract_plugin.py"
+            module_path.write_text("VALUE = 'registered'\n", encoding="utf-8")
+            sys.path.insert(0, temporary)
+            try:
+                module = resolve("contract_plugin")
+                self.assertEqual(module.VALUE, "registered")
+                self.assertEqual(resolve("contract_plugin.VALUE"), "registered")
+            finally:
+                sys.path.remove(temporary)
+                sys.modules.pop("contract_plugin", None)
 
 
 if __name__ == "__main__":
