@@ -25,7 +25,7 @@ from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY
 from cya.accounts.models import Organization
 from cya.asgi import _application
 from cya.checklists.tests.support import ChecklistCase
-from cya.inventory.registry import TEST_TRUNCATE_TABLES
+from cya.testing.truncation import TEST_TRUNCATE_TABLES
 from cya.routing import context, names
 from cya.routing.checks import agency_selection
 from cya.routing.context import (

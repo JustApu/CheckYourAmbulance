@@ -14,6 +14,7 @@ from cya.authorization.persistence import DatabaseRoleBackend, append_change, di
 from cya.authorization.policy import Role
 from cya.core.audit_commands import Actor, CommandDenied, CommandRefused, Plan, run_command
 from cya.core.audit_repository import append_audit
+from cya.routing import registries
 from cya.view_as.closing import recheck_target as recheck_view_as_target
 
 # The roles an Administrator can choose. EMT is a legacy alias of Crew.
@@ -121,7 +122,10 @@ def _execute(
             (change is not None and change.action == "REVOKE")
             or ("active" in intent and intent["active"] is False)
         ):
-            from cya.inventory.grants import removes_last_active_root_access_manager
+            role_guards = registries.registered_hooks("ROLE_GUARDS")
+            removes_last_active_root_access_manager = role_guards[
+                "removes_last_active_root_access_manager"
+            ]
 
             if "active" in intent:
                 removes_last_manager = removes_last_active_root_access_manager(
@@ -129,8 +133,7 @@ def _execute(
                     excluded_user_ids={target_id},
                 )
             else:
-                from cya.inventory.access import current_role_ids
-
+                current_role_ids = role_guards["current_role_ids"]
                 target_roles = set(current_role_ids(target))
                 role_id = "CREW" if change.role == Role.EMT else change.role.value
                 target_roles.discard(role_id)
@@ -259,8 +262,11 @@ def change_roles(
             if change.action == "REVOKE"
         ]
         if removed:
-            from cya.inventory.access import current_role_ids
-            from cya.inventory.grants import removes_last_active_root_access_manager
+            role_guards = registries.registered_hooks("ROLE_GUARDS")
+            current_role_ids = role_guards["current_role_ids"]
+            removes_last_active_root_access_manager = role_guards[
+                "removes_last_active_root_access_manager"
+            ]
 
             target_roles = set(current_role_ids(target))
             target_roles.difference_update(SELECTABLE_ROLES)

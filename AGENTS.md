@@ -44,6 +44,7 @@ Read `AGENTS.md` at the start of each task and after updating your checkout. Use
 - Read review procedures before owner Fresh Eyes checks, claiming or conducting review, handling review feedback, or recording merge readiness.
 - Read engineering standards before writing, reviewing, debugging, or modifying code or automation, or conducting a documentation audit (including documentation-only changes).
 - Read the CI routing record before changing lane selection, browser-smoke coverage, or test-host validation policy.
+- Read the module boundary and registry guide before changing module manifests, ownership declarations, or registry collection.
 - Read the non-normative deployment runbook before planning or performing host deployment, hardening or its server rehearsal; its draft status and pending checks do not authorize deployment.
 - Read the non-normative [production release plan](docs/production-release-plan.md) before planning, preparing or performing the first production release, its rollback or the go-live; it authorizes no deployment.
 - Read the non-normative [routing concurrency summary](docs/routing-concurrency.md) before changing or reviewing `cya/routing/middleware.py`, `cya/routing/schema.py`, `cya/routing/troubleshoot_read.py` or `cya/view_as/` (request leases, the agency lock, the fence and the `SelectionChanged` retry); SPEC.md §17.9 wins where they differ.
@@ -62,7 +63,8 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/docs/coordination.md](docs/coordination.md) | `949323365631998641aaeaa06d09b04c84e4ee4f` | Normative |
 | [/docs/review.md](docs/review.md) | `4a0964ec9c600b5730e8b752ed97cc63f3ad8c98` | Normative |
 | [/docs/engineering-standards.md](docs/engineering-standards.md) | `d1925678721544be0e2adc20ef589b34da329c35` | Normative |
-| [/docs/ci-routing.md](docs/ci-routing.md) | `524e69ad7868954344d52d5a8ae4962310e0ed31` | Non-normative |
+| [/docs/ci-routing.md](docs/ci-routing.md) | `22b10dfc2c547fcf7664359b43a83cc9d3ab3c31` | Non-normative |
+| [/docs/modules.md](docs/modules.md) | `4f851de19a05f894db664e17e71cafd7a51b2b49` | Non-normative |
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
 | [/CONTRIBUTING.md](CONTRIBUTING.md) | `9cf8db1ec782cf0f0db9e5c1acc55b0499639931` | Non-normative |
 | [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `a08956d422652142b3bde52fdbb6e7df978875c4` | Non-normative |

@@ -137,8 +137,9 @@ def _owns(paths, path):
 
 def _has_root_inventory_access(user):
     try:
-        from cya.inventory.access import effective_access
+        from cya.routing.registries import registered_objects
 
+        _key, effective_access = registered_objects("NAVIGATION_ACCESS")[0]
         return effective_access(user=user, permission="manage_access", location_id=None).allowed
     except Exception as exc:
         logger.error("Inventory access navigation unavailable (%s)", type(exc).__name__)

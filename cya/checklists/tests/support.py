@@ -20,7 +20,7 @@ from cya.checklists.models import (
     Vehicle,
     VehicleSystem,
 )
-from cya.inventory.registry import TEST_TRUNCATE_TABLES
+from cya.testing.truncation import TEST_TRUNCATE_TABLES
 
 ALL_OUTCOMES = ["PASSED", "FAILED", "UNABLE_TO_INSPECT"]
 

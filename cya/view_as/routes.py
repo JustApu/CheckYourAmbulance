@@ -3,7 +3,7 @@ and an offboarding agency's Administrators (SPEC TEN-14, issue #335)."""
 
 from types import MappingProxyType
 
-from cya.inventory import registry as inventory_registry
+from cya.routing import registries
 
 READABLE = "READABLE"
 REFUSED = "REFUSED"
@@ -209,7 +209,7 @@ URL_ROUTE_NAMES = (
             "system-admin-ticket-delete",
         }
     )
-    | inventory_registry.URL_NAMES
+    | frozenset(registries.merged_set("URL_NAMES"))
 )
 
 WEBSOCKET_ROUTE_NAMES = frozenset({"vehicle-live-updates"})
@@ -312,7 +312,7 @@ READABLE_ROUTE_CANDIDATES = (
             "vehicle-live-updates",
         }
     )
-    | inventory_registry.VIEW_AS_READABLE
+    | frozenset(registries.merged_set("VIEW_AS_READABLE"))
 )
 READABLE_ROUTE_NAMES = READABLE_ROUTE_CANDIDATES
 
@@ -477,7 +477,7 @@ READABLE_WHILE_OFFBOARDING = (
             "sign-in-status",
         }
     )
-    | inventory_registry.READABLE_WHILE_OFFBOARDING
+    | frozenset(registries.merged_set("READABLE_WHILE_OFFBOARDING"))
 )
 
 

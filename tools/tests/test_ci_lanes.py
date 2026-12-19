@@ -326,6 +326,18 @@ INVENTORY_TEMPLATE = "cya/inventory/templates/inventory/receipt.html"
 
 
 class InventoryLaneTests(unittest.TestCase):
+    def test_inventory_manifest_labels_match_the_existing_lane(self):
+        from tools.module_contract import load_manifest
+        from tools.module_ownership import CONTRACT_TESTS
+
+        from cya.routing.catalog import MODULE_KEYS
+
+        manifest = load_manifest(
+            ROOT / "cya/inventory/manifest.py", root=ROOT, module_keys=MODULE_KEYS
+        )
+        labels = set((*manifest["tests"], *manifest["core_tests"], *CONTRACT_TESTS))
+        self.assertEqual(labels, set(ci_lanes.INVENTORY_LABELS))
+
     """Issue #692: an inventory-only pull request runs the inventory lane, not the full suite."""
 
     TAG = (ci_lanes.MIGRATION_TAG,)
