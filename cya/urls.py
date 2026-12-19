@@ -44,8 +44,7 @@ from cya.operations import (
 )
 from cya.operations import views as operations_views
 from cya.paper import api as paper_api
-from cya.routing import registries
-from cya.routing import tickets_views, troubleshoot_agency
+from cya.routing import registries, tickets_views, troubleshoot_agency
 from cya.seals import api as seal_api
 from cya.seals import audit_views as seal_audit_views
 from cya.seals import views as seal_views
