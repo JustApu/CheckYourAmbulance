@@ -6,7 +6,7 @@ from django.urls import reverse
 from cya.authorization.models import CustomRole
 from cya.inventory.models import StorageLocation, StorageLocationEvent
 from cya.inventory.location_management import _manageable_location_ids
-from cya.testing import AuthorizedUserTestCase
+from django.test import TestCase
 
 
 def new_storage_location(user, name, kind="ORDINARY", parent=None):
@@ -21,7 +21,7 @@ def new_storage_location(user, name, kind="ORDINARY", parent=None):
     return loc
 
 
-class LocationManagementViewTests(AuthorizedUserTestCase):
+class LocationManagementViewTests(TestCase):
     """Test the storage-location management page."""
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
@@ -185,7 +185,7 @@ class LocationManagementViewTests(AuthorizedUserTestCase):
         # We're not testing the specific denial case here as it requires complex grant setup
 
 
-class ManageableLocationIdsTest(AuthorizedUserTestCase):
+class ManageableLocationIdsTest(TestCase):
     """Test the _manageable_location_ids helper function."""
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
