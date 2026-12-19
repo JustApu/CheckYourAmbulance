@@ -18,9 +18,9 @@ from django.views.decorators.http import require_http_methods
 
 from cya.accounts import administration
 from cya.accounts.models import Organization, User
+from cya.core.admin_pages import UNAVAILABLE, can, context_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
 from cya.kits import admin_pages
-from cya.kits.views import UNAVAILABLE, _can, _context_ids
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def _page(request, user, roles, *, status=200, errors=(), refused=None, form=Non
         "domains": domains,
         "domains_unavailable": domains_unavailable,
         "auto_enroll": Organization.objects.values_list("auto_enroll", flat=True).get(pk=org),
-        "can_set_auto_enroll": _can(user, roles, administration.AUTO_ENROLL_ACTION),
+        "can_set_auto_enroll": can(user, roles, administration.AUTO_ENROLL_ACTION),
         "pending": pending[:PENDING_LIMIT],
         "pending_more": len(pending) > PENDING_LIMIT,
         "max_accounts": administration.MAX_ACCOUNTS,
@@ -122,7 +122,7 @@ def accounts(request):
     }
     if stage not in STAGES or operation_id is None:
         return _page(request, user, roles, status=400, errors=["The form expired. Try again."])
-    context = {**_context_ids(user), "operation_id": operation_id}
+    context = {**context_ids(user), "operation_id": operation_id}
     try:
         if stage == "auto_enroll":
             value = request.POST.get("auto_enroll")

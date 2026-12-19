@@ -199,10 +199,10 @@ def email_domain(email):
 
 
 def _authorizer(organization_id, actor_id, action):
-    # Imported here: cya.kits imports models that import this app.
-    from cya.kits import definitions
+    # Imported here: the authorization modules import models that import this app.
+    from cya.core.authorizers import authorizer
 
-    return definitions.authorizer(organization_id, actor_id, action, lock_organization=True)
+    return authorizer(organization_id, actor_id, action, lock_organization=True)
 
 
 def create_accounts(

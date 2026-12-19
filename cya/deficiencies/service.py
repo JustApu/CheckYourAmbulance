@@ -25,6 +25,7 @@ from cya.checklists.overlay import (
     ResolutionError,
     resolve_checklist,
 )
+from cya.core.json_api import ApiError
 from cya.deficiencies import deadlines, notices
 from cya.deficiencies.models import (
     CheckSuspension,
@@ -67,15 +68,14 @@ MAX_SUSPENSIONS_IN_FORCE = 200  # check suspensions one deficiency may hold at o
 NO_KIT_KEY = "00000000-0000-0000-0000-000000000000"  # the instance key of a per-item row
 
 
-class DeficiencyError(ValueError):
+class DeficiencyError(ApiError):
     """A rule was violated; the calling command rolls back whole.
 
     code is the stable wire code, status the HTTP status, path a safe schema path.
     """
 
     def __init__(self, code, message, *, status=422, path=None):
-        super().__init__(message)
-        self.code, self.status, self.path = code, status, path
+        super().__init__(code, message, status=status, path=path)
 
 
 def malformed(path, message):

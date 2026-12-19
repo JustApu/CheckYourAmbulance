@@ -25,6 +25,7 @@ from cya.authorization.persistence import DatabaseRoleBackend, digest
 from cya.authorization.policy import ResourceContext, Role
 from cya.checklists.models import Vehicle
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
+from cya.core.json_api import ApiError
 from cya.notifications.recipients import notify
 from cya.operations.models import MAX_TEXT, STATUSES, StatusRequest, VehicleStatusEvent
 
@@ -32,15 +33,14 @@ ACTION = "set_vehicle_status"
 DECISIONS = ("APPROVE", "DENY")
 
 
-class StatusError(ValueError):
+class StatusError(ApiError):
     """A status rule was violated; the command rolls back and is audited as failed.
 
     code is the stable wire code, status the HTTP status, path a safe schema path.
     """
 
     def __init__(self, message, *, code="INVALID_STATUS_CHANGE", status=422, path=None):
-        super().__init__(message)
-        self.code, self.status, self.path = code, status, path
+        super().__init__(code, message, status=status, path=path)
 
 
 def _hint(org, vehicle_id, record_id, kind):

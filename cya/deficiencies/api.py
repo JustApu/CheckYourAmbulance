@@ -19,10 +19,9 @@ decides. Actor, organization and roles come from the signed-in user, never the b
 Errors use the record-check shape and codes; business rules live in cya.deficiencies.commands.
 """
 
-import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 
 from django.db import DatabaseError
 from django.http import JsonResponse
@@ -30,10 +29,11 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from cya.authorization.backend import AuthorizationUnavailable
-from cya.checks.api import Rejected, _read_body, _reply
-from cya.core.audit_commands import CommandDenied, OperationConflict, OutcomeUnknown, RetryLater
-from cya.core.audit_transactions import AuditPersistenceFailure
+from cya.core.json_api import Rejected  # noqa: F401  historical name
+from cya.core.json_api import json_body as _json_body
+from cya.core.json_api import reply as _reply
+from cya.core.json_api import run as _run
+from cya.core.json_api import stamp as _stamp
 from cya.deficiencies import (
     acknowledgement,
     age,
@@ -121,23 +121,6 @@ ACK_FIELDS = (
 )
 
 
-def _json_body(request, required, optional=frozenset()):
-    if request.content_type != "application/json":
-        raise Rejected(400, "MALFORMED_REQUEST")
-    try:
-        body = json.loads(_read_body(request).decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        raise Rejected(400, "MALFORMED_REQUEST") from None
-    if not isinstance(body, dict):
-        raise Rejected(400, "MALFORMED_REQUEST")
-    problems = [(name, "REQUIRED") for name in sorted(required) if name not in body]
-    if set(body) - required - optional:
-        problems.append(("$", "UNKNOWN_FIELD"))
-    if problems:
-        raise Rejected(400, "MALFORMED_REQUEST", problems)
-    return body
-
-
 def _instant(value, path):
     if value is None:
         return None
@@ -145,49 +128,6 @@ def _instant(value, path):
         return datetime.fromisoformat(value)
     except (TypeError, ValueError):
         raise Rejected(400, "MALFORMED_REQUEST", [(path, "INVALID")]) from None
-
-
-def _stamp(value):
-    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-
-
-def _run(request, label, call):
-    """Common authentication, error mapping and replay handling for the three POST commands."""
-    correlation_id = str(uuid.uuid4())
-    user = request.cya_user
-    if user is None:
-        return _reply(401, "AUTHENTICATION_REQUIRED", correlation_id)
-    try:
-        operation_id, result, acknowledge = call(user, correlation_id)
-        if result.operation_reused:
-            return _reply(409, "OPERATION_REUSED", correlation_id, [("operation_id", "REUSED")])
-        return JsonResponse(
-            {
-                "status": "COMMITTED",
-                "operation_id": operation_id,
-                "correlation_id": result.correlation_id,
-                "result": acknowledge(result),
-            },
-            status=result.status,
-        )
-    except Rejected as error:
-        return _reply(error.status, error.code, correlation_id, error.field_errors)
-    except DeficiencyError as error:
-        errors = [(error.path, error.code)] if error.path else []
-        return _reply(error.status, error.code, correlation_id, errors)
-    except CommandDenied:
-        return _reply(403, "FORBIDDEN", correlation_id)
-    except OperationConflict:
-        return _reply(409, "OPERATION_OWNED_BY_ANOTHER_ACTOR", correlation_id)
-    except AuditPersistenceFailure:
-        logger.error("%s not confirmed: audit unavailable", label)
-        return _reply(503, "AUDIT_UNAVAILABLE", correlation_id)
-    except AuthorizationUnavailable:
-        logger.error("%s not confirmed: authorization unavailable", label)
-        return _reply(503, "CONFIGURATION_UNAVAILABLE", correlation_id)
-    except (RetryLater, OutcomeUnknown, DatabaseError):
-        logger.error("%s not confirmed: retry with the same operation id", label)
-        return _reply(503, "RETRY_LATER", correlation_id)
 
 
 @never_cache

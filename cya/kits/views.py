@@ -18,7 +18,6 @@ import logging
 import uuid
 from urllib.parse import urlencode
 
-from django.db import DatabaseError
 from django.db.models import Max
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
@@ -28,10 +27,10 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from cya.accounts.ratelimit import export_limited
 from cya.accounts.returns import sign_in_redirect
-from cya.authorization.backend import AuthorizationUnavailable
-from cya.authorization.policy import permitted
-from cya.core.audit_commands import CommandDenied, OperationConflict, OutcomeUnknown, RetryLater
-from cya.core.audit_transactions import AuditPersistenceFailure
+from cya.core.admin_pages import UNAVAILABLE
+from cya.core.admin_pages import can as _can
+from cya.core.admin_pages import context_ids as _context_ids
+from cya.core.audit_commands import CommandDenied, OperationConflict
 from cya.kits import library_files
 from cya.kits.library_import import (
     EXPORT_ACTION,
@@ -49,28 +48,7 @@ logger = logging.getLogger(__name__)
 
 LIST_LIMIT = 500
 CONTENT_TYPES = {"json": "application/json; charset=utf-8", "csv": "text/csv; charset=utf-8"}
-UNAVAILABLE = (
-    RetryLater,
-    OutcomeUnknown,
-    AuditPersistenceFailure,
-    AuthorizationUnavailable,
-    DatabaseError,
-)
 STALE = "the kit library changed since this file was previewed; preview it again"
-
-
-def _can(user, roles, action):
-    return permitted(action, str(user.pk), roles)
-
-
-def _context_ids(user):
-    return {
-        "organization_id": str(user.organization_id),
-        "actor_id": str(user.pk),
-        "operation_id": str(uuid.uuid4()),
-        "correlation_id": str(uuid.uuid4()),
-        "request_attempt_id": str(uuid.uuid4()),
-    }
 
 
 def _definitions(organization_id):
