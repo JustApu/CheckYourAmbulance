@@ -15,9 +15,10 @@ guards, role bootstrap hooks, and navigation access. Values that need applicatio
 dotted paths and are resolved only when the integration runs. Duplicate keys or marks fail
 collection instead of silently overriding another module.
 
-Inventory's public core-facing API is `cya.inventory.facade`. Code outside the Inventory module
-uses it for grants, access, and role checks. Inventory migration dependencies and Django app
-installation remain intact; module ownership does not imply optional installation.
+Inventory's `cya.inventory.facade` exposes grant, access, and role helpers to its registry and
+to other modules. Core reaches Inventory only through the collected registry hooks. Inventory
+migration dependencies and Django app installation remain intact; module ownership does not imply
+optional installation.
 
 ## Manifests and ownership
 
@@ -31,7 +32,8 @@ records permitted core consumers and transitional dependencies.
 The edge scanner checks Python imports, explicit dotted imports, Django model lookups and model
 strings, migration dependencies, and template includes/extends. Cross-owner dependencies must
 be represented by a module's `consumes` entry or an explicit transitional exception. Core imports
-into a module must use its registry or facade. The ownership tests also check each path has one
+from core into a module must use its registry; module-to-module calls use the provider facade or
+registry. The ownership tests also check each path has one
 most-specific owner, module registries import without Django, and module app labels agree with
 the migration graph.
 

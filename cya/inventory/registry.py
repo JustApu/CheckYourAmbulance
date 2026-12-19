@@ -552,8 +552,7 @@ ROLE_GUARDS = {
     "current_role_ids": "cya.inventory.facade.current_role_ids",
 }
 ROLE_BOOTSTRAP = {
-    "ensure_inventory_access_bootstrap": "cya.authorization.inventory_bootstrap.ensure_inventory_access_bootstrap",
-    "inventory_access_bootstrap_pending": "cya.authorization.inventory_bootstrap.inventory_access_bootstrap_pending",
+    "inventory_access_grant_definition": "cya.inventory.facade.inventory_access_grant_definition",
 }
 NAVIGATION_ACCESS = "cya.inventory.facade.effective_access"
 APPS = frozenset({"cya.inventory"})

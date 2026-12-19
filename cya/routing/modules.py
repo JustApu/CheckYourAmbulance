@@ -687,9 +687,11 @@ class ModuleMiddleware:
             and selection.offboarding_id is None
         ):
             try:
-                bootstrap = registries.registered_hooks("ROLE_BOOTSTRAP")
-                ensure_inventory_access_bootstrap = bootstrap["ensure_inventory_access_bootstrap"]
-                inventory_access_bootstrap_pending = bootstrap["inventory_access_bootstrap_pending"]
+                from cya.authorization.inventory_bootstrap import (
+                    ensure_inventory_access_bootstrap,
+                    inventory_access_bootstrap_pending,
+                )
+
                 pending = inventory_access_bootstrap_pending(selection.agency_id)
             except Exception as exc:
                 logger.error("Inventory access bootstrap unavailable (%s)", type(exc).__name__)

@@ -163,8 +163,7 @@ class EdgeScannerTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def failures(self, source, *, consumed=True):
-        write(self.root, "cya/inventory/source.py", source)
+    def check(self, *, consumed=True):
         edges = scan_edges(self.root, self.owners)
         manifests = [
             {
@@ -176,65 +175,84 @@ class EdgeScannerTests(unittest.TestCase):
         ]
         return check_edges(edges, self.owners, manifests, private_module_paths=True)
 
-    def test_import_and_function_local_import_edges_are_found(self):
-        failures = self.failures("def build():\n    from cya.checklists.models import Vehicle\n")
-        self.assertEqual(failures, ())
-        failures = self.failures("import cya.checklists.models\n", consumed=False)
-        self.assertEqual(failures[0][0].kind, "import")
+    def failures(self, source, *, consumed=True, path="cya/inventory/source.py"):
+        write(self.root, path, source)
+        return self.check(consumed=consumed)
 
-    def test_dotted_strings_and_private_core_imports(self):
-        write(
-            self.root,
-            "cya/core/use.py",
-            "from importlib import import_module\nimport_module('cya.inventory.facade')\n",
-        )
+    def core_failures(self, source):
+        write(self.root, "cya/core/use.py", source)
         edges = scan_edges(self.root, self.owners)
         manifests = [{"key": "inventory", "consumes": ()}]
-        self.assertFalse(check_edges(edges, self.owners, manifests, private_module_paths=True))
-        write(
-            self.root,
-            "cya/core/use.py",
-            "from importlib import import_module\nimport_module('cya.inventory.models')\n",
+        return check_edges(edges, self.owners, manifests, private_module_paths=True)
+
+    def assert_accepted_and_rejected(self, source, kind):
+        self.assertEqual(self.failures(source), ())
+        failures = self.failures(source, consumed=False)
+        self.assertTrue(any(edge.kind == kind for edge, _reason in failures), failures)
+
+    def test_import_and_function_local_import_edges_have_accepted_and_rejected_fixtures(self):
+        self.assert_accepted_and_rejected(
+            "from cya.checklists.models import Vehicle\n", "import"
         )
-        edges = scan_edges(self.root, self.owners)
-        failures = check_edges(edges, self.owners, manifests, private_module_paths=True)
-        self.assertTrue(
-            any(
-                reason == "core module import bypasses registry or facade" for _, reason in failures
+        self.assert_accepted_and_rejected(
+            "def build():\n    from cya.checklists.models import Vehicle\n", "import"
+        )
+
+    def test_dotted_strings_have_accepted_and_rejected_fixtures(self):
+        accepted = "from importlib import import_module\nimport_module('cya.checklists.models')\n"
+        self.assert_accepted_and_rejected(accepted, "dotted-string")
+
+    def test_core_registry_path_is_public_and_private_imports_are_rejected(self):
+        self.assertFalse(
+            self.core_failures(
+                "from cya.inventory.registry import ROUTES\n"
             )
         )
+        private_sources = (
+            "from cya.inventory.models import InventoryGrant\n",
+            "import cya.inventory.models\n",
+            "from importlib import import_module\nimport_module('cya.inventory.facade')\n",
+            "from cya.routing import registries\nregistries.resolve('cya.inventory.facade.InventoryGrant')\n",
+        )
+        for source in private_sources:
+            with self.subTest(source=source):
+                failures = self.core_failures(source)
+                self.assertTrue(
+                    any(
+                        reason == "core module import bypasses registry"
+                        for _edge, reason in failures
+                    ),
+                    failures,
+                )
 
-    def test_model_string_and_apps_get_model_edges(self):
+    def test_model_strings_outside_calls_have_accepted_and_rejected_fixtures(self):
+        self.assert_accepted_and_rejected('MODEL = "cya_checklists.Vehicle"\n', "model-string")
+
+    def test_apps_get_model_has_accepted_and_rejected_fixtures(self):
         source = (
-            "from django.db import models\n"
-            "class X(models.Model):\n"
-            "    target = models.ForeignKey(\n"
-            "        'cya_checklists.Vehicle', on_delete=models.CASCADE\n"
-            "    )\n"
-            "    def load(apps):\n"
-            "        return apps.get_model('cya_checklists', 'Vehicle')\n"
+            "def load(apps):\n"
+            "    return apps.get_model('cya_checklists', 'Vehicle')\n"
         )
-        self.assertFalse(self.failures(source))
-        self.assertTrue(self.failures(source, consumed=False))
+        self.assert_accepted_and_rejected(source, "get-model")
 
-    def test_migration_dependencies_are_edges(self):
-        migration = "dependencies = [('cya_checklists', '0001_initial')]\n"
-        write(self.root, "cya/inventory/migrations/0001_initial.py", migration)
-        edges = scan_edges(self.root, self.owners)
-        self.assertTrue(any(edge.kind == "migration" for edge in edges))
+    def test_migration_dependencies_have_accepted_and_rejected_fixtures(self):
+        source = "dependencies = [('cya_checklists', '0001_initial')]\n"
+        path = "cya/inventory/migrations/0001_initial.py"
+        self.assertEqual(self.failures(source, path=path), ())
+        failures = self.failures(source, consumed=False, path=path)
+        self.assertTrue(any(edge.kind == "migration" for edge, _reason in failures), failures)
 
-    def test_template_extends_and_include_edges(self):
-        write(
-            self.root,
-            "cya/inventory/templates/inventory/page.html",
-            "{% extends 'checklists/base.html' %}{% include 'checklists/base.html' %}",
-        )
-        edges = scan_edges(self.root, self.owners)
-        self.assertEqual(
-            {edge.kind for edge in edges if edge.kind.startswith("template-")},
-            {"template-extends", "template-include"},
-        )
-        self.assertTrue(check_edges(edges, self.owners, [{"key": "inventory", "consumes": ()}]))
+    def test_template_extends_and_include_have_accepted_and_rejected_fixtures(self):
+        for directive in ("extends", "include"):
+            with self.subTest(directive=directive):
+                source = f"{{% {directive} 'checklists/base.html' %}}"
+                path = "cya/inventory/templates/inventory/page.html"
+                self.assertEqual(self.failures(source, path=path), ())
+                failures = self.failures(source, consumed=False, path=path)
+                self.assertTrue(
+                    any(edge.kind == f"template-{directive}" for edge, _reason in failures),
+                    failures,
+                )
 
 
 class RegistryResolverTests(unittest.TestCase):

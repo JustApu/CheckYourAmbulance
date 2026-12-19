@@ -104,7 +104,7 @@ CONTRACT_TESTS = (
     "tests.test_audit_grants",
 )
 
-MODULE_INSTALL_APPS = {
+MODULE_APP_ROOTS = {
     "inventory": ("cya_inventory",),
     "vehicle_checks": (
         "cya_attention",
@@ -121,6 +121,25 @@ MODULE_INSTALL_APPS = {
         "cya_schedules",
         "cya_seals",
     ),
+}
+
+# Cross-module app labels in the transitive migration closure of each module's app roots.
+# These are separate from MODULE_APP_ROOTS: the contract test derives the closure from Django's
+# migration graph, so a new cross-module dependency must update this reviewed contract.
+MODULE_INSTALL_APPS = {
+    "inventory": (
+        "cya_checklists",
+        "cya_checks",
+        "cya_conditions",
+        "cya_deficiencies",
+        "cya_inspections",
+        "cya_kits",
+        "cya_obligations",
+        "cya_paper",
+        "cya_schedules",
+        "cya_seals",
+    ),
+    "vehicle_checks": ("cya_inventory",),
 }
 
 CORE_LANE = (

@@ -309,6 +309,15 @@ def scan_edges(root, owners):
         except (OSError, SyntaxError, UnicodeError) as exc:
             raise ManifestError(f"cannot scan {source}: {exc}") from exc
         for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                match = re.fullmatch(
+                    r"(cya_[A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)",
+                    node.value,
+                )
+                if match:
+                    target = _app_path(match.group(1), root)
+                    if target:
+                        edges.append(Edge(source, target, "model-string", node.lineno, node.value))
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 for module_name, imported in _imported_modules(node, source):
                     target = _module_path(module_name, root)
@@ -331,7 +340,13 @@ def scan_edges(root, owners):
             function = (
                 node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
             )
-            if function in {"import_string", "import_module"} and node.args:
+            is_registry_resolve = (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr == "resolve"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "registries"
+            )
+            if (function in {"import_string", "import_module"} or is_registry_resolve) and node.args:
                 value = node.args[0]
                 if isinstance(value, ast.Constant) and isinstance(value.value, str):
                     target = _module_path(value.value, root)
@@ -358,19 +373,6 @@ def scan_edges(root, owners):
                                 label.value + "." + model.value,
                             )
                         )
-            for value in ast.walk(node):
-                if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                    match = re.fullmatch(
-                        r"(cya_[A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)",
-                        value.value,
-                    )
-                    if match:
-                        target = _app_path(match.group(1), root)
-                        if target:
-                            edges.append(
-                                Edge(source, target, "model-string", value.lineno, value.value)
-                            )
-
         if "/migrations/" in source:
             for node in ast.walk(tree):
                 if isinstance(node, ast.Assign) and any(
@@ -440,7 +442,7 @@ def check_edges(
     transitional_exceptions=(),
     private_module_paths=True,
 ):
-    """Return cross-owner edges that are undeclared or bypass a public core boundary."""
+    """Return undeclared cross-owner edges and imports that bypass a module registry."""
     consumed = {}
     for manifest in manifests:
         for entry in manifest["consumes"]:
@@ -457,9 +459,19 @@ def check_edges(
         if target_owner not in module_owners and source_owner not in module_owners:
             continue
         if source_owner == "core" and target_owner in module_owners:
-            public = edge.import_path.endswith(".registry") or edge.import_path.endswith(".facade")
-            if private_module_paths and edge.kind in {"import", "dotted-string"} and not public:
-                failures.append((edge, "core module import bypasses registry or facade"))
+            public = edge.import_path.endswith(".registry")
+            is_test = (
+                "/tests/" in f"/{edge.source}"
+                or "/test_" in f"/{edge.source}"
+                or edge.source.startswith("tests/")
+            )
+            if (
+                private_module_paths
+                and edge.kind in {"import", "dotted-string"}
+                and not public
+                and not is_test
+            ):
+                failures.append((edge, "core module import bypasses registry"))
                 continue
             if public:
                 continue

@@ -25,6 +25,11 @@ def ensure_default_receipt_types(organization_id, _now):
     return _ensure_default_receipt_types(organization_id)
 
 
+def inventory_access_grant_definition():
+    """IAZ-7: the grant model and approved root permissions used by the core bootstrap."""
+    return InventoryGrant, INVENTORY_GRANT_PERMISSIONS
+
+
 __all__ = (
     "effective_access",
     "current_role_ids",
@@ -32,6 +37,7 @@ __all__ = (
     "ensure_default_conditions",
     "ensure_default_disposition_reasons",
     "ensure_default_receipt_types",
+    "inventory_access_grant_definition",
     "INVENTORY_GRANT_PERMISSIONS",
     "InventoryGrant",
     "inventory_grants",
