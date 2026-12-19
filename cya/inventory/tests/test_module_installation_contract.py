@@ -14,9 +14,7 @@ class ModuleInstallationContractTests(SimpleTestCase):
                     node for node in graph.leaf_nodes() if node[0] in MODULE_APP_ROOTS[module]
                 }
                 installed = {
-                    app
-                    for node in migration_nodes
-                    for app, _name in graph.forwards_plan(node)
+                    app for node in migration_nodes for app, _name in graph.forwards_plan(node)
                 }
                 actual_apps = installed & (module_apps - set(MODULE_APP_ROOTS[module]))
                 self.assertEqual(set(expected_apps), actual_apps)

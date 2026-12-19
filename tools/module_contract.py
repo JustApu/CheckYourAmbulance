@@ -346,7 +346,9 @@ def scan_edges(root, owners):
                 and isinstance(node.func.value, ast.Name)
                 and node.func.value.id == "registries"
             )
-            if (function in {"import_string", "import_module"} or is_registry_resolve) and node.args:
+            if (
+                function in {"import_string", "import_module"} or is_registry_resolve
+            ) and node.args:
                 value = node.args[0]
                 if isinstance(value, ast.Constant) and isinstance(value.value, str):
                     target = _module_path(value.value, root)

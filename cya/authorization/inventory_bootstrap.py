@@ -13,9 +13,7 @@ JOB_KEY = '["first-inventory-subscription"]'
 
 
 def _grant_definition():
-    hook = registries.registered_hooks("ROLE_BOOTSTRAP").get(
-        "inventory_access_grant_definition"
-    )
+    hook = registries.registered_hooks("ROLE_BOOTSTRAP").get("inventory_access_grant_definition")
     return hook() if hook is not None else None
 
 

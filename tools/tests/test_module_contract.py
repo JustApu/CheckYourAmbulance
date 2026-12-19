@@ -191,9 +191,7 @@ class EdgeScannerTests(unittest.TestCase):
         self.assertTrue(any(edge.kind == kind for edge, _reason in failures), failures)
 
     def test_import_and_function_local_import_edges_have_accepted_and_rejected_fixtures(self):
-        self.assert_accepted_and_rejected(
-            "from cya.checklists.models import Vehicle\n", "import"
-        )
+        self.assert_accepted_and_rejected("from cya.checklists.models import Vehicle\n", "import")
         self.assert_accepted_and_rejected(
             "def build():\n    from cya.checklists.models import Vehicle\n", "import"
         )
@@ -203,11 +201,7 @@ class EdgeScannerTests(unittest.TestCase):
         self.assert_accepted_and_rejected(accepted, "dotted-string")
 
     def test_core_registry_path_is_public_and_private_imports_are_rejected(self):
-        self.assertFalse(
-            self.core_failures(
-                "from cya.inventory.registry import ROUTES\n"
-            )
-        )
+        self.assertFalse(self.core_failures("from cya.inventory.registry import ROUTES\n"))
         private_sources = (
             "from cya.inventory.models import InventoryGrant\n",
             "import cya.inventory.models\n",
@@ -229,10 +223,7 @@ class EdgeScannerTests(unittest.TestCase):
         self.assert_accepted_and_rejected('MODEL = "cya_checklists.Vehicle"\n', "model-string")
 
     def test_apps_get_model_has_accepted_and_rejected_fixtures(self):
-        source = (
-            "def load(apps):\n"
-            "    return apps.get_model('cya_checklists', 'Vehicle')\n"
-        )
+        source = "def load(apps):\n    return apps.get_model('cya_checklists', 'Vehicle')\n"
         self.assert_accepted_and_rejected(source, "get-model")
 
     def test_migration_dependencies_have_accepted_and_rejected_fixtures(self):
