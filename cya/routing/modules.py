@@ -23,7 +23,7 @@ from types import MappingProxyType
 
 from django.http import HttpResponse, HttpResponseNotFound
 
-from cya.inventory import registry as inventory_registry
+from cya.routing import registries
 from cya.routing.context import ROUTING_ALIAS, selected
 from cya.routing.models import MODULE_INVENTORY, MODULE_KEYS, MODULE_VEHICLE_CHECKS
 
@@ -239,10 +239,13 @@ VEHICLE_CHECKS_ROUTES = frozenset(
         "vehicle-live-updates",
     }
 )
-# The inventory module registers its own routes (issue #692).
-INVENTORY_ROUTES = inventory_registry.ROUTES
+# Optional modules register their own routes.
+INVENTORY_ROUTES = frozenset(registries.merged_set("ROUTES"))
 # SPEC §10.16 INT-1, INT-2 (issue #610): only while the agency has both modules.
-BOTH_ROUTES = frozenset({"inspection-item-catalog-map"})
+_COMBINED_REGISTRATIONS = registries.merged_mapping("COMBINED")
+BOTH_ROUTES = frozenset(
+    route for definition in _COMBINED_REGISTRATIONS.values() for route in definition["routes"]
+)
 
 # Shared notification endpoints are core, but each event is owned by the module that produces it.
 # Unknown event types fail closed so adding a producer requires an explicit module decision.
@@ -270,6 +273,7 @@ NOTIFICATION_MODULES = MappingProxyType(
         "vehicle.expiration_warning": VEHICLE_CHECKS,
         "seal_audit.selected": VEHICLE_CHECKS,
         "seal_audit.fulfilled": VEHICLE_CHECKS,
+        **{event: module for event, module in registries.merged_set("NOTIFICATION_EVENTS").items()},
     }
 )
 
@@ -297,10 +301,12 @@ CORE_ACTIONS = frozenset(
     }
 )
 INVENTORY_ACTIONS = frozenset(
-    {"manage_inventory_catalog_orders", "configure_inventory_expiry_warnings"}
+    action for action, module in registries.merged_set("ACTIONS").items() if module == INVENTORY
 )
 # §3.3a: "Map an inspection item to equivalent catalog items" needs both modules (INT-1).
-BOTH_ACTIONS = frozenset({"map_inspection_item_catalog_items"})
+BOTH_ACTIONS = frozenset(
+    action for definition in _COMBINED_REGISTRATIONS.values() for action in definition["actions"]
+)
 VEHICLE_CHECKS_ACTIONS = frozenset(
     {
         "record_check",
@@ -383,7 +389,7 @@ COMMAND_APPS = MappingProxyType(
         "cya.conditions": VEHICLE_CHECKS,
         "cya.deficiencies": VEHICLE_CHECKS,
         "cya.inspections": VEHICLE_CHECKS,
-        "cya.inventory": INVENTORY,
+        **registries.merged_set("APPS"),
         "cya.kits": VEHICLE_CHECKS,
         "cya.obligations": VEHICLE_CHECKS,
         "cya.odometer": VEHICLE_CHECKS,
@@ -418,6 +424,7 @@ JOB_MODULES = MappingProxyType(
         "prune_closed_deficiency_photo_copies": CORE,
         "restore_open_deficiency_photo_copies": CORE,
         "sweep_deficiency_photo_orphans": CORE,
+        **registries.merged_set("JOBS"),
     }
 )
 # Any other command for_agencies runs is an operator's deliberate command (migrations, audit and
@@ -429,13 +436,16 @@ def _route_marks():
     for module, names in (
         (CORE, CORE_ROUTES),
         (VEHICLE_CHECKS, VEHICLE_CHECKS_ROUTES),
-        (INVENTORY, INVENTORY_ROUTES),
         (BOTH, BOTH_ROUTES),
     ):
         for name in names:
             if name in marks:
                 raise ValueError(f"route {name} has two module marks")
             marks[name] = module
+    for name, module in registries.merged_set("ROUTES").items():
+        if name in marks:
+            raise ValueError(f"route {name} has two module marks")
+        marks[name] = module
     return MappingProxyType(marks)
 
 

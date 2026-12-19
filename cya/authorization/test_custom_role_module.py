@@ -5,7 +5,7 @@ from unittest import mock
 from django.test import SimpleTestCase
 
 from cya.authorization import custom_roles
-from cya.inventory import grants as inventory_grants
+from cya.inventory.facade import inventory_grants
 from cya.routing import modules
 
 

@@ -35,6 +35,14 @@ suite including the migration tests, and both UI jobs.
 import argparse
 import re
 import sys
+from pathlib import Path
+
+if __package__:
+    from .module_contract import load_manifest
+    from .module_ownership import CONTRACT_TESTS
+else:  # Executed directly as ``python tools/ci_lanes.py`` in GitHub Actions.
+    from module_contract import load_manifest
+    from module_ownership import CONTRACT_TESTS
 
 FULL_LABELS = ("cya",)
 # Full runs split the suite across this many jobs per MariaDB version, by a stable hash of the
@@ -98,24 +106,20 @@ FILE_LIST_LIMIT = 3000
 # and the nightly run still run the full suite.
 INVENTORY_PATH = re.compile(r"^cya/inventory/.+")
 INVENTORY_SERVER_PATH = re.compile(r"^cya/inventory/.+\.py$")
-INVENTORY_LABELS = (
-    "cya.inventory",
-    "cya.tests.test_audit_integrity_db",
-    "cya.tests.test_audit_schema",
-    "cya.tests.test_cross_organization_isolation",
-    "cya.tests.test_shell",
-    "cya.routing.tests",
-    "cya.routing.test_modules",
-    "cya.view_as.test_routes",
-    # Core tests of the custom-role and module-console code that uses inventory.
-    "cya.authorization.test_custom_role_module",
-    "cya.authorization.test_custom_roles",
-    "cya.routing.test_module_console",
-    # The reader of docs/data-model-contracts.md (INVENTORY_DOCUMENTS), and the audit helper
-    # tests, which read the audit table lists that include the inventory module's own.
-    "tests.test_contract_manifest",
-    "tests.test_audit_enforcement",
-    "tests.test_audit_grants",
+_INVENTORY_MANIFEST = load_manifest(
+    Path(__file__).resolve().parents[1] / "cya/inventory/manifest.py",
+    root=Path(__file__).resolve().parents[1],
+    module_keys=("inventory",),
+)
+INVENTORY_LABELS = tuple(
+    dict.fromkeys(
+        (
+            *_INVENTORY_MANIFEST["tests"],
+            *_INVENTORY_MANIFEST["host_checks"]["serial"],
+            *_INVENTORY_MANIFEST["core_tests"],
+            *CONTRACT_TESTS,
+        )
+    )
 )
 # Server documents an inventory pull request may change and stay in the lane: nearly every
 # inventory feature adds a table and its catalogue row. Their reader tests are in the lane's
