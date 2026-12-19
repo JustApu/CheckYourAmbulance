@@ -30,6 +30,7 @@ from cya.inventory import scan_views as inventory_scan_views
 from cya.inventory import stock_views as inventory_stock_views
 from cya.inventory import supplier_views as inventory_supplier_views
 from cya.inventory import threshold_views as inventory_threshold_views
+from cya.inventory import location_management as inventory_location_management
 from cya.inventory import transaction_views as inventory_transaction_views
 from cya.inventory import transfer_views as inventory_transfer_views
 from cya.inventory import withdrawal_views as inventory_withdrawal_views
@@ -303,4 +304,5 @@ urlpatterns = [
     ),
     path("scan/", inventory_scan_views.scan, name="inventory-scan"),
     path("labels/", inventory_scan_views.labels, name="inventory-labels"),
+    path("locations/", inventory_location_management.location_management, name="location-manage"),
 ]

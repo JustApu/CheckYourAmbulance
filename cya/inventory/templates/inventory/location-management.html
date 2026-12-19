@@ -1,0 +1,73 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>Storage Location Management</h1>{% endblock %}
+{% block main_class %} class="main-wide"{% endblock %}
+
+{% block content %}
+<div class="location-management">
+  <div class="location-header">
+    <p class="text-muted">Manage your storage locations. Locations with <strong>RET</strong> in State are retired and cannot be changed.</p>
+  </div>
+
+  {% if kind_counts %}
+  <div class="location-summary">
+    <h2>Location Summary</h2>
+    <ul>
+      {% for kind, count in kind_counts.items %}
+      <li>{{ kind }}: {{ count }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if locations %}
+  <div class="location-list">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Kind</th>
+          <th>State</th>
+          <th>Parent</th>
+          <th>History</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for loc in locations %}
+        <tr class="{{ loc.state|lower }}">
+          <td>
+            <a href="{% url 'location-manage' loc.id %}">{{ loc.name }}</a>
+            {% if loc.state == 'RETIRED' %}
+            <span class="badge badge-retired">Retired</span>
+            {% endif %}
+          </td>
+          <td>{{ loc.kind }}</td>
+          <td>
+            {% if loc.state == 'ACTIVE' %}
+            <span class="badge badge-active">{{ loc.state }}</span>
+            {% elif loc.state == 'RETIRED' %}
+            <span class="badge badge-retired">{{ loc.state }}</span>
+            {% else %}
+            <span class="badge badge-{{ loc.state|lower }}">{{ loc.state }}</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if loc.parent_id %}
+            <a href="{% url 'location-manage' loc.parent_id %}">{{ loc.parent_name }}</a>
+            {% else %}
+            <span class="text-muted">(Agency root)</span>
+            {% endif %}
+          </td>
+          <td>{{ loc.event_count }} change{% if loc.event_count != 1 %}s{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="alert alert-info">
+    <p>No storage locations found. You can create your first location using the import sheet or navigate to the import page.</p>
+  </div>
+  {% endif %}
+</div>
+
+{% endblock %}

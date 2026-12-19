@@ -199,6 +199,12 @@ INVENTORY_LINKS = (
         "Grant inventory permissions to roles and locations.",
         "can_manage_inventory_access",
     ),
+    (
+        "inventory-locations",
+        "Storage locations",
+        "Manage storage locations (create, rename, move, retire, restore).",
+        "can_manage_storage_locations",
+    ),
 )
 
 
@@ -260,6 +266,7 @@ INVENTORY_GROUPS = (
         "Administration",
         "Configure the catalog, stock settings, directories and inventory access.",
         (
+            "inventory-locations",
             "inventory-catalog",
             "inventory-suppliers",
             "inventory-receipt-types",
@@ -387,6 +394,17 @@ def home(request):
 
         can_import = _may_enter_import(user)
         can_export = bool(export_kinds(user))
+
+        # Location management: manage_storage permission
+        can_manage_storage_locations = (
+            access.anywhere("manage_storage")
+            or resolve_access(
+                role_ids=inventory_roles,
+                permission="manage_storage",
+                location_path=(None,),
+                entries=inventory_entries,
+            ).allowed
+        )
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
@@ -421,6 +439,7 @@ def home(request):
         "can_use_property_audits": can_use_property_audits,
         "can_import": can_import,
         "can_export": can_export,
+        "can_manage_storage_locations": can_manage_storage_locations,
     }
     links = {
         name: {"url_name": name, "label": label, "description": description}
