@@ -32,11 +32,13 @@ from cya.checks.conflicts import CheckConflict
 from cya.checks.models import CheckEvent, CheckRecord
 from cya.core.audit_commands import CommandDenied, OperationConflict, OutcomeUnknown, RetryLater
 from cya.core.audit_transactions import AuditPersistenceFailure
+from cya.core.json_api import MAX_BODY_BYTES, Rejected  # noqa: F401  historical names
+from cya.core.json_api import read_body as _read_body
+from cya.core.json_api import reply as _reply
 from cya.deficiencies.service import DeficiencyError
 
 logger = logging.getLogger(__name__)
 
-MAX_BODY_BYTES = 256 * 1024
 REQUIRED = ("operation_id", "vehicle_id", "item_id", "checklist_version_id", "purpose")
 OPTIONAL = (
     "outcome",
@@ -58,24 +60,6 @@ OPTIONAL = (
 ALLOWED = frozenset(REQUIRED + OPTIONAL)
 
 
-class Rejected(Exception):
-    def __init__(self, status, code, field_errors=()):
-        super().__init__(code)
-        self.status, self.code, self.field_errors = status, code, list(field_errors)
-
-
-def _reply(status, code, correlation_id, field_errors=()):
-    return JsonResponse(
-        {
-            "status": "REJECTED",
-            "code": code,
-            "correlation_id": correlation_id,
-            "field_errors": [{"path": path, "code": c} for path, c in field_errors],
-        },
-        status=status,
-    )
-
-
 def _conflict(conflict, operation_id, correlation_id):
     """The dedicated warning shape; it carries only fields every signed-in user may see."""
     newest = dict(conflict.newest)
@@ -93,20 +77,6 @@ def _conflict(conflict, operation_id, correlation_id):
         },
         status=409,
     )
-
-
-def _read_body(request):
-    """At most MAX_BODY_BYTES, whatever the declared length claims."""
-    try:
-        declared = int(request.META.get("CONTENT_LENGTH") or 0)
-    except ValueError:
-        raise Rejected(400, "MALFORMED_REQUEST") from None
-    if declared > MAX_BODY_BYTES:
-        raise Rejected(413, "REQUEST_TOO_LARGE")
-    raw = request.read(MAX_BODY_BYTES + 1)
-    if len(raw) > MAX_BODY_BYTES:
-        raise Rejected(413, "REQUEST_TOO_LARGE")
-    return raw
 
 
 def _observed_at(value):

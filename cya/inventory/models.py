@@ -11,6 +11,7 @@ from django.db.models.functions import Abs
 from django.db.models.lookups import Exact
 
 from cya.accounts.fields import IdentityIDField, new_id
+from cya.core.fields import organization_fk
 
 LOCATION_KINDS = ("ORDINARY", "QUARANTINE", "IN_TRANSIT")
 LOCATION_STATES = ("ACTIVE", "RETIRED")
@@ -39,12 +40,6 @@ INVENTORY_BUILTIN_ROLES = (
     "VEHICLE_OFFICER",
     "ADMINISTRATOR",
 )
-
-
-def organization_fk():
-    return models.ForeignKey(
-        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
-    )
 
 
 class StorageLocation(models.Model):

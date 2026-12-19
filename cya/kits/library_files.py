@@ -19,6 +19,9 @@ import csv
 import io
 import json
 
+from cya.core.csv_safety import neutralize as _neutralize
+from cya.core.csv_safety import unneutralize as _unneutralize
+
 FILE_TYPE = "kit-library"
 SCHEMA_VERSION = 1
 MAX_BYTES = 1_000_000
@@ -43,7 +46,6 @@ JSON_KIT_FIELDS = frozenset({"key", "label", "contents"})
 JSON_CONTENT_FIELDS = frozenset(
     {"item", "kind", "quantity", "unit", "outcomes", "expiration_tracked", "instructions"}
 )
-FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 FORMATS = ("json", "csv")
 
 
@@ -147,13 +149,6 @@ def _parse_json(text):
 
 
 # --- CSV -------------------------------------------------------------------------------------
-
-
-def _unneutralize(value):
-    """Remove the one apostrophe _neutralize adds; a value it did not mark is left as is."""
-    if value.startswith("'") and value[1:].startswith((*FORMULA_STARTS, "'")):
-        return value[1:]
-    return value
 
 
 def _csv_rows(text, found):
@@ -269,12 +264,6 @@ def _parse_csv(text):
 
 
 # --- rendering -------------------------------------------------------------------------------
-
-
-def _neutralize(value):
-    # A value that already starts with an apostrophe is marked too, so a literal "'=x" survives
-    # the round trip (review of PR #144): import removes exactly one apostrophe.
-    return "'" + value if value.startswith((*FORMULA_STARTS, "'")) else value
 
 
 def render(kits, fmt):

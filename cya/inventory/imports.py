@@ -15,7 +15,7 @@ import zipfile
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-from cya.kits.library_files import _neutralize, _unneutralize
+from cya.core.csv_safety import neutralize, unneutralize
 
 IMPORT_ORDER = (
     "catalog",
@@ -825,7 +825,7 @@ def _parse_csv(kind, data, sheet):
             dict(
                 zip(
                     COLUMNS[kind],
-                    [_unneutralize(cell) for cell in cells],
+                    [unneutralize(cell) for cell in cells],
                     strict=True,
                 )
             ),
@@ -891,7 +891,7 @@ def _parse_xlsx(data):
                 for column, cell in zip(COLUMNS[kind], cells, strict=False):
                     if cell.data_type == "f":
                         formula = True
-                    raw[column] = _unneutralize(_xlsx_cell(cell.value))
+                    raw[column] = unneutralize(_xlsx_cell(cell.value))
                 if all(not value.strip() for value in raw.values()):
                     continue
                 if formula:
@@ -1007,9 +1007,7 @@ def render_csv(kind, records):
     writer = csv.writer(output)
     writer.writerow(COLUMNS[kind])
     for record in records:
-        writer.writerow(
-            [_neutralize(_rendered(record.get(column, ""))) for column in COLUMNS[kind]]
-        )
+        writer.writerow([neutralize(_rendered(record.get(column, ""))) for column in COLUMNS[kind]])
     return output.getvalue().encode("utf-8")
 
 
@@ -1034,7 +1032,7 @@ def _column_name(number):
 def _xlsx_text(value):
     from xml.sax.saxutils import escape
 
-    return escape(_neutralize(_rendered(value)), {'"': "&quot;"})
+    return escape(neutralize(_rendered(value)), {'"': "&quot;"})
 
 
 def _render_xlsx_in_memory(records_by_kind):
@@ -1135,7 +1133,7 @@ def render_xlsx(records_by_kind, *, in_memory=False):
         sheet.append(list(COLUMNS[kind]))
         for record in records_by_kind[kind]:
             sheet.append(
-                [_neutralize(_rendered(record.get(column, ""))) for column in COLUMNS[kind]]
+                [neutralize(_rendered(record.get(column, ""))) for column in COLUMNS[kind]]
             )
     output = io.BytesIO()
     workbook.save(output)

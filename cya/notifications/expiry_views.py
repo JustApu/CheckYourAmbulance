@@ -17,9 +17,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from cya.core import expiry_warnings as settings
+from cya.core.admin_pages import UNAVAILABLE, context_ids
 from cya.core.audit_commands import CommandDenied, OperationConflict
 from cya.kits import admin_pages
-from cya.kits.views import UNAVAILABLE, _context_ids
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, module_is_subscribed
 
 logger = logging.getLogger(__name__)
@@ -112,7 +112,7 @@ def expiry_warning_settings(request):
             scope=scope,
             days=days,
             use_default=use_default,
-            **{**_context_ids(user), "operation_id": operation_id},
+            **{**context_ids(user), "operation_id": operation_id},
         )
     except settings.ExpiryWarningError as error:
         message = "Those are already the settings." if error.code == "NO_CHANGE" else INVALID

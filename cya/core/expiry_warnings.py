@@ -114,7 +114,7 @@ def set_expiry_warnings(
 ):
     """An Administrator sets a scope's intervals, or (for a module) returns it to the default."""
     from cya.authorization.backend import canonical_id
-    from cya.kits import definitions
+    from cya.core.authorizers import authorizer
 
     canonical_id(organization_id)
     canonical_id(actor_id)
@@ -180,6 +180,6 @@ def set_expiry_warnings(
         request_digest=digest({"scope": scope, "days": days, "use_default": use_default}),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=definitions.authorizer(org, actor_id, ACTIONS[scope], lock_organization=True),
+        authorize=authorizer(org, actor_id, ACTIONS[scope], lock_organization=True),
         prepare=build,
     )

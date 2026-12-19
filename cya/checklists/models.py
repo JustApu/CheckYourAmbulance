@@ -20,6 +20,9 @@ from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
 
+# Historical migrations import these two from here, so the names stay for good (issue #722).
+from cya.core.fields import non_blank, organization_fk
+
 KINDS = ("PRESENCE_CONDITION", "QUANTITY", "MEASUREMENT", "SPECIAL_OBSERVATION", "VEHICLE_READING")
 # NOT_APPLICABLE needs an administrator-defined na_rule (SPEC 7.1), which is a
 # separate issue; it is deliberately not accepted until that rule exists.
@@ -27,16 +30,6 @@ OUTCOMES = ("PASSED", "FAILED", "UNABLE_TO_INSPECT")
 OVERRIDE_ACTIONS = ("ADD", "REMOVE", "REPLACE")
 # Where a vehicle item requirement keeps its stock (SPEC 6.0.0 CHK-11; Not placed is CHK-9).
 PLACE_KINDS = ("COMPARTMENT", "SYSTEM", "NOT_PLACED")
-
-
-def organization_fk():
-    return models.ForeignKey(
-        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
-    )
-
-
-def non_blank(column):
-    return models.Q(**{f"{column}__regex": r"\S"})
 
 
 # A VIN: 17 characters, letters and digits except I, O and Q, uppercase (SPEC 2.1.0 IMP-6).

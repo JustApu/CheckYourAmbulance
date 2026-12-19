@@ -21,10 +21,10 @@ from urllib.parse import urlencode
 
 from django.db.models import F
 
+from cya.core import admin_pages
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import backdating, ledger
 from cya.inventory.models import LedgerTransaction
-from cya.kits import admin_pages
 
 REFUSALS = {
     "INVALID_EFFECTIVE_AT": ("Enter the date and time it took effect, or choose Now."),

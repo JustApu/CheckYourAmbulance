@@ -22,13 +22,15 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from cya.authorization.backend import canonical_id
-from cya.checks.api import _reply
-from cya.deficiencies.api import _json_body, _run, _stamp
+from cya.core.json_api import json_body as _json_body
+from cya.core.json_api import operation
+from cya.core.json_api import reader as _reader
+from cya.core.json_api import reply as _reply
+from cya.core.json_api import run as _run
+from cya.core.json_api import stamp as _stamp
 from cya.deficiencies.service import DeficiencyError
 from cya.operations import commands, service
 from cya.operations.commands import StatusError
-from cya.shell.navigation import roles_for
-from tools.command_identity import human_operation_id
 
 logger = logging.getLogger(__name__)
 
@@ -50,11 +52,7 @@ def _id(value, path):
 
 
 def _operation(value):
-    try:
-        human_operation_id(value)
-    except (TypeError, ValueError, AttributeError):
-        raise _malformed("operation_id") from None
-    return value
+    return operation(value, _malformed)
 
 
 def _post(request, label, command, fields, optional, **fixed):
@@ -122,20 +120,6 @@ def decisions(request, request_id):
         RESTRICTIONS,
         request_id=request_id,
     )
-
-
-def _reader(request, allowed):
-    """(user, None, correlation id) for a permitted GET, else (None, the refusal, correlation id)."""
-    correlation_id = str(uuid.uuid4())
-    user = request.cya_user
-    if user is None:
-        return None, _reply(401, "AUTHENTICATION_REQUIRED", correlation_id), correlation_id
-    if not roles_for(user):
-        return None, _reply(403, "FORBIDDEN", correlation_id), correlation_id
-    if set(request.GET) - allowed or any(len(request.GET.getlist(k)) > 1 for k in request.GET):
-        refusal = _reply(400, "MALFORMED_REQUEST", correlation_id, [("$", "INVALID_FIELDS")])
-        return None, refusal, correlation_id
-    return user, None, correlation_id
 
 
 def _reply_error(error, correlation_id):
