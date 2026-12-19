@@ -271,10 +271,11 @@ class ImportPreviewTests(ImportCase):
             self.admin,
             set(__import__("cya.inventory.imports", fromlist=["IMPORT_ORDER"]).IMPORT_ORDER),
         )
-        again = self.preview(render_xlsx(exported), filename="export.xlsx")
+        exported_xlsx = render_xlsx(exported)
+        again = self.preview(exported_xlsx, filename="export.xlsx")
         self.assertTrue(again.ok, again.errors)
         self.assertEqual({record.action for record in again.records}, {"UNCHANGED"})
-        result = self.confirm(render_xlsx(exported), again.token, filename="export.xlsx")
+        result = self.confirm(exported_xlsx, again.token, filename="export.xlsx")
         self.assertEqual(result.body["counts"]["UNCHANGED"], len(again.records))
 
     def test_one_file_can_create_and_reference_every_record_type(self):
