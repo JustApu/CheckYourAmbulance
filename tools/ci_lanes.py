@@ -37,8 +37,12 @@ import re
 import sys
 from pathlib import Path
 
-from tools.module_contract import load_manifest
-from tools.module_ownership import CONTRACT_TESTS
+if __package__:
+    from .module_contract import load_manifest
+    from .module_ownership import CONTRACT_TESTS
+else:  # Executed directly as ``python tools/ci_lanes.py`` in GitHub Actions.
+    from module_contract import load_manifest
+    from module_ownership import CONTRACT_TESTS
 
 FULL_LABELS = ("cya",)
 # Full runs split the suite across this many jobs per MariaDB version, by a stable hash of the
