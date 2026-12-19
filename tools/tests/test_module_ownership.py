@@ -1,4 +1,3 @@
-import os
 import subprocess
 import sys
 import unittest
@@ -11,7 +10,6 @@ from tools.module_ownership import (
     CORE_LANE,
     CORE_PATHS,
     FULL_PATHS,
-    MODULE_INSTALL_APPS,
     NEUTRAL_PATHS,
     SHARED_PATHS,
     TOOLING_PATHS,
@@ -103,31 +101,6 @@ class ModuleOwnershipTests(unittest.TestCase):
             for edge, reason in failures[:100]
         ]
         self.assertEqual(summary, [], f"{len(failures)} undeclared edges; first findings: {summary}")
-
-    def test_module_install_sets_match_migration_graph(self):
-        script = (
-            "import os, sys; "
-            f"sys.path.insert(0, {str(ROOT)!r}); "
-            "os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'cya.settings'); "
-            "import django; django.setup(); "
-            "from django.db.migrations.loader import MigrationLoader; "
-            "apps = {app for app, _name in MigrationLoader(None, ignore_no_migrations=True).graph.nodes}; "
-            f"expected = {MODULE_INSTALL_APPS!r}; "
-            "assert {key: tuple(sorted(app for app in values if app in apps)) for key, values in expected.items()} "
-            "== {key: tuple(sorted(values)) for key, values in expected.items()}"
-        )
-        environment = os.environ.copy()
-        environment.setdefault("DJANGO_SETTINGS_MODULE", "cya.settings")
-        result = subprocess.run(
-            [sys.executable, "-I", "-c", script],
-            cwd=ROOT,
-            env=environment,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-
 
 if __name__ == "__main__":
     unittest.main()

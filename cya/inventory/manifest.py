@@ -47,6 +47,7 @@ MANIFEST = {
         {"path": "cya/inspections/", "tests": ("cya.inventory",)},
         {"path": "cya/kits/", "tests": ("cya.inventory",)},
         {"path": "cya/obligations/", "tests": ("cya.inventory",)},
+        {"path": "tools/module_ownership.py", "tests": ("cya.inventory",)},
     ),
     "host_checks": {
         "serial": (
