@@ -19,6 +19,8 @@ from types import MappingProxyType
 ROUTES = frozenset(
     {
         "inventory-home",
+        # Location history is readable as the target user; the management view refuses every
+        # mutation under view-as and offboarding through the request effect guard.
         "location-manage",
         "inventory-import",
         "inventory-import-template",

@@ -4,7 +4,7 @@
 
 ## Overview
 
-The storage-location management page provides an interactive UI for administering hierarchical storage locations within the Inventory module. Locations are created, renamed, moved, retired, and restored through this page using existing command-layer operations and permission semantics.
+The Storage locations page provides an interactive UI for routine administration of Inventory storage locations. It lists the locations in the signed-in user's management scope and uses the existing audited location commands for changes.
 
 ## Location Management
 
@@ -16,15 +16,15 @@ To access the storage-location management page:
 2. Click on **Administration** section
 3. Select **Storage locations**
 
-**Permission:** Users must have `manage_storage` permission at an active location or at the agency root. Users without this permission cannot access the page (access is denied server-side).
+**Permission:** Users must have `manage_storage` permission at an active location or at the agency root. Users without this permission do not see the navigation card, and direct requests are denied server-side. Each change is checked again by the existing command-layer permission rules. Changes are refused while viewing as another user.
 
 ### Viewing Locations
 
 The page displays:
 
-- **All manageable locations** for the current organization
-- **Location details:** name, kind (ORDINARY, QUARANTINE, IN_TRANSIT), state (ACTIVE, RETIRED)
-- **Parent relationships:** hierarchical display showing each location's parent location
+- **Manageable locations** for the current organization, with 50 rows per page
+- **Location details:** path, name, kind (ORDINARY, QUARANTINE, IN_TRANSIT), and state (ACTIVE, RETIRED)
+- **Parent relationships:** names appear only when the parent is also in the user's management scope
 - **Event history:** count of changes (CREATE, RENAME, MOVE, RETIRE, RESTORE events)
 - **Location summary:** counts by kind
 
@@ -49,19 +49,22 @@ The page displays:
 
 ### Location Operations
 
+Use the Location action form to create, rename, move, retire, or restore a location. Creating and moving can target the agency root only when the user has root-level `manage_storage`; otherwise choose an active manageable parent. A refusal is shown on the page and does not partially apply the requested change.
+
 #### Creating a Location
 
-1. Use the **Inventory import** page to create locations via CSV/Excel upload
-2. Or use programmatic access through the `create_location` command
+1. Use the Location action form for routine creation.
+2. Use the **Inventory import** page to create or update many locations through CSV/Excel upload.
+3. Programmatic callers use the existing `create_location` command.
 
 #### Renaming a Location
 
-- Authorized users can rename any active location
+- Authorized users can rename active locations in their management scope
 - **Constraint:** No other active sibling location can have the same name in the same parent
 
 #### Moving a Location
 
-- Authorized users can move a location to a new parent (or to the agency root)
+- Authorized users can move a location in their management scope to an allowed active parent (or to the agency root when permitted)
 - **Constraints:**
   - New parent must be active
   - Moving a location cannot create cycles
@@ -70,7 +73,7 @@ The page displays:
 
 #### Retiring a Location
 
-- Authorized users can retire an active location
+- Authorized users can retire an active location in their management scope
 - **Constraints:**
   - Location must be empty (no stock balances)
   - Location cannot be the home location of any property
@@ -94,7 +97,7 @@ The page displays:
 
 ## Import Alternative
 
-Locations can be created or changed through the **Inventory import** page, which supports CSV/Excel uploads with detailed validation, error reporting, and confirmation flows. The import page is preferred for batch operations and when creating many locations at once.
+The **Inventory import** page supports CSV/Excel uploads with detailed validation, error reporting, and confirmation flows. Use it for batch operations and when creating or updating many locations at once.
 
 ## See Also
 

@@ -395,15 +395,20 @@ def home(request):
         can_import = _may_enter_import(user)
         can_export = bool(export_kinds(user))
 
-        # Location management: manage_storage permission
-        can_manage_storage_locations = (
-            access.anywhere("manage_storage")
-            or resolve_access(
+        # Keep the landing-page link in step with the page's location-by-location gate.
+        from cya.inventory.location_management import _manageable_location_ids
+
+        can_manage_storage_locations = resolve_access(
+            role_ids=inventory_roles,
+            permission="manage_storage",
+            location_path=(None,),
+            entries=inventory_entries,
+        ).allowed or bool(
+            _manageable_location_ids(
+                organization_id=user.organization_id,
                 role_ids=inventory_roles,
-                permission="manage_storage",
-                location_path=(None,),
                 entries=inventory_entries,
-            ).allowed
+            )
         )
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
@@ -415,6 +420,7 @@ def home(request):
         can_hold = can_recall = can_print_labels = False
         audits_due = 0
         can_import = can_export = False
+        can_manage_storage_locations = False
     permissions = {
         "can_manage_inventory_access": can_manage_access,
         "can_use_catalog": can_use_catalog,

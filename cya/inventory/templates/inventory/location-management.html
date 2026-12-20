@@ -4,10 +4,57 @@
 
 {% block content %}
 <div class="location-management">
-  <div class="location-header">
-    <p class="text-muted">Manage your storage locations. Locations with <strong>RET</strong> in State are retired and cannot be changed.</p>
-    <p class="text-muted">Created and changed locations must use the import sheet or the <a href="{% url 'inventory-import' %}">Inventory import</a> page.</p>
-  </div>
+  {% if saved %}<p class="alert alert-success" role="status">Storage location saved.</p>{% endif %}
+  {% if action_message %}<p class="alert alert-danger" role="alert">{{ action_message }}</p>{% endif %}
+
+  <p class="text-muted">Create, rename, move, retire and restore locations within your storage-management scope. Import remains available for larger changes.</p>
+
+  <section aria-labelledby="location-action-heading">
+    <h2 id="location-action-heading">Location action</h2>
+    <form method="post" action="{% url 'location-manage' %}">
+      {% csrf_token %}
+      <div class="form-row">
+        <label for="location-action">Action</label>
+        <select id="location-action" name="action" required>
+          <option value="create">Create location</option>
+          <option value="rename">Rename location</option>
+          <option value="move">Move location</option>
+          <option value="retire">Retire location</option>
+          <option value="restore">Restore location</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="location-target">Location (for rename, move, retire or restore)</label>
+        <select id="location-target" name="location_id">
+          <option value="">Choose a location</option>
+          {% for loc in all_locations %}
+          <option value="{{ loc.id }}">{{ loc.path }} — {{ loc.state }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="location-name">Name (for create or rename)</label>
+        <input id="location-name" name="name" maxlength="200" autocomplete="off">
+      </div>
+      <div class="form-row">
+        <label for="location-kind">Kind (for create)</label>
+        <select id="location-kind" name="kind">
+          <option value="ORDINARY">Ordinary</option>
+          <option value="QUARANTINE">Quarantine</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="location-parent">Parent (for create or move)</label>
+        <select id="location-parent" name="parent_id">
+          {% if can_manage_at_root %}<option value="">Agency root</option>{% else %}<option value="">Choose an active parent</option>{% endif %}
+          {% for loc in active_locations %}
+          <option value="{{ loc.id }}">{{ loc.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit">Apply location action</button>
+    </form>
+  </section>
 
   {% if kind_counts %}
   <div class="location-summary">
@@ -22,53 +69,34 @@
 
   {% if locations %}
   <div class="location-list">
+    <div class="table-scroll">
     <table class="data-table" aria-label="Manageable storage locations">
       <thead>
-        <tr>
-          <th>Name</th>
-          <th>Kind</th>
-          <th>State</th>
-          <th>Parent</th>
-          <th>History</th>
-        </tr>
+        <tr><th>Name</th><th>Kind</th><th>State</th><th>Path</th><th>History</th></tr>
       </thead>
       <tbody>
         {% for loc in locations %}
         <tr class="{{ loc.state|lower }}">
-          <td>
-            {{ loc.name }}
-            {% if loc.state == 'RETIRED' %}
-            <span class="badge badge-retired">Retired</span>
-            {% endif %}
-          </td>
+          <td>{{ loc.name }}{% if loc.state == 'RETIRED' %} <span class="badge badge-retired">Retired</span>{% endif %}</td>
           <td>{{ loc.kind }}</td>
-          <td>
-            {% if loc.state == 'ACTIVE' %}
-            <span class="badge badge-active">{{ loc.state }}</span>
-            {% elif loc.state == 'RETIRED' %}
-            <span class="badge badge-retired">{{ loc.state }}</span>
-            {% else %}
-            <span class="badge badge-{{ loc.state|lower }}">{{ loc.state }}</span>
-            {% endif %}
-          </td>
-          <td>
-            {% if loc.parent_name %}
-            {{ loc.parent_name }}
-            {% else %}
-            <span class="text-muted">(Agency root)</span>
-            {% endif %}
-          </td>
+          <td>{% if loc.state == 'ACTIVE' %}<span class="badge badge-active">{{ loc.state }}</span>{% else %}<span class="badge badge-retired">{{ loc.state }}</span>{% endif %}</td>
+          <td>{{ loc.path }}</td>
           <td>{{ loc.event_count }} change{% if loc.event_count != 1 %}s{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
+    </div>
   </div>
+  {% if locations.has_other_pages %}
+  <nav aria-label="Location pages">
+    {% if locations.has_previous %}<a href="?page={{ locations.previous_page_number }}">Previous</a>{% endif %}
+    <span>Page {{ locations.number }} of {{ locations.paginator.num_pages }}</span>
+    {% if locations.has_next %}<a href="?page={{ locations.next_page_number }}">Next</a>{% endif %}
+  </nav>
+  {% endif %}
   {% else %}
-  <div class="alert alert-info">
-    <p>No storage locations found. You can create your first location using the import sheet or navigate to the import page.</p>
-  </div>
+  <div class="alert alert-info"><p>No storage locations are in your management scope.</p></div>
   {% endif %}
 </div>
-
 {% endblock %}

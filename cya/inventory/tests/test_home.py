@@ -1,7 +1,9 @@
 """Inventory landing-page navigation, grouping and permission visibility (issue #717)."""
 
 import re
+from unittest.mock import patch
 
+from django.db import DatabaseError
 from django.template.loader import render_to_string
 from django.test import RequestFactory
 
@@ -113,6 +115,33 @@ class InventoryHomePageTests(CatalogCase):
         titles = self.titles(self.page(self.crew))
         self.assertEqual(list(titles), ["property"])
         self.assertEqual(titles["property"], ["My property", "Property incidents"])
+
+    def test_storage_locations_card_matches_scoped_page_access(self):
+        location_id = self.invoke(
+            create_location, name="Synthetic managed storage shelf", kind="ORDINARY"
+        ).body["location_id"]
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="manage_storage",
+                location_id=location_id,
+                effect="ALLOW",
+                **self.context(self.admin),
+            )
+        self.assertIn(
+            "Storage locations", self.titles(self.page(self.supervisor))["administration"]
+        )
+
+    def test_inventory_home_fails_closed_if_permission_lookup_errors(self):
+        request = RequestFactory().get("/inventory/")
+        request.cya_user = self.admin
+        with (
+            test_agency_modules({INVENTORY}),
+            patch("cya.inventory.access.current_entries", side_effect=DatabaseError),
+        ):
+            response = inventory_home(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Storage locations")
 
     def test_holds_link_follows_stock_visibility_not_adjust(self):
         location_id = self.invoke(

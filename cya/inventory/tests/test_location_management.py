@@ -1,15 +1,20 @@
 """Storage-location management view tests (issue #726)."""
 
 import time
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.test.client import Client
 from django.urls import reverse
 
 from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY
+from cya.accounts.models import Organization
 from cya.checklists.tests.support import ChecklistCase
+from cya.core.models import AuditEvent
 from cya.inventory.access import current_entries, current_role_ids
 from cya.inventory.commands import create_location, rename_location
+from cya.inventory.grants import set_inventory_grant
 from cya.inventory.location_management import _manageable_location_ids
 from cya.inventory.models import StorageLocation
 from cya.routing.modules import INVENTORY, test_agency_modules
@@ -35,14 +40,48 @@ class LocationManagementViewTests(ChecklistCase):
         client.cookies["cya_session"] = session.session_key
         return client.get(url)
 
+    def client_post(self, user, url, data):
+        """Make a POST as a project-authenticated user."""
+        client = Client()
+        session = client.session
+        session[SESSION_USER_KEY] = str(user.pk)
+        session[SESSION_AUTH_TIME_KEY] = int(time.time())
+        session.save()
+        client.cookies["cya_session"] = session.session_key
+        return client.post(url, data)
+
+    def grant_storage(self, role, location_id, effect):
+        with test_agency_modules({INVENTORY}):
+            return set_inventory_grant(
+                built_in_role=role,
+                permission="manage_storage",
+                location_id=location_id,
+                effect=effect,
+                **self.context(self.admin),
+            )
+
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
-    def test_accessible_without_manage_storage_permission(self):
+    def test_denies_page_without_manage_storage_permission(self):
         """A user without manage_storage cannot access the page."""
         response = self.client_get(self.crew, reverse("location-manage"))
         self.assertEqual(response.status_code, 403)
+        denied_post = self.client_post(
+            self.crew,
+            reverse("location-manage"),
+            {"action": "create", "name": "Must not be created", "kind": "ORDINARY"},
+        )
+        self.assertEqual(denied_post.status_code, 403)
+        self.assertFalse(StorageLocation.objects.filter(name="Must not be created").exists())
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="MANAGE_STORAGE_LOCATIONS",
+                outcome="DENIED",
+                actor_user=self.crew,
+            ).exists()
+        )
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
-    def test_accessible_with_manage_storage_at_root(self):
+    def test_allows_page_with_manage_storage_at_root(self):
         """A user with manage_storage at agency root can access the page."""
         response = self.client_get(self.admin, reverse("location-manage"))
         self.assertEqual(response.status_code, 200)
@@ -57,6 +96,16 @@ class LocationManagementViewTests(ChecklistCase):
         content = response.content.decode("utf-8")
         self.assertIn("Storage locations", content)
         self.assertIn(reverse("location-manage"), content)
+
+        response = self.client_get(self.crew, reverse("inventory-home"))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, reverse("location-manage"))
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_unsubscribed_inventory_route_returns_not_found(self):
+        with test_agency_modules(set()):
+            response = self.client_get(self.admin, reverse("location-manage"))
+        self.assertEqual(response.status_code, 404)
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
     def test_renders_location_list(self):
@@ -153,6 +202,70 @@ class LocationManagementViewTests(ChecklistCase):
         self.assertIn("(Agency root)", content)
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_scoped_manager_sees_only_granted_subtree_and_no_parent_name(self):
+        parent = StorageLocation.objects.create(
+            organization=self.org, name="Private parent name", kind="ORDINARY", state="ACTIVE"
+        )
+        child = StorageLocation.objects.create(
+            organization=self.org,
+            name="Scoped cabinet",
+            kind="ORDINARY",
+            state="ACTIVE",
+            parent=parent,
+        )
+        StorageLocation.objects.create(
+            organization=self.org,
+            name="Scoped shelf",
+            kind="ORDINARY",
+            state="ACTIVE",
+            parent=child,
+        )
+        StorageLocation.objects.create(
+            organization=self.org, name="Unmanaged location", kind="ORDINARY", state="ACTIVE"
+        )
+        self.grant_storage("SUPERVISOR", child.pk, "ALLOW")
+
+        response = self.client_get(self.supervisor, reverse("location-manage"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Scoped cabinet")
+        self.assertContains(response, "Scoped shelf")
+        self.assertContains(response, "Parent outside your management scope")
+        self.assertNotContains(response, "Private parent name")
+        self.assertNotContains(response, "Unmanaged location")
+        denied_change = self.client_post(
+            self.supervisor,
+            reverse("location-manage"),
+            {"action": "retire", "location_id": str(parent.pk)},
+        )
+        self.assertEqual(denied_change.status_code, 403)
+        parent.refresh_from_db()
+        self.assertEqual(parent.state, "ACTIVE")
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_denied_location_is_not_shown_even_with_root_access(self):
+        hidden = StorageLocation.objects.create(
+            organization=self.org, name="Denied subtree", kind="ORDINARY", state="ACTIVE"
+        )
+        self.grant_storage("ADMINISTRATOR", hidden.pk, "DENY")
+
+        response = self.client_get(self.admin, reverse("location-manage"))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Denied subtree")
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_other_organization_locations_are_never_shown(self):
+        other = Organization.objects.create(name="Other Synthetic Agency", station_zone="UTC")
+        StorageLocation.objects.create(
+            organization=other,
+            name="Other agency confidential location",
+            kind="ORDINARY",
+            state="ACTIVE",
+        )
+        response = self.client_get(self.admin, reverse("location-manage"))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Other agency confidential location")
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
     def test_shows_event_count(self):
         """The page shows the number of events for each location."""
         # Use the audited commands so event rows have valid command receipts.
@@ -165,6 +278,134 @@ class LocationManagementViewTests(ChecklistCase):
         content = response.content.decode("utf-8")
         self.assertIn("Location", content)
         self.assertIn("2 changes", content)
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_location_actions_use_audited_commands_and_preserve_history(self):
+        url = reverse("location-manage")
+        created = self.client_post(
+            self.admin,
+            url,
+            {"action": "create", "name": "Created through page", "kind": "QUARANTINE"},
+        )
+        self.assertEqual(created.status_code, 302)
+        location = StorageLocation.objects.get(name="Created through page")
+        self.assertEqual(location.kind, "QUARANTINE")
+        self.assertEqual(
+            self.client_post(
+                self.admin,
+                url,
+                {"action": "create", "name": "Destination through page", "kind": "ORDINARY"},
+            ).status_code,
+            302,
+        )
+        destination = StorageLocation.objects.get(name="Destination through page")
+
+        renamed = self.client_post(
+            self.admin,
+            url,
+            {
+                "action": "rename",
+                "location_id": str(location.pk),
+                "name": "Renamed through page",
+            },
+        )
+        self.assertEqual(renamed.status_code, 302)
+        self.assertEqual(
+            self.client_post(
+                self.admin,
+                url,
+                {
+                    "action": "move",
+                    "location_id": str(location.pk),
+                    "parent_id": str(destination.pk),
+                },
+            ).status_code,
+            302,
+        )
+        self.assertEqual(
+            self.client_post(
+                self.admin,
+                url,
+                {"action": "retire", "location_id": str(location.pk)},
+            ).status_code,
+            302,
+        )
+        self.assertEqual(
+            self.client_post(
+                self.admin,
+                url,
+                {"action": "restore", "location_id": str(location.pk)},
+            ).status_code,
+            302,
+        )
+        location.refresh_from_db()
+        self.assertEqual(location.state, "ACTIVE")
+        self.assertEqual(location.events.count(), 5)
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_location_actions_report_duplicate_names_cycles_and_retire_guards(self):
+        root = StorageLocation.objects.create(
+            organization=self.org, name="Root for actions", kind="ORDINARY", state="ACTIVE"
+        )
+        child = StorageLocation.objects.create(
+            organization=self.org,
+            name="Child for actions",
+            kind="ORDINARY",
+            state="ACTIVE",
+            parent=root,
+        )
+        url = reverse("location-manage")
+        duplicate = self.client_post(
+            self.admin,
+            url,
+            {"action": "create", "name": "Root for actions", "kind": "ORDINARY"},
+        )
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertContains(duplicate, "already exists", status_code=409)
+
+        cycle = self.client_post(
+            self.admin,
+            url,
+            {"action": "move", "location_id": str(root.pk), "parent_id": str(child.pk)},
+        )
+        self.assertEqual(cycle.status_code, 409)
+        self.assertContains(cycle, "beneath itself", status_code=409)
+
+        blocked_retire = self.client_post(
+            self.admin, url, {"action": "retire", "location_id": str(root.pk)}
+        )
+        self.assertEqual(blocked_retire.status_code, 409)
+        self.assertContains(blocked_retire, "active child", status_code=409)
+
+        malformed = self.client_post(
+            self.admin,
+            url,
+            {"action": "create", "name": "", "kind": "ORDINARY"},
+        )
+        self.assertEqual(malformed.status_code, 400)
+        self.assertContains(malformed, "non-empty location name", status_code=400)
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_location_mutation_is_refused_during_view_as(self):
+        from cya.inventory import location_management
+        from cya.view_as.context import ViewAsRefused
+
+        request = RequestFactory().post(
+            reverse("location-manage"),
+            {"action": "create", "name": "No write", "kind": "ORDINARY"},
+        )
+        request.cya_user = self.admin
+        with (
+            patch("cya.view_as.context.current_frame", return_value=SimpleNamespace()),
+            patch(
+                "cya.view_as.context.refuse",
+                side_effect=ViewAsRefused("STORAGE_LOCATION_MANAGE"),
+            ),
+            patch("cya.inventory.location_management.commands.create_location") as create,
+            self.assertRaises(ViewAsRefused),
+        ):
+            location_management._run_location_action(request, self.admin)
+        create.assert_not_called()
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
     def test_empty_state_message(self):
@@ -270,3 +511,34 @@ class ManageableLocationIdsTest(ChecklistCase):
             include_retired=True,
         )
         self.assertIn(retired_child.id, manageable_with_retired)
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_location_tree_query_count_is_constant_as_location_count_grows(self):
+        user = self.admin
+        roles = current_role_ids(user)
+        entries = current_entries(organization_id=self.org.pk, role_ids=roles)
+        for index in range(5):
+            StorageLocation.objects.create(
+                organization=self.org,
+                name=f"Query location {index:02d}",
+                kind="ORDINARY",
+                state="ACTIVE",
+            )
+
+        with self.assertNumQueries(1):
+            five = _manageable_location_ids(
+                organization_id=self.org.pk, role_ids=roles, entries=entries
+            )
+        for index in range(5, 50):
+            StorageLocation.objects.create(
+                organization=self.org,
+                name=f"Query location {index:02d}",
+                kind="ORDINARY",
+                state="ACTIVE",
+            )
+        with self.assertNumQueries(1):
+            fifty = _manageable_location_ids(
+                organization_id=self.org.pk, role_ids=roles, entries=entries
+            )
+        self.assertEqual(len(five), 5)
+        self.assertEqual(len(fifty), 50)
