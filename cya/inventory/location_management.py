@@ -6,7 +6,6 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 
 from cya.accounts.returns import sign_in_redirect
-from cya.inventory import commands
 from cya.inventory.access import current_entries, current_role_ids, resolve_access
 from cya.inventory.models import StorageLocation, StorageLocationEvent
 from cya.shell.views import deny_section
@@ -20,32 +19,12 @@ def _deny_access(request, user):
 def _manageable_location_ids(*, organization_id, role_ids, entries):
     """Return active locations where the actor can manage storage.
 
-    Walk the tenant's location tree once, carrying the manage_storage decision.
-    The page can then paginate only locations that the actor may manage, without
-    exposing names or counts from locations outside their scope.
+    Uses the existing resolve_access function to check manage_storage permission
+    at each location, including inheritance from parent locations.
     """
-    scoped_effects = {}
-    root_entries = ()
-    for entry in entries:
-        if entry.permission != "manage_storage" or entry.role_id not in role_ids:
-            continue
-        if entry.location_id is None:
-            root_entries += (entry,)
-        else:
-            scoped_effects[(entry.location_id, entry.role_id)] = entry.effect
+    from cya.inventory.access import location_path
 
-    root_allowed = resolve_access(
-        role_ids=role_ids,
-        permission="manage_storage",
-        location_path=(None,),
-        entries=root_entries,
-    ).allowed
-
-    has_scoped_allow = any(effect == "ALLOW" for effect in scoped_effects.values())
-    if not root_allowed and not has_scoped_allow:
-        return set()
-
-    # Build parent and state maps for all locations
+    # Get all locations with their IDs, parent IDs, and states
     rows = list(
         StorageLocation.objects.filter(organization_id=organization_id).values_list(
             "id", "parent_id", "state"
@@ -57,47 +36,27 @@ def _manageable_location_ids(*, organization_id, role_ids, entries):
     }
     states = {str(location_id): state for location_id, _parent_id, state in rows}
 
-    # Build children mapping
-    children = {}
-    for location_id, parent_id in parents.items():
-        if parent_id is not None and parent_id not in parents:
-            raise ValueError("invalid location hierarchy")
-        children.setdefault(parent_id, []).append(location_id)
-
-    # Walk hierarchy, tracking effective manage_storage per role
-    current = {}
-    missing = object()
     manageable = set()
-    visited = set()
-    stack = [(location_id, False, None) for location_id in reversed(children.get(None, ()))]
-    while stack:
-        location_id, exiting, changes = stack.pop()
-        if exiting:
-            for role_id, previous in changes:
-                if previous is missing:
-                    current.pop(role_id, None)
-                else:
-                    current[role_id] = previous
+    for location_id, parent_id, state in rows:
+        # Only consider active locations
+        if state != "ACTIVE":
             continue
 
-        if location_id in visited:
-            raise ValueError("invalid location hierarchy")
-        visited.add(location_id)
+        # Build the path from this location to root
+        try:
+            path = location_path(str(location_id), organization_id=organization_id)
+        except ValueError:
+            # Invalid hierarchy - skip this location
+            continue
 
-        changes = []
-        for role_id in role_ids:
-            effect = scoped_effects.get((location_id, role_id))
-            if effect is not None:
-                changes.append((role_id, current.get(role_id, missing)))
-                current[role_id] = effect
-
-        if states[location_id] == "ACTIVE" and "ALLOW" in current.values():
+        # Check if the user has manage_storage at this location (including inheritance)
+        if resolve_access(
+            role_ids=role_ids,
+            permission="manage_storage",
+            location_path=path,
+            entries=entries,
+        ).allowed:
             manageable.add(location_id)
-
-        stack.append((location_id, True, changes))
-        stack.extend(
-            (child_id, False, None) for child_id in reversed(children.get(location_id, ()))
-        )
 
     return manageable
 
@@ -157,7 +116,8 @@ def location_management(request):
         # Fetch event counts in a single query using aggregation
         event_counts = (
             StorageLocationEvent.objects.filter(
-                location_id__in=manageable_ids, event_type__in=("CREATE", "RENAME", "MOVE", "RETIRE", "RESTORE")
+                location_id__in=manageable_ids,
+                event_type__in=("CREATED", "RENAMED", "MOVED", "RETIRED", "RESTORED"),
             )
             .values("location_id")
             .annotate(count=models.Count("id"))
