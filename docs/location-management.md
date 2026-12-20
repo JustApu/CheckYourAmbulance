@@ -22,11 +22,13 @@ To access the storage-location management page:
 
 The page displays:
 
-- **Manageable locations** for the current organization, with 50 rows per page
+- **Manageable locations** for the current organization, with 50 rows per page and search by name or path
 - **Location details:** path, name, kind (ORDINARY, QUARANTINE, IN_TRANSIT), and state (ACTIVE, RETIRED)
 - **Parent relationships:** names appear only when the parent is also in the user's management scope
 - **Event history:** count of changes (CREATE, RENAME, MOVE, RETIRE, RESTORE events)
 - **Location summary:** counts by kind
+
+The action form lists up to 100 matching locations per selector. Use the independent target and parent searches by name or path to find locations in different branches. Rows are ordered by hierarchy path, then name.
 
 ### Location Types
 
@@ -49,7 +51,7 @@ The page displays:
 
 ### Location Operations
 
-Use the Location action form to create, rename, move, retire, or restore a location. Creating and moving can target the agency root only when the user has root-level `manage_storage`; otherwise choose an active manageable parent. A refusal is shown on the page and does not partially apply the requested change.
+Use the Location action form to create, rename, move, retire, or restore a location. Search by name or path first when the desired location is not in the action list; target and parent searches are independent. Creating and moving can target the agency root only when the user has root-level `manage_storage`; otherwise choose an active manageable parent. A refusal is shown on the page and does not partially apply the requested change.
 
 #### Creating a Location
 

@@ -4,6 +4,8 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.db import DatabaseError
+from django.template.loader import render_to_string
 from django.test import RequestFactory, override_settings
 from django.test.client import Client
 from django.urls import reverse
@@ -242,6 +244,32 @@ class LocationManagementViewTests(ChecklistCase):
         self.assertEqual(parent.state, "ACTIVE")
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_scoped_manager_must_choose_parent_without_permission_denial_audit(self):
+        location = StorageLocation.objects.create(
+            organization=self.org, name="Scoped action root", kind="ORDINARY", state="ACTIVE"
+        )
+        self.grant_storage("SUPERVISOR", location.pk, "ALLOW")
+        before = AuditEvent.objects.filter(
+            action="MANAGE_STORAGE_LOCATIONS", outcome="DENIED", actor_user=self.supervisor
+        ).count()
+
+        response = self.client_post(
+            self.supervisor,
+            reverse("location-manage"),
+            {"action": "create", "name": "Missing parent", "kind": "ORDINARY"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(response, "Choose an active parent location", status_code=400)
+        self.assertFalse(StorageLocation.objects.filter(name="Missing parent").exists())
+        self.assertEqual(
+            AuditEvent.objects.filter(
+                action="MANAGE_STORAGE_LOCATIONS", outcome="DENIED", actor_user=self.supervisor
+            ).count(),
+            before,
+        )
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
     def test_denied_location_is_not_shown_even_with_root_access(self):
         hidden = StorageLocation.objects.create(
             organization=self.org, name="Denied subtree", kind="ORDINARY", state="ACTIVE"
@@ -276,8 +304,10 @@ class LocationManagementViewTests(ChecklistCase):
         self.assertEqual(response.status_code, 200)
 
         content = response.content.decode("utf-8")
-        self.assertIn("Location", content)
-        self.assertIn("2 changes", content)
+        self.assertRegex(
+            content,
+            r"(?s)<tr[^>]*>\s*<td>Renamed Location.*?2 changes\s*</td>\s*</tr>",
+        )
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
     def test_location_actions_use_audited_commands_and_preserve_history(self):
@@ -386,6 +416,30 @@ class LocationManagementViewTests(ChecklistCase):
         self.assertContains(malformed, "non-empty location name", status_code=400)
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_database_error_during_post_is_retryable_not_a_permission_denial(self):
+        before = AuditEvent.objects.filter(
+            action="MANAGE_STORAGE_LOCATIONS", outcome="DENIED", actor_user=self.admin
+        ).count()
+        with patch(
+            "cya.inventory.location_management.commands.create_location",
+            side_effect=DatabaseError,
+        ):
+            response = self.client_post(
+                self.admin,
+                reverse("location-manage"),
+                {"action": "create", "name": "Will retry", "kind": "ORDINARY"},
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertContains(response, "Please retry", status_code=503)
+        self.assertEqual(
+            AuditEvent.objects.filter(
+                action="MANAGE_STORAGE_LOCATIONS", outcome="DENIED", actor_user=self.admin
+            ).count(),
+            before,
+        )
+        self.assertFalse(StorageLocation.objects.filter(name="Will retry").exists())
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
     def test_location_mutation_is_refused_during_view_as(self):
         from cya.inventory import location_management
         from cya.view_as.context import ViewAsRefused
@@ -408,13 +462,76 @@ class LocationManagementViewTests(ChecklistCase):
         create.assert_not_called()
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_offboarding_post_is_refused_before_location_write(self):
+        from uuid import uuid4
+
+        from cya.inventory.location_management import location_management
+        from cya.view_as.context import OffboardingContext, bind
+        from cya.view_as.middleware import read_only_response
+
+        location_id = StorageLocation.objects.create(
+            organization=self.org, name="Offboarding visible shelf", kind="ORDINARY", state="ACTIVE"
+        ).pk
+        request = RequestFactory().post(
+            reverse("location-manage"),
+            {"action": "create", "name": "Must stay read only", "kind": "ORDINARY"},
+        )
+        request.cya_user = self.admin
+        context = OffboardingContext(
+            user_id=str(self.admin.pk),
+            agency_id=str(self.org.pk),
+            offboarding_id=str(uuid4()),
+        )
+        with bind(context, request=request) as frame:
+            response = read_only_response(
+                request,
+                frame,
+                location_management,
+                readable=lambda _route_name: True,
+                allow_downloads=True,
+                refused_text="This agency is read-only.",
+                unavailable_text="Read-only audit unavailable.",
+                audit=False,
+            )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(StorageLocation.objects.filter(name="Must stay read only").exists())
+        self.assertTrue(StorageLocation.objects.filter(pk=location_id).exists())
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
+    def test_action_lists_are_capped_and_accessible_search_is_present(self):
+        for index in range(105):
+            StorageLocation.objects.create(
+                organization=self.org,
+                name=f"Many scoped locations {index:03d}",
+                kind="ORDINARY",
+                state="ACTIVE",
+            )
+        response = self.client_get(self.admin, reverse("location-manage"))
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode("utf-8")
+        self.assertEqual(content.count('name="location_id"'), 1)
+        self.assertIn("Many scoped locations 099", content)
+        self.assertNotIn("Many scoped locations 100", content)
+        self.assertContains(response, "Action lists show up to 100 matches each")
+        self.assertContains(response, 'aria-label="Manageable storage locations table"')
+        self.assertContains(response, 'id="location-search"')
+        self.assertContains(response, 'id="action-target-search"')
+        self.assertContains(response, 'id="action-parent-search"')
+        self.assertContains(response, 'for="location-action"')
+        self.assertContains(response, 'for="location-target"')
+        css = render_to_string("shell/shell.css")
+        self.assertIn("width: min(100%, 40rem)", css)
+        self.assertIn(".table-scroll { max-width: 100%; overflow-x: auto", css)
+        self.assertIn(":focus-visible { outline: 3px solid", css)
+
+    @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
     def test_empty_state_message(self):
         """When no locations exist, the page shows an informative message."""
         response = self.client_get(self.admin, reverse("location-manage"))
         self.assertEqual(response.status_code, 200)
 
         content = response.content.decode("utf-8")
-        self.assertIn("No storage locations found", content)
+        self.assertIn("No storage locations are in your management scope", content)
 
 
 class ManageableLocationIdsTest(ChecklistCase):

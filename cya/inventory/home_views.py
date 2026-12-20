@@ -395,21 +395,14 @@ def home(request):
         can_import = _may_enter_import(user)
         can_export = bool(export_kinds(user))
 
-        # Keep the landing-page link in step with the page's location-by-location gate.
-        from cya.inventory.location_management import _manageable_location_ids
-
+        # Keep this inexpensive. The page performs location-by-location checks; the card
+        # can be visible to a manager whose tree is too large for that page to display.
         can_manage_storage_locations = resolve_access(
             role_ids=inventory_roles,
             permission="manage_storage",
             location_path=(None,),
             entries=inventory_entries,
-        ).allowed or bool(
-            _manageable_location_ids(
-                organization_id=user.organization_id,
-                role_ids=inventory_roles,
-                entries=inventory_entries,
-            )
-        )
+        ).allowed or access.anywhere("manage_storage")
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False

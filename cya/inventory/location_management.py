@@ -1,5 +1,6 @@
 """Storage-location administration page (SPEC 10.4, issue #726)."""
 
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from django.core.paginator import Paginator
@@ -20,6 +21,7 @@ from cya.shell.views import deny_section
 
 MAX_LOCATION_ROWS = 5000
 LOCATIONS_PER_PAGE = 50
+ACTION_CHOICES_LIMIT = 100
 
 
 class LocationTreeTooLarge(ValueError):
@@ -101,7 +103,7 @@ def _command_context(user):
     }
 
 
-def _run_location_action(request, user):
+def _run_location_action(request, user, *, can_manage_at_root=False):
     """Validate a form action and execute it through the audited location commands."""
     from cya.view_as.context import current_frame, refuse
 
@@ -116,6 +118,8 @@ def _run_location_action(request, user):
         location_id = post.get("location_id", "").strip()
         parent_value = post.get("parent_id", "").strip()
         parent_id = parent_value or None
+        if action in {"create", "move"} and parent_id is None and not can_manage_at_root:
+            return "Choose an active parent location.", 400
         if action == "create":
             name = post.get("name", "")
             kind = post.get("kind", "")
@@ -202,16 +206,22 @@ def location_management(request):
         action_message = None
         action_status = 200
         if request.method == "POST":
-            action_message, action_status = _run_location_action(request, user)
+            action_message, action_status = _run_location_action(
+                request, user, can_manage_at_root=can_manage_at_root
+            )
             if action_status == 403:
                 return _deny_access(request, user)
             if action_status == 303:
-                return redirect(f"{reverse('location-manage')}?saved=1")
+                parameters = {
+                    key: request.POST.get(key, "").strip()
+                    for key in ("q", "target_q", "parent_q")
+                    if request.POST.get(key, "").strip()
+                }
+                suffix = f"&{urlencode(parameters)}" if parameters else ""
+                return redirect(f"{reverse('location-manage')}?saved=1{suffix}")
 
         location_rows = [row for row in rows if row["id"] in manageable]
-        parent_data = {
-            str(row["id"]): row["name"] for row in location_rows if row["id"] in manageable
-        }
+        parent_data = {str(row["id"]): row["name"] for row in location_rows}
         names_by_id = {str(row["id"]): row["name"] for row in location_rows}
         ordered_locations = []
         kind_counts = {}
@@ -236,6 +246,35 @@ def location_management(request):
             )
             kind_counts[row["kind"]] = kind_counts.get(row["kind"], 0) + 1
 
+        ordered_locations.sort(
+            key=lambda row: (row["path"].casefold(), row["name"].casefold(), str(row["id"]))
+        )
+        query = (request.POST if request.method == "POST" else request.GET).get("q", "").strip()
+        target_query = (
+            (request.POST if request.method == "POST" else request.GET).get("target_q", "").strip()
+        )
+        parent_query = (
+            (request.POST if request.method == "POST" else request.GET).get("parent_q", "").strip()
+        )
+        filtered_locations = [
+            row
+            for row in ordered_locations
+            if not query or query.casefold() in row["path"].casefold()
+        ]
+        target_matches = [
+            row
+            for row in ordered_locations
+            if not target_query or target_query.casefold() in row["path"].casefold()
+        ]
+        parent_matches = [
+            row
+            for row in ordered_locations
+            if row["state"] == "ACTIVE"
+            and (not parent_query or parent_query.casefold() in row["path"].casefold())
+        ]
+        target_locations = target_matches[:ACTION_CHOICES_LIMIT]
+        active_locations = parent_matches[:ACTION_CHOICES_LIMIT]
+
         manageable_ids = list(manageable)
         event_counts = (
             StorageLocationEvent.objects.filter(
@@ -249,11 +288,12 @@ def location_management(request):
         for row in ordered_locations:
             row["event_count"] = event_counts_dict.get(row["id"], 0)
 
-        page = Paginator(ordered_locations, LOCATIONS_PER_PAGE).get_page(request.GET.get("page"))
-        active_locations = [row for row in ordered_locations if row["state"] == "ACTIVE"]
+        page = Paginator(filtered_locations, LOCATIONS_PER_PAGE).get_page(request.GET.get("page"))
+    except DatabaseError:
+        return HttpResponse("Storage locations could not be loaded. Please retry.", status=503)
     except LocationTreeTooLarge:
         return HttpResponse("The location list is too large to display safely.", status=503)
-    except (DatabaseError, ValueError):
+    except ValueError:
         return _deny_access(request, user)
 
     saved = request.GET.get("saved") == "1"
@@ -262,7 +302,12 @@ def location_management(request):
         "inventory/location-management.html",
         {
             "locations": page,
-            "all_locations": ordered_locations,
+            "all_locations": target_locations,
+            "has_more_target_locations": len(target_matches) > ACTION_CHOICES_LIMIT,
+            "has_more_parent_locations": len(parent_matches) > ACTION_CHOICES_LIMIT,
+            "query": query,
+            "target_query": target_query,
+            "parent_query": parent_query,
             "kind_counts": kind_counts,
             "active_locations": active_locations,
             "can_manage_at_root": can_manage_at_root,

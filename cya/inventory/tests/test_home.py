@@ -11,6 +11,7 @@ from cya.inventory.commands import create_location, retire_location
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.home_views import INVENTORY_GROUPS, INVENTORY_LINKS
 from cya.inventory.home_views import home as inventory_home
+from cya.inventory.location_management import LocationTreeTooLarge
 from cya.inventory.tests.test_catalog import CatalogCase
 from cya.routing.modules import INVENTORY, test_agency_modules
 
@@ -142,6 +143,26 @@ class InventoryHomePageTests(CatalogCase):
             response = inventory_home(request)
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Storage locations")
+
+    def test_large_location_tree_does_not_hide_other_inventory_cards(self):
+        location_id = self.invoke(
+            create_location, name="Large tree managed shelf", kind="ORDINARY"
+        ).body["location_id"]
+        with test_agency_modules({INVENTORY}):
+            set_inventory_grant(
+                built_in_role="SUPERVISOR",
+                permission="manage_storage",
+                location_id=location_id,
+                effect="ALLOW",
+                **self.context(self.admin),
+            )
+        with patch(
+            "cya.inventory.location_management._location_rows",
+            side_effect=LocationTreeTooLarge,
+        ):
+            titles = self.titles(self.page(self.supervisor))
+        self.assertIn("Storage locations", titles["administration"])
+        self.assertIn("My property", titles["property"])
 
     def test_holds_link_follows_stock_visibility_not_adjust(self):
         location_id = self.invoke(
