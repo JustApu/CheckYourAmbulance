@@ -19,6 +19,7 @@ from cya.inventory import home_views as inventory_home_views
 from cya.inventory import import_views as inventory_import_views
 from cya.inventory import incident_file_views as inventory_incident_file_views
 from cya.inventory import incident_views as inventory_incident_views
+from cya.inventory import location_management as inventory_location_management
 from cya.inventory import property_audit_views as inventory_property_audit_views
 from cya.inventory import property_views as inventory_property_views
 from cya.inventory import recall_views as inventory_recall_views
@@ -30,7 +31,6 @@ from cya.inventory import scan_views as inventory_scan_views
 from cya.inventory import stock_views as inventory_stock_views
 from cya.inventory import supplier_views as inventory_supplier_views
 from cya.inventory import threshold_views as inventory_threshold_views
-from cya.inventory import location_management as inventory_location_management
 from cya.inventory import transaction_views as inventory_transaction_views
 from cya.inventory import transfer_views as inventory_transfer_views
 from cya.inventory import withdrawal_views as inventory_withdrawal_views
