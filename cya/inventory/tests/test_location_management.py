@@ -1,10 +1,13 @@
 """Storage-location management view tests (issue #726)."""
 
+import time
+
 from django.test import override_settings
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY
 from cya.checklists.tests.support import ChecklistCase
 from cya.inventory.access import current_entries, current_role_ids
 from cya.inventory.location_management import _manageable_location_ids
@@ -23,7 +26,11 @@ class LocationManagementViewTests(ChecklistCase):
     def client_get(self, user, url):
         """Helper to make a GET request as a user."""
         client = Client()
-        client.force_login(user)
+        session = client.session
+        session[SESSION_USER_KEY] = str(user.pk)
+        session[SESSION_AUTH_TIME_KEY] = int(time.time())
+        session.save()
+        client.cookies["cya_session"] = session.session_key
         return client.get(url)
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
