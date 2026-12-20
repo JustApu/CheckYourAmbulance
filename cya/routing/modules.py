@@ -26,6 +26,7 @@ from django.http import HttpResponse, HttpResponseNotFound
 from cya.inventory import registry as inventory_registry
 from cya.routing.context import ROUTING_ALIAS, selected
 from cya.routing.models import MODULE_INVENTORY, MODULE_KEYS, MODULE_VEHICLE_CHECKS
+from cya.vehicle_checks import registry as vehicle_checks_registry
 
 CORE = "core"
 VEHICLE_CHECKS = MODULE_VEHICLE_CHECKS
@@ -239,7 +240,8 @@ VEHICLE_CHECKS_ROUTES = frozenset(
         "vehicle-live-updates",
     }
 )
-# The inventory module registers its own routes (issue #692).
+# The vehicle checks and inventory modules register their own routes (issue #723, #692).
+VEHICLE_CHECKS_ROUTES = vehicle_checks_registry.ROUTES
 INVENTORY_ROUTES = inventory_registry.ROUTES
 # SPEC §10.16 INT-1, INT-2 (issue #610): only while the agency has both modules.
 BOTH_ROUTES = frozenset({"inspection-item-catalog-map"})
