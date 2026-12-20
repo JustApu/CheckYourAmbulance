@@ -441,9 +441,7 @@ deficiency_photo deficiency_photo_event deficiency_scope_expansion
 """.split()
 )
 
-MUTABLE_TABLES = frozenset(
-    "expiry_warning_setting",
-)
+MUTABLE_TABLES = frozenset({"expiry_warning_setting"})
 
 VERSIONED_TABLES = frozenset(
     """
