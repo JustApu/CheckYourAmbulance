@@ -149,8 +149,8 @@ ROUTES = frozenset(
     }
 )
 
-# Every URL name cya/vehicle_checks/urls.py defines.
-URL_NAMES = ROUTES
+# URL names for view-as route inventory (the live-updates name is a websocket route).
+URL_NAMES = ROUTES - {"vehicle-live-updates"}
 
 # View-as (SPEC TEN-15, issue #414) and offboarding (TEN-14, issue #335) marks, collected by
 # cya.view_as.routes; a URL name listed in neither set is refused there.
