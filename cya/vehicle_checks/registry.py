@@ -179,6 +179,7 @@ VIEW_AS_READABLE = frozenset(
         "status",
         "status-vehicle",
         "status-vehicle-panel",
+        "vehicle-live-updates",
         "crew-assignment-settings",
         "inspection-session-settings",
         "deficiency-configuration",
