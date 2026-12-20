@@ -646,7 +646,7 @@ URLCONFS = (("", "cya.vehicle_checks.urls"),)
 # Organization seeders -------------------------------------------------------------------------
 
 # Organization-level data that the module seeds for new organizations.
-ORGANIZATION_SEEDERS = MappingProxyType({})
+ORGANIZATION_SEEDERS = ("cya.vehicle_checks.facade.seed_organization",)
 
 # Route fixtures -------------------------------------------------------------------------------
 
