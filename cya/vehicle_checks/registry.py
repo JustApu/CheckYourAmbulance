@@ -441,14 +441,9 @@ deficiency_photo deficiency_photo_event deficiency_scope_expansion
 """.split()
 )
 
-MUTABLE_TABLES = frozenset({"expiry_warning_setting"})
+MUTABLE_TABLES = frozenset()
 
-VERSIONED_TABLES = frozenset(
-    """
-compartment vehicle_system schedule_rule conditional_rule na_rule shared_satisfaction_rule
-stocking_deviation deficiency_category deficiency_severity
-""".split()
-)
+VERSIONED_TABLES = frozenset()
 
 # Tests ----------------------------------------------------------------------------------------
 
