@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 5056)
-Total output lines: 499
-
 """Static module manifest validation and cross-owner dependency scanning."""
 
 from __future__ import annotations
@@ -244,7 +241,13 @@ def owner_for_path(path, owners):
     return selected.pop()
 
 
-def _module_path(module_name, root, *, allow_pare…56 tokens truncated…:
+def _module_path(module_name, root, *, allow_parent=True):
+    if not module_name:
+        return None
+    path = module_name.replace(".", "/")
+    candidates = (path + ".py", path + "/__init__.py")
+    for candidate in candidates:
+        if (root / candidate).is_file():
             return candidate
     if not allow_parent:
         return None
@@ -493,4 +496,3 @@ def check_edges(
         if not covered:
             failures.append((edge, "cross-owner dependency is not declared"))
     return tuple(failures)
-
