@@ -380,7 +380,6 @@ class InventoryLaneTests(unittest.TestCase):
                 self.assertFalse(decision["run-browser-smoke"])
                 self.assertIn("inventory lane", decision["reason"])
 
-
     def test_the_lane_runs_the_issue_s_labels(self):
         self.assertEqual(
             ci_lanes.INVENTORY_LABELS,
