@@ -266,7 +266,7 @@ INVENTORY_GROUPS = (
         "Administration",
         "Configure the catalog, stock settings, directories and inventory access.",
         (
-            "inventory-locations",
+            "location-manage",
             "inventory-catalog",
             "inventory-suppliers",
             "inventory-receipt-types",
