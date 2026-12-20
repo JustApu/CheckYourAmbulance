@@ -129,7 +129,7 @@ INVENTORY_DOCUMENTS = frozenset({"docs/data-model-contracts.md"})
 # Server-rendered template or client-asset paths: cya/<app>/templates/** or cya/<app>/static/**.
 UI_PATH = re.compile(r"^cya/([a-z_]+)/(?:templates|static)/.+")
 # The offline Node harnesses that execute the client scripts.
-HARNESS_PATH = re.compile(r"^cya/[a-z_]+/tests/[a-z_]+_harness\.js$")
+HARNESS_PATH = re.compile(r"^cya/.+/tests/[a-z_]+_harness\.js$")
 
 # The focused offline suites covering each app's server-rendered HTML, including apps whose
 # templates include inspections templates, cross-app page tests, and the shared shell suite.
