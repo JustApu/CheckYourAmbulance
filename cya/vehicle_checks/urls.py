@@ -3,5 +3,4 @@
 Every name here is marked in cya/vehicle_checks/registry.py (URL_NAMES).
 """
 
-
 urlpatterns = []
