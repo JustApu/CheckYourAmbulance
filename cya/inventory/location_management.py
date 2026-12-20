@@ -1,21 +1,20 @@
 """Storage-location administration page (SPEC 10.4, issue #726)."""
 
-from django.db import DatabaseError
+from django.db import DatabaseError, models
 from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 
 from cya.accounts.returns import sign_in_redirect
 from cya.inventory import commands
-from cya.inventory.access import (
-    current_entries,
-    current_role_ids,
-    location_path,
-    resolve_access,
-)
+from cya.inventory.access import current_entries, current_role_ids, resolve_access
 from cya.inventory.models import StorageLocation, StorageLocationEvent
-from cya.routing.modules import CORE, INVENTORY, require_module
 from cya.shell.views import deny_section
+
+
+def _deny_access(request, user):
+    """Return a denial response for unauthorized access."""
+    return deny_section(request, user, "You do not have permission to manage storage locations.")
 
 
 def _manageable_location_ids(*, organization_id, role_ids, entries):
@@ -129,44 +128,48 @@ def location_management(request):
         return _deny_access(request, user)
 
     try:
-        # Get locations that the user can manage (with limited fields for performance)
+        # Get all locations that the user can manage (with limited fields for performance)
+        manageable_ids = list(manageable)
         location_rows = list(
             StorageLocation.objects.filter(organization_id=user.organization_id)
+            .filter(id__in=manageable_ids)
             .values(
                 "id",
                 "name",
                 "kind",
                 "state",
                 "parent_id",
-                # Include event count as a cached value
-                "events__id",  # Forces a SQL COUNT aggregation via JOIN
             )
             .order_by("name")
         )
 
-        # Fetch all parent relationships in a single query to avoid N+1 issues
+        # Fetch all parent relationships in a single query
         parent_ids = {row["parent_id"] for row in location_rows if row["parent_id"]}
         parent_data = {}
         if parent_ids:
             parent_data = {
-                str(loc_id): loc.name
-                for loc_id, loc in StorageLocation.objects.filter(
+                str(id): name
+                for id, name in StorageLocation.objects.filter(
                     organization_id=user.organization_id, id__in=parent_ids
                 ).values_list("id", "name")
             }
 
+        # Fetch event counts in a single query using aggregation
+        event_counts = (
+            StorageLocationEvent.objects.filter(
+                location_id__in=manageable_ids, event_type__in=("CREATE", "RENAME", "MOVE", "RETIRE", "RESTORE")
+            )
+            .values("location_id")
+            .annotate(count=models.Count("id"))
+        )
+        event_counts_dict = {item["location_id"]: item["count"] for item in event_counts}
+
         # Build a flat list of location data for display with parent names
         locations = []
         for row in location_rows:
-            # Count events using the aggregation result
-            event_count = (
-                StorageLocationEvent.objects.filter(
-                    location_id=row["id"], event_type__in=("CREATE", "RENAME", "MOVE", "RETIRE", "RESTORE")
-                )
-                .count()
-            )
+            event_count = event_counts_dict.get(row["id"], 0)
 
-            # Get parent name from batch-fetch results to avoid N+1 queries
+            # Get parent name from batch-fetch results
             parent_name = None
             if row["parent_id"]:
                 parent_name = parent_data.get(str(row["parent_id"]))

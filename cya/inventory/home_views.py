@@ -200,7 +200,7 @@ INVENTORY_LINKS = (
         "can_manage_inventory_access",
     ),
     (
-        "inventory-locations",
+        "location-manage",
         "Storage locations",
         "Manage storage locations (create, rename, move, retire, restore).",
         "can_manage_storage_locations",

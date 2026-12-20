@@ -6,6 +6,7 @@
 <div class="location-management">
   <div class="location-header">
     <p class="text-muted">Manage your storage locations. Locations with <strong>RET</strong> in State are retired and cannot be changed.</p>
+    <p class="text-muted">Created and changed locations must use the import sheet or the <a href="{% url 'inventory-import' %}">Inventory import</a> page.</p>
   </div>
 
   {% if kind_counts %}
@@ -35,7 +36,7 @@
         {% for loc in locations %}
         <tr class="{{ loc.state|lower }}">
           <td>
-            <a href="{% url 'location-manage' loc.id %}">{{ loc.name }}</a>
+            {{ loc.name }}
             {% if loc.state == 'RETIRED' %}
             <span class="badge badge-retired">Retired</span>
             {% endif %}
@@ -51,8 +52,8 @@
             {% endif %}
           </td>
           <td>
-            {% if loc.parent_id %}
-            <a href="{% url 'location-manage' loc.parent_id %}">{{ loc.parent_name }}</a>
+            {% if loc.parent_name %}
+            {{ loc.parent_name }}
             {% else %}
             <span class="text-muted">(Agency root)</span>
             {% endif %}
