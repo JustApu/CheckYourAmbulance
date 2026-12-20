@@ -2,7 +2,6 @@
 
 from django.db import DatabaseError, models
 from django.shortcuts import render
-from django.urls import reverse
 from django.views.decorators.cache import never_cache
 
 from cya.accounts.returns import sign_in_redirect
@@ -24,20 +23,15 @@ def _manageable_location_ids(*, organization_id, role_ids, entries):
     """
     from cya.inventory.access import location_path
 
-    # Get all locations with their IDs, parent IDs, and states
+    # Get all locations with their IDs and states
     rows = list(
         StorageLocation.objects.filter(organization_id=organization_id).values_list(
             "id", "parent_id", "state"
         )
     )
-    parents = {
-        str(location_id): str(parent_id) if parent_id is not None else None
-        for location_id, parent_id, _state in rows
-    }
-    states = {str(location_id): state for location_id, _parent_id, state in rows}
 
     manageable = set()
-    for location_id, parent_id, state in rows:
+    for location_id, _parent_id, state in rows:
         # Only consider active locations
         if state != "ACTIVE":
             continue
