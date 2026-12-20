@@ -98,6 +98,6 @@ Locations can be created or changed through the **Inventory import** page, which
 
 ## See Also
 
-- [Storage Locations Specification](../SPEC.md#10-4-storage-locations) — STO-1 through STO-4
+- [Storage Locations Specification](../SPEC.md) — Section 10.4
 - [Issue #578: Hierarchical storage locations](https://github.com/JustApu/CheckYourAmbulance/issues/578)
 - [Inventory Imports](./inventory-imports.md)
