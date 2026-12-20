@@ -1,25 +1,14 @@
 """Storage-location management view tests (issue #726)."""
 
-from concurrent.futures import ThreadPoolExecutor
-from unittest import mock
-
-from django.test import override_settings, TransactionTestCase
+from django.test import override_settings
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
 
-from cya.authorization.models import CustomRole
-from cya.authorization.test_support import (
-    build_auth_context,
-    grant_initial_crew,
-    change_role,
-    ids,
-)
 from cya.checklists.tests.support import ChecklistCase
-from cya.inventory.access import current_entries, current_role_ids, resolve_access
+from cya.inventory.access import current_entries, current_role_ids
 from cya.inventory.location_management import _manageable_location_ids
 from cya.inventory.models import StorageLocation, StorageLocationEvent
-from cya.routing.modules import INVENTORY, test_agency_modules
 
 
 class LocationManagementViewTests(ChecklistCase):
@@ -71,14 +60,14 @@ class LocationManagementViewTests(ChecklistCase):
         root_loc = StorageLocation.objects.create(
             organization=self.org, name="Root Location", kind="ORDINARY", state="ACTIVE"
         )
-        child1 = StorageLocation.objects.create(
+        StorageLocation.objects.create(
             organization=self.org,
             name="Child 1",
             kind="ORDINARY",
             state="ACTIVE",
             parent=root_loc,
         )
-        child2 = StorageLocation.objects.create(
+        StorageLocation.objects.create(
             organization=self.org,
             name="Child 2",
             kind="QUARANTINE",
@@ -119,10 +108,10 @@ class LocationManagementViewTests(ChecklistCase):
     def test_marks_retired_locations(self):
         """The page shows retired locations with a badge."""
         # Create an active and a retired location
-        active_loc = StorageLocation.objects.create(
+        StorageLocation.objects.create(
             organization=self.org, name="Active", kind="ORDINARY", state="ACTIVE"
         )
-        retired_loc = StorageLocation.objects.create(
+        StorageLocation.objects.create(
             organization=self.org, name="Retired", kind="ORDINARY", state="RETIRED"
         )
 
@@ -141,7 +130,7 @@ class LocationManagementViewTests(ChecklistCase):
         parent = StorageLocation.objects.create(
             organization=self.org, name="Parent", kind="ORDINARY", state="ACTIVE"
         )
-        child = StorageLocation.objects.create(
+        StorageLocation.objects.create(
             organization=self.org,
             name="Child",
             kind="ORDINARY",
@@ -225,9 +214,7 @@ class ManageableLocationIdsTest(ChecklistCase):
         """Returns an empty set when the user has no manage_storage access."""
         user = self.crew
         inventory_roles = current_role_ids(user)
-        inventory_entries = current_entries(
-            organization_id=self.org.pk, role_ids=inventory_roles
-        )
+        inventory_entries = current_entries(organization_id=self.org.pk, role_ids=inventory_roles)
 
         manageable = _manageable_location_ids(
             organization_id=self.org.pk,
@@ -241,9 +228,7 @@ class ManageableLocationIdsTest(ChecklistCase):
         """When allowed at root, includes root and child locations."""
         user = self.admin
         inventory_roles = current_role_ids(user)
-        inventory_entries = current_entries(
-            organization_id=self.org.pk, role_ids=inventory_roles
-        )
+        inventory_entries = current_entries(organization_id=self.org.pk, role_ids=inventory_roles)
 
         root = StorageLocation.objects.create(
             organization=self.org, name="Root", kind="ORDINARY", state="ACTIVE"
@@ -289,9 +274,7 @@ class ManageableLocationIdsTest(ChecklistCase):
 
         user = self.admin
         inventory_roles = current_role_ids(user)
-        inventory_entries = current_entries(
-            organization_id=self.org.pk, role_ids=inventory_roles
-        )
+        inventory_entries = current_entries(organization_id=self.org.pk, role_ids=inventory_roles)
 
         manageable = _manageable_location_ids(
             organization_id=self.org.pk,
