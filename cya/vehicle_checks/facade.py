@@ -1,22 +1,12 @@
-"""Public core integration points for Vehicle checks."""
+"""Public integration hooks for the Vehicle checks module."""
 
 from __future__ import annotations
 
-# AFTER_COMMAND hooks for vehicle checks commands
-# These will be implemented as the module features are implemented
 
+def seed_organization(organization_id, now):
+    """Create the deficiency defaults needed by new vehicle checks organizations."""
+    from cya.deficiencies.categories import ensure_default_categories
+    from cya.deficiencies.severity import ensure_default_severities
 
-def AFTER_COMMAND(hook_name: str, **kwargs):
-    """AFTER_COMMAND hook for vehicle checks.
-
-    This is called by cya.core.audit_commands after a command completes
-    successfully. The hook name is one of the vehicle checks command types,
-    and kwargs contains the command-specific data.
-
-    This allows vehicle checks to respond to commands without tight coupling
-    to the audit_commands module.
-    """
-    pass
-
-
-__all__ = ("AFTER_COMMAND",)
+    ensure_default_severities(organization_id, now)
+    ensure_default_categories(organization_id, now)
