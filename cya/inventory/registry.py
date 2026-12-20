@@ -19,6 +19,7 @@ from types import MappingProxyType
 ROUTES = frozenset(
     {
         "inventory-home",
+        "location-manage",
         "inventory-import",
         "inventory-import-template",
         "inventory-export",
@@ -99,6 +100,7 @@ URL_NAMES = ROUTES | {ACCESS_ROUTE}
 VIEW_AS_READABLE = frozenset(
     {
         "inventory-home",
+        "location-manage",
         # Imports (SPEC 10.12 IRP-4): the preview page is readable as the target user;
         # confirmation and any write are POSTs refused under view-as by the middleware. The
         # export and template downloads are not view-as-readable: the frame refuses attachments.
