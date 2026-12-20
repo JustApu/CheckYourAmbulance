@@ -291,3 +291,11 @@ class ManageableLocationIdsTest(ChecklistCase):
         self.assertIn(root.id, manageable)
         self.assertIn(active_child.id, manageable)
         self.assertNotIn(retired_child.id, manageable)
+
+        manageable_with_retired = _manageable_location_ids(
+            organization_id=self.org.pk,
+            role_ids=inventory_roles,
+            entries=inventory_entries,
+            include_retired=True,
+        )
+        self.assertIn(retired_child.id, manageable_with_retired)

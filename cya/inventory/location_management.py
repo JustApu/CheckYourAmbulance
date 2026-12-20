@@ -17,11 +17,12 @@ def _deny_access(request, user):
     return deny_section(request, user, navigation.roles_for(user), "MANAGE_STORAGE_LOCATIONS")
 
 
-def _manageable_location_ids(*, organization_id, role_ids, entries):
-    """Return active locations where the actor can manage storage.
+def _manageable_location_ids(*, organization_id, role_ids, entries, include_retired=False):
+    """Return locations where the actor can manage storage.
 
     Uses the existing resolve_access function to check manage_storage permission
-    at each location, including inheritance from parent locations.
+    at each location, including inheritance from parent locations. Retired
+    locations are omitted unless the caller is rendering management history.
     """
     from cya.inventory.access import location_path
 
@@ -34,8 +35,9 @@ def _manageable_location_ids(*, organization_id, role_ids, entries):
 
     manageable = set()
     for location_id, _parent_id, state in rows:
-        # Only consider active locations
-        if state != "ACTIVE":
+        # Operational callers only need active locations. The management page
+        # also shows retired locations so authorized users can see and restore them.
+        if state != "ACTIVE" and not include_retired:
             continue
 
         # Build the path from this location to root
@@ -81,6 +83,7 @@ def location_management(request):
             organization_id=user.organization_id,
             role_ids=inventory_roles,
             entries=inventory_entries,
+            include_retired=True,
         )
 
         if not can_manage_at_root and not manageable:
