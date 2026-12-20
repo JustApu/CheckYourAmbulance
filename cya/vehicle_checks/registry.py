@@ -436,25 +436,13 @@ AUDIT_TARGET_MODELS = MappingProxyType(
 # of docs/data-model-contracts.md). The database guards themselves stay migration-owned.
 APPEND_ONLY_TABLES = frozenset(
     """
-check_record check_event check_obligation_link session_participant session_event session_resume_limit
-deficiency_affected_item deficiency_place deficiency_requirement_map deficiency_event deficiency_evidence
-deficiency_link deficiency_age_rule deficiency_acknowledgement_rule deficiency_photo deficiency_photo_event
-deficiency_scope_expansion deficiency_closure deficiency_correction
-deficiency_death deficiency_extension deficiency_priority deficiency_status deficiency_verification
-deficiency_work_start deficiency_work_end deficiency_worker deficiency_dependency deficiency_dependency_exit
-deficiency_dependency_revision deficiency_progress_note deficiency_severity_change deficiency_link_removal
-deficiency_photo_removal deficiency_photo_purge deficiency_photo_purge_outbox deficiency_photo_purge_delivery
-deficiency_photo_purge_archive_deletion deficiency_administrator_closure deficiency_administrator_reopening
-deficiency_administrator_reopening_entry deficiency_empty_scope_closure deficiency_reported_in_error_by_correction
-deficiency_check_suspension deficiency_check_suspension_end deficiency_added_verification
+deficiency_place deficiency_requirement_map deficiency_age_rule deficiency_acknowledgement_rule
+deficiency_photo deficiency_photo_event deficiency_scope_expansion
 """.split()
 )
 
 MUTABLE_TABLES = frozenset(
-    """
-vehicle_status_event vehicle_activity_event vehicle_assignment_event vehicle_assignment_limit
-expiry_warning_setting status_request
-""".split()
+    "expiry_warning_setting",
 )
 
 VERSIONED_TABLES = frozenset(
@@ -758,3 +746,4 @@ ROLE_BOOTSTRAP = MappingProxyType({})
 
 # Navigation access for the module.
 NAVIGATION_ACCESS = MappingProxyType({})
+
