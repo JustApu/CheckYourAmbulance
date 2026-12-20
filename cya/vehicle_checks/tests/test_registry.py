@@ -1,8 +1,7 @@
 from django.test import SimpleTestCase
 from django.urls import URLPattern, URLResolver
 
-from cya.vehicle_checks import registry
-from cya.vehicle_checks import urls
+from cya.vehicle_checks import registry, urls
 
 
 def _named_routes(patterns):
