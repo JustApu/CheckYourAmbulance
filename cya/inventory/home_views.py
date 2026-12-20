@@ -199,6 +199,12 @@ INVENTORY_LINKS = (
         "Grant inventory permissions to roles and locations.",
         "can_manage_inventory_access",
     ),
+    (
+        "location-manage",
+        "Storage locations",
+        "Manage storage locations (create, rename, move, retire, restore).",
+        "can_manage_storage_locations",
+    ),
 )
 
 
@@ -260,6 +266,7 @@ INVENTORY_GROUPS = (
         "Administration",
         "Configure the catalog, stock settings, directories and inventory access.",
         (
+            "location-manage",
             "inventory-catalog",
             "inventory-suppliers",
             "inventory-receipt-types",
@@ -387,6 +394,15 @@ def home(request):
 
         can_import = _may_enter_import(user)
         can_export = bool(export_kinds(user))
+
+        # Keep this inexpensive. The page performs location-by-location checks; the card
+        # can be visible to a manager whose tree is too large for that page to display.
+        can_manage_storage_locations = resolve_access(
+            role_ids=inventory_roles,
+            permission="manage_storage",
+            location_path=(None,),
+            entries=inventory_entries,
+        ).allowed or access.anywhere("manage_storage")
     except (DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
@@ -397,6 +413,7 @@ def home(request):
         can_hold = can_recall = can_print_labels = False
         audits_due = 0
         can_import = can_export = False
+        can_manage_storage_locations = False
     permissions = {
         "can_manage_inventory_access": can_manage_access,
         "can_use_catalog": can_use_catalog,
@@ -421,6 +438,7 @@ def home(request):
         "can_use_property_audits": can_use_property_audits,
         "can_import": can_import,
         "can_export": can_export,
+        "can_manage_storage_locations": can_manage_storage_locations,
     }
     links = {
         name: {"url_name": name, "label": label, "description": description}
