@@ -24,6 +24,8 @@ class VehicleChecksRegistryTests(SimpleTestCase):
         offboarding = set(registry.READABLE_WHILE_OFFBOARDING)
 
         self.assertTrue(readable <= routes)
+        self.assertIn("vehicle-live-updates", readable)
+        self.assertNotIn("vehicle-live-updates", registry.URL_NAMES)
         self.assertTrue(offboarding <= routes)
         self.assertTrue({"inspection-vehicle-print", "vehicle-crew"}.isdisjoint(readable))
         self.assertTrue(
