@@ -12,7 +12,9 @@ from cya.shell.views import deny_section
 
 def _deny_access(request, user):
     """Return a denial response for unauthorized access."""
-    return deny_section(request, user, "You do not have permission to manage storage locations.")
+    from cya.shell import navigation
+
+    return deny_section(request, user, navigation.roles_for(user), "MANAGE_STORAGE_LOCATIONS")
 
 
 def _manageable_location_ids(*, organization_id, role_ids, entries):
