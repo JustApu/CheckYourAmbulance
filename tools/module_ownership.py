@@ -72,8 +72,9 @@ CORE_CONSUMES = (
     },
 )
 
-# Transitional full-mode ownership for Ambulance checks remains until issue #723 installs its
-# registry. These explicit edges are the current cross-owner imports that future parts will remove.
+# Transitional full-mode ownership for Ambulance checks is removed in issue #723. The registry
+# pattern replaces cross-owner imports with registry collection. This module's paths are now
+# owned by Ambulance checks.
 TRANSITIONAL_EXCEPTIONS = (
     {"source": "cya/inspections/workflow_views.py", "target": "cya/inventory/"},
     {"source": "cya/inspections/tests/test_deficiency_restocking.py", "target": "cya/inventory/"},
