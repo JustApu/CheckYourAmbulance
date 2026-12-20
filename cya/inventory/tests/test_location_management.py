@@ -12,6 +12,7 @@ from cya.checklists.tests.support import ChecklistCase
 from cya.inventory.access import current_entries, current_role_ids
 from cya.inventory.location_management import _manageable_location_ids
 from cya.inventory.models import StorageLocation, StorageLocationEvent
+from cya.routing.modules import INVENTORY, test_agency_modules
 
 
 class LocationManagementViewTests(ChecklistCase):
@@ -19,6 +20,7 @@ class LocationManagementViewTests(ChecklistCase):
 
     def setUp(self):
         super().setUp()
+        self.enterContext(test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)))
         from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
 
         bootstrap_inventory_access(str(self.org.pk))
