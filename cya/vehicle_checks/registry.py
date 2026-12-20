@@ -377,60 +377,8 @@ READABLE_WHILE_OFFBOARDING = frozenset(
 
 # Audit ----------------------------------------------------------------------------------------
 
-# Audit event target types and the cya.vehicle_checks.models class each names. The audit writer
-# (cya.core.audit_repository.append_audit) imports the model only for its own target type.
-AUDIT_TARGET_MODELS = MappingProxyType(
-    {
-        "CHECK_RECORD": "CheckRecord",
-        "CHECK_EVENT": "CheckEvent",
-        "CHECK_OBLIGATION_LINK": "CheckObligationLink",
-        "SESSION_PARTICIPANT": "SessionParticipant",
-        "SESSION_EVENT": "SessionEvent",
-        "SESSION_RESUME_LIMIT": "SessionResumeLimit",
-        "DEFICIENCY_AFFECTED_ITEM": "DeficiencyAffectedItem",
-        "DEFICIENCY_PLACE": "DeficiencyPlace",
-        "DEFICIENCY_REQUIREMENT_MAP": "DeficiencyRequirementMap",
-        "DEFICIENCY_EVENT": "DeficiencyEvent",
-        "DEFICIENCY_EVIDENCE": "DeficiencyEvidence",
-        "DEFICIENCY_LINK": "DeficiencyLink",
-        "DEFICIENCY_AGE_RULE": "DeficiencyAgeRule",
-        "DEFICIENCY_ACKNOWLEDGEMENT_RULE": "DeficiencyAcknowledgementRule",
-        "DEFICIENCY_PHOTO": "DeficiencyPhoto",
-        "DEFICIENCY_PHOTO_EVENT": "DeficiencyPhotoEvent",
-        "DEFICIENCY_CATEGORY": "DeficiencyCategory",
-        "DEFICIENCY_SEVERITY": "DeficiencySeverity",
-        "DEFICIENCY_SCOPE_EXPANSION": "DeficiencyScopeExpansion",
-        "DEFICIENCY_CLOSURE": "DeficiencyClosure",
-        "DEFICIENCY_CORRECTION": "DeficiencyCorrection",
-        "DEFICIENCY_DEATH": "DeficiencyDeath",
-        "DEFICIENCY_EXTENSION": "DeficiencyExtension",
-        "DEFICIENCY_PRIORITY": "DeficiencyPriority",
-        "DEFICIENCY_STATUS": "DeficiencyStatus",
-        "DEFICIENCY_VERIFICATION": "DeficiencyVerification",
-        "DEFICIENCY_WORK_START": "DeficiencyWorkStart",
-        "DEFICIENCY_WORK_END": "DeficiencyWorkEnd",
-        "DEFICIENCY_WORKER": "DeficiencyWorker",
-        "DEFICIENCY_DEPENDENCY": "DeficiencyDependency",
-        "DEFICIENCY_DEPENDENCY_EXIT": "DeficiencyDependencyExit",
-        "DEFICIENCY_DEPENDENCY_REVISION": "DeficiencyDependencyRevision",
-        "DEFICIENCY_PROGRESS_NOTE": "DeficiencyProgressNote",
-        "DEFICIENCY_SEVERITY_CHANGE": "DeficiencySeverityChange",
-        "DEFICIENCY_LINK_REMOVAL": "DeficiencyLinkRemoval",
-        "DEFICIENCY_PHOTO_REMOVAL": "DeficiencyPhotoRemoval",
-        "DEFICIENCY_PHOTO_PURGE": "DeficiencyPhotoPurge",
-        "DEFICIENCY_PHOTO_PURGE_OUTBOX": "DeficiencyPhotoPurgeOutbox",
-        "DEFICIENCY_PHOTO_PURGE_DELIVERY": "DeficiencyPhotoPurgeDelivery",
-        "DEFICIENCY_PHOTO_PURGE_ARCHIVE_DELETion": "DeficiencyPhotoPurgeArchiveDeletion",
-        "DEFICIENCY_ADMINISTRATOR_CLOSURE": "DeficiencyAdministratorClosure",
-        "DEFICIENCY_ADMINISTRATOR_REOPENING": "DeficiencyAdministratorReopening",
-        "DEFICIENCY_ADMINISTRATOR_REOPENING_ENTRY": "DeficiencyAdministratorReopeningEntry",
-        "DEFICIENCY_EMPTY_SCOPE_CLOSURE": "DeficiencyEmptyScopeClosure",
-        "DEFICIENCY_REPORTED_IN_ERROR_BY_CORRECTION": "DeficiencyReportedInErrorByCorrection",
-        "DEFICIENCY_CHECK_SUSPENSION": "DeficiencyCheckSuspension",
-        "DEFICIENCY_CHECK_SUSPENSION_END": "DeficiencyCheckSuspensionEnd",
-        "DEFICIENCY_ADDED_VERIFICATION": "DeficiencyAddedVerification",
-    }
-)
+# Audit targets for active vehicle checks models are resolved by the core writer's explicit paths.
+AUDIT_TARGET_MODELS = MappingProxyType({})
 
 # The audit classification of vehicle checks' tables (tools/audit_enforcement.py; the A and M rows
 # of docs/data-model-contracts.md). The database guards themselves stay migration-owned.
