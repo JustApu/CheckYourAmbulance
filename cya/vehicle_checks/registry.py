@@ -163,7 +163,6 @@ VIEW_AS_READABLE = frozenset(
         "inspection-vehicle",
         "inspection-vehicle-seals",
         "inspection-vehicle-find-item",
-        "inspection-vehicle-print",
         "inspection-kit-reference",
         "inspection-session",
         "inspection-paper-entry-new",
@@ -180,7 +179,6 @@ VIEW_AS_READABLE = frozenset(
         "status",
         "status-vehicle",
         "status-vehicle-panel",
-        "vehicle-crew",
         "administration",
         "system-administrator-access",
         "crew-assignment-settings",
@@ -332,8 +330,6 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "api-deficiency-link-removals",
         "api-deficiency-photos",
         "api-deficiency-photo-image",
-        "api-deficiency-photo-removals",
-        "api-deficiency-photo-purges",
         "api-deficiency-severity-changes",
         "api-deficiency-severity",
         "api-deficiency-assignments",
@@ -377,8 +373,14 @@ READABLE_WHILE_OFFBOARDING = frozenset(
 
 # Audit ----------------------------------------------------------------------------------------
 
-# Audit targets for active vehicle checks models are resolved by the core writer's explicit paths.
-AUDIT_TARGET_MODELS = MappingProxyType({})
+# Active deficiency audit targets resolve to models owned by the deficiencies module.
+AUDIT_TARGET_MODELS = MappingProxyType(
+    {
+        "DEFICIENCY": "cya.deficiencies.models.Deficiency",
+        "DEFICIENCY_PHOTO": "cya.deficiencies.models.DeficiencyPhoto",
+        "STORED_FILE": "cya.deficiencies.models.StoredFile",
+    }
+)
 
 # The audit classification of vehicle checks' tables (tools/audit_enforcement.py; the A and M rows
 # of docs/data-model-contracts.md). The database guards themselves stay migration-owned.
@@ -643,15 +645,8 @@ APPS = frozenset(
 
 # Combined marks -------------------------------------------------------------------------------
 
-# SPEC §10.16 INT-1, INT-2 (issue #610): only while the agency has both modules.
-COMBINED = MappingProxyType(
-    {
-        "vehicle_checks+inventory": {
-            "routes": frozenset({"inspection-item-catalog-map"}),
-            "actions": frozenset({"map_inspection_item_catalog_items"}),
-        }
-    }
-)
+# Combined catalog mapping is owned by the inventory module registry.
+COMBINED = MappingProxyType({})
 
 # URL configurations ---------------------------------------------------------------------------
 
