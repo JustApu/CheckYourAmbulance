@@ -20,7 +20,7 @@ class LocationManagementViewTests(ChecklistCase):
 
     def setUp(self):
         super().setUp()
-        self.enterContext(test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)))
+        self.enterContext(test_agency_modules({INVENTORY}))
         from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
 
         bootstrap_inventory_access(str(self.org.pk))
