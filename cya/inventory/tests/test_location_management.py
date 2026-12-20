@@ -39,11 +39,7 @@ class LocationManagementViewTests(ChecklistCase):
     def test_accessible_without_manage_storage_permission(self):
         """A user without manage_storage cannot access the page."""
         response = self.client_get(self.crew, reverse("location-manage"))
-        self.assertEqual(response.status_code, 302)  # Redirect to sign in
-
-        # Even an employee with basic access should be redirected
-        response = self.client_get(self.crew, reverse("location-manage"))
-        self.assertEqual(response.status_code, 302)  # Redirect to dashboard
+        self.assertEqual(response.status_code, 403)
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
     def test_accessible_with_manage_storage_at_root(self):

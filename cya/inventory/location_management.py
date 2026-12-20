@@ -69,6 +69,12 @@ def location_management(request):
         inventory_entries = current_entries(
             organization_id=user.organization_id, role_ids=inventory_roles
         )
+        can_manage_at_root = resolve_access(
+            role_ids=inventory_roles,
+            permission="manage_storage",
+            location_path=(None,),
+            entries=inventory_entries,
+        ).allowed
 
         # Check if the user can access the location management page
         manageable = _manageable_location_ids(
@@ -77,7 +83,7 @@ def location_management(request):
             entries=inventory_entries,
         )
 
-        if not manageable:
+        if not can_manage_at_root and not manageable:
             return _deny_access(request, user)
     except (DatabaseError, ValueError):
         return _deny_access(request, user)
