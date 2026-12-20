@@ -5,13 +5,13 @@ import time
 from django.test import override_settings
 from django.test.client import Client
 from django.urls import reverse
-from django.utils import timezone
 
 from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY
 from cya.checklists.tests.support import ChecklistCase
 from cya.inventory.access import current_entries, current_role_ids
+from cya.inventory.commands import create_location, rename_location
 from cya.inventory.location_management import _manageable_location_ids
-from cya.inventory.models import StorageLocation, StorageLocationEvent
+from cya.inventory.models import StorageLocation
 from cya.routing.modules import INVENTORY, test_agency_modules
 
 
@@ -155,38 +155,9 @@ class LocationManagementViewTests(ChecklistCase):
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
     def test_shows_event_count(self):
         """The page shows the number of events for each location."""
-        # Create a location
-        loc = StorageLocation.objects.create(
-            organization=self.org, name="Location", kind="ORDINARY", state="ACTIVE"
-        )
-
-        # Add events manually
-        StorageLocationEvent.objects.create(
-            organization=self.org,
-            location=loc,
-            command_id=str(None),
-            actor_user=self.admin,
-            actor_roles_at_time=[],
-            event_type="CREATED",
-            name=f"{loc.name} CREATED",
-            parent_id_at_time=None,
-            kind=loc.kind,
-            state=loc.state,
-            recorded_at=timezone.now(),
-        )
-        StorageLocationEvent.objects.create(
-            organization=self.org,
-            location=loc,
-            command_id=str(None),
-            actor_user=self.admin,
-            actor_roles_at_time=[],
-            event_type="RENAMED",
-            name=f"{loc.name} RENAMED",
-            parent_id_at_time=None,
-            kind=loc.kind,
-            state=loc.state,
-            recorded_at=timezone.now(),
-        )
+        # Use the audited commands so event rows have valid command receipts.
+        loc = create_location(name="Location", **self.context(self.admin)).body["location_id"]
+        rename_location(location_id=loc, name="Renamed Location", **self.context(self.admin))
 
         response = self.client_get(self.admin, reverse("location-manage"))
         self.assertEqual(response.status_code, 200)
