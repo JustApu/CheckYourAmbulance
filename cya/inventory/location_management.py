@@ -6,7 +6,7 @@ from django.views.decorators.cache import never_cache
 
 from cya.accounts.returns import sign_in_redirect
 from cya.inventory.access import current_entries, current_role_ids, resolve_access
-from cya.inventory.models import StorageLocation, StorageLocationEvent
+from cya.inventory.models import LOCATION_EVENT_TYPES, StorageLocation, StorageLocationEvent
 from cya.shell.views import deny_section
 
 
@@ -111,7 +111,7 @@ def location_management(request):
         event_counts = (
             StorageLocationEvent.objects.filter(
                 location_id__in=manageable_ids,
-                event_type__in=("CREATED", "RENAMED", "MOVED", "RETIRED", "RESTORED"),
+                event_type__in=LOCATION_EVENT_TYPES,
             )
             .values("location_id")
             .annotate(count=models.Count("id"))
