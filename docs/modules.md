@@ -49,4 +49,3 @@ Django project and migrations continue to run through the shared graph.
 When adding a module, register its key in the catalogue and provide its literal manifest and
 registry. Keep ownership declarations and consumers explicit, add focused boundary and routing
 tests, and update this guide when the contract changes.
-
