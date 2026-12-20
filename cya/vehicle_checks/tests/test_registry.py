@@ -25,9 +25,7 @@ class VehicleChecksRegistryTests(SimpleTestCase):
 
         self.assertTrue(readable <= routes)
         self.assertTrue(offboarding <= routes)
-        self.assertTrue(
-            {"inspection-vehicle-print", "vehicle-crew"}.isdisjoint(readable)
-        )
+        self.assertTrue({"inspection-vehicle-print", "vehicle-crew"}.isdisjoint(readable))
         self.assertTrue(
             {"api-deficiency-photo-removals", "api-deficiency-photo-purges"}.isdisjoint(
                 offboarding
