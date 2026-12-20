@@ -681,12 +681,8 @@ COMBINED = MappingProxyType(
 
 # URL configurations ---------------------------------------------------------------------------
 
-# The module's URL configuration, included under its own path.
-URLCONFS = MappingProxyType(
-    {
-        "vehicle_checks": "cya.vehicle_checks.urls",
-    }
-)
+# Vehicle checks routes keep their existing root URL paths.
+URLCONFS = (("", "cya.vehicle_checks.urls"),)
 
 # Organization seeders -------------------------------------------------------------------------
 
