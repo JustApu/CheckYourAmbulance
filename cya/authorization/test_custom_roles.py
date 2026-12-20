@@ -15,7 +15,7 @@ from cya.authorization.models import CustomRole, CustomRoleAssignment, CustomRol
 from cya.authorization.persistence import current_custom_role_ids
 from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup, ids
 from cya.core.audit_commands import CommandDenied, CommandRefused
-from cya.inventory.grants import set_inventory_grant
+from cya.inventory.facade import set_inventory_grant
 from cya.routing.modules import INVENTORY, test_agency_modules
 
 

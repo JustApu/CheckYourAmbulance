@@ -4,12 +4,17 @@ from cya.accounts.fields import new_id
 from cya.authorization.persistence import digest
 from cya.core.audit_commands import Actor, CommandRefused, Plan, run_command
 from cya.core.models import CommandReceipt
-from cya.inventory.models import INVENTORY_GRANT_PERMISSIONS, InventoryGrant
+from cya.routing import registries
 from tools.command_identity import worker_operation_id
 
 SERVICE = "inventory.access.bootstrap"
 COMMAND = "INVENTORY_ACCESS_BOOTSTRAP"
 JOB_KEY = '["first-inventory-subscription"]'
+
+
+def _grant_definition():
+    hook = registries.registered_hooks("ROLE_BOOTSTRAP").get("inventory_access_grant_definition")
+    return hook() if hook is not None else None
 
 
 def bootstrap_inventory_access(organization_id):
@@ -18,6 +23,10 @@ def bootstrap_inventory_access(organization_id):
     This lives in cya.authorization so run_command treats the bootstrap as CORE. The caller must
     use the tenant connection and record the routing subscription only after this commits.
     """
+    grant_definition = _grant_definition()
+    if grant_definition is None:
+        return None
+    grant_model, grant_permissions = grant_definition
     operation_id = str(worker_operation_id(organization_id, SERVICE, COMMAND, JOB_KEY))
     actor = Actor(service_identity=SERVICE, job_key=JOB_KEY)
 
@@ -28,14 +37,14 @@ def bootstrap_inventory_access(organization_id):
         return actor
 
     def prepare(_actor):
-        if InventoryGrant.objects.filter(organization_id=organization_id).exists():
+        if grant_model.objects.filter(organization_id=organization_id).exists():
             raise CommandRefused("INVENTORY_GRANTS_ALREADY_EXIST")
-        grant_ids = [str(new_id()) for _ in INVENTORY_GRANT_PERMISSIONS]
+        grant_ids = [str(new_id()) for _ in grant_permissions]
 
         def apply(receipt, _current_actor):
-            InventoryGrant.objects.bulk_create(
+            grant_model.objects.bulk_create(
                 [
-                    InventoryGrant(
+                    grant_model(
                         id=grant_id,
                         organization_id=organization_id,
                         built_in_role="ADMINISTRATOR",
@@ -51,9 +60,7 @@ def bootstrap_inventory_access(organization_id):
                         actor_custom_roles_at_time=[],
                         recorded_at=receipt.recorded_at,
                     )
-                    for grant_id, permission in zip(
-                        grant_ids, INVENTORY_GRANT_PERMISSIONS, strict=True
-                    )
+                    for grant_id, permission in zip(grant_ids, grant_permissions, strict=True)
                 ]
             )
 
@@ -65,7 +72,7 @@ def bootstrap_inventory_access(organization_id):
                 "values": {
                     "role": "ADMINISTRATOR",
                     "location_id": None,
-                    "permissions": list(INVENTORY_GRANT_PERMISSIONS),
+                    "permissions": list(grant_permissions),
                 },
             },
         )
@@ -84,6 +91,8 @@ def bootstrap_inventory_access(organization_id):
 
 def inventory_access_bootstrap_pending(organization_id):
     """Whether the one-time IAZ-7 backfill has not recorded a successful receipt."""
+    if _grant_definition() is None:
+        return False
     operation_id = str(worker_operation_id(organization_id, SERVICE, COMMAND, JOB_KEY))
     return not CommandReceipt.objects.filter(
         organization_id=organization_id,
