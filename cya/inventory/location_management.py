@@ -144,6 +144,17 @@ def location_management(request):
             .order_by("name")
         )
 
+        # Fetch all parent relationships in a single query to avoid N+1 issues
+        parent_ids = {row["parent_id"] for row in location_rows if row["parent_id"]}
+        parent_data = {}
+        if parent_ids:
+            parent_data = {
+                str(loc_id): loc.name
+                for loc_id, loc in StorageLocation.objects.filter(
+                    organization_id=user.organization_id, id__in=parent_ids
+                ).values_list("id", "name")
+            }
+
         # Build a flat list of location data for display with parent names
         locations = []
         for row in location_rows:
@@ -155,16 +166,10 @@ def location_management(request):
                 .count()
             )
 
+            # Get parent name from batch-fetch results to avoid N+1 queries
             parent_name = None
             if row["parent_id"]:
-                # Fetch parent name from database
-                try:
-                    parent = StorageLocation.objects.get(
-                        organization_id=user.organization_id, id=row["parent_id"]
-                    )
-                    parent_name = parent.name
-                except StorageLocation.DoesNotExist:
-                    parent_name = "(unknown)"
+                parent_name = parent_data.get(str(row["parent_id"]))
 
             locations.append(
                 {
