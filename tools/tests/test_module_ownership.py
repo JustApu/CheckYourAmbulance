@@ -7,6 +7,7 @@ from tools.module_contract import check_edges, owner_for_path, scan_edges, valid
 from tools.module_ownership import (
     CORE_CONSUMES,
     CORE_PATHS,
+    FULL_CONSUMES,
     FULL_PATHS,
     NEUTRAL_PATHS,
     SHARED_PATHS,
@@ -93,6 +94,7 @@ class ModuleOwnershipTests(unittest.TestCase):
             owners,
             manifests,
             core_consumes=CORE_CONSUMES,
+            full_consumes=FULL_CONSUMES,
             transitional_exceptions=TRANSITIONAL_EXCEPTIONS,
         )
         summary = [
@@ -106,3 +108,4 @@ class ModuleOwnershipTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

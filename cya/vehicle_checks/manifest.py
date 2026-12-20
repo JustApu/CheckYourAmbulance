@@ -12,6 +12,7 @@ MANIFEST = {
         "cya.authorization.test_custom_role_module",
         "cya.authorization.test_custom_roles",
         "cya.routing.test_module_console",
+        "cya.tests.test_scenarios",
     ),
     "shards": 4,
     "documents": ("docs/data-model-contracts.md",),
@@ -23,9 +24,21 @@ MANIFEST = {
     },
     "migration_test_inputs": (),
     "consumes": (
+        {"path": "cya/attention/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/checklists/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/checks/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/conditions/", "tests": ("cya.vehicle_checks",)},
         {"path": "cya/deficiencies/", "tests": ("cya.vehicle_checks",)},
         {"path": "cya/inspections/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/kits/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/obligations/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/odometer/", "tests": ("cya.vehicle_checks",)},
         {"path": "cya/operations/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/schedules/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/testing/network.py", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/testing/notifications.py", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/testing/role_http.py", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/testing/stubs.py", "tests": ("cya.vehicle_checks",)},
     ),
     "host_checks": {
         "serial": (
@@ -46,3 +59,4 @@ MANIFEST = {
         ),
     ),
 }
+

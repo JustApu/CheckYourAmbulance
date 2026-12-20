@@ -70,6 +70,18 @@ CORE_CONSUMES = (
             "cya.tests.test_shell",
         ),
     },
+    {
+        "path": "cya/testing/bindings.py",
+        "tests": ("cya.tests.test_scenarios",),
+    },
+)
+
+# Full-suite scenario dispatchers are shared by multiple modules. These vehicle-checks adapters
+# are intentional dependencies of the dispatcher, not core runtime imports.
+FULL_CONSUMES = (
+    "cya/testing/inspections.py",
+    "cya/testing/obligations.py",
+    "cya/testing/resolution.py",
 )
 
 # Transitional full-mode ownership for Ambulance checks remains until issue #723 installs its
@@ -154,3 +166,4 @@ CORE_LANE = (
     "cya.view_as",
     "tests",
 )
+
