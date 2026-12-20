@@ -107,6 +107,10 @@ CORE_ROUTES = frozenset(
         "system-admin-ticket-delete",
     }
 )
+# Optional modules register their own routes.
+INVENTORY_ROUTES = frozenset(registries.merged_set("ROUTES"))
+# SPEC §10.16 INT-1, INT-2 (issue #610): only while the agency has both modules.
+_COMBINED_REGISTRATIONS = registries.merged_mapping("COMBINED")
 BOTH_ROUTES = frozenset(
     route for definition in _COMBINED_REGISTRATIONS.values() for route in definition["routes"]
 )
