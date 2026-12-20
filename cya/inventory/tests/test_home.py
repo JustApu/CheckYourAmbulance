@@ -73,6 +73,7 @@ class InventoryHomePageTests(CatalogCase):
                     "Recipients",
                 ],
                 "administration": [
+                    "Storage locations",
                     "Catalog",
                     "Suppliers",
                     "Receipt types",
