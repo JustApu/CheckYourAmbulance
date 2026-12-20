@@ -691,12 +691,8 @@ ORGANIZATION_SEEDERS = MappingProxyType({})
 
 # Route fixtures -------------------------------------------------------------------------------
 
-# Route fixtures for testing.
-ROUTE_FIXTURES = MappingProxyType(
-    {
-        "vehicle_checks": "cya.vehicle_checks.route_fixtures.ROUTE_FIXTURES",
-    }
-)
+# This module has no route fixtures yet.
+ROUTE_FIXTURES = ()
 
 # Schema links ---------------------------------------------------------------------------------
 
