@@ -107,8 +107,9 @@ CORE_ROUTES = frozenset(
         "system-admin-ticket-delete",
     }
 )
+COMBINED_REGISTRATIONS = registries.merged_mapping("COMBINED")
 BOTH_ROUTES = frozenset(
-    route for definition in _COMBINED_REGISTRATIONS.values() for route in definition["routes"]
+    route for definition in COMBINED_REGISTRATIONS.values() for route in definition["routes"]
 )
 
 # Shared notification endpoints are core, but each event is owned by the module that produces it.
@@ -169,7 +170,7 @@ INVENTORY_ACTIONS = frozenset(
 )
 # §3.3a: "Map an inspection item to equivalent catalog items" needs both modules (INT-1).
 BOTH_ACTIONS = frozenset(
-    action for definition in _COMBINED_REGISTRATIONS.values() for action in definition["actions"]
+    action for definition in COMBINED_REGISTRATIONS.values() for action in definition["actions"]
 )
 VEHICLE_CHECKS_ACTIONS = frozenset(
     {
