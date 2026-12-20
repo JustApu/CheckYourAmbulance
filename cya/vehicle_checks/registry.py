@@ -744,4 +744,3 @@ ROLE_BOOTSTRAP = MappingProxyType({})
 
 # Navigation access for the module.
 NAVIGATION_ACCESS = MappingProxyType({})
-
