@@ -44,6 +44,7 @@ MANIFEST = {
         "cya.notifications.tests",
         "cya.routing.test_module_console",
         "cya.routing.test_troubleshoot_scope",
+        "cya.routing.test_troubleshoot_sections",
         "cya.routing.test_zone_changes",
         "cya.routing.tests",
         "cya.tests.test_asgi_server",
