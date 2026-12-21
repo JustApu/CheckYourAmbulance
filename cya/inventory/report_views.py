@@ -57,9 +57,10 @@ def _operation_id(value):
     from uuid import UUID
 
     try:
-        if UUID(value).version != 4:
+        parsed = UUID(value)
+        if parsed.version != 4 or str(parsed) != value:
             raise ValueError
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, AttributeError):
         return None
     return value
 
@@ -184,7 +185,8 @@ def report_page(request):
         "saved": saved,
         "is_owner": bool(saved and str(saved.owner_id) == str(user.pk)),
         "shareable_roles": sorted(reports.current_role_ids(user)),
-        "export_operation_id": str(uuid4()),
+        "export_csv_operation_id": str(uuid4()),
+        "export_xlsx_operation_id": str(uuid4()),
     }
     raw = saved.definition if saved is not None else _raw_definition(request.GET, kind)
     try:
@@ -452,6 +454,7 @@ def saved_filter_save(request):
                 "INVALID_SHARED_ROLES": "Share only with roles you hold.",
                 "SAVED_FILTER_NOT_FOUND": "That saved report was not found.",
                 "STALE_REVISION": "This saved report changed. Reload and try again.",
+                "SAVED_FILTER_LIMIT": "You have reached the saved-report limit. Remove one first.",
                 "UNKNOWN_REPORT": "Choose a report type.",
                 "INVALID_GROUPING": "Choose a valid grouping.",
                 "INVALID_SORT": "Choose a valid sort column and direction.",
@@ -486,6 +489,8 @@ def saved_filter_remove(request):
     user = request.cya_user
     if user is None:
         return sign_in_redirect(request)
+    if not available_reports(user):
+        return _deny(request, user, "SAVE_INVENTORY_REPORT")
     operation_id = _operation_id(request.POST.get("operation_id", ""))
     if operation_id is None:
         return HttpResponse("The request was not valid.", status=400, content_type="text/plain")

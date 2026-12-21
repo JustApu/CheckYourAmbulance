@@ -51,8 +51,8 @@
   <h2 id="report-results">Results</h2>
   <p role="status">{{ result.message }}{% if screen_truncated %} The screen shows the first {{ screen_rows|length }} rows; export includes up to the bounded result.{% endif %}</p>
   <p>
-    <a class="button" href="?{{ export_query }}&amp;operation_id={{ export_operation_id }}&amp;format=csv">Download CSV</a>
-    <a class="button" href="?{{ export_query }}&amp;operation_id={{ export_operation_id }}&amp;format=xlsx">Download Excel</a>
+    <a class="button" href="?{{ export_query }}&amp;operation_id={{ export_csv_operation_id }}&amp;format=csv">Download CSV</a>
+    <a class="button" href="?{{ export_query }}&amp;operation_id={{ export_xlsx_operation_id }}&amp;format=xlsx">Download Excel</a>
   </p>
   <div class="table-scroll" role="region" tabindex="0" aria-label="{{ label }} results"><table>
     <caption>{{ label }}</caption>

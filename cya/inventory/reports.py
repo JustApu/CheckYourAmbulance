@@ -25,7 +25,7 @@ from cya.authorization.persistence import digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
 from cya.core.csv_safety import neutralize
 from cya.core.models import AuditEvent
-from cya.inventory import costs, stock, suppliers, thresholds
+from cya.inventory import costs, holds, ledger, stock, suppliers, thresholds
 from cya.inventory.access import current_role_ids
 from cya.inventory.commands import authorizer
 from cya.inventory.models import (
@@ -39,6 +39,9 @@ from cya.inventory.models import (
     PropertyAssignment,
     PropertyAssignmentEvent,
     SavedFilter,
+    StockBalance,
+    StockHold,
+    StockHoldEvent,
     StorageLocation,
     SupplierQuote,
 )
@@ -47,6 +50,7 @@ MAX_SOURCE_ROWS = 20_000
 MAX_REPORT_ROWS = 5_000
 MAX_LOOKUPS = 50_000
 MAX_SAVED_FILTERS = 500
+MAX_SAVED_PER_USER = 50
 SCREEN_ROWS = 200
 
 
@@ -303,6 +307,7 @@ COLUMNS = {
         ("assigned_at", "Assigned"),
         ("expected_return_on", "Expected return"),
         ("status", "Status"),
+        ("overdue", "Overdue"),
         ("outstanding_quantity", "Outstanding"),
         ("issued_quantity", "Issued"),
         ("outstanding_value", "Outstanding value"),
@@ -618,7 +623,7 @@ def available_reports(user):
         kinds.add("replenishment")
     if _financial_any(user):
         kinds.add("valuation")
-    if suppliers.may_at_root(user, "financial_view"):
+    if financial_columns(user, "supplier_prices"):
         kinds.add("supplier_prices")
     if suppliers.may_at_root(user, "inventory_settings"):
         kinds.add("user_activity")
@@ -632,7 +637,9 @@ def financial_columns(user, kind):
     if not allowed:
         return set()
     if kind == "supplier_prices":
-        return allowed if suppliers.may_at_root(user, "financial_view") else set()
+        if suppliers.may_at_root(user, "financial_view"):
+            return allowed
+        return {"unit_cost"} if _financial_any(user) else set()
     return allowed if _financial_any(user) else set()
 
 
@@ -688,6 +695,98 @@ def normalize_definition(user, kind, raw):
         "sort": sort,
         "direction": direction,
     }
+
+
+def _matching_item_ids(ctx, value):
+    if not value:
+        return None
+    needle = str(value).casefold()
+    return {
+        pk
+        for pk, item in ctx.items.items()
+        if needle == pk.casefold()
+        or needle in item.internal_id.casefold()
+        or needle in item.name.casefold()
+    }
+
+
+def _matching_variant_ids(ctx, value):
+    if not value:
+        return None
+    needle = str(value).casefold()
+    return {
+        pk
+        for pk, variant in ctx.variants.items()
+        if needle == pk.casefold() or needle in variant.internal_id.casefold()
+    }
+
+
+def _matching_location_ids(ctx, value):
+    if not value:
+        return None
+    return {
+        pk for pk in ctx.locations if _matches(ctx.location_path(pk), value) or _exact(pk, value)
+    }
+
+
+def _filtered_stock_groups(ctx, filters):
+    """Current stock groups with the indexed filters applied before the bounded read."""
+    allowed = set(ctx.viewable())
+    if filters.get("location"):
+        matching = _matching_location_ids(ctx, filters["location"])
+        allowed &= matching if matching is not None else set()
+    queryset = StockBalance.objects.filter(
+        organization_id=ctx.organization_id, quantity__gt=0, location_id__in=allowed
+    )
+    if filters.get("item"):
+        matching = _matching_item_ids(ctx, filters["item"])
+        if not matching:
+            return []
+        queryset = queryset.filter(item_id__in=matching)
+    if filters.get("variant"):
+        matching = _matching_variant_ids(ctx, filters["variant"])
+        if not matching:
+            return []
+        queryset = queryset.filter(variant_id__in=matching)
+    if filters.get("lot"):
+        queryset = queryset.filter(lot=filters["lot"])
+    if filters.get("expiry_before"):
+        queryset = queryset.filter(expiry__lte=_date(filters["expiry_before"]))
+    balances = _bounded(
+        queryset.select_related("item", "variant", "location").order_by("id"),
+        what="stock groups",
+    )
+    held = holds.held_quantities(balances)
+    inventory_days = stock.warning_intervals(ctx.organization_id)
+    groups = []
+    for balance in balances:
+        held_quantity = held.get(str(balance.pk), 0)
+        reasons = stock.unusable_reasons(
+            expiry=balance.expiry,
+            location_kind=balance.location.kind,
+            today=ctx.today,
+            held=held_quantity > 0,
+        )
+        groups.append(
+            stock.StockGroup(
+                balance_id=str(balance.pk),
+                item=balance.item,
+                variant=balance.variant,
+                location=balance.location,
+                lot=balance.lot,
+                expiry=balance.expiry,
+                quantity=balance.quantity,
+                reasons=reasons,
+                warning_days=stock.expiry_warning(
+                    balance.expiry,
+                    ctx.today,
+                    item=balance.item,
+                    inventory_days=inventory_days,
+                ),
+                held_quantity=held_quantity,
+            )
+        )
+    return groups
 
 
 def _resolve_item_id(ctx, value):
@@ -771,18 +870,132 @@ def _apply_filters(rows, filters, zone):
     return result
 
 
+def _held_as_of(ctx, rows, as_of):
+    """Held quantities at ``as_of`` from hold placements and events, by group key."""
+    if not rows:
+        return {}
+    from types import SimpleNamespace
+
+    end = _end_of_day(as_of, ctx.zone)
+    keys = {}
+    for row in rows:
+        key = ledger.group_key(
+            item_id=row["_item_id"],
+            variant_id=row["_variant_id"],
+            location_id=row["_location_id"],
+            lot=row["lot"],
+            expiry=row["expiry"],
+        )
+        row["_group_key"] = key
+        keys[key] = row
+    balances = {
+        row.group_key: row
+        for row in StockBalance.objects.filter(
+            organization_id=ctx.organization_id, group_key__in=keys
+        )
+    }
+    item_ids = {row["_item_id"] for row in rows}
+    balance_ids = {str(row.pk) for row in balances.values()}
+    hold_rows = list(
+        StockHold.objects.filter(
+            organization_id=ctx.organization_id,
+            recorded_at__lte=end,
+            item_id__in=item_ids,
+        )
+        .filter(
+            Q(target_kind__in=("ITEM", "LOT"))
+            | Q(target_kind="QUANTITY", balance_id__in=balance_ids)
+        )
+        .select_related("location", "balance")
+    )
+    events = {}
+    for event in StockHoldEvent.objects.filter(hold__in=hold_rows, recorded_at__lte=end).order_by(
+        "hold_id", "sequence"
+    ):
+        events.setdefault(str(event.hold_id), []).append(event)
+    parents = {
+        pk: (str(row.parent_id) if row.parent_id else None) for pk, row in ctx.locations.items()
+    }
+    states = {}
+    for hold in hold_rows:
+        history = events.get(str(hold.pk), ())
+        if hold.target_kind == "QUANTITY":
+            used = sum(
+                event.quantity or 0
+                for event in history
+                if event.event_type in {"RELEASED", "DISPOSED", "UNRESTORED"}
+            ) - sum(event.quantity or 0 for event in history if event.event_type == "RESTORED")
+            outstanding = max(0, (hold.quantity or 0) - used)
+            states[str(hold.pk)] = (outstanding > 0, outstanding)
+        else:
+            states[str(hold.pk)] = (
+                not any(event.event_type == "RELEASED" for event in history),
+                None,
+            )
+    held = {key: 0 for key in keys}
+    for key, row in keys.items():
+        balance = balances.get(key)
+        fake = SimpleNamespace(
+            item_id=row["_item_id"],
+            variant_id=row["_variant_id"],
+            location_id=row["_location_id"],
+            lot=row["lot"],
+            expiry=row["expiry"],
+            quantity=row["quantity"],
+            pk=balance.pk if balance else None,
+        )
+        for hold in hold_rows:
+            active, outstanding = states[str(hold.pk)]
+            if not active:
+                continue
+            if hold.target_kind == "QUANTITY":
+                if balance is None or str(hold.balance_id) != str(balance.pk):
+                    continue
+                amount = outstanding or 0
+            else:
+                if not holds._in_scope(hold, row["_location_id"], parents):
+                    continue
+                if not holds._item_matches(hold, fake):
+                    continue
+                if hold.target_kind == "LOT" and hold.lot != row["lot"]:
+                    continue
+                amount = row["quantity"]
+            if amount >= row["quantity"]:
+                held[key] = row["quantity"]
+            else:
+                held[key] = min(row["quantity"], held[key] + amount)
+    return held
+
+
 def _stock_rows(ctx, filters):
     as_of = _date(filters["as_of"]) if filters.get("as_of") else None
     if as_of is not None:
         end = _end_of_day(as_of, ctx.zone)
+        allowed = set(ctx.viewable())
+        if filters.get("location"):
+            matching = _matching_location_ids(ctx, filters["location"])
+            allowed &= matching if matching is not None else set()
+        queryset = LedgerLine.objects.filter(
+            organization_id=ctx.organization_id,
+            location_id__in=allowed,
+            effective_at__lte=end,
+        )
+        if filters.get("item"):
+            matching = _matching_item_ids(ctx, filters["item"])
+            if not matching:
+                return []
+            queryset = queryset.filter(item_id__in=matching)
+        if filters.get("variant"):
+            matching = _matching_variant_ids(ctx, filters["variant"])
+            if not matching:
+                return []
+            queryset = queryset.filter(variant_id__in=matching)
+        if filters.get("lot"):
+            queryset = queryset.filter(lot=filters["lot"])
+        if filters.get("expiry_before"):
+            queryset = queryset.filter(expiry__lte=_date(filters["expiry_before"]))
         lines = _bounded(
-            LedgerLine.objects.filter(
-                organization_id=ctx.organization_id,
-                location_id__in=ctx.viewable(),
-                effective_at__lte=end,
-            )
-            .select_related("item", "variant", "location")
-            .order_by("id"),
+            queryset.select_related("item", "variant", "location").order_by("id"),
             what="ledger lines",
         )
         totals = {}
@@ -803,9 +1016,6 @@ def _stock_rows(ctx, filters):
                 continue
             line = identities[key]
             location = ctx.locations.get(key[2])
-            usable = quantity
-            if location is None or location.kind != "ORDINARY" or stock.is_expired(key[4], as_of):
-                usable = 0
             row = {
                 **ctx.item_fields(key[0], key[1]),
                 **ctx.location_fields(key[2]),
@@ -813,16 +1023,37 @@ def _stock_rows(ctx, filters):
                 "expiry": key[4],
                 "quantity": quantity,
                 "unit": line.item.base_unit if line.item_id else "",
-                "usable_quantity": usable,
-                "held_quantity": 0,
-                "unusable_reasons": "",
+                "_item_id": key[0],
+                "_variant_id": key[1],
                 "_instant": end,
             }
             rows.append(row)
+        held = _held_as_of(ctx, rows, as_of)
+        for row in rows:
+            location = ctx.locations.get(row["_location_id"])
+            held_quantity = held.get(row["_group_key"], 0)
+            reasons = stock.unusable_reasons(
+                expiry=row["expiry"],
+                location_kind=location.kind if location else "",
+                today=as_of,
+                held=held_quantity > 0,
+            )
+            group = stock.StockGroup(
+                balance_id=row["_group_key"],
+                item=ctx.item(row["_item_id"]),
+                variant=ctx.variant(row["_variant_id"]),
+                location=location,
+                lot=row["lot"],
+                expiry=row["expiry"],
+                quantity=row["quantity"],
+                reasons=reasons,
+                held_quantity=held_quantity,
+            )
+            row["usable_quantity"] = group.available_quantity
+            row["held_quantity"] = held_quantity
+            row["unusable_reasons"] = ", ".join(group.reason_labels)
         return rows
-    groups, more = stock.stock_groups(ctx.user, limit=MAX_SOURCE_ROWS)
-    if more:
-        raise ReportTooLarge("Too many stock groups to report. Narrow the filters and try again.")
+    groups = _filtered_stock_groups(ctx, filters)
     rows = []
     for group in groups:
         rows.append(
@@ -842,19 +1073,6 @@ def _stock_rows(ctx, filters):
     return rows
 
 
-def _layer_values(ctx, line, base_quantity):
-    if not ctx.access.may("financial_view", str(line.location_id)):
-        return "", ""
-    try:
-        layer = line.layer
-    except Exception:
-        return "", ""
-    unit_cost = costs.unit_cost(layer)
-    if unit_cost is None:
-        return "", ""
-    return unit_cost, unit_cost * abs(base_quantity)
-
-
 def _ledger_rows(ctx, filters, *, types=None):
     queryset = LedgerLine.objects.filter(
         organization_id=ctx.organization_id,
@@ -865,6 +1083,23 @@ def _ledger_rows(ctx, filters, *, types=None):
         if isinstance(transaction_type, str):
             transaction_type = [transaction_type]
         queryset = queryset.filter(ledger_transaction__transaction_type__in=transaction_type)
+    if filters.get("location"):
+        matching = _matching_location_ids(ctx, filters["location"])
+        if not matching:
+            return []
+        queryset = queryset.filter(location_id__in=matching)
+    if filters.get("item"):
+        matching = _matching_item_ids(ctx, filters["item"])
+        if not matching:
+            return []
+        queryset = queryset.filter(item_id__in=matching)
+    if filters.get("variant"):
+        matching = _matching_variant_ids(ctx, filters["variant"])
+        if not matching:
+            return []
+        queryset = queryset.filter(variant_id__in=matching)
+    if filters.get("lot"):
+        queryset = queryset.filter(lot=filters["lot"])
     if filters.get("from"):
         start = _start_of_day(_date(filters["from"]), ctx.zone)
         queryset = queryset.filter(ledger_transaction__effective_at__gte=start)
@@ -883,10 +1118,20 @@ def _ledger_rows(ctx, filters, *, types=None):
         ).order_by("effective_at", "ledger_transaction_id", "line_number"),
         what="ledger lines",
     )
+    line_values = (
+        costs.line_values(ctx.organization_id, lines, limit=MAX_SOURCE_ROWS)
+        if _financial_any(ctx.user)
+        else {}
+    )
     rows = []
     for line in lines:
         transaction = line.ledger_transaction
-        unit_cost, value = _layer_values(ctx, line, line.base_quantity)
+        value = line_values.get(str(line.pk))
+        unit_cost = ""
+        if value is not None and ctx.access.may("financial_view", str(line.location_id)):
+            unit_cost = value / abs(line.base_quantity) if line.base_quantity else ""
+        else:
+            value = ""
         actor = transaction.actor_user
         row = {
             "transaction_id": str(transaction.pk),
@@ -914,6 +1159,27 @@ def _ledger_rows(ctx, filters, *, types=None):
             "_instant": transaction.effective_at,
         }
         rows.append(row)
+    by_transaction = {}
+    for row in rows:
+        by_transaction.setdefault(row["transaction_id"], []).append(row)
+    for transaction_rows in by_transaction.values():
+        for row in transaction_rows:
+            if row["value"] != "" or row["base_quantity"] <= 0:
+                continue
+            for other in transaction_rows:
+                if (
+                    other["base_quantity"] < 0
+                    and other["value"] != ""
+                    and other["item_internal_id"] == row["item_internal_id"]
+                    and other["variant_internal_id"] == row["variant_internal_id"]
+                    and other["lot"] == row["lot"]
+                    and other["expiry"] == row["expiry"]
+                    and other["location_path"] == row["counterpart_path"]
+                    and other["counterpart_path"] == row["location_path"]
+                ):
+                    row["unit_cost"] = other["unit_cost"]
+                    row["value"] = other["value"]
+                    break
     return rows
 
 
@@ -967,9 +1233,7 @@ def _usage_rows(ctx, filters):
 
 
 def _expiry_rows(ctx, filters):
-    groups, more = stock.stock_groups(ctx.user, limit=MAX_SOURCE_ROWS)
-    if more:
-        raise ReportTooLarge("Too many stock groups to report. Narrow the filters and try again.")
+    groups = _filtered_stock_groups(ctx, filters)
     rows = []
     for group in groups:
         if group.expiry is None:
@@ -1053,10 +1317,24 @@ def _replenishment_rows(ctx, filters):
 def _counts_rows(ctx, filters):
     from cya.inventory.models import InventoryCountLineResult
 
+    allowed = set(ctx.viewable())
+    if filters.get("location"):
+        matching = _matching_location_ids(ctx, filters["location"])
+        allowed &= matching if matching is not None else set()
     queryset = InventoryCountLine.objects.filter(
         organization_id=ctx.organization_id,
-        location_id__in=ctx.viewable(),
+        location_id__in=allowed,
     )
+    if filters.get("item"):
+        matching = _matching_item_ids(ctx, filters["item"])
+        if not matching:
+            return []
+        queryset = queryset.filter(item_id__in=matching)
+    if filters.get("variant"):
+        matching = _matching_variant_ids(ctx, filters["variant"])
+        if not matching:
+            return []
+        queryset = queryset.filter(variant_id__in=matching)
     if filters.get("status"):
         queryset = queryset.filter(count__status=filters["status"])
     if filters.get("from"):
@@ -1070,10 +1348,11 @@ def _counts_rows(ctx, filters):
         what="count lines",
     )
     latest = {}
-    results = (
+    results = _bounded(
         InventoryCountLineResult.objects.filter(line__in=lines)
         .select_related("reconciliation")
-        .order_by("line_id", "-reconciliation__run_number")
+        .order_by("line_id", "-reconciliation__run_number"),
+        what="count reconciliation results",
     )
     for result in results:
         latest.setdefault(str(result.line_id), result)
@@ -1105,10 +1384,24 @@ def _counts_rows(ctx, filters):
 
 
 def _discrepancy_rows(ctx, filters):
+    allowed = set(ctx.viewable())
+    if filters.get("location"):
+        matching = _matching_location_ids(ctx, filters["location"])
+        allowed &= matching if matching is not None else set()
     queryset = InventoryDiscrepancy.objects.filter(
         organization_id=ctx.organization_id,
-        location_id__in=ctx.viewable(),
+        location_id__in=allowed,
     )
+    if filters.get("item"):
+        matching = _matching_item_ids(ctx, filters["item"])
+        if not matching:
+            return []
+        queryset = queryset.filter(item_id__in=matching)
+    if filters.get("variant"):
+        matching = _matching_variant_ids(ctx, filters["variant"])
+        if not matching:
+            return []
+        queryset = queryset.filter(variant_id__in=matching)
     if filters.get("status"):
         queryset = queryset.filter(status=filters["status"])
     if filters.get("from"):
@@ -1154,15 +1447,37 @@ def _discrepancy_rows(ctx, filters):
 
 
 def _valuation_rows(ctx, filters):
-    if not _financial_any(ctx.user):
-        return []
-    item_id = _resolve_item_id(ctx, filters.get("item"))
-    location_id = _resolve_location_id(ctx, filters.get("location"))
-    value = costs.valuation(ctx.user, item_id=item_id, location_id=location_id)
+    allowed = set(ctx.viewable("financial_view"))
+    if filters.get("location"):
+        matching = _matching_location_ids(ctx, filters["location"])
+        allowed &= matching if matching is not None else set()
+    queryset = StockBalance.objects.filter(
+        organization_id=ctx.organization_id,
+        quantity__gt=0,
+        location_id__in=allowed,
+    )
+    if filters.get("item"):
+        matching = _matching_item_ids(ctx, filters["item"])
+        if not matching:
+            return []
+        queryset = queryset.filter(item_id__in=matching)
+    if filters.get("variant"):
+        matching = _matching_variant_ids(ctx, filters["variant"])
+        if not matching:
+            return []
+        queryset = queryset.filter(variant_id__in=matching)
+    if filters.get("lot"):
+        queryset = queryset.filter(lot=filters["lot"])
+    if filters.get("expiry_before"):
+        queryset = queryset.filter(expiry__lte=_date(filters["expiry_before"]))
+    balances = _bounded(
+        queryset.select_related("item", "variant", "location").order_by("id"),
+        what="stock groups",
+    )
     rows = []
-    for balance, group_value in value.groups:
-        if balance.quantity <= 0:
-            continue
+    replays = {}
+    for balance in balances:
+        group_value = costs.group_value(balance, replays)
         rows.append(
             {
                 **ctx.item_fields(balance.item_id, balance.variant_id),
@@ -1181,47 +1496,75 @@ def _valuation_rows(ctx, filters):
 
 
 def _supplier_price_rows(ctx, filters):
-    if not suppliers.may_at_root(ctx.user, "financial_view"):
-        return []
     rows = []
-    quotes = _bounded(
-        SupplierQuote.objects.filter(organization_id=ctx.organization_id)
-        .select_related("supplier_item__supplier", "supplier_item__item", "supplier_item__variant")
-        .order_by("quoted_on", "id"),
-        what="supplier quotes",
-    )
-    for quote in quotes:
-        link = quote.supplier_item
-        instant = datetime.datetime.combine(
-            quote.quoted_on, datetime.time.min, tzinfo=ctx.zone
-        ).astimezone(datetime.UTC)
-        rows.append(
-            {
-                "record_type": "QUOTED",
-                "supplier": link.supplier.name,
-                "item_internal_id": link.item.internal_id,
-                "item_name": link.item.name,
-                "variant_internal_id": link.variant.internal_id if link.variant else "",
-                "supplier_item_code": link.supplier_item_code,
-                "location_path": "",
-                "price": quote.price,
-                "unit_cost": "",
-                "quantity": "",
-                "date": quote.quoted_on,
-                "source": "",
-                "_instant": instant,
-            }
+    quoted = suppliers.may_at_root(ctx.user, "financial_view")
+    quote_rows = SupplierQuote.objects.filter(organization_id=ctx.organization_id)
+    if quoted:
+        if filters.get("item"):
+            matching = _matching_item_ids(ctx, filters["item"])
+            if not matching:
+                return rows
+            quote_rows = quote_rows.filter(supplier_item__item_id__in=matching)
+        if filters.get("variant"):
+            matching = _matching_variant_ids(ctx, filters["variant"])
+            if not matching:
+                return rows
+            quote_rows = quote_rows.filter(supplier_item__variant_id__in=matching)
+        if filters.get("supplier"):
+            quote_rows = quote_rows.filter(
+                supplier_item__supplier__name__icontains=filters["supplier"]
+            )
+        quotes = _bounded(
+            quote_rows.select_related(
+                "supplier_item__supplier", "supplier_item__item", "supplier_item__variant"
+            ).order_by("quoted_on", "id"),
+            what="supplier quotes",
         )
+        for quote in quotes:
+            link = quote.supplier_item
+            instant = datetime.datetime.combine(
+                quote.quoted_on, datetime.time.min, tzinfo=ctx.zone
+            ).astimezone(datetime.UTC)
+            rows.append(
+                {
+                    "record_type": "QUOTED",
+                    "supplier": link.supplier.name,
+                    "item_internal_id": link.item.internal_id,
+                    "item_name": link.item.name,
+                    "variant_internal_id": link.variant.internal_id if link.variant else "",
+                    "supplier_item_code": link.supplier_item_code,
+                    "location_path": "",
+                    "price": quote.price,
+                    "unit_cost": "",
+                    "quantity": "",
+                    "date": quote.quoted_on,
+                    "source": "",
+                    "_instant": instant,
+                }
+            )
     financial_locations = ctx.viewable("financial_view")
+    paid_rows = InventoryReceiptLine.objects.filter(
+        organization_id=ctx.organization_id,
+        unit_cost__isnull=False,
+        location_id__in=ctx.viewable(),
+        receipt__status="POSTED",
+    )
+    if filters.get("item"):
+        matching = _matching_item_ids(ctx, filters["item"])
+        if not matching:
+            return rows
+        paid_rows = paid_rows.filter(item_id__in=matching)
+    if filters.get("variant"):
+        matching = _matching_variant_ids(ctx, filters["variant"])
+        if not matching:
+            return rows
+        paid_rows = paid_rows.filter(variant_id__in=matching)
+    if filters.get("supplier"):
+        paid_rows = paid_rows.filter(receipt__supplier__name__icontains=filters["supplier"])
     paid = _bounded(
-        InventoryReceiptLine.objects.filter(
-            organization_id=ctx.organization_id,
-            unit_cost__isnull=False,
-            location_id__in=ctx.viewable(),
-            receipt__status="POSTED",
-        )
-        .select_related("receipt", "receipt__supplier", "item", "variant", "location")
-        .order_by("receipt__received_on", "id"),
+        paid_rows.select_related(
+            "receipt", "receipt__supplier", "item", "variant", "location"
+        ).order_by("receipt__received_on", "id"),
         what="paid prices",
     )
     for line in paid:
@@ -1261,16 +1604,26 @@ def _user_activity_rows(ctx, filters):
         return []
     from cya.inventory.registry import AUDIT_TARGET_MODELS
 
-    target_types = set(AUDIT_TARGET_MODELS) | {"ORGANIZATION"}
-    queryset = AuditEvent.objects.filter(organization_id=ctx.organization_id).filter(
-        Q(target_type__in=target_types)
-        | Q(action__startswith="INVENTORY_")
-        | Q(action__startswith="CATALOG_")
-        | Q(action__startswith="STOCK_")
-        | Q(action__startswith="PROPERTY_")
+    target_types = set(AUDIT_TARGET_MODELS)
+    queryset = (
+        AuditEvent.objects.filter(organization_id=ctx.organization_id)
+        .filter(
+            Q(target_type__in=target_types)
+            | Q(action__startswith="INVENTORY_")
+            | Q(action__startswith="CATALOG_")
+            | Q(action__startswith="STOCK_")
+            | Q(action__startswith="PROPERTY_")
+        )
+        .exclude(action__contains="COST")
+        .exclude(action__contains="QUOTE")
     )
     if filters.get("action"):
         queryset = queryset.filter(action__icontains=filters["action"])
+    if filters.get("user"):
+        queryset = queryset.filter(
+            Q(actor_user__display_name__icontains=filters["user"])
+            | Q(actor_user__email__icontains=filters["user"])
+        )
     if filters.get("from"):
         queryset = queryset.filter(recorded_at__gte=_start_of_day(_date(filters["from"]), ctx.zone))
     if filters.get("to"):
@@ -1301,15 +1654,35 @@ def _user_activity_rows(ctx, filters):
 def _property_rows(ctx, filters):
     if not _property_any(ctx.user):
         return []
-    allowed = ctx.viewable("property")
+    allowed = set(ctx.viewable("property"))
+    if filters.get("location"):
+        matching = _matching_location_ids(ctx, filters["location"])
+        allowed &= matching if matching is not None else set()
+    queryset = PropertyAsset.objects.filter(
+        organization_id=ctx.organization_id, home_location_id__in=allowed
+    )
+    if filters.get("item"):
+        matching = _matching_item_ids(ctx, filters["item"])
+        if not matching:
+            return []
+        queryset = queryset.filter(item_id__in=matching)
+    if filters.get("variant"):
+        matching = _matching_variant_ids(ctx, filters["variant"])
+        if not matching:
+            return []
+        queryset = queryset.filter(variant_id__in=matching)
+    if filters.get("status"):
+        queryset = queryset.filter(status=filters["status"])
     assets = _bounded(
-        PropertyAsset.objects.filter(
-            organization_id=ctx.organization_id, home_location_id__in=allowed
-        )
-        .select_related(
-            "item", "variant", "condition", "home_location", "location", "custodian", "responsible"
-        )
-        .order_by("asset_tag", "id"),
+        queryset.select_related(
+            "item",
+            "variant",
+            "condition",
+            "home_location",
+            "location",
+            "custodian",
+            "responsible",
+        ).order_by("asset_tag", "id"),
         what="assets",
     )
     rows = []
@@ -1342,12 +1715,25 @@ def _property_rows(ctx, filters):
 def _property_assignment_rows(ctx, filters):
     if not _property_any(ctx.user):
         return []
-    allowed = ctx.viewable("property")
+    allowed = set(ctx.viewable("property"))
+    if filters.get("location"):
+        matching = _matching_location_ids(ctx, filters["location"])
+        allowed &= matching if matching is not None else set()
+    queryset = PropertyAssignment.objects.filter(
+        organization_id=ctx.organization_id, home_location_id__in=allowed
+    )
+    if filters.get("item"):
+        matching = _matching_item_ids(ctx, filters["item"])
+        if not matching:
+            return []
+        queryset = queryset.filter(item_id__in=matching)
+    if filters.get("variant"):
+        matching = _matching_variant_ids(ctx, filters["variant"])
+        if not matching:
+            return []
+        queryset = queryset.filter(variant_id__in=matching)
     assignments = _bounded(
-        PropertyAssignment.objects.filter(
-            organization_id=ctx.organization_id, home_location_id__in=allowed
-        )
-        .select_related(
+        queryset.select_related(
             "asset",
             "item",
             "variant",
@@ -1355,19 +1741,25 @@ def _property_assignment_rows(ctx, filters):
             "recipient",
             "location",
             "target_asset",
-        )
-        .order_by("-id"),
+        ).order_by("-id"),
         what="property assignments",
     )
     latest = {}
-    events = PropertyAssignmentEvent.objects.filter(assignment__in=assignments).order_by(
-        "assignment_id", "-sequence"
+    events = _bounded(
+        PropertyAssignmentEvent.objects.filter(assignment__in=assignments).order_by(
+            "assignment_id", "-sequence"
+        ),
+        what="property assignment events",
     )
     for event in events:
         latest.setdefault(str(event.assignment_id), event)
     rows = []
     for assignment in assignments:
         event = latest.get(str(assignment.pk))
+        kind = event.kind if event is not None else assignment.kind
+        expected_return = (
+            event.expected_return_on if event is not None else assignment.expected_return_on
+        )
         if assignment.assignee_kind == "RECIPIENT":
             assignee = assignment.recipient.name if assignment.recipient else ""
         elif assignment.assignee_kind == "VEHICLE":
@@ -1380,13 +1772,22 @@ def _property_assignment_rows(ctx, filters):
             assignee = assignment.target_asset.asset_tag if assignment.target_asset else ""
         show_value = ctx.access.may("financial_view", str(assignment.home_location_id))
         outstanding_value = issued_value = ""
-        if show_value:
+        if show_value and assignment.quantity is not None:
             try:
                 outstanding, issued = costs.assignment_value(assignment)
                 outstanding_value = outstanding.known
                 issued_value = issued.known
             except Exception:
                 outstanding_value = issued_value = ""
+        elif show_value and assignment.asset is not None:
+            acquisition = assignment.asset.acquisition_cost
+            if acquisition is not None:
+                if event is None or event.event_type != "RETURNED":
+                    outstanding_value = acquisition
+                if kind == "PERMANENT":
+                    issued_value = acquisition
+        returned = event is not None and event.event_type == "RETURNED"
+        overdue = bool(expected_return is not None and not returned and expected_return < ctx.today)
         rows.append(
             {
                 "assignment_id": str(assignment.pk),
@@ -1398,12 +1799,13 @@ def _property_assignment_rows(ctx, filters):
                     assignment.variant.internal_id if assignment.variant else ""
                 ),
                 "quantity": assignment.quantity,
-                "kind": assignment.kind,
+                "kind": kind,
                 "home_location": ctx.location_path(assignment.home_location_id),
                 "_location_id": str(assignment.home_location_id),
                 "assigned_at": event.recorded_at if event else None,
-                "expected_return_on": assignment.expected_return_on,
+                "expected_return_on": expected_return,
                 "status": event.event_type if event else "",
+                "overdue": "OVERDUE" if overdue else "",
                 "outstanding_quantity": event.outstanding_quantity if event else "",
                 "issued_quantity": event.issued_quantity if event else "",
                 "outstanding_value": outstanding_value,
@@ -1451,20 +1853,21 @@ def _group(rows, definition):
         columns.insert(0, group_by)
     if not group_by:
         return columns, list(rows)
+    work_columns = list(columns)
+    sort = definition["sort"]
+    if sort != "count" and sort not in work_columns:
+        work_columns.append(sort)
     grouped = OrderedDict()
     for row in rows:
         key = row.get(group_by)
         display = "(none)" if key in (None, "") else key
-        bucket = grouped.setdefault(
-            display,
-            {"rows": [], "key": key},
-        )
+        bucket = grouped.setdefault(display, {"rows": [], "key": key})
         bucket["rows"].append(row)
     result = []
     for display, bucket in grouped.items():
         members = bucket["rows"]
         aggregated = {group_by: display, "count": len(members)}
-        for column in columns:
+        for column in work_columns:
             if column == group_by:
                 continue
             values = [row.get(column) for row in members]
@@ -1486,9 +1889,9 @@ def _group(rows, definition):
     return columns, result
 
 
-def _sort(rows, definition, columns):
+def _sort(rows, definition, columns, sortable):
     sort = definition["sort"]
-    if sort not in columns and sort != "count":
+    if sort != "count" and sort not in sortable:
         sort = columns[0] if columns else "count"
     reverse = definition["direction"] == "desc"
     return sorted(
@@ -1507,7 +1910,7 @@ def run_report(user, kind, raw_definition=None, *, now=None):
     rows = SOURCES[kind](ctx, definition["filters"])
     rows = _apply_filters(rows, definition["filters"], ctx.zone)
     columns, rows = _group(rows, definition)
-    rows = _sort(rows, definition, columns)
+    rows = _sort(rows, definition, columns, set(columns_for(user, kind)))
     total = len(rows)
     truncated = total > MAX_REPORT_ROWS
     return ReportResult(
@@ -1529,6 +1932,13 @@ def render_csv(columns, rows, labels=None):
     return output.getvalue().encode("utf-8")
 
 
+def _sheet_title(value):
+    title = str(value or "report")
+    for character in "\\/*?[]:":
+        title = title.replace(character, "-")
+    return title[:31] or "report"
+
+
 def render_xlsx(columns, rows, *, sheet_name="report", in_memory=False):
     """One worksheet with the selected columns; formula cells are neutralized (RPT-2)."""
     if in_memory:
@@ -1536,7 +1946,7 @@ def render_xlsx(columns, rows, *, sheet_name="report", in_memory=False):
     from openpyxl import Workbook
 
     workbook = Workbook(write_only=True)
-    sheet = workbook.create_sheet(sheet_name[:31] or "report")
+    sheet = workbook.create_sheet(_sheet_title(sheet_name))
     sheet.append(list(columns))
     for row in rows:
         sheet.append([neutralize(_text(row.get(column, ""))) for column in columns])
@@ -1575,7 +1985,7 @@ def _render_xlsx_memory(columns, rows, sheet_name):
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         f"<sheetData>{''.join(xml_rows)}</sheetData></worksheet>"
     )
-    name = quoteattr(sheet_name[:31] or "report")
+    name = quoteattr(_sheet_title(sheet_name))
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(
@@ -1685,16 +2095,43 @@ def save_filter(
         clean_name = _clean_name(name)
         clean_definition = normalize_definition(actor.user, report_kind, definition)
         clean_roles = _shared_roles(actor, shared_roles)
+        prior = None
+        if filter_id is not None:
+            existing = SavedFilter.objects.filter(
+                organization_id=context["organization_id"],
+                pk=filter_id,
+                owner=actor.user,
+            ).first()
+            if existing is not None:
+                prior = {
+                    "filter_id": str(existing.pk),
+                    "name": existing.name,
+                    "report_kind": existing.report_kind,
+                    "definition": existing.definition,
+                    "shared_roles": existing.shared_roles,
+                    "active": existing.active,
+                    "revision": existing.revision,
+                }
 
         def apply(receipt, current):
             from cya.accounts.models import Organization
 
             Organization.objects.select_for_update().get(pk=context["organization_id"])
             if filter_id is None:
+                if (
+                    SavedFilter.objects.filter(
+                        organization_id=context["organization_id"],
+                        owner=current.user,
+                        active=True,
+                    ).count()
+                    >= MAX_SAVED_PER_USER
+                ):
+                    raise CommandRefused("SAVED_FILTER_LIMIT")
                 if SavedFilter.objects.filter(
                     organization_id=context["organization_id"],
                     owner=current.user,
                     name=clean_name,
+                    active=True,
                 ).exists():
                     raise CommandRefused("SAVED_FILTER_NAME_EXISTS")
                 SavedFilter.objects.create(
@@ -1721,13 +2158,14 @@ def save_filter(
             )
             if row is None:
                 raise CommandRefused("SAVED_FILTER_NOT_FOUND")
-            if revision is not None and row.revision != revision:
+            if revision is None or row.revision != revision:
                 raise CommandRefused("STALE_REVISION")
             if (
                 SavedFilter.objects.filter(
                     organization_id=context["organization_id"],
                     owner=current.user,
                     name=clean_name,
+                    active=True,
                 )
                 .exclude(pk=row.pk)
                 .exists()
@@ -1760,12 +2198,14 @@ def save_filter(
             apply=apply,
             target_type="ORGANIZATION",
             target_id=str(context["organization_id"]),
+            prior_snapshot=({"schema_version": 1, "values": prior} if prior is not None else None),
             new_snapshot={
                 "schema_version": 1,
                 "values": {
                     "filter_id": response_id,
                     "name": clean_name,
                     "report_kind": report_kind,
+                    "definition": clean_definition,
                     "shared_roles": clean_roles,
                 },
             },
@@ -1779,6 +2219,23 @@ def remove_filter(*, filter_id, revision=None, **context):
     request = {"filter_id": filter_id, "revision": revision}
 
     def build(actor):
+        existing = SavedFilter.objects.filter(
+            organization_id=context["organization_id"], pk=filter_id, owner=actor.user
+        ).first()
+        if existing is not None and existing.report_kind not in available_reports(actor.user):
+            raise CommandDenied(actor)
+        prior = None
+        if existing is not None:
+            prior = {
+                "filter_id": str(existing.pk),
+                "name": existing.name,
+                "report_kind": existing.report_kind,
+                "definition": existing.definition,
+                "shared_roles": existing.shared_roles,
+                "active": existing.active,
+                "revision": existing.revision,
+            }
+
         def apply(receipt, current):
             from cya.accounts.models import Organization
 
@@ -1795,7 +2252,7 @@ def remove_filter(*, filter_id, revision=None, **context):
             )
             if row is None:
                 raise CommandRefused("SAVED_FILTER_NOT_FOUND")
-            if revision is not None and row.revision != revision:
+            if revision is None or row.revision != revision:
                 raise CommandRefused("STALE_REVISION")
             row.active = False
             row.revision += 1
@@ -1807,9 +2264,14 @@ def remove_filter(*, filter_id, revision=None, **context):
             apply=apply,
             target_type="ORGANIZATION",
             target_id=str(context["organization_id"]),
+            prior_snapshot=({"schema_version": 1, "values": prior} if prior is not None else None),
             new_snapshot={
                 "schema_version": 1,
-                "values": {"filter_id": str(filter_id), "removed": True},
+                "values": {
+                    "filter_id": str(filter_id),
+                    "removed": True,
+                    "revision": (revision + 1) if revision is not None else None,
+                },
             },
         )
 
@@ -1836,7 +2298,11 @@ def visible_saved_filters(user):
 def saved_filter_for(user, filter_id):
     if not filter_id:
         return None
-    for row in visible_saved_filters(user):
+    try:
+        rows = visible_saved_filters(user)
+    except ReportTooLarge:
+        return None
+    for row in rows:
         if str(row.pk) == str(filter_id):
             return row
     return None

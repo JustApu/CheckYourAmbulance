@@ -297,7 +297,9 @@ REPLAY_ORDER = (
 )
 
 
-def _replay_all(organization_id, item_id, variant_id, lot, expiry):
+def _replay_all(
+    organization_id, item_id, variant_id, lot, expiry, *, include_taken=False, limit=None
+):
     """``_replay``'s groups, and what each returnable quantity assignment holds of this identity:
     {assignment id: {OUTSTANDING: [Held], ISSUED: [Held]}} (CST-2)."""
     lines = LedgerLine.objects.filter(
@@ -312,7 +314,13 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
         lines = lines.filter(variant_id__isnull=True)
     if expiry is None:
         lines = lines.filter(expiry__isnull=True)
-    lines = list(lines.select_related("ledger_transaction"))
+    lines = lines.select_related("ledger_transaction")
+    if limit is not None:
+        lines = list(lines[: limit + 1])
+        if len(lines) > limit:
+            raise ValueError("too many ledger lines to replay in one report")
+    else:
+        lines = list(lines)
     layers = {
         layer.ledger_line_id: layer
         for layer in CostLayer.objects.filter(ledger_line__in=[line.pk for line in lines])
@@ -322,6 +330,7 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
     # and has not been brought back by a correction yet.
     brought = {}
     took = {}
+    took_values = {}
     # Returnable assignments of this identity (CST-2): their pools, and their steps not yet run.
     pools = {}
     pending = {}
@@ -384,6 +393,7 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
                     Held(held.layer, held.quantity, held.received_at, held.transferred)
                     for held in taken
                 )
+                took_values[str(line.pk)] = _value_of(taken)
                 if kind == "TRANSFER" or (
                     kind == "CORRECTION" and line.counterpart_location_id is not None
                 ):
@@ -447,6 +457,8 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
         }
         for assignment_id, pool in pools.items()
     }
+    if include_taken:
+        return groups, held_by, took_values
     return groups, held_by
 
 
@@ -495,6 +507,33 @@ def unit_cost(layer):
         return None
     corrected = CostCorrection.objects.filter(layer=layer).order_by("-sequence").first()
     return corrected.unit_cost if corrected else layer.unit_cost
+
+
+def line_values(organization_id, lines, *, limit=None):
+    """The known cost of each line's stock movement, by ledger line id (CST-2/CST-3).
+
+    Incoming layers use their own cost. An outgoing line uses what the FIFO replay took at that
+    point, including later cost corrections. Unknown cost, and a positive transfer end whose
+    paired outgoing end is not in ``lines``, returns no entry.
+    """
+    replay = {}
+    found = {}
+    for line in lines:
+        key = (organization_id, line.item_id, line.variant_id, line.lot, line.expiry)
+        if key not in replay:
+            replay[key] = _replay_all(*key, include_taken=True, limit=limit)[2]
+        taken = replay[key].get(str(line.pk))
+        if taken is not None:
+            found[str(line.pk)] = taken.known if taken.complete else None
+            continue
+        try:
+            layer = line.layer
+        except Exception:
+            continue
+        cost = unit_cost(layer)
+        if cost is not None:
+            found[str(line.pk)] = cost * abs(line.base_quantity)
+    return found
 
 
 # Valuation ------------------------------------------------------------------------------------

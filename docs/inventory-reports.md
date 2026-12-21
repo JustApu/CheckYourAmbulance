@@ -33,12 +33,12 @@ Every report supports filters, column selection, grouping and sorting. Grouping 
 
 `available_reports(user)` decides which kinds a user may open. Rows are then filtered again by the same location grants:
 
-- stock, ledger, usage, expiry, lot trace, counts, discrepancies and losses need **view stock** at the row's location;
+- stock, ledger, usage, expiry, lot trace, counts, discrepancies and losses need **view stock** at the row's location; as-of stock reconstructs holds from placements/events at that instant, so historical held and usable quantities agree with the stock groups;
 - replenishment uses the threshold visibility rules (RPL-3);
 - valuation needs **financial view** at each group's location;
-- quoted supplier prices need **financial view at the agency root**; paid prices also need **view stock** and **financial view** at the receipt line's location;
+- quoted supplier prices need **financial view at the agency root**; paid prices need **view stock** and **financial view** at the receipt line's location, so a location finance user sees paid prices without root financial access;
 - property reports need **property** at the asset's home location;
-- user activity needs **inventory settings at the agency root**.
+- user activity needs **inventory settings at the agency root**; it is limited to Inventory-related audit targets/actions and excludes cost/quote events so it never reveals a cost author or evidence of a cost;
 
 Financial columns are absent unless the user has the applicable financial view, and are blank on any row they may not see. Reports never widen the underlying page or command permissions (IAZ-5). The report page is readable under view-as, where it runs as the target user; report exports and saved-definition writes are refused in that frame. While an agency is offboarding, the report page and export remain readable so its Administrators can take records, using the routing audit and the in-memory XLSX writer.
 
@@ -52,10 +52,10 @@ Financial columns are absent unless the user has the applicable financial view, 
 
 ## Saved definitions and audit
 
-A saved definition stores only the report kind and its presentation definition, never report rows. It is private until shared with roles the owner holds. A shared definition is readable by users whose current roles intersect its `shared_roles`; removing a role hides it again. Owners may update or deactivate their definitions; deactivation is the removal path (IRP-6), and there is no hard delete.
+A saved definition stores only the report kind and its presentation definition, never report rows. It is private until shared with roles the owner holds. A shared definition is readable by users whose current roles intersect its `shared_roles`; removing a role hides it again. Owners may update or deactivate their definitions; deactivation is the removal path (IRP-6), and there is no hard delete. A user may have at most 50 active definitions; a name is unique among that user's active definitions and may be reused after deactivation. Updates and removals require the revision the user read, so a lost update is refused.
 
-- `INVENTORY_SAVED_FILTER_SAVE` creates, updates or shares a definition with name, revision and role validation, under the agency lock.
-- `INVENTORY_SAVED_FILTER_REMOVE` deactivates one.
+- `INVENTORY_SAVED_FILTER_SAVE` creates, updates or shares a definition with name, revision and role validation, under the agency lock. Its before/after audit snapshots retain the full presentation definition.
+- `INVENTORY_SAVED_FILTER_REMOVE` deactivates one with the prior definition in its audit snapshot.
 - `INVENTORY_REPORT_EXPORT` records the report kind, full definition, format, row count, truncation and outcome. The audit entry names the actor and time through the command receipt; no exported rows or file contents are logged.
 - Exports are idempotent by operation ID and request digest. Saved-definition commands use the same operation-ID replay and optimistic revision rules as other Inventory commands.
 

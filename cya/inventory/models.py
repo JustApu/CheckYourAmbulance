@@ -5345,9 +5345,6 @@ class SavedFilter(models.Model):
         db_table = "saved_filter"
         constraints = [
             models.UniqueConstraint(fields=["organization", "id"], name="saved_filter_org_id"),
-            models.UniqueConstraint(
-                fields=["organization", "owner", "name"], name="saved_filter_owner_name"
-            ),
             models.CheckConstraint(
                 condition=models.Q(name__regex=r"\S"), name="saved_filter_named"
             ),

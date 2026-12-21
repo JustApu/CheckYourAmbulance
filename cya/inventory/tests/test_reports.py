@@ -135,6 +135,12 @@ class ReportTests(ImportCase):
         workbook = load_workbook(io.BytesIO(reports.render_xlsx(result.columns, result.rows)))
         self.assertEqual(workbook.active.title, "report")
         self.assertEqual(workbook.active.max_row, len(result.rows) + 1)
+        stock_book = load_workbook(
+            io.BytesIO(
+                reports.render_xlsx(result.columns, result.rows, sheet_name=reports.LABELS["stock"])
+            )
+        )
+        self.assertEqual(stock_book.active.title, "Current - as-of stock")
         memory = load_workbook(
             io.BytesIO(reports.render_xlsx(result.columns, result.rows, in_memory=True))
         )
@@ -234,6 +240,17 @@ class ReportTests(ImportCase):
         self.assertEqual(event.new_snapshot["values"]["report"], "stock")
         self.assertEqual(event.new_snapshot["values"]["format"], "csv")
         self.assertGreater(event.new_snapshot["values"]["row_count"], 0)
+
+    def test_location_financial_view_sees_paid_prices_without_root_access(self):
+        self.allow("view_stock", self.shelf, role="SUPERVISOR")
+        self.allow("financial_view", self.shelf, role="SUPERVISOR")
+        self.post("RECEIPT", [self.line(self.shelf, 2, unit_cost="3.00")])
+        available = reports.available_reports(self.supervisor)
+        self.assertIn("supplier_prices", available)
+        result = reports.run_report(self.supervisor, "supplier_prices")
+        self.assertIn("unit_cost", result.columns)
+        self.assertNotIn("price", result.columns)
+        self.assertTrue(any(row["record_type"] == "PAID" for row in result.rows))
 
     def test_user_activity_and_supplier_prices_need_root_permissions(self):
         self.assertIn("user_activity", reports.available_reports(self.admin))
