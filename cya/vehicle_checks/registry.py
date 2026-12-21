@@ -546,6 +546,27 @@ ORGANIZATION_SEEDERS = ("cya.vehicle_checks.facade.seed_organization",)
 # in the same transaction. A failure rolls the whole command back.
 AFTER_COMMAND = ("cya.vehicle_checks.facade.after_command",)
 
+# Home panels ----------------------------------------------------------------------------------
+
+# The Vehicle checks readers for Home and the Problems badge (cya/shell/home.py), by the name core
+# calls them. Home's panels are called only for an agency that has the module (TEN-7).
+HOME_PANELS = MappingProxyType(
+    {
+        "in_progress": "cya.vehicle_checks.facade.home_in_progress",
+        "readiness": "cya.vehicle_checks.facade.home_readiness",
+        "due_today": "cya.vehicle_checks.facade.home_due_today",
+        "problems": "cya.vehicle_checks.facade.home_problems",
+        "expiring": "cya.vehicle_checks.facade.home_expiring",
+        "open_problem_count": "cya.vehicle_checks.facade.home_open_problem_count",
+        "last_check": "cya.vehicle_checks.facade.home_last_check",
+        "supervisor": "cya.vehicle_checks.facade.home_supervisor",
+        "mine": "cya.vehicle_checks.facade.home_mine",
+        "vehicle_choices": "cya.vehicle_checks.facade.home_vehicle_choices",
+        "zone_of": "cya.vehicle_checks.facade.home_zone_of",
+        "message_for": "cya.vehicle_checks.facade.home_message_for",
+    }
+)
+
 # Route fixtures -------------------------------------------------------------------------------
 
 # This module has no route fixtures yet.

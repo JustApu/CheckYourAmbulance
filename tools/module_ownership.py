@@ -99,16 +99,6 @@ FULL_CONSUMES = (
 # import must use the registry or the facade, and an entry that no longer excuses anything fails
 # tools/tests/test_module_ownership.py.
 TRANSITIONAL_EXCEPTIONS = (
-    # Issue #739: Home page and shell (HOME_PANELS)
-    {"source": "cya/shell/home.py", "target": "cya/attention/"},
-    {"source": "cya/shell/home.py", "target": "cya/checklists/"},
-    {"source": "cya/shell/home.py", "target": "cya/checks/"},
-    {"source": "cya/shell/home.py", "target": "cya/deficiencies/"},
-    {"source": "cya/shell/home.py", "target": "cya/inspections/"},
-    {"source": "cya/shell/home.py", "target": "cya/kits/"},
-    {"source": "cya/shell/home.py", "target": "cya/operations/"},
-    {"source": "cya/shell/home.py", "target": "cya/seals/"},
-    {"source": "cya/shell/views.py", "target": "cya/operations/crew_views.py"},
     # Issue #740: Troubleshooting (TROUBLESHOOT_SECTIONS)
     {"source": "cya/routing/troubleshoot_read.py", "target": "cya/checklists/"},
     {"source": "cya/routing/troubleshoot_read.py", "target": "cya/checks/"},

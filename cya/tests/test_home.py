@@ -14,7 +14,9 @@ from django.utils import timezone
 
 from cya.checklists.models import Vehicle
 from cya.inspections.tests.test_crew_ui import CrewUiCase
-from cya.shell import home
+from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+from cya.routing.registries import registered_hooks
+from cya.shell import home, navigation
 
 
 class GreetingTests(SimpleTestCase):
@@ -299,3 +301,81 @@ class ProblemsBadgeTests(CrewUiCase):
             self.assertLogs("cya.shell.home", level="ERROR"),
         ):
             self.assertIsNone(home.open_problem_count(self.user))
+
+
+class HomePanelHookTests(CrewUiCase):
+    """Home reads the Vehicle checks panels through the HOME_PANELS hook (issue #739)."""
+
+    PANELS = {
+        "in_progress",
+        "readiness",
+        "due_today",
+        "problems",
+        "expiring",
+        "open_problem_count",
+        "last_check",
+        "supervisor",
+        "mine",
+        "vehicle_choices",
+        "zone_of",
+        "message_for",
+    }
+
+    def test_every_panel_is_registered_and_callable(self):
+        hooks = registered_hooks("HOME_PANELS")
+        self.assertEqual(set(hooks), self.PANELS)
+        for name, hook in hooks.items():
+            with self.subTest(panel=name):
+                self.assertTrue(callable(hook))
+
+    def test_an_agency_without_vehicle_checks_calls_no_panel(self):
+        with (
+            test_agency_modules({INVENTORY}),
+            mock.patch.object(home, "panel", side_effect=AssertionError("no panel")) as panel,
+        ):
+            context = home.build(self.user)
+        panel.assert_not_called()
+        self.assertFalse(context["vehicle_checks"])
+        self.assertTrue(context["inventory"])
+        self.assertEqual(set(context), {"greeting", "vehicle_checks", "inventory"})
+
+    def test_a_custom_inventory_role_calls_no_panel(self):
+        with (
+            # Vehicle checks is installed, so only the custom-role return can keep panels out.
+            test_agency_modules({INVENTORY, VEHICLE_CHECKS}),
+            mock.patch.object(navigation, "roles_for", return_value=frozenset()),
+            mock.patch.object(navigation, "has_custom_inventory_role", return_value=True),
+            mock.patch.object(home, "panel", side_effect=AssertionError("no panel")) as panel,
+        ):
+            context = home.build(self.user)
+        panel.assert_not_called()
+        self.assertFalse(context["vehicle_checks"])
+        self.assertEqual(set(context), {"greeting", "vehicle_checks", "inventory"})
+
+    def test_the_home_page_of_an_inventory_only_agency_reads_only_the_crew_message(self):
+        asked = []
+        real = home.panel
+
+        def record(name):
+            asked.append(name)
+            return real(name)
+
+        with test_agency_modules({INVENTORY}), mock.patch.object(home, "panel", record):
+            self.assertEqual(self.client.get("/").status_code, 200)
+        self.assertEqual(asked, ["message_for"])
+
+    def test_a_panel_that_cannot_be_read_takes_down_only_its_own_section(self):
+        real = home.panel
+
+        def flaky(name):
+            if name == "expiring":
+                raise DatabaseError("synthetic")
+            return real(name)
+
+        with mock.patch.object(home, "panel", flaky), self.assertLogs("cya.shell.home", "ERROR"):
+            response = self.client.get("/")
+        html = response.content.decode()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Expiration warnings are unavailable right now.", html)
+        self.assertIn(">Due today</h2>", html)
+        self.assertIn(">Open problems</h2>", html)

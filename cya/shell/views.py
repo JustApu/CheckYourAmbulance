@@ -256,10 +256,9 @@ def administration(request):
 def home(request):
     if request.cya_user is None:
         return sign_in_redirect(request)
-    from cya.operations.crew_views import message_for
     from cya.shell import home as home_screen
 
-    crew_saved, crew_error = message_for(request, request.cya_user)
+    crew_saved, crew_error = home_screen.panel("message_for")(request, request.cya_user)
     return render(
         request,
         "shell/home.html",
