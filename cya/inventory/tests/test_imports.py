@@ -770,6 +770,51 @@ class ImportPreviewTests(ImportCase):
         self.assertIn("Synthetic new item (NEW-1)", content)
         self.assertIn("catalog", content)
 
+    def test_count_line_uses_planned_item_rules_at_preview(self):
+        data = self.files(
+            catalog=[
+                {
+                    "item_internal_id": "SERVICE-1",
+                    "name": "Synthetic non-stock service",
+                    "base_unit": "each",
+                    "kind": "SERVICE",
+                    "active": "TRUE",
+                }
+            ],
+            locations=[
+                {
+                    "parent_path": "[]",
+                    "name": "Synthetic count shelf",
+                    "kind": "ORDINARY",
+                    "state": "ACTIVE",
+                }
+            ],
+            counts=[
+                {
+                    "count_key": "COUNT-BAD",
+                    "scope_location_path": '["Synthetic count shelf"]',
+                    "item_internal_id": "SERVICE-1",
+                    "title": "Synthetic invalid count",
+                }
+            ],
+            count_lines=[
+                {
+                    "count_key": "COUNT-BAD",
+                    "line_number": "1",
+                    "location_path": '["Synthetic count shelf"]',
+                    "item_internal_id": "SERVICE-1",
+                    "counted_quantity": "1",
+                    "finding": "COUNTED",
+                }
+            ],
+        )
+        parsed = parse_upload("import.zip", data)
+        self.assertTrue(parsed.ok, parsed.errors)
+        plan = build_plan(self.admin, parsed)
+        self.assertFalse(plan.ok)
+        error = next(error for error in plan.errors if error.kind == "count_lines")
+        self.assertEqual((error.code, error.source.row), ("ITEM_NOT_STOCKED", 2))
+
     def test_bulk_rows_share_a_command_without_duplicate_history(self):
         self.post(
             "RECEIPT",

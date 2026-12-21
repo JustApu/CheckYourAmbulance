@@ -1501,8 +1501,18 @@ class ImportPlanner:
         )
         prepared_lines = []
         identities = set()
+        valid = True
         for line in lines:
-            prepared = self._count_line(line, location, scope)
+            try:
+                prepared = self._count_line(line, location, scope)
+            except CommandRefused as error:
+                self.errors.append(RowError("count_lines", line.source, error.reason_code))
+                valid = False
+                continue
+            except ImportPlanError as error:
+                self.errors.append(RowError("count_lines", line.source, str(error)))
+                valid = False
+                continue
             identity = (
                 prepared["location_id"],
                 prepared["item_id"],
@@ -1514,6 +1524,8 @@ class ImportPlanner:
                 raise ImportPlanError("DUPLICATE_COUNT_LINE")
             identities.add(identity)
             prepared_lines.append(prepared)
+        if not valid:
+            return
         self._note("count", values["count_key"], self._import_record_state("counts", row.key))
         action = self._transactional_action(row, "counts", payload, values["count_key"])
         if action is None:
@@ -1554,38 +1566,31 @@ class ImportPlanner:
                 }
             ]
         )
-        if references_exist:
-            inside = counts.within(self.access, location["id"], scope_location["id"])
-        else:
-            scope_path = scope_location.get("path")
-            location_path = location.get("path")
-            inside = bool(
-                scope_path and location_path and location_path[: len(scope_path)] == scope_path
-            )
-        if not inside:
+        overlay = self._posting_overlay()
+        if not counts.within(self.access, location["id"], scope_location["id"], overlay=overlay):
             raise ImportPlanError("COUNT_LOCATION_OUTSIDE_SCOPE")
         if not self._may_at("manage_stock", location) or not self._may_at("view_stock", location):
             raise CommandDenied(self.actor)
-        if references_exist:
-            counts._check_line_identity(
-                self.organization_id,
-                self.access,
-                type(
-                    "CountScope",
-                    (),
-                    {
-                        "location_id": scope["location_id"],
-                        "item_id": scope["item_id"],
-                        "variant_id": scope["variant_id"],
-                        "category": scope["category"],
-                    },
-                )(),
+        counts._check_line_identity(
+            self.organization_id,
+            self.access,
+            type(
+                "CountScope",
+                (),
                 {
-                    "location_id": location["id"],
-                    "item_id": item["id"],
-                    "variant_id": variant["id"] if variant else None,
+                    "location_id": scope["location_id"],
+                    "item_id": scope["item_id"],
+                    "variant_id": scope["variant_id"],
+                    "category": scope["category"],
                 },
-            )
+            )(),
+            {
+                "location_id": location["id"],
+                "item_id": item["id"],
+                "variant_id": variant["id"] if variant else None,
+            },
+            overlay=overlay,
+        )
         balance = StockBalance.objects.filter(
             organization_id=self.organization_id,
             item_id=item["id"],
