@@ -25,6 +25,10 @@ ROUTES = frozenset(
         "inventory-import",
         "inventory-import-template",
         "inventory-export",
+        "inventory-reports",
+        "inventory-report-export",
+        "inventory-reports-save",
+        "inventory-reports-remove",
         "inventory-stock",
         "inventory-value",
         "inventory-receipts",
@@ -143,6 +147,9 @@ VIEW_AS_READABLE = frozenset(
         "inventory-incident",
         # An incident's files (PHO-10, issue #617 part B) are left out: under view-as the
         # incident page lists only who added each file and when, and serves no content.
+        # Reports (SPEC 10.12 IRP-3, issue #604) are read-only and filtered by the target
+        # user's permissions; exports and saved-definition writes are refused downloads/writes.
+        "inventory-reports",
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
         # locations where the target user may view stock.
         "inventory-stock",
@@ -244,6 +251,8 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-home",
         # Exports remain readable while offboarding so the agency can take its records.
         "inventory-export",
+        "inventory-reports",
+        "inventory-report-export",
         "inventory-catalog",
         "inventory-catalog-item",
         "inventory-suppliers",
@@ -435,6 +444,7 @@ MUTABLE_TABLES = frozenset(
         "property_incident",  # issue #617: loss and damage reports, resolved once (PROP-12)
         "property_audit",  # issue #616: audit header, closed once (SPEC 10.13 PROP-10)
         "property_audit_schedule",  # issue #616: recurring audit scopes, stopped never deleted
+        "saved_filter",  # issue #604: saved report definitions, deactivated never deleted
     }
 )
 # Versioned tables: each change is a new revision row that names its prior one.
@@ -453,6 +463,7 @@ VERSIONED_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "saved_filter",
     "property_audit_event",
     "property_audit_resolution",
     "property_audit_finding",

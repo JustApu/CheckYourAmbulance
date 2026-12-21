@@ -26,6 +26,7 @@ from cya.inventory import recall_views as inventory_recall_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
 from cya.inventory import receiving_views as inventory_receiving_views
 from cya.inventory import recipient_views as inventory_recipient_views
+from cya.inventory import report_views as inventory_report_views
 from cya.inventory import return_views as inventory_return_views
 from cya.inventory import scan_views as inventory_scan_views
 from cya.inventory import stock_views as inventory_stock_views
@@ -44,6 +45,22 @@ urlpatterns = [
         name="inventory-import-template",
     ),
     path("exports/", inventory_import_views.export_page, name="inventory-export"),
+    path("reports/", inventory_report_views.report_page, name="inventory-reports"),
+    path(
+        "reports/export/",
+        inventory_report_views.report_export,
+        name="inventory-report-export",
+    ),
+    path(
+        "reports/save/",
+        inventory_report_views.saved_filter_save,
+        name="inventory-reports-save",
+    ),
+    path(
+        "reports/remove/",
+        inventory_report_views.saved_filter_remove,
+        name="inventory-reports-remove",
+    ),
     path("access/", inventory_access_views.access, name="inventory-access"),
     path("stock/", inventory_stock_views.stock_list, name="inventory-stock"),
     path("value/", inventory_cost_views.stock_value, name="inventory-value"),

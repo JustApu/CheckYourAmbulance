@@ -49,6 +49,7 @@ Read `AGENTS.md` at the start of each task and after updating your checkout. Use
 - Read the non-normative [production release plan](docs/production-release-plan.md) before planning, preparing or performing the first production release, its rollback or the go-live; it authorizes no deployment.
 - Read the non-normative [routing concurrency summary](docs/routing-concurrency.md) before changing or reviewing `cya/routing/middleware.py`, `cya/routing/schema.py`, `cya/routing/troubleshoot_read.py` or `cya/view_as/` (request leases, the agency lock, the fence and the `SelectionChanged` retry); SPEC.md §17.9 wins where they differ.
 - Read the non-normative [crew inspection UI guide](docs/crew-inspection-ui.md) before changing or reviewing crew inspection/checklist screens, especially save announcements, focus behavior, dialogs, or screen-reader behavior.
+- Read the non-normative [inventory reports guide](docs/inventory-reports.md) before changing or reviewing Inventory reports, saved definitions or their exports.
 - Read the non-normative model-efficiency guide when tier examples, escalation guidance, or provider mappings are needed. The mandatory tier rules below suffice for routine choices.
 - `CONTRIBUTING.md` is a non-normative entry point; agents that have read this file and the applicable procedures need not read it too.
 
@@ -65,6 +66,7 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/docs/engineering-standards.md](docs/engineering-standards.md) | `d1925678721544be0e2adc20ef589b34da329c35` | Normative |
 | [/docs/ci-routing.md](docs/ci-routing.md) | `22b10dfc2c547fcf7664359b43a83cc9d3ab3c31` | Non-normative |
 | [/docs/modules.md](docs/modules.md) | `85fc12fbb9eb811cb3a3f48d10e5a4fbe867b7d3` | Non-normative |
+| [/docs/inventory-reports.md](docs/inventory-reports.md) | `063a160dac4f7b3c53e9d238fa9762ed87d7b3fc` | Non-normative |
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
 | [/CONTRIBUTING.md](CONTRIBUTING.md) | `9cf8db1ec782cf0f0db9e5c1acc55b0499639931` | Non-normative |
 | [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `a08956d422652142b3bde52fdbb6e7df978875c4` | Non-normative |

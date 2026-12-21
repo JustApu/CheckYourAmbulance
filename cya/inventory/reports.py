@@ -1,0 +1,1857 @@
+"""Inventory reports and exports (SPEC 10.12 IRP-3, 14 RPT-2/RPT-3/RPT-8, issue #604).
+
+Reports are read-only, role- and location-checked views over the inventory records their readers
+may already see. A definition names the report kind, filters, columns, grouping and sort. The
+same definition drives the screen and CSV/Excel exports. Exports are bounded and audited with
+their filter, row count and outcome; there is no scheduled delivery (RPT-6).
+
+Saved definitions live in ``saved_filter``. They are private unless shared with roles the owner
+holds. Removing one deactivates it (IRP-6); no report data is stored in the definition.
+"""
+
+import csv
+import datetime
+import io
+from collections import OrderedDict
+from dataclasses import dataclass
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from django.db.models import Q
+from django.utils import timezone
+
+from cya.accounts.fields import new_id
+from cya.authorization.persistence import digest
+from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
+from cya.core.csv_safety import neutralize
+from cya.core.models import AuditEvent
+from cya.inventory import costs, stock, suppliers, thresholds
+from cya.inventory.access import current_role_ids
+from cya.inventory.commands import authorizer
+from cya.inventory.models import (
+    CatalogItem,
+    CatalogVariant,
+    InventoryCountLine,
+    InventoryDiscrepancy,
+    InventoryReceiptLine,
+    LedgerLine,
+    PropertyAsset,
+    PropertyAssignment,
+    PropertyAssignmentEvent,
+    SavedFilter,
+    StorageLocation,
+    SupplierQuote,
+)
+
+MAX_SOURCE_ROWS = 20_000
+MAX_REPORT_ROWS = 5_000
+MAX_LOOKUPS = 50_000
+MAX_SAVED_FILTERS = 500
+SCREEN_ROWS = 200
+
+
+class ReportError(ValueError):
+    """A safe, correctable report request error."""
+
+
+class ReportTooLarge(ReportError):
+    """The bounded source read would be incomplete, so the report refuses it."""
+
+
+class ReportAccessDenied(ReportError):
+    """The user may not read this report kind."""
+
+
+@dataclass(frozen=True)
+class ReportResult:
+    kind: str
+    definition: dict
+    columns: tuple[str, ...]
+    rows: tuple[dict, ...]
+    total: int
+    truncated: bool
+
+    @property
+    def message(self):
+        if self.truncated:
+            return (
+                f"Showing {len(self.rows)} of {self.total} rows. "
+                "Narrow the filters or export the bounded result."
+            )
+        return f"{self.total} row{'s' if self.total != 1 else ''}."
+
+
+def _columns(*pairs):
+    return tuple(pairs)
+
+
+COLUMNS = {
+    "stock": _columns(
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("category", "Category"),
+        ("location_path", "Location"),
+        ("lot", "Lot"),
+        ("expiry", "Expiry"),
+        ("quantity", "Quantity"),
+        ("unit", "Unit"),
+        ("usable_quantity", "Usable"),
+        ("held_quantity", "Held"),
+        ("unusable_reasons", "Unusable because"),
+    ),
+    "ledger": _columns(
+        ("transaction_id", "Transaction"),
+        ("transaction_type", "Type"),
+        ("effective_at", "Effective"),
+        ("recorded_at", "Recorded"),
+        ("actor", "Actor"),
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("location_path", "Location"),
+        ("counterpart_path", "Other end"),
+        ("lot", "Lot"),
+        ("expiry", "Expiry"),
+        ("quantity", "Entered quantity"),
+        ("unit", "Unit"),
+        ("base_quantity", "Base quantity"),
+        ("direction", "Direction"),
+        ("destination", "Destination"),
+        ("unit_cost", "Cost per base unit"),
+        ("value", "Value"),
+    ),
+    "usage": _columns(
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("location_path", "Location"),
+        ("destination", "Destination"),
+        ("quantity", "Entered quantity"),
+        ("unit", "Unit"),
+        ("base_quantity", "Base quantity used"),
+        ("entries", "Withdrawals"),
+        ("first_used", "First use"),
+        ("last_used", "Last use"),
+        ("unit_cost", "Cost per base unit"),
+        ("value", "Value"),
+    ),
+    "replenishment": _columns(
+        ("threshold_id", "Threshold"),
+        ("scope", "Scope"),
+        ("location_path", "Location"),
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("minimum", "Minimum"),
+        ("target", "Target"),
+        ("maximum", "Maximum"),
+        ("usable", "Usable"),
+        ("status", "Status"),
+        ("suggested_quantity", "Suggested"),
+        ("suggestion_kind", "Suggestion"),
+        ("suggestion_sources", "Sources"),
+        ("destination", "Destination"),
+    ),
+    "expiry": _columns(
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("location_path", "Location"),
+        ("lot", "Lot"),
+        ("expiry", "Expiry"),
+        ("quantity", "Quantity"),
+        ("unit", "Unit"),
+        ("days_to_expiry", "Days to expiry"),
+        ("warning_days", "Warning interval"),
+        ("status", "Status"),
+    ),
+    "lot_trace": _columns(
+        ("effective_at", "Effective"),
+        ("recorded_at", "Recorded"),
+        ("transaction_type", "Type"),
+        ("transaction_id", "Transaction"),
+        ("actor", "Actor"),
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("location_path", "Location"),
+        ("counterpart_path", "Other end"),
+        ("lot", "Lot"),
+        ("expiry", "Expiry"),
+        ("base_quantity", "Base quantity"),
+        ("quantity", "Entered quantity"),
+        ("unit", "Unit"),
+        ("destination", "Destination"),
+        ("reason", "Reason"),
+    ),
+    "counts": _columns(
+        ("count_id", "Count"),
+        ("title", "Title"),
+        ("kind", "Kind"),
+        ("status", "Status"),
+        ("scope_path", "Scope"),
+        ("line_location", "Counted at"),
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("lot", "Lot"),
+        ("expiry", "Expiry"),
+        ("counted_quantity", "Counted"),
+        ("finding", "Finding"),
+        ("counter", "Counter"),
+        ("counted_at", "Counted at"),
+        ("expected_quantity", "Expected"),
+        ("difference", "Difference"),
+    ),
+    "discrepancies": _columns(
+        ("discrepancy_id", "Discrepancy"),
+        ("kind", "Kind"),
+        ("status", "Status"),
+        ("summary", "Summary"),
+        ("location_path", "Location"),
+        ("item_internal_id", "Item ID"),
+        ("variant_internal_id", "Variant"),
+        ("lot", "Lot"),
+        ("expiry", "Expiry"),
+        ("quantity", "Quantity"),
+        ("assignee", "Assignee"),
+        ("opened_at", "Opened"),
+        ("dismissal_reason", "Dismissal reason"),
+        ("source", "Source"),
+    ),
+    "valuation": _columns(
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("location_path", "Location"),
+        ("lot", "Lot"),
+        ("expiry", "Expiry"),
+        ("quantity", "Quantity"),
+        ("known_quantity", "Known-cost quantity"),
+        ("unknown_quantity", "Unknown-cost quantity"),
+        ("known_value", "Known value"),
+        ("complete", "Complete"),
+    ),
+    "supplier_prices": _columns(
+        ("record_type", "Quoted or paid"),
+        ("supplier", "Supplier"),
+        ("item_internal_id", "Item ID"),
+        ("variant_internal_id", "Variant"),
+        ("supplier_item_code", "Supplier item code"),
+        ("location_path", "Location"),
+        ("price", "Quoted price per base unit"),
+        ("unit_cost", "Paid unit cost"),
+        ("quantity", "Paid quantity"),
+        ("date", "Date"),
+        ("source", "Receipt"),
+    ),
+    "losses": _columns(
+        ("effective_at", "Effective"),
+        ("transaction_id", "Transaction"),
+        ("transaction_type", "Type"),
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("location_path", "Location"),
+        ("lot", "Lot"),
+        ("expiry", "Expiry"),
+        ("quantity", "Quantity"),
+        ("unit", "Unit"),
+        ("reason", "Reason"),
+        ("actor", "Actor"),
+        ("unit_cost", "Cost per base unit"),
+        ("value", "Value"),
+    ),
+    "user_activity": _columns(
+        ("recorded_at", "When"),
+        ("actor", "Actor"),
+        ("action", "Action"),
+        ("outcome", "Outcome"),
+        ("reason_code", "Reason"),
+        ("target_type", "Target type"),
+        ("target_id", "Target"),
+        ("correlation_id", "Correlation"),
+    ),
+    "property": _columns(
+        ("asset_tag", "Asset"),
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("serial_number", "Serial"),
+        ("make", "Make"),
+        ("model", "Model"),
+        ("status", "Status"),
+        ("condition", "Condition"),
+        ("home_location", "Home"),
+        ("location", "Location"),
+        ("custodian", "Custodian"),
+        ("responsible", "Responsible"),
+        ("acquisition_cost", "Acquisition cost"),
+        ("acquired_on", "Acquired"),
+    ),
+    "property_assignments": _columns(
+        ("assignment_id", "Assignment"),
+        ("assignee_kind", "Assignee type"),
+        ("assignee", "Assignee"),
+        ("asset_tag", "Asset"),
+        ("item_internal_id", "Item ID"),
+        ("variant_internal_id", "Variant"),
+        ("quantity", "Quantity"),
+        ("kind", "Kind"),
+        ("home_location", "Home"),
+        ("assigned_at", "Assigned"),
+        ("expected_return_on", "Expected return"),
+        ("status", "Status"),
+        ("outstanding_quantity", "Outstanding"),
+        ("issued_quantity", "Issued"),
+        ("outstanding_value", "Outstanding value"),
+        ("issued_value", "Issued value"),
+    ),
+}
+
+REPORT_FILTERS = {
+    "stock": ("location", "item", "variant", "category", "lot", "expiry_before", "as_of"),
+    "ledger": ("location", "item", "variant", "lot", "transaction_type", "from", "to"),
+    "usage": ("location", "item", "variant", "destination", "from", "to"),
+    "replenishment": ("location", "item", "variant", "status"),
+    "expiry": ("location", "item", "variant", "expiry_before", "status"),
+    "lot_trace": ("lot", "item", "variant", "location", "from", "to"),
+    "counts": ("location", "item", "variant", "status", "from", "to"),
+    "discrepancies": ("location", "item", "variant", "status", "from", "to"),
+    "valuation": ("location", "item", "variant", "lot", "expiry_before"),
+    "supplier_prices": ("item", "variant", "supplier", "from", "to"),
+    "losses": ("location", "item", "variant", "from", "to"),
+    "user_activity": ("user", "action", "from", "to"),
+    "property": ("location", "item", "variant", "status"),
+    "property_assignments": ("location", "item", "variant", "status"),
+}
+
+GROUPABLE = {
+    "stock": (
+        "item_internal_id",
+        "variant_internal_id",
+        "location_path",
+        "category",
+        "lot",
+        "expiry",
+    ),
+    "ledger": ("transaction_type", "item_internal_id", "location_path", "actor", "direction"),
+    "usage": ("item_internal_id", "variant_internal_id", "location_path", "destination"),
+    "replenishment": ("status", "scope", "location_path", "item_internal_id", "suggestion_kind"),
+    "expiry": ("status", "location_path", "item_internal_id", "warning_days"),
+    "lot_trace": ("transaction_type", "item_internal_id", "location_path"),
+    "counts": ("status", "kind", "scope_path", "line_location", "item_internal_id", "finding"),
+    "discrepancies": ("kind", "status", "location_path", "item_internal_id", "assignee"),
+    "valuation": ("location_path", "item_internal_id", "variant_internal_id"),
+    "supplier_prices": ("record_type", "supplier", "item_internal_id"),
+    "losses": ("transaction_type", "item_internal_id", "location_path", "reason"),
+    "user_activity": ("actor", "action", "outcome", "target_type"),
+    "property": ("status", "condition", "home_location", "location", "custodian"),
+    "property_assignments": ("assignee_kind", "kind", "status", "home_location"),
+}
+
+DEFAULT_SORT = {
+    "stock": "item_internal_id",
+    "ledger": "effective_at",
+    "usage": "base_quantity",
+    "replenishment": "item_internal_id",
+    "expiry": "expiry",
+    "lot_trace": "effective_at",
+    "counts": "counted_at",
+    "discrepancies": "opened_at",
+    "valuation": "known_value",
+    "supplier_prices": "date",
+    "losses": "effective_at",
+    "user_activity": "recorded_at",
+    "property": "asset_tag",
+    "property_assignments": "assigned_at",
+}
+
+LABELS = {
+    "stock": "Current / as-of stock",
+    "ledger": "Stock ledger",
+    "usage": "Stock usage",
+    "replenishment": "Replenishment",
+    "expiry": "Expiry and warnings",
+    "lot_trace": "Lot trace",
+    "counts": "Counts",
+    "discrepancies": "Discrepancies",
+    "valuation": "Stock valuation",
+    "supplier_prices": "Supplier prices (quoted and paid)",
+    "losses": "Losses and disposals",
+    "user_activity": "User activity",
+    "property": "Accountable property",
+    "property_assignments": "Property assignments",
+}
+
+DESCRIPTIONS = {
+    "stock": "Stock groups at an effective instant, with usable and held quantities.",
+    "ledger": "Posted ledger lines, with both ends of a transfer.",
+    "usage": "Stock issued through withdrawals, grouped by item and destination.",
+    "replenishment": "Threshold levels, status and suggested replenishment.",
+    "expiry": "Stock with an expiration date, including warning intervals.",
+    "lot_trace": "Every posted movement of one exact lot.",
+    "counts": "Count lines, findings and the latest reconciliation result.",
+    "discrepancies": "Stock differences and their current status.",
+    "valuation": "Known and unknown cost value at locations with financial view.",
+    "supplier_prices": "Quoted supplier prices and prices paid on receipts.",
+    "losses": "Disposals and transit shortfalls, with reasons.",
+    "user_activity": "Inventory audit actions by user (settings permission required).",
+    "property": "Assets, custody, condition and acquisition cost where permitted.",
+    "property_assignments": "Accountable assignments, outstanding quantities and values.",
+}
+
+REPORTS = {
+    kind: {
+        "label": LABELS[kind],
+        "description": DESCRIPTIONS[kind],
+        "columns": COLUMNS[kind],
+        "filters": REPORT_FILTERS[kind],
+        "groupable": GROUPABLE[kind],
+    }
+    for kind in LABELS
+}
+REPORT_KINDS = tuple(LABELS)
+
+
+FINANCIAL_COLUMNS = {
+    "ledger": frozenset({"unit_cost", "value"}),
+    "usage": frozenset({"unit_cost", "value"}),
+    "valuation": frozenset({"known_value"}),
+    "supplier_prices": frozenset({"price", "unit_cost"}),
+    "losses": frozenset({"unit_cost", "value"}),
+    "property": frozenset({"acquisition_cost"}),
+    "property_assignments": frozenset({"outstanding_value", "issued_value"}),
+}
+
+
+def _labels(kind):
+    return dict(COLUMNS[kind])
+
+
+def _all_keys(kind):
+    return tuple(key for key, _label in COLUMNS[kind])
+
+
+def _default_columns(kind):
+    return _all_keys(kind)
+
+
+def _text(value):
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, datetime.datetime):
+        return value.isoformat()
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)
+    return str(value)
+
+
+def _date(value, code="INVALID_FILTER"):
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime.datetime):
+        return value.date()
+    if isinstance(value, datetime.date):
+        return value
+    if not isinstance(value, str):
+        raise ReportError(code)
+    try:
+        return datetime.date.fromisoformat(value)
+    except ValueError:
+        raise ReportError(code) from None
+
+
+def _end_of_day(day, zone):
+    return datetime.datetime.combine(day, datetime.time.max, tzinfo=zone).astimezone(datetime.UTC)
+
+
+def _start_of_day(day, zone):
+    return datetime.datetime.combine(day, datetime.time.min, tzinfo=zone).astimezone(datetime.UTC)
+
+
+def _bounded(queryset, *, what="rows"):
+    rows = list(queryset[: MAX_SOURCE_ROWS + 1])
+    if len(rows) > MAX_SOURCE_ROWS:
+        raise ReportTooLarge(
+            f"Too many {what} to report in one pass. Narrow the filters and try again."
+        )
+    return rows
+
+
+def _matches(value, needle):
+    if needle in (None, ""):
+        return True
+    return str(needle).casefold() in str(value or "").casefold()
+
+
+def _exact(value, needle):
+    if needle in (None, ""):
+        return True
+    return str(value or "") == str(needle)
+
+
+class ReportContext:
+    """The agency's lookup tables and the user's location-scoped access, loaded once."""
+
+    def __init__(self, user):
+        self.user = user
+        self.organization = user.organization
+        self.organization_id = str(user.organization_id)
+        self.zone = ZoneInfo(self.organization.station_zone)
+        self.today = stock.agency_today(self.organization)
+        self.locations = {}
+        for row in _bounded(
+            StorageLocation.objects.filter(organization_id=self.organization_id).order_by("id"),
+            what="locations",
+        ):
+            self.locations[str(row.pk)] = row
+        self.items = {}
+        for row in _bounded(
+            CatalogItem.objects.filter(organization_id=self.organization_id).order_by("id"),
+            what="catalog items",
+        ):
+            self.items[str(row.pk)] = row
+        self.variants = {}
+        for row in _bounded(
+            CatalogVariant.objects.filter(organization_id=self.organization_id).order_by("id"),
+            what="catalog variants",
+        ):
+            self.variants[str(row.pk)] = row
+        from cya.inventory.receiving import Access
+
+        self.access = Access(user)
+        self._viewable = {}
+        self.paths = {}
+        self.path_text = {}
+        for pk in self.locations:
+            self.paths[pk] = self._path(pk)
+            self.path_text[pk] = " / ".join(self.paths[pk])
+
+    def _path(self, pk):
+        seen = set()
+        names = []
+        current = self.locations.get(str(pk))
+        while current is not None and current.pk not in seen:
+            seen.add(current.pk)
+            names.append(current.name)
+            current = self.locations.get(str(current.parent_id)) if current.parent_id else None
+        return tuple(reversed(names))
+
+    def location_path(self, pk):
+        return self.path_text.get(str(pk), "")
+
+    def item(self, pk):
+        return self.items.get(str(pk)) if pk else None
+
+    def variant(self, pk):
+        return self.variants.get(str(pk)) if pk else None
+
+    def viewable(self, permission="view_stock"):
+        if permission not in self._viewable:
+            self._viewable[permission] = {
+                pk for pk in self.locations if self.access.may(permission, pk)
+            }
+        return self._viewable[permission]
+
+    def location_fields(self, pk):
+        row = self.locations.get(str(pk))
+        return {
+            "_location_id": str(pk),
+            "location_path": self.location_path(pk),
+            "location_kind": row.kind if row else "",
+            "location_state": row.state if row else "",
+        }
+
+    def item_fields(self, item_id, variant_id=None):
+        item = self.item(item_id)
+        variant = self.variant(variant_id)
+        return {
+            "item_internal_id": item.internal_id if item else "",
+            "item_name": item.name if item else "",
+            "variant_internal_id": variant.internal_id if variant else "",
+            "category": item.category if item else "",
+            "unit": item.base_unit if item else "",
+        }
+
+
+def _financial_any(user):
+    return suppliers.may_at_root(user, "financial_view") or _access_anywhere(user, "financial_view")
+
+
+def _property_any(user):
+    return suppliers.may_at_root(user, "property") or _access_anywhere(user, "property")
+
+
+def _access_anywhere(user, permission):
+    from cya.inventory.receiving import Access
+
+    access = Access(user)
+    return access.anywhere(permission)
+
+
+def available_reports(user):
+    """The report kinds this user may open at all (IAZ-5); row filtering still applies."""
+    if not getattr(user, "active", False) or not user.organization.active:
+        return {}
+    has_stock = suppliers.may_at_root(user, "view_stock") or _access_anywhere(user, "view_stock")
+    kinds = set()
+    if has_stock:
+        kinds.update(
+            {
+                "stock",
+                "ledger",
+                "usage",
+                "expiry",
+                "lot_trace",
+                "counts",
+                "discrepancies",
+                "losses",
+            }
+        )
+    if has_stock or thresholds.Visibility(user).may_enter():
+        kinds.add("replenishment")
+    if _financial_any(user):
+        kinds.add("valuation")
+    if suppliers.may_at_root(user, "financial_view"):
+        kinds.add("supplier_prices")
+    if suppliers.may_at_root(user, "inventory_settings"):
+        kinds.add("user_activity")
+    if _property_any(user):
+        kinds.update({"property", "property_assignments"})
+    return {kind: LABELS[kind] for kind in LABELS if kind in kinds}
+
+
+def financial_columns(user, kind):
+    allowed = set(FINANCIAL_COLUMNS.get(kind, ()))
+    if not allowed:
+        return set()
+    if kind == "supplier_prices":
+        return allowed if suppliers.may_at_root(user, "financial_view") else set()
+    return allowed if _financial_any(user) else set()
+
+
+def columns_for(user, kind):
+    if kind not in COLUMNS:
+        raise ReportError("UNKNOWN_REPORT")
+    hidden = set(FINANCIAL_COLUMNS.get(kind, ())) - financial_columns(user, kind)
+    return tuple(key for key, _label in COLUMNS[kind] if key not in hidden)
+
+
+def _clean_filter(value):
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        value = str(value)
+    return value.strip()[:200]
+
+
+def normalize_definition(user, kind, raw):
+    """Validate a report definition against what this user may see."""
+    if kind not in COLUMNS:
+        raise ReportError("UNKNOWN_REPORT")
+    raw = raw or {}
+    allowed = columns_for(user, kind)
+    requested = raw.get("columns", ())
+    if isinstance(requested, str):
+        requested = [requested]
+    selected = [key for key in allowed if key in set(requested)] or [
+        key for key in _default_columns(kind) if key in allowed
+    ]
+    filters = {}
+    raw_filters = raw.get("filters", {}) or {}
+    for key in REPORT_FILTERS.get(kind, ()):
+        if key in raw_filters:
+            value = _clean_filter(raw_filters[key])
+            if value:
+                filters[key] = value
+    group_by = _clean_filter(raw.get("group_by", ""))
+    if group_by and group_by not in GROUPABLE.get(kind, ()):
+        raise ReportError("INVALID_GROUPING")
+    sort = _clean_filter(raw.get("sort", "")) or DEFAULT_SORT[kind]
+    sortable = set(allowed) | {"count"}
+    if sort not in sortable:
+        raise ReportError("INVALID_SORT")
+    direction = _clean_filter(raw.get("direction", "asc")).lower() or "asc"
+    if direction not in {"asc", "desc"}:
+        raise ReportError("INVALID_SORT")
+    return {
+        "kind": kind,
+        "filters": filters,
+        "columns": selected,
+        "group_by": group_by,
+        "sort": sort,
+        "direction": direction,
+    }
+
+
+def _resolve_item_id(ctx, value):
+    if not value:
+        return None
+    for pk, item in ctx.items.items():
+        if value == pk or value.casefold() in {item.internal_id.casefold(), item.name.casefold()}:
+            return pk
+    return None
+
+
+def _resolve_location_id(ctx, value):
+    if not value:
+        return None
+    for pk in ctx.locations:
+        if value == pk or value == ctx.location_path(pk):
+            return pk
+    return None
+
+
+def _apply_filters(rows, filters, zone):
+    """Apply the common, validated filters to already bounded rows."""
+    result = []
+    zone_from = zone_to = None
+    if filters.get("from"):
+        zone_from = _start_of_day(_date(filters["from"]), zone)
+    if filters.get("to"):
+        zone_to = _end_of_day(_date(filters["to"]), zone)
+    expiry_before = _date(filters["expiry_before"]) if filters.get("expiry_before") else None
+    for row in rows:
+        if filters.get("location") and not (
+            _matches(row.get("location_path"), filters["location"])
+            or _matches(row.get("line_location"), filters["location"])
+            or _matches(row.get("home_location"), filters["location"])
+            or _exact(row.get("_location_id"), filters["location"])
+        ):
+            continue
+        if filters.get("item") and not (
+            _matches(row.get("item_internal_id"), filters["item"])
+            or _matches(row.get("item_name"), filters["item"])
+        ):
+            continue
+        if filters.get("variant") and not _matches(
+            row.get("variant_internal_id"), filters["variant"]
+        ):
+            continue
+        if filters.get("category") and not _matches(row.get("category"), filters["category"]):
+            continue
+        if filters.get("lot") and not _exact(row.get("lot"), filters["lot"]):
+            continue
+        if filters.get("supplier") and not _matches(row.get("supplier"), filters["supplier"]):
+            continue
+        if filters.get("destination") and not _matches(
+            row.get("destination"), filters["destination"]
+        ):
+            continue
+        if filters.get("status") and not _exact(row.get("status"), filters["status"]):
+            continue
+        if filters.get("transaction_type") and not _exact(
+            row.get("transaction_type"), filters["transaction_type"]
+        ):
+            continue
+        if filters.get("action") and not _matches(row.get("action"), filters["action"]):
+            continue
+        if filters.get("user") and not _matches(row.get("actor"), filters["user"]):
+            continue
+        if expiry_before is not None:
+            expiry = row.get("expiry")
+            if isinstance(expiry, str) and expiry:
+                expiry = _date(expiry)
+            if not isinstance(expiry, datetime.date) or expiry > expiry_before:
+                continue
+        instant = row.get("_instant")
+        if isinstance(instant, datetime.date) and not isinstance(instant, datetime.datetime):
+            instant = datetime.datetime.combine(instant, datetime.time.min, tzinfo=datetime.UTC)
+        if zone_from is not None and (instant is None or instant < zone_from):
+            continue
+        if zone_to is not None and (instant is None or instant > zone_to):
+            continue
+        result.append(row)
+    return result
+
+
+def _stock_rows(ctx, filters):
+    as_of = _date(filters["as_of"]) if filters.get("as_of") else None
+    if as_of is not None:
+        end = _end_of_day(as_of, ctx.zone)
+        lines = _bounded(
+            LedgerLine.objects.filter(
+                organization_id=ctx.organization_id,
+                location_id__in=ctx.viewable(),
+                effective_at__lte=end,
+            )
+            .select_related("item", "variant", "location")
+            .order_by("id"),
+            what="ledger lines",
+        )
+        totals = {}
+        identities = {}
+        for line in lines:
+            key = (
+                str(line.item_id),
+                str(line.variant_id) if line.variant_id else None,
+                str(line.location_id),
+                line.lot,
+                line.expiry,
+            )
+            totals[key] = totals.get(key, 0) + line.base_quantity
+            identities[key] = line
+        rows = []
+        for key, quantity in totals.items():
+            if quantity <= 0:
+                continue
+            line = identities[key]
+            location = ctx.locations.get(key[2])
+            usable = quantity
+            if location is None or location.kind != "ORDINARY" or stock.is_expired(key[4], as_of):
+                usable = 0
+            row = {
+                **ctx.item_fields(key[0], key[1]),
+                **ctx.location_fields(key[2]),
+                "lot": key[3],
+                "expiry": key[4],
+                "quantity": quantity,
+                "unit": line.item.base_unit if line.item_id else "",
+                "usable_quantity": usable,
+                "held_quantity": 0,
+                "unusable_reasons": "",
+                "_instant": end,
+            }
+            rows.append(row)
+        return rows
+    groups, more = stock.stock_groups(ctx.user, limit=MAX_SOURCE_ROWS)
+    if more:
+        raise ReportTooLarge("Too many stock groups to report. Narrow the filters and try again.")
+    rows = []
+    for group in groups:
+        rows.append(
+            {
+                **ctx.item_fields(group.item.pk, group.variant.pk if group.variant else None),
+                **ctx.location_fields(group.location.pk),
+                "lot": group.lot,
+                "expiry": group.expiry,
+                "quantity": group.quantity,
+                "unit": group.item.base_unit,
+                "usable_quantity": group.available_quantity,
+                "held_quantity": group.held_quantity,
+                "unusable_reasons": ", ".join(group.reason_labels),
+                "_instant": timezone.now(),
+            }
+        )
+    return rows
+
+
+def _layer_values(ctx, line, base_quantity):
+    if not ctx.access.may("financial_view", str(line.location_id)):
+        return "", ""
+    try:
+        layer = line.layer
+    except Exception:
+        return "", ""
+    unit_cost = costs.unit_cost(layer)
+    if unit_cost is None:
+        return "", ""
+    return unit_cost, unit_cost * abs(base_quantity)
+
+
+def _ledger_rows(ctx, filters, *, types=None):
+    queryset = LedgerLine.objects.filter(
+        organization_id=ctx.organization_id,
+        location_id__in=ctx.viewable(),
+    )
+    transaction_type = types or filters.get("transaction_type")
+    if transaction_type:
+        if isinstance(transaction_type, str):
+            transaction_type = [transaction_type]
+        queryset = queryset.filter(ledger_transaction__transaction_type__in=transaction_type)
+    if filters.get("from"):
+        start = _start_of_day(_date(filters["from"]), ctx.zone)
+        queryset = queryset.filter(ledger_transaction__effective_at__gte=start)
+    if filters.get("to"):
+        end = _end_of_day(_date(filters["to"]), ctx.zone)
+        queryset = queryset.filter(ledger_transaction__effective_at__lte=end)
+    lines = _bounded(
+        queryset.select_related(
+            "ledger_transaction",
+            "ledger_transaction__actor_user",
+            "item",
+            "variant",
+            "location",
+            "counterpart_location",
+            "unit_conversion",
+        ).order_by("effective_at", "ledger_transaction_id", "line_number"),
+        what="ledger lines",
+    )
+    rows = []
+    for line in lines:
+        transaction = line.ledger_transaction
+        unit_cost, value = _layer_values(ctx, line, line.base_quantity)
+        actor = transaction.actor_user
+        row = {
+            "transaction_id": str(transaction.pk),
+            "transaction_type": transaction.transaction_type,
+            "effective_at": transaction.effective_at,
+            "recorded_at": transaction.recorded_at,
+            "actor": actor.display_name or actor.email if actor else "",
+            **ctx.item_fields(line.item_id, line.variant_id),
+            **ctx.location_fields(line.location_id),
+            "counterpart_path": (
+                ctx.location_path(line.counterpart_location_id)
+                if line.counterpart_location_id
+                else ""
+            ),
+            "lot": line.lot,
+            "expiry": line.expiry,
+            "quantity": line.quantity,
+            "unit": line.unit,
+            "base_quantity": line.base_quantity,
+            "direction": "IN" if line.base_quantity >= 0 else "OUT",
+            "destination": transaction.destination_text or transaction.destination or "",
+            "reason": transaction.reason,
+            "unit_cost": unit_cost,
+            "value": value,
+            "_instant": transaction.effective_at,
+        }
+        rows.append(row)
+    return rows
+
+
+def _usage_rows(ctx, filters):
+    ledger_filters = {**filters, "transaction_type": "WITHDRAWAL"}
+    rows = _ledger_rows(ctx, ledger_filters)
+    grouped = OrderedDict()
+    for row in rows:
+        key = (
+            row["item_internal_id"],
+            row["variant_internal_id"],
+            row["location_path"],
+            row["destination"],
+            row["unit"],
+            row["_location_id"],
+        )
+        if key not in grouped:
+            grouped[key] = {
+                "item_internal_id": row["item_internal_id"],
+                "item_name": row["item_name"],
+                "variant_internal_id": row["variant_internal_id"],
+                "location_path": row["location_path"],
+                "destination": row["destination"],
+                "quantity": 0,
+                "unit": row["unit"],
+                "base_quantity": 0,
+                "entries": 0,
+                "first_used": row["effective_at"],
+                "last_used": row["effective_at"],
+                "unit_cost": "",
+                "value": "",
+                "_location_id": row["_location_id"],
+                "_instant": row["_instant"],
+                "_costs": [],
+            }
+        target = grouped[key]
+        target["quantity"] += row["quantity"]
+        target["base_quantity"] += abs(row["base_quantity"])
+        target["entries"] += 1
+        target["first_used"] = min(target["first_used"], row["effective_at"])
+        target["last_used"] = max(target["last_used"], row["effective_at"])
+        if row["value"] != "":
+            target["_costs"].append(row["value"])
+    for row in grouped.values():
+        costs_seen = row.pop("_costs")
+        if costs_seen and len(costs_seen) == row["entries"]:
+            row["value"] = sum(costs_seen, Decimal("0"))
+        row["first_used"] = row["first_used"]
+        row["last_used"] = row["last_used"]
+    return list(grouped.values())
+
+
+def _expiry_rows(ctx, filters):
+    groups, more = stock.stock_groups(ctx.user, limit=MAX_SOURCE_ROWS)
+    if more:
+        raise ReportTooLarge("Too many stock groups to report. Narrow the filters and try again.")
+    rows = []
+    for group in groups:
+        if group.expiry is None:
+            continue
+        days = (group.expiry - ctx.today).days
+        status = "EXPIRED" if days < 0 else "WARNING" if group.warning_days else "OK"
+        rows.append(
+            {
+                **ctx.item_fields(group.item.pk, group.variant.pk if group.variant else None),
+                **ctx.location_fields(group.location.pk),
+                "lot": group.lot,
+                "expiry": group.expiry,
+                "quantity": group.quantity,
+                "unit": group.item.base_unit,
+                "days_to_expiry": days,
+                "warning_days": group.warning_days or "",
+                "status": status,
+                "_instant": timezone.now(),
+            }
+        )
+    return rows
+
+
+def _lot_trace_rows(ctx, filters):
+    lot = filters.get("lot")
+    if not lot:
+        raise ReportError("LOT_REQUIRED")
+    rows = _ledger_rows(ctx, {**filters, "lot": lot})
+    for row in rows:
+        row["reason"] = row.get("reason", "")
+    return rows
+
+
+def _replenishment_rows(ctx, filters):
+    states, _visibility = thresholds.states_for(ctx.user)
+    if len(states) > MAX_SOURCE_ROWS:
+        raise ReportTooLarge("Too many thresholds to report. Narrow the filters and try again.")
+    _short, suggestions = thresholds.suggest(ctx.user)
+    by_threshold = {}
+    for suggestion in suggestions:
+        key = str(suggestion.state.threshold.pk)
+        entry = by_threshold.setdefault(
+            key, {"quantity": 0, "kinds": set(), "sources": set(), "destination": ""}
+        )
+        entry["quantity"] += suggestion.quantity
+        entry["kinds"].add(suggestion.kind)
+        entry["sources"].add(suggestion.source.name if suggestion.source else "Purchase")
+        if suggestion.destination is not None:
+            entry["destination"] = suggestion.destination.name
+    rows = []
+    for state in states:
+        threshold = state.threshold
+        suggestion = by_threshold.get(str(threshold.pk), {})
+        location_path = (
+            ctx.location_path(threshold.location_id) if threshold.location_id else "Agency"
+        )
+        rows.append(
+            {
+                "threshold_id": str(threshold.pk),
+                "scope": threshold.scope,
+                "location_path": location_path,
+                "_location_id": str(threshold.location_id) if threshold.location_id else "",
+                "item_internal_id": threshold.item.internal_id,
+                "item_name": threshold.item.name,
+                "variant_internal_id": (threshold.variant.internal_id if threshold.variant else ""),
+                "minimum": state.minimum,
+                "target": state.target,
+                "maximum": state.maximum,
+                "usable": state.usable,
+                "status": state.status or "CLEARED",
+                "suggested_quantity": suggestion.get("quantity", 0),
+                "suggestion_kind": ", ".join(sorted(suggestion.get("kinds", ()))),
+                "suggestion_sources": ", ".join(sorted(suggestion.get("sources", ()))),
+                "destination": suggestion.get("destination", ""),
+                "_instant": timezone.now(),
+            }
+        )
+    return rows
+
+
+def _counts_rows(ctx, filters):
+    from cya.inventory.models import InventoryCountLineResult
+
+    queryset = InventoryCountLine.objects.filter(
+        organization_id=ctx.organization_id,
+        location_id__in=ctx.viewable(),
+    )
+    if filters.get("status"):
+        queryset = queryset.filter(count__status=filters["status"])
+    if filters.get("from"):
+        queryset = queryset.filter(counted_at__gte=_start_of_day(_date(filters["from"]), ctx.zone))
+    if filters.get("to"):
+        queryset = queryset.filter(counted_at__lte=_end_of_day(_date(filters["to"]), ctx.zone))
+    lines = _bounded(
+        queryset.select_related(
+            "count", "count__location", "location", "item", "variant", "counter"
+        ).order_by("-counted_at", "-id"),
+        what="count lines",
+    )
+    latest = {}
+    results = (
+        InventoryCountLineResult.objects.filter(line__in=lines)
+        .select_related("reconciliation")
+        .order_by("line_id", "-reconciliation__run_number")
+    )
+    for result in results:
+        latest.setdefault(str(result.line_id), result)
+    rows = []
+    for line in lines:
+        result = latest.get(str(line.pk))
+        rows.append(
+            {
+                "count_id": str(line.count_id),
+                "title": line.count.title,
+                "kind": line.count.kind,
+                "status": line.count.status,
+                "scope_path": ctx.location_path(line.count.location_id),
+                "line_location": ctx.location_path(line.location_id),
+                "_location_id": str(line.location_id),
+                **ctx.item_fields(line.item_id, line.variant_id),
+                "lot": line.lot,
+                "expiry": line.expiry,
+                "counted_quantity": line.counted_quantity,
+                "finding": line.finding,
+                "counter": line.counter.display_name or line.counter.email,
+                "counted_at": line.counted_at,
+                "expected_quantity": result.expected_quantity if result else "",
+                "difference": result.difference if result else "",
+                "_instant": line.counted_at,
+            }
+        )
+    return rows
+
+
+def _discrepancy_rows(ctx, filters):
+    queryset = InventoryDiscrepancy.objects.filter(
+        organization_id=ctx.organization_id,
+        location_id__in=ctx.viewable(),
+    )
+    if filters.get("status"):
+        queryset = queryset.filter(status=filters["status"])
+    if filters.get("from"):
+        queryset = queryset.filter(opened_at__gte=_start_of_day(_date(filters["from"]), ctx.zone))
+    if filters.get("to"):
+        queryset = queryset.filter(opened_at__lte=_end_of_day(_date(filters["to"]), ctx.zone))
+    rows_for = _bounded(
+        queryset.select_related(
+            "item", "variant", "assignee", "source_transaction", "source_count_line"
+        ).order_by("-opened_at", "-id"),
+        what="discrepancies",
+    )
+    rows = []
+    for row in rows_for:
+        source = ""
+        if row.source_transaction_id:
+            source = str(row.source_transaction_id)
+        elif row.source_count_line_id:
+            source = f"count line {row.source_count_line_id}"
+        elif row.source_audit_finding_id:
+            source = f"audit finding {row.source_audit_finding_id}"
+        rows.append(
+            {
+                "discrepancy_id": str(row.pk),
+                "kind": row.kind,
+                "status": row.status,
+                "summary": row.summary,
+                **ctx.location_fields(row.location_id),
+                **ctx.item_fields(row.item_id, row.variant_id),
+                "lot": row.lot,
+                "expiry": row.expiry,
+                "quantity": row.quantity,
+                "assignee": (
+                    row.assignee.display_name or row.assignee.email if row.assignee else ""
+                ),
+                "opened_at": row.opened_at,
+                "dismissal_reason": row.dismissal_reason,
+                "source": source,
+                "_instant": row.opened_at,
+            }
+        )
+    return rows
+
+
+def _valuation_rows(ctx, filters):
+    if not _financial_any(ctx.user):
+        return []
+    item_id = _resolve_item_id(ctx, filters.get("item"))
+    location_id = _resolve_location_id(ctx, filters.get("location"))
+    value = costs.valuation(ctx.user, item_id=item_id, location_id=location_id)
+    rows = []
+    for balance, group_value in value.groups:
+        if balance.quantity <= 0:
+            continue
+        rows.append(
+            {
+                **ctx.item_fields(balance.item_id, balance.variant_id),
+                **ctx.location_fields(balance.location_id),
+                "lot": balance.lot,
+                "expiry": balance.expiry,
+                "quantity": balance.quantity,
+                "known_quantity": group_value.known_quantity,
+                "unknown_quantity": group_value.unknown_quantity,
+                "known_value": group_value.known,
+                "complete": group_value.complete,
+                "_instant": timezone.now(),
+            }
+        )
+    return rows
+
+
+def _supplier_price_rows(ctx, filters):
+    if not suppliers.may_at_root(ctx.user, "financial_view"):
+        return []
+    rows = []
+    quotes = _bounded(
+        SupplierQuote.objects.filter(organization_id=ctx.organization_id)
+        .select_related("supplier_item__supplier", "supplier_item__item", "supplier_item__variant")
+        .order_by("quoted_on", "id"),
+        what="supplier quotes",
+    )
+    for quote in quotes:
+        link = quote.supplier_item
+        instant = datetime.datetime.combine(
+            quote.quoted_on, datetime.time.min, tzinfo=ctx.zone
+        ).astimezone(datetime.UTC)
+        rows.append(
+            {
+                "record_type": "QUOTED",
+                "supplier": link.supplier.name,
+                "item_internal_id": link.item.internal_id,
+                "item_name": link.item.name,
+                "variant_internal_id": link.variant.internal_id if link.variant else "",
+                "supplier_item_code": link.supplier_item_code,
+                "location_path": "",
+                "price": quote.price,
+                "unit_cost": "",
+                "quantity": "",
+                "date": quote.quoted_on,
+                "source": "",
+                "_instant": instant,
+            }
+        )
+    financial_locations = ctx.viewable("financial_view")
+    paid = _bounded(
+        InventoryReceiptLine.objects.filter(
+            organization_id=ctx.organization_id,
+            unit_cost__isnull=False,
+            location_id__in=ctx.viewable(),
+            receipt__status="POSTED",
+        )
+        .select_related("receipt", "receipt__supplier", "item", "variant", "location")
+        .order_by("receipt__received_on", "id"),
+        what="paid prices",
+    )
+    for line in paid:
+        if str(line.location_id) not in financial_locations:
+            continue
+        receipt = line.receipt
+        instant = datetime.datetime.combine(
+            receipt.received_on, datetime.time.min, tzinfo=ctx.zone
+        ).astimezone(datetime.UTC)
+        rows.append(
+            {
+                "record_type": "PAID",
+                "supplier": receipt.supplier.name if receipt.supplier else "",
+                "item_internal_id": line.item.internal_id,
+                "item_name": line.item.name,
+                "variant_internal_id": line.variant.internal_id if line.variant else "",
+                "supplier_item_code": "",
+                "location_path": ctx.location_path(line.location_id),
+                "_location_id": str(line.location_id),
+                "price": "",
+                "unit_cost": line.unit_cost,
+                "quantity": line.quantity,
+                "date": receipt.received_on,
+                "source": str(receipt.pk),
+                "_instant": instant,
+            }
+        )
+    return rows
+
+
+def _loss_rows(ctx, filters):
+    return _ledger_rows(ctx, filters, types=("DISPOSITION", "TRANSIT_SHORTFALL"))
+
+
+def _user_activity_rows(ctx, filters):
+    if not suppliers.may_at_root(ctx.user, "inventory_settings"):
+        return []
+    from cya.inventory.registry import AUDIT_TARGET_MODELS
+
+    target_types = set(AUDIT_TARGET_MODELS) | {"ORGANIZATION"}
+    queryset = AuditEvent.objects.filter(organization_id=ctx.organization_id).filter(
+        Q(target_type__in=target_types)
+        | Q(action__startswith="INVENTORY_")
+        | Q(action__startswith="CATALOG_")
+        | Q(action__startswith="STOCK_")
+        | Q(action__startswith="PROPERTY_")
+    )
+    if filters.get("action"):
+        queryset = queryset.filter(action__icontains=filters["action"])
+    if filters.get("from"):
+        queryset = queryset.filter(recorded_at__gte=_start_of_day(_date(filters["from"]), ctx.zone))
+    if filters.get("to"):
+        queryset = queryset.filter(recorded_at__lte=_end_of_day(_date(filters["to"]), ctx.zone))
+    events = _bounded(
+        queryset.select_related("actor_user").order_by("-recorded_at", "-id"),
+        what="audit events",
+    )
+    rows = []
+    for event in events:
+        actor = event.actor_user
+        rows.append(
+            {
+                "recorded_at": event.recorded_at,
+                "actor": actor.display_name or actor.email if actor else "",
+                "action": event.action,
+                "outcome": event.outcome,
+                "reason_code": event.reason_code or "",
+                "target_type": event.target_type or "",
+                "target_id": str(event.target_id) if event.target_id else "",
+                "correlation_id": str(event.correlation_id),
+                "_instant": event.recorded_at,
+            }
+        )
+    return rows
+
+
+def _property_rows(ctx, filters):
+    if not _property_any(ctx.user):
+        return []
+    allowed = ctx.viewable("property")
+    assets = _bounded(
+        PropertyAsset.objects.filter(
+            organization_id=ctx.organization_id, home_location_id__in=allowed
+        )
+        .select_related(
+            "item", "variant", "condition", "home_location", "location", "custodian", "responsible"
+        )
+        .order_by("asset_tag", "id"),
+        what="assets",
+    )
+    rows = []
+    for asset in assets:
+        show_cost = ctx.access.may("financial_view", str(asset.home_location_id))
+        rows.append(
+            {
+                "asset_tag": asset.asset_tag,
+                "item_internal_id": asset.item.internal_id,
+                "item_name": asset.item.name,
+                "variant_internal_id": asset.variant.internal_id if asset.variant else "",
+                "serial_number": asset.serial_number,
+                "make": asset.make,
+                "model": asset.model_name,
+                "status": asset.status,
+                "condition": asset.condition.name if asset.condition else "",
+                "home_location": ctx.location_path(asset.home_location_id),
+                "location": ctx.location_path(asset.location_id) if asset.location_id else "",
+                "custodian": asset.custodian.name if asset.custodian else "",
+                "responsible": asset.responsible.name if asset.responsible else "",
+                "acquisition_cost": asset.acquisition_cost if show_cost else "",
+                "acquired_on": asset.acquired_on,
+                "_location_id": str(asset.home_location_id),
+                "_instant": asset.acquired_on,
+            }
+        )
+    return rows
+
+
+def _property_assignment_rows(ctx, filters):
+    if not _property_any(ctx.user):
+        return []
+    allowed = ctx.viewable("property")
+    assignments = _bounded(
+        PropertyAssignment.objects.filter(
+            organization_id=ctx.organization_id, home_location_id__in=allowed
+        )
+        .select_related(
+            "asset",
+            "item",
+            "variant",
+            "home_location",
+            "recipient",
+            "location",
+            "target_asset",
+        )
+        .order_by("-id"),
+        what="property assignments",
+    )
+    latest = {}
+    events = PropertyAssignmentEvent.objects.filter(assignment__in=assignments).order_by(
+        "assignment_id", "-sequence"
+    )
+    for event in events:
+        latest.setdefault(str(event.assignment_id), event)
+    rows = []
+    for assignment in assignments:
+        event = latest.get(str(assignment.pk))
+        if assignment.assignee_kind == "RECIPIENT":
+            assignee = assignment.recipient.name if assignment.recipient else ""
+        elif assignment.assignee_kind == "VEHICLE":
+            assignee = assignment.vehicle_text or (
+                str(assignment.vehicle_id) if assignment.vehicle_id else ""
+            )
+        elif assignment.assignee_kind == "LOCATION":
+            assignee = ctx.location_path(assignment.location_id) if assignment.location_id else ""
+        else:
+            assignee = assignment.target_asset.asset_tag if assignment.target_asset else ""
+        show_value = ctx.access.may("financial_view", str(assignment.home_location_id))
+        outstanding_value = issued_value = ""
+        if show_value:
+            try:
+                outstanding, issued = costs.assignment_value(assignment)
+                outstanding_value = outstanding.known
+                issued_value = issued.known
+            except Exception:
+                outstanding_value = issued_value = ""
+        rows.append(
+            {
+                "assignment_id": str(assignment.pk),
+                "assignee_kind": assignment.assignee_kind,
+                "assignee": assignee,
+                "asset_tag": assignment.asset.asset_tag if assignment.asset else "",
+                "item_internal_id": assignment.item.internal_id if assignment.item else "",
+                "variant_internal_id": (
+                    assignment.variant.internal_id if assignment.variant else ""
+                ),
+                "quantity": assignment.quantity,
+                "kind": assignment.kind,
+                "home_location": ctx.location_path(assignment.home_location_id),
+                "_location_id": str(assignment.home_location_id),
+                "assigned_at": event.recorded_at if event else None,
+                "expected_return_on": assignment.expected_return_on,
+                "status": event.event_type if event else "",
+                "outstanding_quantity": event.outstanding_quantity if event else "",
+                "issued_quantity": event.issued_quantity if event else "",
+                "outstanding_value": outstanding_value,
+                "issued_value": issued_value,
+                "_instant": event.recorded_at if event else None,
+            }
+        )
+    return rows
+
+
+SOURCES = {
+    "stock": _stock_rows,
+    "ledger": _ledger_rows,
+    "usage": _usage_rows,
+    "replenishment": _replenishment_rows,
+    "expiry": _expiry_rows,
+    "lot_trace": _lot_trace_rows,
+    "counts": _counts_rows,
+    "discrepancies": _discrepancy_rows,
+    "valuation": _valuation_rows,
+    "supplier_prices": _supplier_price_rows,
+    "losses": _loss_rows,
+    "user_activity": _user_activity_rows,
+    "property": _property_rows,
+    "property_assignments": _property_assignment_rows,
+}
+
+
+def _sort_value(value):
+    if value is None:
+        return (2, "")
+    if isinstance(value, bool):
+        return (0, int(value))
+    if isinstance(value, int | float | Decimal):
+        return (0, value)
+    if isinstance(value, datetime.datetime | datetime.date):
+        return (0, value.isoformat())
+    return (1, str(value).casefold())
+
+
+def _group(rows, definition):
+    group_by = definition["group_by"]
+    columns = list(definition["columns"])
+    if group_by and group_by not in columns:
+        columns.insert(0, group_by)
+    if not group_by:
+        return columns, list(rows)
+    grouped = OrderedDict()
+    for row in rows:
+        key = row.get(group_by)
+        display = "(none)" if key in (None, "") else key
+        bucket = grouped.setdefault(
+            display,
+            {"rows": [], "key": key},
+        )
+        bucket["rows"].append(row)
+    result = []
+    for display, bucket in grouped.items():
+        members = bucket["rows"]
+        aggregated = {group_by: display, "count": len(members)}
+        for column in columns:
+            if column == group_by:
+                continue
+            values = [row.get(column) for row in members]
+            nonblank = [value for value in values if value not in (None, "")]
+            if nonblank and all(
+                isinstance(value, int | float | Decimal) and not isinstance(value, bool)
+                for value in nonblank
+            ):
+                aggregated[column] = sum(
+                    nonblank,
+                    Decimal("0") if any(isinstance(value, Decimal) for value in nonblank) else 0,
+                )
+            else:
+                unique = {str(value) for value in nonblank}
+                aggregated[column] = nonblank[0] if len(unique) == 1 and nonblank else ""
+        result.append(aggregated)
+    if "count" not in columns:
+        columns.append("count")
+    return columns, result
+
+
+def _sort(rows, definition, columns):
+    sort = definition["sort"]
+    if sort not in columns and sort != "count":
+        sort = columns[0] if columns else "count"
+    reverse = definition["direction"] == "desc"
+    return sorted(
+        rows,
+        key=lambda row: _sort_value(row.get(sort)),
+        reverse=reverse,
+    )
+
+
+def run_report(user, kind, raw_definition=None, *, now=None):
+    """Run one bounded, permission-filtered report; never writes."""
+    if kind not in available_reports(user):
+        raise ReportAccessDenied(kind)
+    definition = normalize_definition(user, kind, raw_definition)
+    ctx = ReportContext(user)
+    rows = SOURCES[kind](ctx, definition["filters"])
+    rows = _apply_filters(rows, definition["filters"], ctx.zone)
+    columns, rows = _group(rows, definition)
+    rows = _sort(rows, definition, columns)
+    total = len(rows)
+    truncated = total > MAX_REPORT_ROWS
+    return ReportResult(
+        kind=kind,
+        definition=definition,
+        columns=tuple(columns),
+        rows=tuple(rows[:MAX_REPORT_ROWS]),
+        total=total,
+        truncated=truncated,
+    )
+
+
+def render_csv(columns, rows, labels=None):
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow([neutralize(_text(row.get(column, ""))) for column in columns])
+    return output.getvalue().encode("utf-8")
+
+
+def render_xlsx(columns, rows, *, sheet_name="report", in_memory=False):
+    """One worksheet with the selected columns; formula cells are neutralized (RPT-2)."""
+    if in_memory:
+        return _render_xlsx_memory(columns, rows, sheet_name)
+    from openpyxl import Workbook
+
+    workbook = Workbook(write_only=True)
+    sheet = workbook.create_sheet(sheet_name[:31] or "report")
+    sheet.append(list(columns))
+    for row in rows:
+        sheet.append([neutralize(_text(row.get(column, ""))) for column in columns])
+    output = io.BytesIO()
+    workbook.save(output)
+    workbook.close()
+    return output.getvalue()
+
+
+def _render_xlsx_memory(columns, rows, sheet_name):
+    """A minimal XLSX writer for read-only frames, which forbid openpyxl temp files."""
+    import zipfile
+    from xml.sax.saxutils import escape, quoteattr
+
+    def cell(reference, value):
+        text = escape(neutralize(_text(value)))
+        return f'<c r="{reference}" t="inlineStr"><is><t xml:space="preserve">{text}</t></is></c>'
+
+    def column_name(number):
+        name = ""
+        while number:
+            number, remainder = divmod(number - 1, 26)
+            name = chr(65 + remainder) + name
+        return name
+
+    all_rows = [list(columns)] + [[row.get(column, "") for column in columns] for row in rows]
+    xml_rows = []
+    for row_number, values in enumerate(all_rows, start=1):
+        cells = "".join(
+            cell(f"{column_name(number)}{row_number}", value)
+            for number, value in enumerate(values, start=1)
+        )
+        xml_rows.append(f'<row r="{row_number}">{cells}</row>')
+    worksheet = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f"<sheetData>{''.join(xml_rows)}</sheetData></worksheet>"
+    )
+    name = quoteattr(sheet_name[:31] or "report")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            "</Types>",
+        )
+        archive.writestr(
+            "_rels/.rels",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+            'Target="xl/workbook.xml"/></Relationships>',
+        )
+        archive.writestr(
+            "xl/workbook.xml",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            f'<sheets><sheet name={name} sheetId="1" r:id="rId1"/></sheets></workbook>',
+        )
+        archive.writestr(
+            "xl/_rels/workbook.xml.rels",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+            'Target="worksheets/sheet1.xml"/></Relationships>',
+        )
+        archive.writestr("xl/worksheets/sheet1.xml", worksheet)
+    return output.getvalue()
+
+
+# Saved report definitions ---------------------------------------------------------------------
+
+
+def _run(context, command_type, request, build):
+    return run_command(
+        organization_id=context["organization_id"],
+        operation_id=context["operation_id"],
+        command_type=command_type,
+        request_digest=digest(request),
+        correlation_id=context["correlation_id"],
+        request_attempt_id=context["request_attempt_id"],
+        authorize=authorizer(context["organization_id"], context["actor_id"]),
+        prepare=build,
+    )
+
+
+def _clean_name(value):
+    if not isinstance(value, str):
+        raise CommandRefused("INVALID_SAVED_FILTER_NAME")
+    name = " ".join(value.split())
+    if not name or len(name) > 120 or any(ord(char) < 32 for char in name):
+        raise CommandRefused("INVALID_SAVED_FILTER_NAME")
+    return name
+
+
+def _shared_roles(actor, value):
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list | tuple) or len(value) > 20:
+        raise CommandRefused("INVALID_SHARED_ROLES")
+    roles = {str(role) for role in value}
+    if not roles <= set(current_role_ids(actor.user)):
+        raise CommandRefused("INVALID_SHARED_ROLES")
+    return sorted(roles)
+
+
+def save_filter(
+    *,
+    name,
+    report_kind,
+    definition,
+    shared_roles=(),
+    filter_id=None,
+    revision=None,
+    **context,
+):
+    """Create, update or share a saved report definition (IRP-3, RPT-3)."""
+    if report_kind not in COLUMNS:
+        raise CommandRefused("UNKNOWN_REPORT")
+    request = {
+        "name": name,
+        "report_kind": report_kind,
+        "definition": definition,
+        "shared_roles": list(shared_roles),
+        "filter_id": filter_id,
+        "revision": revision,
+    }
+    response_id = filter_id or new_id()
+    response_revision = (revision + 1) if filter_id is not None and revision is not None else 1
+    if filter_id is not None and revision is None:
+        response_revision = None
+
+    def build(actor):
+        if report_kind not in available_reports(actor.user):
+            raise CommandDenied(actor)
+        clean_name = _clean_name(name)
+        clean_definition = normalize_definition(actor.user, report_kind, definition)
+        clean_roles = _shared_roles(actor, shared_roles)
+
+        def apply(receipt, current):
+            from cya.accounts.models import Organization
+
+            Organization.objects.select_for_update().get(pk=context["organization_id"])
+            if filter_id is None:
+                if SavedFilter.objects.filter(
+                    organization_id=context["organization_id"],
+                    owner=current.user,
+                    name=clean_name,
+                ).exists():
+                    raise CommandRefused("SAVED_FILTER_NAME_EXISTS")
+                SavedFilter.objects.create(
+                    id=response_id,
+                    organization_id=context["organization_id"],
+                    owner=current.user,
+                    name=clean_name,
+                    report_kind=report_kind,
+                    definition=clean_definition,
+                    shared_roles=clean_roles,
+                    created_at=receipt.recorded_at,
+                    updated_at=receipt.recorded_at,
+                )
+                return
+            row = (
+                SavedFilter.objects.select_for_update()
+                .filter(
+                    organization_id=context["organization_id"],
+                    pk=filter_id,
+                    owner=current.user,
+                    active=True,
+                )
+                .first()
+            )
+            if row is None:
+                raise CommandRefused("SAVED_FILTER_NOT_FOUND")
+            if revision is not None and row.revision != revision:
+                raise CommandRefused("STALE_REVISION")
+            if (
+                SavedFilter.objects.filter(
+                    organization_id=context["organization_id"],
+                    owner=current.user,
+                    name=clean_name,
+                )
+                .exclude(pk=row.pk)
+                .exists()
+            ):
+                raise CommandRefused("SAVED_FILTER_NAME_EXISTS")
+            row.name = clean_name
+            row.report_kind = report_kind
+            row.definition = clean_definition
+            row.shared_roles = clean_roles
+            row.revision += 1
+            row.updated_at = receipt.recorded_at
+            row.save(
+                update_fields=[
+                    "name",
+                    "report_kind",
+                    "definition",
+                    "shared_roles",
+                    "revision",
+                    "updated_at",
+                ]
+            )
+
+        return Plan(
+            response_body={
+                "filter_id": response_id,
+                "name": clean_name,
+                "report_kind": report_kind,
+                "revision": response_revision,
+            },
+            apply=apply,
+            target_type="ORGANIZATION",
+            target_id=str(context["organization_id"]),
+            new_snapshot={
+                "schema_version": 1,
+                "values": {
+                    "filter_id": response_id,
+                    "name": clean_name,
+                    "report_kind": report_kind,
+                    "shared_roles": clean_roles,
+                },
+            },
+        )
+
+    return _run(context, "INVENTORY_SAVED_FILTER_SAVE", request, build)
+
+
+def remove_filter(*, filter_id, revision=None, **context):
+    """Deactivate a saved definition; Inventory records are never hard-deleted (IRP-6)."""
+    request = {"filter_id": filter_id, "revision": revision}
+
+    def build(actor):
+        def apply(receipt, current):
+            from cya.accounts.models import Organization
+
+            Organization.objects.select_for_update().get(pk=context["organization_id"])
+            row = (
+                SavedFilter.objects.select_for_update()
+                .filter(
+                    organization_id=context["organization_id"],
+                    pk=filter_id,
+                    owner=current.user,
+                    active=True,
+                )
+                .first()
+            )
+            if row is None:
+                raise CommandRefused("SAVED_FILTER_NOT_FOUND")
+            if revision is not None and row.revision != revision:
+                raise CommandRefused("STALE_REVISION")
+            row.active = False
+            row.revision += 1
+            row.updated_at = receipt.recorded_at
+            row.save(update_fields=["active", "revision", "updated_at"])
+
+        return Plan(
+            response_body={"filter_id": str(filter_id), "removed": True},
+            apply=apply,
+            target_type="ORGANIZATION",
+            target_id=str(context["organization_id"]),
+            new_snapshot={
+                "schema_version": 1,
+                "values": {"filter_id": str(filter_id), "removed": True},
+            },
+        )
+
+    return _run(context, "INVENTORY_SAVED_FILTER_REMOVE", request, build)
+
+
+def visible_saved_filters(user):
+    """Active saved definitions owned by or shared with this user, bounded."""
+    rows = list(
+        SavedFilter.objects.filter(organization_id=user.organization_id, active=True)
+        .select_related("owner")
+        .order_by("name", "id")[: MAX_SAVED_FILTERS + 1]
+    )
+    if len(rows) > MAX_SAVED_FILTERS:
+        raise ReportTooLarge("Too many saved report definitions.")
+    roles = set(current_role_ids(user))
+    return [
+        row
+        for row in rows
+        if str(row.owner_id) == str(user.pk) or roles.intersection(row.shared_roles or ())
+    ]
+
+
+def saved_filter_for(user, filter_id):
+    if not filter_id:
+        return None
+    for row in visible_saved_filters(user):
+        if str(row.pk) == str(filter_id):
+            return row
+    return None
+
+
+def definition_for_saved(user, saved):
+    """A saved definition normalized for the current viewer's permissions."""
+    return normalize_definition(user, saved.report_kind, saved.definition)
+
+
+def report_kinds(user):
+    """Alias for the report kinds visible to this user."""
+    return available_reports(user)
+
+
+def build_report(user, kind, definition=None, **kwargs):
+    """Alias for ``run_report`` used by callers that build a report."""
+    return run_report(user, kind, definition, **kwargs)
