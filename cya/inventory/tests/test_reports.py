@@ -2,6 +2,7 @@
 
 import datetime
 import io
+from decimal import Decimal
 from uuid import uuid4
 
 from django.test import RequestFactory
@@ -9,12 +10,13 @@ from django.test.signals import template_rendered
 from openpyxl import load_workbook
 
 from cya.core.models import AuditEvent
-from cya.inventory import reports
+from cya.inventory import receiving, reports, suppliers
 from cya.inventory.access import current_role_ids
-from cya.inventory.models import SavedFilter
+from cya.inventory.models import ReceiptType, SavedFilter
 from cya.inventory.report_views import report_export, report_page, saved_filter_save
 from cya.inventory.reports import ReportAccessDenied, ReportError
 from cya.inventory.tests.test_imports import ImportCase
+from cya.inventory.tests.test_suppliers import ACME
 from cya.routing.modules import INVENTORY, test_agency_modules
 
 
@@ -40,6 +42,10 @@ class ReportTests(ImportCase):
         if rendered:
             response.context_data = rendered[-1]
         return response
+
+    def audited(self, command, *args, **kwargs):
+        with test_agency_modules({INVENTORY}):
+            return command(*args, **kwargs)
 
     def test_stock_and_as_of_reports_respect_location_grants(self):
         self.post("RECEIPT", [self.line(self.shelf, 5)])
@@ -81,11 +87,12 @@ class ReportTests(ImportCase):
         self.assertEqual(sum(row["quantity"] for row in result.rows), 5)
 
     def test_every_available_report_runs_with_its_default_definition(self):
-        self.post("RECEIPT", [self.line(self.shelf, 2)])
-        self.post("WITHDRAWAL", [self.line(self.shelf, 1)])
+        self.post("RECEIPT", [self.line(self.shelf, 2, lot="DEFAULT-LOT")])
+        self.post("WITHDRAWAL", [self.line(self.shelf, 1, lot="DEFAULT-LOT")])
         for kind in reports.available_reports(self.admin):
             with self.subTest(kind=kind):
-                result = reports.run_report(self.admin, kind)
+                definition = {"filters": {"lot": "DEFAULT-LOT"}} if kind == "lot_trace" else None
+                result = reports.run_report(self.admin, kind, definition)
                 self.assertTrue(result.columns)
                 self.assertLessEqual(len(result.rows), result.total)
 
@@ -113,7 +120,82 @@ class ReportTests(ImportCase):
         self.assertTrue(valued.rows)
         self.assertTrue(any(row["known_value"] for row in valued.rows))
 
-    def test_grouping_sorting_and_bounded_exports(self):
+    def test_transfer_costs_stay_at_the_location_with_financial_view(self):
+        self.post("RECEIPT", [self.line(self.shelf, 5, unit_cost="3.00")])
+        self.post(
+            "TRANSFER",
+            [self.line(self.shelf, 2, destination_location_id=self.cabinet)],
+        )
+        self.allow("view_stock", self.shelf, role="SUPERVISOR")
+        self.allow("view_stock", self.cabinet, role="SUPERVISOR")
+        self.allow("financial_view", self.shelf, role="SUPERVISOR")
+        result = reports.run_report(
+            self.supervisor,
+            "ledger",
+            {
+                "filters": {"transaction_type": "TRANSFER"},
+                "columns": ["location_path", "base_quantity", "unit_cost", "value"],
+            },
+        )
+        rows = {row["location_path"]: row for row in result.rows}
+        source = rows["Synthetic supply shelf"]
+        destination = rows["Synthetic cabinet"]
+        self.assertEqual(source["unit_cost"], Decimal("3.0000"))
+        self.assertEqual(source["value"], Decimal("6.0000"))
+        self.assertEqual(destination["unit_cost"], "")
+        self.assertEqual(destination["value"], "")
+
+    def test_transfer_destination_cost_uses_destination_financial_view(self):
+        self.post("RECEIPT", [self.line(self.shelf, 5, unit_cost="3.00")])
+        self.post(
+            "TRANSFER",
+            [self.line(self.shelf, 2, destination_location_id=self.cabinet)],
+        )
+        self.allow("view_stock", self.shelf, role="SUPERVISOR")
+        self.allow("view_stock", self.cabinet, role="SUPERVISOR")
+        self.allow("financial_view", self.cabinet, role="SUPERVISOR")
+        result = reports.run_report(
+            self.supervisor,
+            "ledger",
+            {
+                "filters": {"transaction_type": "TRANSFER"},
+                "columns": ["location_path", "base_quantity", "unit_cost", "value"],
+            },
+        )
+        rows = {row["location_path"]: row for row in result.rows}
+        source = rows["Synthetic supply shelf"]
+        destination = rows["Synthetic cabinet"]
+        self.assertEqual(source["unit_cost"], "")
+        self.assertEqual(source["value"], "")
+        self.assertEqual(destination["unit_cost"], Decimal("3.0000"))
+        self.assertEqual(destination["value"], Decimal("6.0000"))
+
+    def test_usage_cost_per_base_unit_is_filled_when_all_entries_are_costed(self):
+        self.post("RECEIPT", [self.line(self.shelf, 5, unit_cost="3.00")])
+        self.post("WITHDRAWAL", [self.line(self.shelf, 2)])
+        result = reports.run_report(
+            self.admin,
+            "usage",
+            {"filters": {}, "columns": ["base_quantity", "unit_cost", "value"]},
+        )
+        self.assertEqual(len(result.rows), 1)
+        self.assertEqual(result.rows[0]["unit_cost"], Decimal("3.0000"))
+        self.assertEqual(result.rows[0]["value"], Decimal("6.0000"))
+
+    def test_grouping_keeps_a_literal_none_label_separate_from_blank(self):
+        self.post("RECEIPT", [self.line(self.shelf, 1, lot="")])
+        self.post("RECEIPT", [self.line(self.shelf, 2, lot="(none)")])
+        result = reports.run_report(
+            self.admin,
+            "stock",
+            {
+                "filters": {},
+                "columns": ["lot", "quantity"],
+                "group_by": "lot",
+            },
+        )
+        self.assertEqual(len(result.rows), 2)
+        self.assertEqual(sorted(row["count"] for row in result.rows), [1, 1])
         self.post("RECEIPT", [self.line(self.shelf, 5)])
         self.post("WITHDRAWAL", [self.line(self.shelf, 2)])
         result = reports.run_report(
@@ -166,7 +248,8 @@ class ReportTests(ImportCase):
             "sort": "quantity",
             "direction": "desc",
         }
-        created = reports.save_filter(
+        created = self.audited(
+            reports.save_filter,
             name="My stock",
             report_kind="stock",
             definition=definition,
@@ -184,7 +267,8 @@ class ReportTests(ImportCase):
         )
         self.assertIsNotNone(reports.saved_filter_for(self.admin, filter_id))
         self.assertIsNone(reports.saved_filter_for(self.supervisor, filter_id))
-        updated = reports.save_filter(
+        updated = self.audited(
+            reports.save_filter,
             name="Renamed stock",
             report_kind="stock",
             definition=definition,
@@ -196,7 +280,12 @@ class ReportTests(ImportCase):
         self.assertEqual(updated.body["revision"], 2)
         saved.refresh_from_db()
         self.assertEqual((saved.name, saved.revision), ("Renamed stock", 2))
-        reports.remove_filter(filter_id=filter_id, revision=2, **self.context(self.admin))
+        self.audited(
+            reports.remove_filter,
+            filter_id=filter_id,
+            revision=2,
+            **self.context(self.admin),
+        )
         saved.refresh_from_db()
         self.assertFalse(saved.active)
         self.assertEqual(saved.revision, 3)
@@ -220,16 +309,14 @@ class ReportTests(ImportCase):
         self.assertEqual(self.call(report_page, self.crew).status_code, 403)
 
         operation = str(uuid4())
+        request = {
+            "report": "stock",
+            "format": "csv",
+            "operation_id": operation,
+            "column": ["item_internal_id", "quantity"],
+        }
         response = self.call(
-            report_export,
-            self.admin,
-            data={
-                "report": "stock",
-                "format": "csv",
-                "operation_id": operation,
-                "column": ["item_internal_id", "quantity"],
-            },
-            path="/inventory/reports/export/",
+            report_export, self.admin, data=request, path="/inventory/reports/export/"
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "text/csv")
@@ -241,10 +328,37 @@ class ReportTests(ImportCase):
         self.assertEqual(event.new_snapshot["values"]["format"], "csv")
         self.assertGreater(event.new_snapshot["values"]["row_count"], 0)
 
+        again = self.call(
+            report_export, self.admin, data=request, path="/inventory/reports/export/"
+        )
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.content, response.content)
+        self.assertEqual(AuditEvent.objects.filter(action="INVENTORY_REPORT_EXPORT").count(), 1)
+
+        self.post("RECEIPT", [self.line(self.shelf, 2)])
+        changed = self.call(
+            report_export, self.admin, data=request, path="/inventory/reports/export/"
+        )
+        self.assertEqual(changed.status_code, 409)
+        self.assertEqual(AuditEvent.objects.filter(action="INVENTORY_REPORT_EXPORT").count(), 1)
+
     def test_location_financial_view_sees_paid_prices_without_root_access(self):
         self.allow("view_stock", self.shelf, role="SUPERVISOR")
         self.allow("financial_view", self.shelf, role="SUPERVISOR")
-        self.post("RECEIPT", [self.line(self.shelf, 2, unit_cost="3.00")])
+        supplier_id = self.invoke(suppliers.create_supplier, values=ACME).body["supplier_id"]
+        receipt_type = ReceiptType.objects.get(organization=self.org, seed_key="PURCHASE")
+        header = {
+            "source_type": "SUPPLIER",
+            "supplier_id": supplier_id,
+            "receipt_type": str(receipt_type.pk),
+            "received_on": self.today().isoformat(),
+        }
+        receipt_id = self.invoke(
+            receiving.create_receipt,
+            header=header,
+            lines=[self.line(self.shelf, 2, unit_cost="3.00")],
+        ).body["receipt_id"]
+        self.invoke(receiving.post_receipt, receipt_id=receipt_id, revision=1)
         available = reports.available_reports(self.supervisor)
         self.assertIn("supplier_prices", available)
         result = reports.run_report(self.supervisor, "supplier_prices")
@@ -258,6 +372,85 @@ class ReportTests(ImportCase):
         self.allow("view_stock", self.shelf, role="SUPERVISOR")
         self.assertNotIn("user_activity", reports.available_reports(self.supervisor))
         self.assertNotIn("supplier_prices", reports.available_reports(self.supervisor))
+
+    def test_saved_filter_visibility_bound_is_per_viewer(self):
+        role = sorted(current_role_ids(self.supervisor))[0]
+        SavedFilter.objects.bulk_create(
+            [
+                SavedFilter(
+                    organization=self.org,
+                    owner=self.admin,
+                    name=f"Other definition {number}",
+                    report_kind="stock",
+                )
+                for number in range(reports.MAX_SAVED_FILTERS + 1)
+            ]
+        )
+        SavedFilter.objects.create(
+            organization=self.org,
+            owner=self.supervisor,
+            name="Mine",
+            report_kind="stock",
+        )
+        SavedFilter.objects.create(
+            organization=self.org,
+            owner=self.admin,
+            name="Shared with me",
+            report_kind="stock",
+            shared_roles=[role],
+        )
+        visible = reports.visible_saved_filters(self.supervisor)
+        self.assertEqual({row.name for row in visible}, {"Mine", "Shared with me"})
+
+    def test_remove_forms_have_distinct_operation_ids(self):
+        SavedFilter.objects.create(
+            organization=self.org, owner=self.admin, name="First", report_kind="stock"
+        )
+        SavedFilter.objects.create(
+            organization=self.org, owner=self.admin, name="Second", report_kind="stock"
+        )
+        response = self.call(report_page, self.admin)
+        self.assertEqual(response.status_code, 200)
+        rows = response.context_data["saved_filters"]
+        operation_ids = [row.remove_operation_id for row in rows]
+        self.assertEqual(len(operation_ids), 2)
+        self.assertEqual(len(set(operation_ids)), 2)
+        self.assertNotIn(response.context_data["operation_id"], operation_ids)
+
+    def test_owner_can_remove_a_definition_after_losing_report_access(self):
+        saved = SavedFilter.objects.create(
+            organization=self.org,
+            owner=self.supervisor,
+            name="Former valuation",
+            report_kind="valuation",
+        )
+        outcome = self.audited(
+            reports.remove_filter,
+            filter_id=str(saved.pk),
+            revision=1,
+            **self.context(self.supervisor),
+        )
+        self.assertFalse(outcome.operation_reused)
+        saved.refresh_from_db()
+        self.assertFalse(saved.active)
+        self.assertEqual(saved.revision, 2)
+
+    def test_saved_definition_post_rejects_invalid_grouping(self):
+        response = self.call(
+            saved_filter_save,
+            self.admin,
+            "post",
+            {
+                "report": "stock",
+                "name": "Invalid grouping",
+                "operation_id": str(uuid4()),
+                "group_by": "not_a_column",
+                "column": ["item_internal_id", "quantity"],
+            },
+            path="/inventory/reports/save/",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(SavedFilter.objects.filter(name="Invalid grouping").exists())
 
     def test_saved_definition_post_uses_operation_id_replay(self):
         operation = str(uuid4())

@@ -73,7 +73,7 @@
         {% csrf_token %}
         <input type="hidden" name="filter_id" value="{{ saved_filter.pk }}">
         <input type="hidden" name="revision" value="{{ saved_filter.revision }}">
-        <input type="hidden" name="operation_id" value="{{ operation_id }}">
+        <input type="hidden" name="operation_id" value="{{ saved_filter.remove_operation_id }}">
         <button type="submit">Remove</button>
       </form>
       {% endif %}

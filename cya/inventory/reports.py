@@ -21,6 +21,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
+from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
 from cya.core.csv_safety import neutralize
@@ -34,7 +35,6 @@ from cya.inventory.models import (
     InventoryCountLine,
     InventoryDiscrepancy,
     InventoryReceiptLine,
-    LedgerLine,
     PropertyAsset,
     PropertyAssignment,
     PropertyAssignmentEvent,
@@ -489,6 +489,15 @@ def _bounded(queryset, *, what="rows"):
     return rows
 
 
+def _cost_result(call, *args, **kwargs):
+    try:
+        return call(*args, **kwargs)
+    except costs.ReplayLimit as error:
+        raise ReportTooLarge(
+            "Too much cost history to report in one pass. Narrow the filters and try again."
+        ) from error
+
+
 def _matches(value, needle):
     if needle in (None, ""):
         return True
@@ -510,6 +519,7 @@ class ReportContext:
         self.organization_id = str(user.organization_id)
         self.zone = ZoneInfo(self.organization.station_zone)
         self.today = stock.agency_today(self.organization)
+        self.replay_budget = costs.ReplayBudget(MAX_LOOKUPS)
         self.locations = {}
         for row in _bounded(
             StorageLocation.objects.filter(organization_id=self.organization_id).order_by("id"),
@@ -721,6 +731,12 @@ def _matching_variant_ids(ctx, value):
     }
 
 
+def _matching_category_item_ids(ctx, value):
+    if not value:
+        return None
+    return {pk for pk, item in ctx.items.items() if _matches(item.category, value)}
+
+
 def _matching_location_ids(ctx, value):
     if not value:
         return None
@@ -748,6 +764,11 @@ def _filtered_stock_groups(ctx, filters):
         if not matching:
             return []
         queryset = queryset.filter(variant_id__in=matching)
+    if filters.get("category"):
+        matching = _matching_category_item_ids(ctx, filters["category"])
+        if not matching:
+            return []
+        queryset = queryset.filter(item_id__in=matching)
     if filters.get("lot"):
         queryset = queryset.filter(lot=filters["lot"])
     if filters.get("expiry_before"):
@@ -870,12 +891,31 @@ def _apply_filters(rows, filters, zone):
     return result
 
 
+def _as_of_parents(ctx, as_of):
+    """Location parents at ``as_of`` from their immutable post-action events."""
+    from cya.inventory.models import StorageLocationEvent
+
+    end = _end_of_day(as_of, ctx.zone)
+    parents = {
+        pk: (str(row.parent_id) if row.parent_id else None) for pk, row in ctx.locations.items()
+    }
+    events = _bounded(
+        StorageLocationEvent.objects.filter(
+            organization_id=ctx.organization_id, recorded_at__lte=end
+        ).order_by("location_id", "sequence"),
+        what="location history",
+    )
+    for event in events:
+        parents[str(event.location_id)] = (
+            str(event.parent_id_at_time) if event.parent_id_at_time else None
+        )
+    return parents
+
+
 def _held_as_of(ctx, rows, as_of):
     """Held quantities at ``as_of`` from hold placements and events, by group key."""
     if not rows:
         return {}
-    from types import SimpleNamespace
-
     end = _end_of_day(as_of, ctx.zone)
     keys = {}
     for row in rows:
@@ -896,7 +936,7 @@ def _held_as_of(ctx, rows, as_of):
     }
     item_ids = {row["_item_id"] for row in rows}
     balance_ids = {str(row.pk) for row in balances.values()}
-    hold_rows = list(
+    hold_rows = _bounded(
         StockHold.objects.filter(
             organization_id=ctx.organization_id,
             recorded_at__lte=end,
@@ -906,19 +946,23 @@ def _held_as_of(ctx, rows, as_of):
             Q(target_kind__in=("ITEM", "LOT"))
             | Q(target_kind="QUANTITY", balance_id__in=balance_ids)
         )
-        .select_related("location", "balance")
+        .select_related("location", "balance"),
+        what="stock holds",
     )
-    events = {}
-    for event in StockHoldEvent.objects.filter(hold__in=hold_rows, recorded_at__lte=end).order_by(
-        "hold_id", "sequence"
-    ):
-        events.setdefault(str(event.hold_id), []).append(event)
-    parents = {
-        pk: (str(row.parent_id) if row.parent_id else None) for pk, row in ctx.locations.items()
-    }
-    states = {}
+    events = _bounded(
+        StockHoldEvent.objects.filter(hold__in=hold_rows, recorded_at__lte=end).order_by(
+            "hold_id", "sequence"
+        ),
+        what="stock hold events",
+    )
+    by_hold = {}
+    for event in events:
+        by_hold.setdefault(str(event.hold_id), []).append(event)
+    agency_signatures = set()
+    location_signatures = {}
+    quantity_held = {}
     for hold in hold_rows:
-        history = events.get(str(hold.pk), ())
+        history = by_hold.get(str(hold.pk), ())
         if hold.target_kind == "QUANTITY":
             used = sum(
                 event.quantity or 0
@@ -926,44 +970,50 @@ def _held_as_of(ctx, rows, as_of):
                 if event.event_type in {"RELEASED", "DISPOSED", "UNRESTORED"}
             ) - sum(event.quantity or 0 for event in history if event.event_type == "RESTORED")
             outstanding = max(0, (hold.quantity or 0) - used)
-            states[str(hold.pk)] = (outstanding > 0, outstanding)
+            if outstanding > 0 and hold.balance_id:
+                balance_id = str(hold.balance_id)
+                quantity_held[balance_id] = quantity_held.get(balance_id, 0) + outstanding
+            continue
+        if any(event.event_type == "RELEASED" for event in history):
+            continue
+        variant_id = str(hold.variant_id) if hold.variant_id else None
+        if hold.target_kind == "LOT":
+            signature = ("LOT", str(hold.item_id), variant_id, hold.lot)
         else:
-            states[str(hold.pk)] = (
-                not any(event.event_type == "RELEASED" for event in history),
-                None,
-            )
-    held = {key: 0 for key in keys}
+            signature = ("ITEM", str(hold.item_id), variant_id)
+        if hold.scope == "AGENCY":
+            agency_signatures.add(signature)
+        elif hold.location_id:
+            location_signatures.setdefault(str(hold.location_id), set()).add(signature)
+    parents = _as_of_parents(ctx, as_of) if agency_signatures or location_signatures else {}
+    ancestors = {}
+    for pk in ctx.locations:
+        seen = set()
+        current = pk
+        while current is not None and current not in seen:
+            seen.add(current)
+            current = parents.get(current)
+        ancestors[pk] = seen
+    held = {}
     for key, row in keys.items():
         balance = balances.get(key)
-        fake = SimpleNamespace(
-            item_id=row["_item_id"],
-            variant_id=row["_variant_id"],
-            location_id=row["_location_id"],
-            lot=row["lot"],
-            expiry=row["expiry"],
-            quantity=row["quantity"],
-            pk=balance.pk if balance else None,
-        )
-        for hold in hold_rows:
-            active, outstanding = states[str(hold.pk)]
-            if not active:
-                continue
-            if hold.target_kind == "QUANTITY":
-                if balance is None or str(hold.balance_id) != str(balance.pk):
-                    continue
-                amount = outstanding or 0
-            else:
-                if not holds._in_scope(hold, row["_location_id"], parents):
-                    continue
-                if not holds._item_matches(hold, fake):
-                    continue
-                if hold.target_kind == "LOT" and hold.lot != row["lot"]:
-                    continue
-                amount = row["quantity"]
-            if amount >= row["quantity"]:
-                held[key] = row["quantity"]
-            else:
-                held[key] = min(row["quantity"], held[key] + amount)
+        quantity = quantity_held.get(str(balance.pk), 0) if balance else 0
+        item_id = row["_item_id"]
+        variant_id = row["_variant_id"]
+        lot = row["lot"]
+        candidates = {
+            ("ITEM", item_id, None),
+            ("ITEM", item_id, variant_id),
+            ("LOT", item_id, None, lot),
+            ("LOT", item_id, variant_id, lot),
+        }
+        covered = bool(candidates & agency_signatures)
+        if not covered:
+            for location_id in ancestors.get(row["_location_id"], ()):
+                if candidates & location_signatures.get(location_id, set()):
+                    covered = True
+                    break
+        held[key] = row["quantity"] if covered else min(row["quantity"], quantity)
     return held
 
 
@@ -975,7 +1025,7 @@ def _stock_rows(ctx, filters):
         if filters.get("location"):
             matching = _matching_location_ids(ctx, filters["location"])
             allowed &= matching if matching is not None else set()
-        queryset = LedgerLine.objects.filter(
+        queryset = ledger.posted_lines().filter(
             organization_id=ctx.organization_id,
             location_id__in=allowed,
             effective_at__lte=end,
@@ -990,6 +1040,11 @@ def _stock_rows(ctx, filters):
             if not matching:
                 return []
             queryset = queryset.filter(variant_id__in=matching)
+        if filters.get("category"):
+            matching = _matching_category_item_ids(ctx, filters["category"])
+            if not matching:
+                return []
+            queryset = queryset.filter(item_id__in=matching)
         if filters.get("lot"):
             queryset = queryset.filter(lot=filters["lot"])
         if filters.get("expiry_before"):
@@ -1074,7 +1129,7 @@ def _stock_rows(ctx, filters):
 
 
 def _ledger_rows(ctx, filters, *, types=None):
-    queryset = LedgerLine.objects.filter(
+    queryset = ledger.posted_lines().filter(
         organization_id=ctx.organization_id,
         location_id__in=ctx.viewable(),
     )
@@ -1100,6 +1155,11 @@ def _ledger_rows(ctx, filters, *, types=None):
         queryset = queryset.filter(variant_id__in=matching)
     if filters.get("lot"):
         queryset = queryset.filter(lot=filters["lot"])
+    if filters.get("destination"):
+        queryset = queryset.filter(
+            Q(ledger_transaction__destination_text__icontains=filters["destination"])
+            | Q(ledger_transaction__destination__icontains=filters["destination"])
+        )
     if filters.get("from"):
         start = _start_of_day(_date(filters["from"]), ctx.zone)
         queryset = queryset.filter(ledger_transaction__effective_at__gte=start)
@@ -1119,19 +1179,25 @@ def _ledger_rows(ctx, filters, *, types=None):
         what="ledger lines",
     )
     line_values = (
-        costs.line_values(ctx.organization_id, lines, limit=MAX_SOURCE_ROWS)
+        _cost_result(
+            costs.line_values,
+            ctx.organization_id,
+            lines,
+            limit=MAX_SOURCE_ROWS,
+            budget=ctx.replay_budget,
+        )
         if _financial_any(ctx.user)
         else {}
     )
     rows = []
     for line in lines:
         transaction = line.ledger_transaction
-        value = line_values.get(str(line.pk))
+        cost_value = line_values.get(str(line.pk))
         unit_cost = ""
-        if value is not None and ctx.access.may("financial_view", str(line.location_id)):
-            unit_cost = value / abs(line.base_quantity) if line.base_quantity else ""
-        else:
-            value = ""
+        value = ""
+        if cost_value is not None and ctx.access.may("financial_view", str(line.location_id)):
+            unit_cost = cost_value / abs(line.base_quantity) if line.base_quantity else ""
+            value = cost_value
         actor = transaction.actor_user
         row = {
             "transaction_id": str(transaction.pk),
@@ -1159,27 +1225,6 @@ def _ledger_rows(ctx, filters, *, types=None):
             "_instant": transaction.effective_at,
         }
         rows.append(row)
-    by_transaction = {}
-    for row in rows:
-        by_transaction.setdefault(row["transaction_id"], []).append(row)
-    for transaction_rows in by_transaction.values():
-        for row in transaction_rows:
-            if row["value"] != "" or row["base_quantity"] <= 0:
-                continue
-            for other in transaction_rows:
-                if (
-                    other["base_quantity"] < 0
-                    and other["value"] != ""
-                    and other["item_internal_id"] == row["item_internal_id"]
-                    and other["variant_internal_id"] == row["variant_internal_id"]
-                    and other["lot"] == row["lot"]
-                    and other["expiry"] == row["expiry"]
-                    and other["location_path"] == row["counterpart_path"]
-                    and other["counterpart_path"] == row["location_path"]
-                ):
-                    row["unit_cost"] = other["unit_cost"]
-                    row["value"] = other["value"]
-                    break
     return rows
 
 
@@ -1227,6 +1272,8 @@ def _usage_rows(ctx, filters):
         costs_seen = row.pop("_costs")
         if costs_seen and len(costs_seen) == row["entries"]:
             row["value"] = sum(costs_seen, Decimal("0"))
+            if row["base_quantity"]:
+                row["unit_cost"] = row["value"] / row["base_quantity"]
         row["first_used"] = row["first_used"]
         row["last_used"] = row["last_used"]
     return list(grouped.values())
@@ -1477,7 +1524,13 @@ def _valuation_rows(ctx, filters):
     rows = []
     replays = {}
     for balance in balances:
-        group_value = costs.group_value(balance, replays, limit=MAX_SOURCE_ROWS)
+        group_value = _cost_result(
+            costs.group_value,
+            balance,
+            replays,
+            limit=MAX_SOURCE_ROWS,
+            budget=ctx.replay_budget,
+        )
         rows.append(
             {
                 **ctx.item_fields(balance.item_id, balance.variant_id),
@@ -1514,6 +1567,10 @@ def _supplier_price_rows(ctx, filters):
             quote_rows = quote_rows.filter(
                 supplier_item__supplier__name__icontains=filters["supplier"]
             )
+        if filters.get("from"):
+            quote_rows = quote_rows.filter(quoted_on__gte=_date(filters["from"]))
+        if filters.get("to"):
+            quote_rows = quote_rows.filter(quoted_on__lte=_date(filters["to"]))
         quotes = _bounded(
             quote_rows.select_related(
                 "supplier_item__supplier", "supplier_item__item", "supplier_item__variant"
@@ -1561,6 +1618,10 @@ def _supplier_price_rows(ctx, filters):
         paid_rows = paid_rows.filter(variant_id__in=matching)
     if filters.get("supplier"):
         paid_rows = paid_rows.filter(receipt__supplier__name__icontains=filters["supplier"])
+    if filters.get("from"):
+        paid_rows = paid_rows.filter(receipt__received_on__gte=_date(filters["from"]))
+    if filters.get("to"):
+        paid_rows = paid_rows.filter(receipt__received_on__lte=_date(filters["to"]))
     paid = _bounded(
         paid_rows.select_related(
             "receipt", "receipt__supplier", "item", "variant", "location"
@@ -1732,6 +1793,8 @@ def _property_assignment_rows(ctx, filters):
         if not matching:
             return []
         queryset = queryset.filter(variant_id__in=matching)
+    if filters.get("status"):
+        queryset = queryset.filter(events__event_type=filters["status"]).distinct()
     assignments = _bounded(
         queryset.select_related(
             "asset",
@@ -1754,6 +1817,7 @@ def _property_assignment_rows(ctx, filters):
     for event in events:
         latest.setdefault(str(event.assignment_id), event)
     rows = []
+    assignment_cache = {}
     for assignment in assignments:
         event = latest.get(str(assignment.pk))
         kind = event.kind if event is not None else assignment.kind
@@ -1773,16 +1837,19 @@ def _property_assignment_rows(ctx, filters):
         show_value = ctx.access.may("financial_view", str(assignment.home_location_id))
         outstanding_value = issued_value = ""
         if show_value and assignment.quantity is not None:
-            try:
-                outstanding, issued = costs.assignment_value(assignment, limit=MAX_SOURCE_ROWS)
-                outstanding_value = outstanding.known
-                issued_value = issued.known
-            except Exception:
-                outstanding_value = issued_value = ""
+            outstanding, issued = _cost_result(
+                costs.assignment_value,
+                assignment,
+                cache=assignment_cache,
+                limit=MAX_SOURCE_ROWS,
+                budget=ctx.replay_budget,
+            )
+            outstanding_value = outstanding.known
+            issued_value = issued.known
         elif show_value and assignment.asset is not None:
             acquisition = assignment.asset.acquisition_cost
             if acquisition is not None:
-                if event is None or event.event_type != "RETURNED":
+                if kind != "PERMANENT" and (event is None or event.event_type != "RETURNED"):
                     outstanding_value = acquisition
                 if kind == "PERMANENT":
                     issued_value = acquisition
@@ -1860,8 +1927,13 @@ def _group(rows, definition):
     grouped = OrderedDict()
     for row in rows:
         key = row.get(group_by)
-        display = "(none)" if key in (None, "") else key
-        bucket = grouped.setdefault(display, {"rows": [], "key": key})
+        if key in (None, ""):
+            bucket_key = ("__blank__",)
+            display = "(none)"
+        else:
+            bucket_key = ("__value__", key)
+            display = key
+        bucket = grouped.setdefault(bucket_key, {"rows": [], "key": key})
         bucket["rows"].append(row)
     result = []
     for display, bucket in grouped.items():
@@ -2222,8 +2294,6 @@ def remove_filter(*, filter_id, revision=None, **context):
         existing = SavedFilter.objects.filter(
             organization_id=context["organization_id"], pk=filter_id, owner=actor.user
         ).first()
-        if existing is not None and existing.report_kind not in available_reports(actor.user):
-            raise CommandDenied(actor)
         prior = None
         if existing is not None:
             prior = {
@@ -2278,34 +2348,35 @@ def remove_filter(*, filter_id, revision=None, **context):
     return _run(context, "INVENTORY_SAVED_FILTER_REMOVE", request, build)
 
 
+def _visible_saved_filter_queryset(user):
+    visibility = Q(owner=user)
+    for role in set(current_role_ids(user)):
+        visibility |= Q(shared_roles__contains=role)
+    return (
+        SavedFilter.objects.filter(organization_id=user.organization_id, active=True)
+        .filter(visibility)
+        .select_related("owner")
+    )
+
+
 def visible_saved_filters(user):
     """Active saved definitions owned by or shared with this user, bounded."""
     rows = list(
-        SavedFilter.objects.filter(organization_id=user.organization_id, active=True)
-        .select_related("owner")
-        .order_by("name", "id")[: MAX_SAVED_FILTERS + 1]
+        _visible_saved_filter_queryset(user).order_by("name", "id")[: MAX_SAVED_FILTERS + 1]
     )
     if len(rows) > MAX_SAVED_FILTERS:
         raise ReportTooLarge("Too many saved report definitions.")
-    roles = set(current_role_ids(user))
-    return [
-        row
-        for row in rows
-        if str(row.owner_id) == str(user.pk) or roles.intersection(row.shared_roles or ())
-    ]
+    return rows
 
 
 def saved_filter_for(user, filter_id):
-    if not filter_id:
+    if not isinstance(filter_id, str):
         return None
     try:
-        rows = visible_saved_filters(user)
-    except ReportTooLarge:
+        canonical_id(filter_id)
+    except ValueError:
         return None
-    for row in rows:
-        if str(row.pk) == str(filter_id):
-            return row
-    return None
+    return _visible_saved_filter_queryset(user).filter(pk=filter_id).first()
 
 
 def definition_for_saved(user, saved):

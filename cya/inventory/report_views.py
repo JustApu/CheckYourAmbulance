@@ -1,5 +1,6 @@
 """Inventory report pages, saved definitions and audited exports (issue #604)."""
 
+import hashlib
 import logging
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -18,6 +19,7 @@ from cya.inventory.import_views import _deny, _unavailable
 from cya.inventory.reports import (
     LABELS,
     REPORT_FILTERS,
+    ReportAccessDenied,
     ReportError,
     ReportTooLarge,
     available_reports,
@@ -146,6 +148,7 @@ def _saved_context(user):
         return []
     for row in rows:
         row.owned = str(row.owner_id) == str(user.pk)
+        row.remove_operation_id = str(uuid4())
     return rows
 
 
@@ -280,9 +283,6 @@ def report_export(request):
             if saved is not None
             else normalize_definition(user, kind, raw)
         )
-        result = run_report(user, kind, definition)
-    except ReportTooLarge as error:
-        return HttpResponse(str(error), status=400, content_type="text/plain")
     except ReportError as error:
         return HttpResponse(str(error), status=400, content_type="text/plain")
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
@@ -296,37 +296,47 @@ def report_export(request):
     viewing_as = view_as()
     read_only_frame = offboarding is not None or viewing_as is not None
     produced = {}
+    result = None
 
-    def render_data():
+    def render_data(current_result):
         if fmt == "csv":
-            return reports.render_csv(result.columns, result.rows)
+            return reports.render_csv(current_result.columns, current_result.rows)
         return reports.render_xlsx(
-            result.columns,
-            result.rows,
+            current_result.columns,
+            current_result.rows,
             sheet_name=LABELS[kind],
             in_memory=read_only_frame,
         )
 
-    values = {
-        "report": kind,
-        "format": fmt,
-        "definition": result.definition,
-        "row_count": len(result.rows),
-        "truncated": result.truncated,
-    }
+    def content_digest(current_result):
+        canonical = reports.render_csv(current_result.columns, current_result.rows)
+        return hashlib.sha256(canonical).hexdigest()
+
+    def values_for(current_result):
+        return {
+            "report": kind,
+            "format": fmt,
+            "definition": current_result.definition,
+            "row_count": len(current_result.rows),
+            "truncated": current_result.truncated,
+            "content_sha256": content_digest(current_result),
+        }
+
     if read_only_frame:
         try:
             from django.db import transaction
 
             from cya.routing.audit import RoutingActor, record_change
 
+            result = run_report(user, kind, definition)
+            data = render_data(result)
+            values = values_for(result)
             if offboarding is not None:
                 actor = RoutingActor.agency_user(str(user.pk))
                 agency_id = offboarding.agency_id
             else:
                 actor = RoutingActor.system_admin(viewing_as.administrator_id)
                 agency_id = viewing_as.agency_id
-            produced["data"] = render_data()
             with transaction.atomic(using="routing"):
                 record_change(
                     operation_id=operation_id,
@@ -337,7 +347,20 @@ def report_export(request):
                     new=values,
                     agency=agency_id,
                 )
+            produced["data"] = data
         except Exception as error:
+            from cya.routing.audit import OperationConflict as RoutingOperationConflict
+
+            if isinstance(error, RoutingOperationConflict):
+                return HttpResponse(
+                    "That request was already used for different details.",
+                    status=409,
+                    content_type="text/plain",
+                )
+            if isinstance(error, ReportAccessDenied):
+                return _deny(request, user, "EXPORT_INVENTORY_REPORTS")
+            if isinstance(error, ReportError):
+                return HttpResponse(str(error), status=400, content_type="text/plain")
             logger.error("offboarding report export failed (%s)", type(error).__name__)
             return _unavailable(request, "inventory/reports.html")
     else:
@@ -347,13 +370,18 @@ def report_export(request):
             def build(actor):
                 if kind not in available_reports(actor.user):
                     raise CommandDenied(actor)
-                produced["data"] = render_data()
+                current_result = run_report(actor.user, kind, definition)
+                data = render_data(current_result)
+                produced["data"] = data
+                produced["result"] = current_result
+                values = values_for(current_result)
                 return Plan(
                     response_body={
                         "report": kind,
                         "format": fmt,
-                        "row_count": len(result.rows),
-                        "truncated": result.truncated,
+                        "row_count": len(current_result.rows),
+                        "truncated": current_result.truncated,
+                        "content_sha256": values["content_sha256"],
                     },
                     apply=lambda receipt, current: None,
                     target_type="ORGANIZATION",
@@ -366,7 +394,7 @@ def report_export(request):
                 operation_id=operation_id,
                 command_type="INVENTORY_REPORT_EXPORT",
                 request_digest=reports.digest(
-                    {"report": kind, "format": fmt, "definition": result.definition}
+                    {"report": kind, "format": fmt, "definition": definition}
                 ),
                 correlation_id=str(uuid4()),
                 request_attempt_id=str(uuid4()),
@@ -379,8 +407,19 @@ def report_export(request):
                     status=409,
                     content_type="text/plain",
                 )
-            if "data" not in produced:
-                produced["data"] = render_data()
+            if outcome.replayed:
+                current_result = run_report(user, kind, definition)
+                data = render_data(current_result)
+                expected = outcome.body.get("content_sha256")
+                if not expected or content_digest(current_result) != expected:
+                    return HttpResponse(
+                        "The report changed since that export. Run it again with a new request.",
+                        status=409,
+                        content_type="text/plain",
+                    )
+                produced["data"] = data
+                produced["result"] = current_result
+            result = produced["result"]
         except Exception as error:
             from cya.core.audit_commands import CommandDenied, OperationConflict
 
@@ -392,6 +431,10 @@ def report_export(request):
                     status=409,
                     content_type="text/plain",
                 )
+            if isinstance(error, ReportAccessDenied):
+                return _deny(request, user, "EXPORT_INVENTORY_REPORTS")
+            if isinstance(error, ReportError):
+                return HttpResponse(str(error), status=400, content_type="text/plain")
             logger.error("inventory report export failed (%s)", type(error).__name__)
             return _unavailable(request, "inventory/reports.html")
     extension = "csv" if fmt == "csv" else "xlsx"
@@ -418,7 +461,12 @@ def saved_filter_save(request):
     if user is None:
         return sign_in_redirect(request)
     kind = request.POST.get("report", "")
-    if kind not in available_reports(user):
+    try:
+        available = available_reports(user)
+    except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
+        logger.error("inventory saved report unavailable (%s)", type(error).__name__)
+        return _unavailable(request, "inventory/reports.html")
+    if kind not in available:
         return _deny(request, user, "SAVE_INVENTORY_REPORT")
     operation_id = _operation_id(request.POST.get("operation_id", ""))
     if operation_id is None:
@@ -471,6 +519,8 @@ def saved_filter_save(request):
                 status=409,
                 content_type="text/plain",
             )
+        if isinstance(error, ReportError):
+            return HttpResponse(str(error), status=400, content_type="text/plain")
         logger.error("saved report failed (%s)", type(error).__name__)
         return _unavailable(request, "inventory/reports.html")
     if result.operation_reused:
@@ -489,8 +539,6 @@ def saved_filter_remove(request):
     user = request.cya_user
     if user is None:
         return sign_in_redirect(request)
-    if not available_reports(user):
-        return _deny(request, user, "SAVE_INVENTORY_REPORT")
     operation_id = _operation_id(request.POST.get("operation_id", ""))
     if operation_id is None:
         return HttpResponse("The request was not valid.", status=400, content_type="text/plain")
