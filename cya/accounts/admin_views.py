@@ -18,9 +18,9 @@ from django.views.decorators.http import require_http_methods
 
 from cya.accounts import administration
 from cya.accounts.models import Organization, User
+from cya.core import admin_pages
 from cya.core.admin_pages import UNAVAILABLE, can, context_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
-from cya.kits import admin_pages
 
 logger = logging.getLogger(__name__)
 

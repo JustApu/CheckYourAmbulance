@@ -540,6 +540,12 @@ URLCONFS = (("", "cya.vehicle_checks.urls"),)
 # Organization-level data that the module seeds for new organizations.
 ORGANIZATION_SEEDERS = ("cya.vehicle_checks.facade.seed_organization",)
 
+# After-command hooks ---------------------------------------------------------------------------
+
+# Called by cya.core.audit_commands after a command's domain effects and before its success audit,
+# in the same transaction. A failure rolls the whole command back.
+AFTER_COMMAND = ("cya.vehicle_checks.facade.after_command",)
+
 # Route fixtures -------------------------------------------------------------------------------
 
 # This module has no route fixtures yet.

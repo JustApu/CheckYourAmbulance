@@ -1,11 +1,13 @@
 """Notification endpoints over real HTTP sign-in (issue 147 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/147))."""
 
 import json
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.test import Client, override_settings
 
-from cya.core.models import AuditEvent
+from cya.core.json_api import ApiError
+from cya.core.models import AuditEvent, CommandReceipt
 from cya.notifications import delivery, recipients
 from cya.notifications.models import NotificationPolicy, NotificationPref, NotificationRead
 from cya.notifications.tests.support import NotificationCase
@@ -185,6 +187,30 @@ class PreferenceAndPolicyEndpointTests(NotificationHttpCase):
         self.assertEqual((refused.status_code, refused.json()["code"]), (409, "MANDATORY_EVENT"))
         self.assertEqual(self.pref(True).status_code, 200)
         self.assertEqual(self.pref(False, channel="IN_APP").status_code, 200)
+
+    def test_an_api_error_from_the_command_keeps_its_status_and_code(self):
+        # StatusError and every other ApiError reach core's error mapping unchanged.
+        error = ApiError("INVALID_STATUS_CHANGE", "refused", status=422, path="enabled")
+        with patch("cya.notifications.commands.set_preference", side_effect=error):
+            refused = self.pref(False)
+        self.assertEqual(
+            (refused.status_code, refused.json()["code"]), (422, "INVALID_STATUS_CHANGE")
+        )
+        self.assertEqual(NotificationPref.objects.count(), 0)
+
+    def test_after_command_hook_receives_the_receipt_of_the_command(self):
+        with patch("cya.vehicle_checks.facade.after_command") as hook:
+            self.assertEqual(self.pref(False).status_code, 200)
+        hook.assert_called_once()
+        self.assertEqual(hook.call_args.args[0].command_type, "NOTIFICATION_PREF_SET")
+
+    def test_a_failing_after_command_hook_rolls_back_the_command_and_its_receipt(self):
+        receipts = CommandReceipt.objects.count()
+        with patch("cya.vehicle_checks.facade.after_command", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                self.pref(False)
+        self.assertEqual(NotificationPref.objects.count(), 0)
+        self.assertEqual(CommandReceipt.objects.count(), receipts)
 
     def test_disabled_module_settings_are_hidden_and_writes_are_refused(self):
         self.assertEqual(self.pref(False).status_code, 200)

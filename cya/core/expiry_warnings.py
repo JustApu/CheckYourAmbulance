@@ -11,7 +11,7 @@ Only an Administrator changes them (§3.3): the default under the core notificat
 Ambulance checks override under that module's thresholds action, and the Inventory override
 under configure_inventory_expiry_warnings, the same row's Inventory part (§3.3a). The module gate
 refuses a module's override while the agency does not have that module. The organization row lock serializes revision numbers.
-The authorizer comes from cya.kits.definitions (a lazy import), as other core Administration
+The authorizer comes from cya.core.authorizers (a lazy import), as other core Administration
 commands' do (cya.accounts.administration).
 """
 
