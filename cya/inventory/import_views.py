@@ -80,6 +80,7 @@ REFUSALS = {
     "UNSUPPORTED_FILE": "Choose one .xlsx workbook, one .csv template, or one .zip of CSV templates.",
     "XLSX_UNAVAILABLE": "Excel files are not available on this server.",
     "TOO_MANY_ROWS": "The import has too many rows to preview or apply.",
+    "INVALID_OPERATION_ID": "The confirmation request was not valid. Reload the page and preview again.",
 }
 KIND_LABELS = {
     "catalog": "Catalog items",
@@ -351,7 +352,19 @@ def import_page(request):
                     command_context["correlation_id"],
                 )
                 if status == 403:
-                    return _forbidden(request)
+                    context.update(
+                        {
+                            "error": REFUSALS["PERMISSION_DENIED"],
+                            "status": status,
+                            "filename": filename,
+                            "token": token,
+                            "action": "confirm",
+                            "commit_state": "no",
+                            "committed": False,
+                            "correlation_id": (failure or {}).get("correlation_id", ""),
+                        }
+                    )
+                    return render(request, "inventory/import.html", context, status=403)
                 if error is not None:
                     if failure is not None and "committed" in failure:
                         failure["commit_state"] = (
@@ -391,6 +404,17 @@ def import_page(request):
                         "action": "preview",
                     }
                 )
+        except CommandRefused as error:
+            code = error.reason_code
+            context.update(
+                {
+                    "error": REFUSALS.get(
+                        code, "The request was not valid. Reload the page and try again."
+                    ),
+                    "error_code": code if code in REFUSALS else "",
+                    "action": action,
+                }
+            )
         except ValueError:
             context.update(
                 {
