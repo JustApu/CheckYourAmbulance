@@ -525,18 +525,24 @@ class ImportPreviewTests(ImportCase):
         line = LedgerLine.objects.get(ledger_transaction__transaction_type="OPENING_BALANCE")
         self.assertEqual((line.base_quantity, line.unit), (18, "box"))
 
+        self.create_item(internal_id="POLICY-ITEM", lot_policy="OPTIONAL", expiry_policy="OPTIONAL")
         changed = {
             **catalog,
+            "item_internal_id": "POLICY-ITEM",
+            "name": "Synthetic policy item",
             "lot_policy": "NOT_TRACKED",
             "expiry_policy": "NOT_TRACKED",
         }
-        with_values = {**opening, "opening_key": "OPEN-NO-LOT", "lot": "BOX-LOT", "expiry": LATER}
-        data = self.files(
-            catalog=[changed],
-            units=[unit],
-            locations=[location],
-            opening_balances=[with_values],
-        )
+        with_values = {
+            **opening,
+            "opening_key": "OPEN-POLICY",
+            "item_internal_id": "POLICY-ITEM",
+            "location_path": '["Synthetic supply shelf"]',
+            "unit": "",
+            "lot": "BOX-LOT",
+            "expiry": LATER,
+        }
+        data = self.files(catalog=[changed], opening_balances=[with_values])
         plan = self.preview(data)
         self.assertIn("LOT_NOT_TRACKED", {error.code for error in plan.errors})
 
