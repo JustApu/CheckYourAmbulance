@@ -21,9 +21,9 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from cya.core import admin_pages
 from cya.core.admin_pages import UNAVAILABLE, context_ids
 from cya.core.audit_commands import CommandDenied, OperationConflict
-from cya.kits import admin_pages
 from cya.notifications import delivery
 from cya.notifications import relay as relay_rules
 from cya.notifications.commands import (

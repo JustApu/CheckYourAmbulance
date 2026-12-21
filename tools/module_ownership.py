@@ -99,13 +99,6 @@ FULL_CONSUMES = (
 # import must use the registry or the facade, and an entry that no longer excuses anything fails
 # tools/tests/test_module_ownership.py.
 TRANSITIONAL_EXCEPTIONS = (
-    # Issue #738: Imports of helpers that already live in core, and the after-command hook
-    {"source": "cya/accounts/admin_views.py", "target": "cya/kits/"},
-    {"source": "cya/notifications/api.py", "target": "cya/operations/commands.py"},
-    {"source": "cya/notifications/expiry_views.py", "target": "cya/kits/"},
-    {"source": "cya/notifications/models.py", "target": "cya/checklists/models.py"},
-    {"source": "cya/notifications/relay_views.py", "target": "cya/kits/"},
-    {"source": "cya/core/audit_commands.py", "target": "cya/obligations/refresh.py"},
     # Issue #739: Home page and shell (HOME_PANELS)
     {"source": "cya/shell/home.py", "target": "cya/attention/"},
     {"source": "cya/shell/home.py", "target": "cya/checklists/"},

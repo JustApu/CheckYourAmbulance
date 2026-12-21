@@ -16,10 +16,10 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from cya.core import admin_pages
 from cya.core import expiry_warnings as settings
 from cya.core.admin_pages import UNAVAILABLE, context_ids
 from cya.core.audit_commands import CommandDenied, OperationConflict
-from cya.kits import admin_pages
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, module_is_subscribed
 
 logger = logging.getLogger(__name__)

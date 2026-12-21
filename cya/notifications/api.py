@@ -33,7 +33,6 @@ from cya.core.json_api import run as _run
 from cya.core.json_api import stamp as _stamp
 from cya.notifications import commands, delivery, inbox, recipients
 from cya.notifications.rules import NotificationError
-from cya.operations.commands import StatusError
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +66,7 @@ def _post(request, label, command, fields, **fixed):
                 **{k: v for k, v in body.items() if k != "operation_id"},
                 **ids,
             )
-        except (NotificationError, StatusError) as error:
+        except NotificationError as error:
             raise ApiError(
                 error.code, str(error), status=error.status, path=getattr(error, "path", None)
             ) from None

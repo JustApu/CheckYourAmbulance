@@ -217,9 +217,10 @@ def _write_effects(command, org, actor):
         recorded_at=plan.recorded_at,
     )
     plan.apply(receipt, actor)
-    from cya.obligations.refresh import refresh_for_receipt
+    from cya.routing.registries import registered_objects
 
-    refresh_for_receipt(receipt)
+    for _module, after_command in registered_objects("AFTER_COMMAND"):
+        after_command(receipt)
     append_audit(
         organization=org,
         command=receipt,
