@@ -66,13 +66,18 @@ for dotted_path in registries.ordered_values("ORGANIZATION_SEEDERS"):
     nested_calls = call_names(inspect.getsource(seeder))
     seed_order.extend(nested_calls or [dotted_path.rsplit(".", 1)[-1]])
 
-targets = dict(registries.merged_mapping("AUDIT_TARGET_MODELS"))
-if not targets:
-    targets = {
-        "DEFICIENCY": "cya.deficiencies.models.Deficiency",
-        "DEFICIENCY_PHOTO": "cya.deficiencies.models.DeficiencyPhoto",
-        "STORED_FILE": "cya.deficiencies.models.StoredFile",
-    }
+targets = {
+    "USER": "cya.accounts.models.User",
+    "ORGANIZATION": "cya.accounts.models.Organization",
+    "COMMAND_RECEIPT": "cya.routing.models.CommandReceipt",
+    **dict(registries.merged_mapping("AUDIT_TARGET_MODELS")),
+}
+for target, model in {
+    "DEFICIENCY": "cya.deficiencies.models.Deficiency",
+    "DEFICIENCY_PHOTO": "cya.deficiencies.models.DeficiencyPhoto",
+    "STORED_FILE": "cya.deficiencies.models.StoredFile",
+}.items():
+    targets.setdefault(target, model)
 print(json.dumps({
     "route_marks": dict(routes.ROUTE_MARKS),
     "url_route_names": sorted(routes.URL_ROUTE_NAMES),
