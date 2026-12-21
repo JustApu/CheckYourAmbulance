@@ -124,6 +124,43 @@ MAX_REASON = 2000
 CONTROL = "".join(chr(code) for code in (*range(0, 9), *range(11, 32), 127))
 
 
+class PostingOverlay:
+    """Read-only records that an outer command plans to write (issue #728).
+
+    The ledger's ordinary readers fall back to the database for anything absent here, so an
+    overlay can describe just the new or changed rows of one import while mixed existing
+    references keep using their stored values.
+    """
+
+    def __init__(self):
+        self.items = {}
+        self.variants = {}
+        self.variants_by_item = {}
+        self.locations = {}
+        self.units = {}
+
+    def add_item(self, row):
+        self.items[str(row.pk)] = row
+
+    def add_variant(self, row):
+        self.variants[str(row.pk)] = row
+        self.variants_by_item.setdefault(str(row.item_id), set()).add(str(row.pk))
+
+    def add_location(self, row):
+        self.locations[str(row.pk)] = row
+
+    def add_unit(self, row):
+        self.units[str(row.pk)] = row
+
+    def units_for(self, item_id, variant_id):
+        return [
+            row
+            for row in self.units.values()
+            if str(row.item_id) == item_id
+            and (row.variant_id is None or str(row.variant_id) == variant_id)
+        ]
+
+
 # Values ---------------------------------------------------------------------------------------
 
 
@@ -342,33 +379,53 @@ def _require(
 # Posting --------------------------------------------------------------------------------------
 
 
-def _targets(org_id, lines, transaction_type):
+def _targets(org_id, lines, transaction_type, *, overlay=None):
     """Lock and check each line's item and variant (CAT-2, PROP-5, LED-6)."""
-    items = {
-        row.pk: row
-        for row in CatalogItem.objects.select_for_update()
-        .filter(organization_id=org_id, pk__in={line["item_id"] for line in lines})
-        .order_by("pk")
-    }
-    variant_ids = {line["variant_id"] for line in lines if line["variant_id"]}
-    variants = {
-        row.pk: row
-        for row in CatalogVariant.objects.filter(organization_id=org_id, pk__in=variant_ids)
-    }
-    with_variants = set(
-        CatalogVariant.objects.filter(organization_id=org_id, item_id__in=items).values_list(
-            "item_id", flat=True
+    item_ids = {str(line["item_id"]) for line in lines}
+    items = {}
+    if overlay is not None:
+        items.update({pk: overlay.items[pk] for pk in item_ids if pk in overlay.items})
+    missing = item_ids - set(items)
+    if missing:
+        items.update(
+            {
+                str(row.pk): row
+                for row in CatalogItem.objects.select_for_update()
+                .filter(organization_id=org_id, pk__in=missing)
+                .order_by("pk")
+            }
         )
-    )
+    variant_ids = {str(line["variant_id"]) for line in lines if line["variant_id"]}
+    variants = {}
+    if overlay is not None:
+        variants.update({pk: overlay.variants[pk] for pk in variant_ids if pk in overlay.variants})
+    missing = variant_ids - set(variants)
+    if missing:
+        variants.update(
+            {
+                str(row.pk): row
+                for row in CatalogVariant.objects.filter(organization_id=org_id, pk__in=missing)
+            }
+        )
+    with_variants = {
+        str(pk)
+        for pk in CatalogVariant.objects.filter(
+            organization_id=org_id, item_id__in=items
+        ).values_list("item_id", flat=True)
+    }
+    if overlay is not None:
+        with_variants.update(
+            item_id for item_id, variant_ids in overlay.variants_by_item.items() if variant_ids
+        )
     targets = []
     for line in lines:
-        item = items.get(line["item_id"])
+        item = items.get(str(line["item_id"]))
         if item is None:
             raise CommandRefused("CATALOG_ITEM_NOT_FOUND")
         variant = None
         if line["variant_id"] is not None:
-            variant = variants.get(line["variant_id"])
-            if variant is None or variant.item_id != item.pk:
+            variant = variants.get(str(line["variant_id"]))
+            if variant is None or str(variant.item_id) != str(item.pk):
                 raise CommandRefused("CATALOG_VARIANT_NOT_FOUND")
         elif item.pk in with_variants:
             raise CommandRefused("VARIANT_REQUIRED")
@@ -392,19 +449,29 @@ def _targets(org_id, lines, transaction_type):
     return targets
 
 
-def _locations(org_id, lines, transaction_type, quarantined=frozenset(), transit=None):
+def _locations(
+    org_id, lines, transaction_type, quarantined=frozenset(), transit=None, *, overlay=None
+):
     ids = set()
     for line in lines:
-        ids.add(line["location_id"])
+        ids.add(str(line["location_id"]))
         if line["destination_location_id"] is not None:
-            ids.add(line["destination_location_id"])
+            ids.add(str(line["destination_location_id"]))
     if transit is not None:
         # The transfer's destination is checked too: stock dispatched to it must be able to
         # arrive there (LOT-3), and it must still be active.
-        ids.add(transit["destination_id"])
-    rows = {
-        row.pk: row for row in StorageLocation.objects.filter(organization_id=org_id, pk__in=ids)
-    }
+        ids.add(str(transit["destination_id"]))
+    rows = {}
+    if overlay is not None:
+        rows.update({pk: overlay.locations[pk] for pk in ids if pk in overlay.locations})
+    missing = ids - set(rows)
+    if missing:
+        rows.update(
+            {
+                str(row.pk): row
+                for row in StorageLocation.objects.filter(organization_id=org_id, pk__in=missing)
+            }
+        )
     for location_id in ids:
         row = rows.get(location_id)
         if row is None:
@@ -456,7 +523,9 @@ def _expired(expiry, effective_at, zone):
     return expiry is not None and effective_at.astimezone(zone).date() > expiry
 
 
-def _movements(lines, targets, rows, transaction_type, effective_at, zone, transit=None):
+def _movements(
+    lines, targets, rows, transaction_type, effective_at, zone, transit=None, *, overlay=None
+):
     movements = []
     for line, (item, variant) in zip(lines, targets, strict=True):
         _check_policies(catalog.effective_settings(item, variant), line, transaction_type)
@@ -465,6 +534,7 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone, trans
             variant=variant,
             quantity=line["quantity"],
             unit_conversion_id=line["unit_conversion_id"],
+            overlay=overlay,
         )
         expired = _expired(line["expiry"], effective_at, zone)
         destination = line["destination_location_id"]
@@ -508,6 +578,63 @@ def _movements(lines, targets, rows, transaction_type, effective_at, zone, trans
                 }
             )
     return movements
+
+
+def _validate_posting(
+    org_id,
+    transaction_type,
+    lines,
+    effective_at,
+    zone,
+    *,
+    quarantined=frozenset(),
+    transit=None,
+    overlay=None,
+):
+    """The shared read-only target, location, policy and quantity checks for a posting."""
+    targets = _targets(org_id, lines, transaction_type, overlay=overlay)
+    rows = _locations(org_id, lines, transaction_type, quarantined, transit, overlay=overlay)
+    movements = _movements(
+        lines, targets, rows, transaction_type, effective_at, zone, transit, overlay=overlay
+    )
+    keys = set()
+    for movement in movements:
+        key = group_key(
+            item_id=movement["item"].pk,
+            variant_id=movement["variant"].pk if movement["variant"] else None,
+            location_id=movement["location_id"],
+            lot=movement["lot"],
+            expiry=movement["expiry"],
+        )
+        if key in keys:
+            raise CommandRefused("DUPLICATE_STOCK_GROUP")
+        keys.add(key)
+    return targets, rows, movements
+
+
+def validate_for_preview(org_id, transaction_type, lines, *, effective_at, zone, overlay):
+    """Run the ordinary posting rules against planned records, without locks or writes.
+
+    Import preview uses this for rows whose catalog, location or packaging-unit references may
+    themselves be created by the same file. It deliberately stops before balances are created;
+    the caller is responsible for the opening/receiving permission checks it already performs.
+    """
+    cleaned, _effective, _text, _why = _request(
+        transaction_type,
+        [{key: value for key, value in line.items() if key in LINE_FIELDS} for line in lines],
+        None,
+        None,
+        "",
+        "",
+    )
+    _validate_posting(
+        org_id,
+        transaction_type,
+        cleaned,
+        effective_at,
+        zone,
+        overlay=overlay,
+    )
 
 
 def _held_available(org_id, movements):
@@ -755,10 +882,16 @@ def prepare_posting(
             if not why:
                 raise CommandRefused("BACKDATING_REASON_REQUIRED")
             require_beyond_window(current, org_id, _affected(cleaned, transit))
-        targets = _targets(org_id, cleaned, transaction_type)
-        rows = _locations(org_id, cleaned, transaction_type, quarantined, transit)
         zone = ZoneInfo(current.user.organization.station_zone)
-        requested = _movements(cleaned, targets, rows, transaction_type, instant, zone, transit)
+        requested = _validate_posting(
+            org_id,
+            transaction_type,
+            cleaned,
+            instant,
+            zone,
+            quarantined=quarantined,
+            transit=transit,
+        )[2]
         _balances(org_id, requested, floor_at_zero)
         if transaction_type in {"WITHDRAWAL", "TRANSFER"}:
             _held_available(org_id, requested)

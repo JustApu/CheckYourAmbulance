@@ -19,6 +19,7 @@ from cya.inventory.models import (
     InventoryCountLine,
     InventoryImportRecord,
     InventoryReceipt,
+    LedgerLine,
     LedgerTransaction,
     StockThreshold,
     StorageLocation,
@@ -436,6 +437,155 @@ class ImportPreviewTests(ImportCase):
         self.assertEqual(
             LedgerTransaction.objects.filter(transaction_type="OPENING_BALANCE").count(), 1
         )
+
+    def test_expired_opening_balance_uses_planned_location_rules_at_preview(self):
+        expired = "2020-01-01"
+        catalog = {
+            "item_internal_id": "EXP-1",
+            "name": "Synthetic expiring item",
+            "base_unit": "each",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "OPTIONAL",
+            "expiry_policy": "OPTIONAL",
+            "active": "TRUE",
+        }
+        location = {
+            "parent_path": "[]",
+            "name": "Synthetic expired-stock shelf",
+            "kind": "ORDINARY",
+            "state": "ACTIVE",
+        }
+        opening = {
+            "opening_key": "OPEN-EXPIRED",
+            "item_internal_id": "EXP-1",
+            "location_path": '["Synthetic expired-stock shelf"]',
+            "quantity": "2",
+            "lot": "OLD",
+            "expiry": expired,
+        }
+        data = self.files(catalog=[catalog], locations=[location], opening_balances=[opening])
+        parsed = parse_upload("import.zip", data)
+        self.assertTrue(parsed.ok, parsed.errors)
+        plan = build_plan(self.admin, parsed)
+        self.assertFalse(plan.ok)
+        error = next(error for error in plan.errors if error.kind == "opening_balances")
+        self.assertEqual((error.code, error.source.row), ("STOCK_EXPIRED", 2))
+
+        location["kind"] = "QUARANTINE"
+        data = self.files(catalog=[catalog], locations=[location], opening_balances=[opening])
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        result = self.confirm(data, plan.token)
+        self.assertEqual(result.body["counts"]["CREATE"], 3)
+        self.assertTrue(
+            StorageLocation.objects.filter(
+                name="Synthetic expired-stock shelf", kind="QUARANTINE"
+            ).exists()
+        )
+
+    def test_planned_packaging_unit_and_policy_changes_are_used_by_preview(self):
+        catalog = {
+            "item_internal_id": "NEW-UNIT-ITEM",
+            "name": "Synthetic boxed item",
+            "base_unit": "each",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "REQUIRED",
+            "expiry_policy": "OPTIONAL",
+            "active": "TRUE",
+        }
+        unit = {
+            "item_internal_id": "NEW-UNIT-ITEM",
+            "unit": "box",
+            "base_quantity": "6",
+            "state": "ACTIVE",
+        }
+        location = {
+            "parent_path": "[]",
+            "name": "Synthetic unit shelf",
+            "kind": "ORDINARY",
+            "state": "ACTIVE",
+        }
+        opening = {
+            "opening_key": "OPEN-BOX",
+            "item_internal_id": "NEW-UNIT-ITEM",
+            "location_path": '["Synthetic unit shelf"]',
+            "quantity": "3",
+            "unit": "box",
+            "lot": "BOX-LOT",
+            "expiry": LATER,
+        }
+        data = self.files(
+            catalog=[catalog], units=[unit], locations=[location], opening_balances=[opening]
+        )
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        self.confirm(data, plan.token)
+        line = LedgerLine.objects.get(ledger_transaction__transaction_type="OPENING_BALANCE")
+        self.assertEqual((line.base_quantity, line.unit), (18, "box"))
+
+        changed = {
+            **catalog,
+            "lot_policy": "NOT_TRACKED",
+            "expiry_policy": "NOT_TRACKED",
+        }
+        with_values = {**opening, "opening_key": "OPEN-NO-LOT", "lot": "BOX-LOT", "expiry": LATER}
+        data = self.files(
+            catalog=[changed],
+            units=[unit],
+            locations=[location],
+            opening_balances=[with_values],
+        )
+        plan = self.preview(data)
+        self.assertIn("LOT_NOT_TRACKED", {error.code for error in plan.errors})
+
+    def test_expired_receipt_line_for_planned_location_is_a_row_error(self):
+        expired = "2020-01-01"
+        catalog = {
+            "item_internal_id": "EXP-R",
+            "name": "Synthetic expiring receipt item",
+            "base_unit": "each",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "OPTIONAL",
+            "expiry_policy": "OPTIONAL",
+            "active": "TRUE",
+        }
+        location = {
+            "parent_path": "[]",
+            "name": "Synthetic receipt expired shelf",
+            "kind": "ORDINARY",
+            "state": "ACTIVE",
+        }
+        receipt = {
+            "receipt_key": "RCPT-EXP",
+            "source_type": "OTHER",
+            "source_text": "Synthetic expired receipt",
+            "receipt_type": "Other",
+            "received_on": "2026-12-01",
+        }
+        line = {
+            "receipt_key": "RCPT-EXP",
+            "line_number": "1",
+            "item_internal_id": "EXP-R",
+            "quantity": "1",
+            "location_path": '["Synthetic receipt expired shelf"]',
+            "lot": "OLD",
+            "expiry": expired,
+        }
+        data = self.files(
+            catalog=[catalog],
+            locations=[location],
+            receipts=[receipt],
+            receipt_lines=[line],
+        )
+        parsed = parse_upload("import.zip", data)
+        self.assertTrue(parsed.ok, parsed.errors)
+        plan = build_plan(self.admin, parsed)
+        self.assertFalse(plan.ok)
+        error = next(error for error in plan.errors if error.kind == "receipt_lines")
+        self.assertEqual((error.code, error.source.row), ("STOCK_EXPIRED", 2))
 
     def test_bulk_rows_share_a_command_without_duplicate_history(self):
         self.post(
@@ -899,6 +1049,110 @@ class ImportPageTests(ImportCase):
         if rendered:
             response.context_data = rendered[-1]
         return response
+
+    def test_confirmation_refusal_shows_row_and_commit_state(self):
+        from unittest import mock
+
+        expired = "2020-01-01"
+        data = self.files(
+            catalog=[
+                {
+                    "item_internal_id": "EXP-UI",
+                    "name": "Synthetic expiring UI item",
+                    "base_unit": "each",
+                    "kind": "INVENTORY",
+                    "tracking_mode": "CONSUMABLE",
+                    "lot_policy": "OPTIONAL",
+                    "expiry_policy": "OPTIONAL",
+                    "active": "TRUE",
+                }
+            ],
+            locations=[
+                {
+                    "parent_path": "[]",
+                    "name": "Synthetic UI expired shelf",
+                    "kind": "ORDINARY",
+                    "state": "ACTIVE",
+                }
+            ],
+            opening_balances=[
+                {
+                    "opening_key": "OPEN-UI",
+                    "item_internal_id": "EXP-UI",
+                    "location_path": '["Synthetic UI expired shelf"]',
+                    "quantity": "1",
+                    "lot": "OLD",
+                    "expiry": expired,
+                }
+            ],
+        )
+        with mock.patch(
+            "cya.inventory.import_views.import_inventory",
+            side_effect=CommandRefused("STOCK_EXPIRED"),
+        ):
+            response = self.call(
+                import_page,
+                self.admin,
+                "post",
+                {
+                    "action": "confirm",
+                    "token": "not-a-valid-token",
+                    "operation_id": str(uuid4()),
+                    "file": SimpleUploadedFile("import.zip", data),
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        context = response.context_data
+        self.assertEqual(context["error_code"], "STOCK_EXPIRED")
+        self.assertFalse(context["committed"])
+        self.assertEqual(context["commit_state"], "no")
+        self.assertTrue(context["correlation_id"])
+        self.assertEqual(context["error_rows"][0]["code"], "STOCK_EXPIRED")
+        self.assertIn("EXP-UI", context["error_rows"][0]["identity"])
+        content = response.content.decode()
+        self.assertIn("already expired", content)
+        self.assertIn("Nothing was committed.", content)
+
+    def test_unexpected_confirmation_refusal_has_a_support_reference_only(self):
+        from unittest import mock
+
+        data = self.files(
+            catalog=[
+                {
+                    "item_internal_id": "NEW-1",
+                    "name": "Synthetic new item",
+                    "base_unit": "each",
+                    "kind": "INVENTORY",
+                    "tracking_mode": "CONSUMABLE",
+                    "lot_policy": "OPTIONAL",
+                    "expiry_policy": "OPTIONAL",
+                    "active": "TRUE",
+                }
+            ]
+        )
+        with mock.patch(
+            "cya.inventory.import_views.import_inventory",
+            side_effect=CommandRefused("INTERNAL_DATABASE_DETAIL"),
+        ):
+            response = self.call(
+                import_page,
+                self.admin,
+                "post",
+                {
+                    "action": "confirm",
+                    "token": "not-a-valid-token",
+                    "operation_id": str(uuid4()),
+                    "file": SimpleUploadedFile("import.zip", data),
+                },
+            )
+        context = response.context_data
+        self.assertTrue(context["unexpected"])
+        self.assertEqual(context["error_code"], "")
+        self.assertTrue(context["correlation_id"])
+        self.assertNotIn("INTERNAL_DATABASE_DETAIL", context["error"])
+        content = response.content.decode()
+        self.assertIn("Support reference", content)
+        self.assertNotIn("INTERNAL_DATABASE_DETAIL", content)
 
     def test_import_page_previews_and_confirms_with_the_same_file(self):
         row = {

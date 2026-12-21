@@ -178,6 +178,7 @@ class ImportPlanner:
         self.errors = list(parsed.errors)
         self.records = []
         self.contexts = {}
+        self._overlay = None
         self.token_parts = [
             parsed.file_digest,
             str(self.user.pk),
@@ -287,25 +288,95 @@ class ImportPlanner:
         ):
             raise ImportPlanError("VARIANT_REQUIRED")
 
+    def _posting_overlay(self):
+        if self._overlay is not None:
+            return self._overlay
+        overlay = ledger.PostingOverlay()
+        for key, context in self.contexts.items():
+            if not isinstance(key, tuple) or len(key) != 2:
+                continue
+            kind = key[0]
+            if kind not in {"catalog", "variants", "units"}:
+                continue
+            values = context["values"]
+            if kind == "catalog":
+                overlay.add_item(
+                    CatalogItem(
+                        id=context["id"],
+                        organization_id=self.organization_id,
+                        internal_id=values.get("internal_id", ""),
+                        name=values.get("name", ""),
+                        base_unit=values.get("base_unit", ""),
+                        category=values.get("category", ""),
+                        kind=values.get("kind"),
+                        tracking_mode=values.get("tracking_mode"),
+                        lot_policy=values.get("lot_policy"),
+                        expiry_policy=values.get("expiry_policy"),
+                        active=context.get("active", values.get("active", True)),
+                    )
+                )
+            elif kind == "variants":
+                overlay.add_variant(
+                    CatalogVariant(
+                        id=context["id"],
+                        organization_id=self.organization_id,
+                        item_id=context["item_id"],
+                        internal_id=values.get("internal_id", ""),
+                        lot_policy=values.get("lot_policy"),
+                        expiry_policy=values.get("expiry_policy"),
+                        active=context.get("active", values.get("active", True)),
+                    )
+                )
+            elif kind == "units":
+                unit = values.get("unit", "")
+                overlay.add_unit(
+                    UnitConversion(
+                        id=context["id"],
+                        organization_id=self.organization_id,
+                        item_id=context["item_id"],
+                        variant_id=context["variant_id"],
+                        unit=unit,
+                        unit_key=units.unit_key(unit),
+                        base_quantity=values.get("base_quantity"),
+                        base_unit=values.get("base_unit", ""),
+                        state=values.get("state", "ACTIVE"),
+                    )
+                )
+        for location in self.contexts.get(("locations",), ()):
+            overlay.add_location(
+                StorageLocation(
+                    id=location["id"],
+                    organization_id=self.organization_id,
+                    parent_id=location["parent_id"],
+                    name=location["name"],
+                    kind=location["kind"],
+                    state=location["state"],
+                )
+            )
+        self._overlay = overlay
+        return overlay
+
     def _validate_ledger_lines(self, transaction_type, lines):
-        """Run the read-only parts of ledger validation for existing references."""
-        if not self._references_exist(lines):
-            return
-        allowed = set(ledger.LINE_FIELDS)
-        lines = [{key: value for key, value in line.items() if key in allowed} for line in lines]
-        cleaned, _effective, _text, _why = ledger._request(
-            transaction_type, lines, None, None, "", ""
-        )
-        targets = ledger._targets(self.organization_id, cleaned, transaction_type)
-        rows = ledger._locations(self.organization_id, cleaned, transaction_type)
-        ledger._movements(
-            cleaned,
-            targets,
-            rows,
+        """Run the shared posting checks against planned and existing records."""
+        ledger.validate_for_preview(
+            self.organization_id,
             transaction_type,
-            datetime.datetime.now(datetime.UTC),
-            ZoneInfo(self.organization.station_zone),
+            lines,
+            effective_at=datetime.datetime.now(datetime.UTC),
+            zone=ZoneInfo(self.organization.station_zone),
+            overlay=self._posting_overlay(),
         )
+
+    def _validate_ledger_source(self, transaction_type, lines, *, kind, source):
+        try:
+            self._validate_ledger_lines(transaction_type, lines)
+        except CommandRefused as error:
+            self.errors.append(RowError(kind, source, error.reason_code))
+            return False
+        except ImportPlanError as error:
+            self.errors.append(RowError(kind, source, str(error)))
+            return False
+        return True
 
     def _catalog_allowed(self, row):
         if not self._root("catalog"):
@@ -314,6 +385,7 @@ class ImportPlanner:
         return True
 
     def _record(self, kind, key, payload, target_type, target_id, action, row, prepared, **extra):
+        self._overlay = None
         self.records.append(
             PlannedRecord(
                 kind=kind,
@@ -506,6 +578,7 @@ class ImportPlanner:
             self.contexts[("catalog", values["item_internal_id"])] = {
                 "id": target_id,
                 "values": cleaned,
+                "active": values["active"],
                 "existing": existing,
             }
 
@@ -571,6 +644,7 @@ class ImportPlanner:
                 "id": target_id,
                 "item_id": item_context["id"],
                 "values": cleaned,
+                "active": values["active"],
                 "existing": existing,
             }
 
@@ -789,7 +863,13 @@ class ImportPlanner:
             if required:
                 raise ImportPlanError("UNIT_NOT_AVAILABLE")
             return None
-        context = {"id": str(row.pk), "values": units.conversion_snapshot(row), "existing": row}
+        context = {
+            "id": str(row.pk),
+            "item_id": item["id"],
+            "variant_id": str(row.variant_id) if row.variant_id else None,
+            "values": units.conversion_snapshot(row),
+            "existing": row,
+        }
         self.contexts[("units", key)] = context
         return context
 
@@ -995,15 +1075,7 @@ class ImportPlanner:
                 values["expiry"] or None,
             )
         )
-        if self._references_exist([line]):
-            ledger.prepare_posting(
-                self.actor,
-                self.organization_id,
-                transaction_id,
-                transaction_type="OPENING_BALANCE",
-                lines=[line],
-            )
-            self._validate_ledger_lines("OPENING_BALANCE", [line])
+        self._validate_ledger_lines("OPENING_BALANCE", [line])
         self._note(
             "opening",
             row.key,
@@ -1275,6 +1347,7 @@ class ImportPlanner:
             if line["unit_cost"] is not None and not self._may_at("financial_manage", location):
                 raise CommandDenied(self.actor)
         keys = set()
+        valid = True
         for line in prepared_lines:
             key = ledger.group_key(
                 item_id=line["item_id"],
@@ -1286,14 +1359,12 @@ class ImportPlanner:
             if key in keys:
                 raise ImportPlanError("DUPLICATE_STOCK_GROUP")
             keys.add(key)
-            if self._references_exist([line]):
-                receiving._validate_lines(
-                    self.organization_id,
-                    [line],
-                    datetime.datetime.now(datetime.UTC),
-                    ZoneInfo(self.organization.station_zone),
-                )
-                self._validate_ledger_lines("RECEIPT", [line])
+            if not self._validate_ledger_source(
+                "RECEIPT", [line], kind="receipt_lines", source=line["source"]
+            ):
+                valid = False
+        if not valid:
+            return
         self._note("receipt", values["receipt_key"], self._import_record_state("receipts", row.key))
         transaction_id = _transaction_id(self.organization_id, "receipts", row.key)
         action = self._transactional_action(row, "receipts", payload, values["receipt_key"])
