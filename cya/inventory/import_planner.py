@@ -385,7 +385,6 @@ class ImportPlanner:
         return True
 
     def _record(self, kind, key, payload, target_type, target_id, action, row, prepared, **extra):
-        self._overlay = None
         self.records.append(
             PlannedRecord(
                 kind=kind,
@@ -581,6 +580,7 @@ class ImportPlanner:
                 "active": values["active"],
                 "existing": existing,
             }
+            self._overlay = None
 
     def _target_id(self, row, kind):
         return _target_id(self.organization_id, kind, row.key)
@@ -603,6 +603,7 @@ class ImportPlanner:
                 "existing": item,
             }
             self.contexts[("catalog", values["item_internal_id"])] = item_context
+            self._overlay = None
         existing = CatalogVariant.objects.filter(
             organization_id=self.organization_id, internal_id=values["variant_internal_id"]
         ).first()
@@ -647,6 +648,7 @@ class ImportPlanner:
                 "active": values["active"],
                 "existing": existing,
             }
+            self._overlay = None
 
     def _location(self, path):
         if not path:
@@ -761,6 +763,7 @@ class ImportPlanner:
                 "existing": prior,
             }
             self.contexts.setdefault(("locations",), []).append(context)
+            self._overlay = None
 
     def _plan_suppliers(self, row, by_kind):
         if not self._catalog_allowed(row):
@@ -809,6 +812,7 @@ class ImportPlanner:
             raise ImportPlanError("CATALOG_ITEM_NOT_FOUND")
         context = {"id": str(item.pk), "values": catalog.item_snapshot(item), "existing": item}
         self.contexts[("catalog", internal_id)] = context
+        self._overlay = None
         return context
 
     def _variant_context(self, internal_id, item_context=None):
@@ -831,6 +835,7 @@ class ImportPlanner:
             "existing": variant,
         }
         self.contexts[("variants", internal_id)] = context
+        self._overlay = None
         return context
 
     def _unit_context(self, item, variant, unit_name, *, required=True):
@@ -871,6 +876,7 @@ class ImportPlanner:
             "existing": row,
         }
         self.contexts[("units", key)] = context
+        self._overlay = None
         return context
 
     def _plan_units(self, row, by_kind):
@@ -954,6 +960,7 @@ class ImportPlanner:
                 "values": prepared,
                 "existing": existing,
             }
+            self._overlay = None
 
     def _plan_barcodes(self, row, by_kind):
         if not self._catalog_allowed(row):
