@@ -91,6 +91,7 @@ class ImportPlan:
     errors: tuple[object, ...]
     token: str
     counts: dict[str, int]
+    warnings: tuple[object, ...] = ()
 
     @property
     def ok(self):

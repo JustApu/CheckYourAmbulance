@@ -279,6 +279,12 @@ def _before_after(record):
             {**record.prepared["values"], "active": record.prepared["active"]},
             DETAIL_FIELDS["suppliers"],
         )
+    if record.kind == "locations":
+        return _changes(
+            {"kind": existing.kind, "state": existing.state},
+            {"kind": record.prepared["kind"], "state": record.prepared["state"]},
+            (("kind", "Kind"), ("state", "State")),
+        )
     if record.kind == "units":
         return _changes(
             {
@@ -288,6 +294,12 @@ def _before_after(record):
             },
             record.prepared,
             (("unit", "Unit"), ("base_quantity", "Base units in one"), ("state", "State")),
+        )
+    if record.kind == "barcodes":
+        return _changes(
+            {"state": existing.state},
+            {"state": record.prepared["state"]},
+            (("state", "State"),),
         )
     if record.kind == "thresholds":
         latest = thresholds.latest_event(existing)
