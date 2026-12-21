@@ -87,7 +87,7 @@
     <p id="import-filter-status" role="status" aria-live="polite" data-import-status></p>
   </form>
   {% for group in preview_groups %}
-  <details class="import-group" data-import-group{% if group.errors or forloop.first %} open{% endif %}>
+  <details class="import-group" data-import-group{% if group.errors or group.counts.CREATE or group.counts.CHANGE %} open{% endif %}>
     <summary>
       <span>{{ group.label }}</span>
       <span class="muted">{{ group.total }} row{{ group.total|pluralize }} · Create {{ group.counts.CREATE }} · Change {{ group.counts.CHANGE }} · Unchanged {{ group.counts.UNCHANGED }} · Errors {{ group.errors }} · Warnings {{ group.warnings }}</span>

@@ -703,6 +703,33 @@ class ImportPreviewTests(ImportCase):
         self.assertEqual(by_kind["opening_balances"]["total"], 60)
         self.assertGreater(by_kind["catalog"]["total"], 50)
 
+    def test_warning_rows_are_distinct_from_blocking_errors(self):
+        from types import SimpleNamespace
+
+        from cya.inventory.import_planner import ImportPlan
+        from cya.inventory.import_preview import build_preview
+        from cya.inventory.import_views import REFUSALS
+        from cya.inventory.imports import Source
+
+        warning = SimpleNamespace(
+            kind="catalog",
+            source=Source("catalog.csv", 2),
+            code="REVIEW",
+            message="Check this row before applying.",
+        )
+        plan = ImportPlan(
+            (),
+            (),
+            "",
+            {"CREATE": 0, "CHANGE": 0, "UNCHANGED": 0},
+            (warning,),
+        )
+        summary, groups = build_preview(plan, SimpleNamespace(rows=()), REFUSALS)
+        self.assertEqual((summary["errors"], summary["warnings"]), (0, 1))
+        group = next(group for group in groups if group["kind"] == "catalog")
+        self.assertEqual((group["errors"], group["warnings"]), (0, 1))
+        self.assertEqual(group["rows"][0]["issue"], "warning")
+
     def test_preview_financial_fields_follow_planner_visibility(self):
         from cya.inventory.import_preview import build_preview
         from cya.inventory.import_views import REFUSALS
