@@ -124,7 +124,7 @@ def main() -> int:
     repo = Path(__file__).resolve().parents[1]
     try:
         archive = subprocess.run(
-            ["git", "archive", args.base_ref],
+            ["git", "-c", f"safe.directory={repo}", "archive", args.base_ref],
             cwd=repo,
             check=True,
             capture_output=True,
@@ -132,12 +132,21 @@ def main() -> int:
     except subprocess.CalledProcessError:
         remote_ref = args.base_ref.removeprefix("origin/")
         subprocess.run(
-            ["git", "fetch", "--no-tags", "--depth=1", "origin", remote_ref],
+            [
+                "git",
+                "-c",
+                f"safe.directory={repo}",
+                "fetch",
+                "--no-tags",
+                "--depth=1",
+                "origin",
+                remote_ref,
+            ],
             cwd=repo,
             check=True,
         )
         archive = subprocess.run(
-            ["git", "archive", "FETCH_HEAD"],
+            ["git", "-c", f"safe.directory={repo}", "archive", "FETCH_HEAD"],
             cwd=repo,
             check=True,
             capture_output=True,
