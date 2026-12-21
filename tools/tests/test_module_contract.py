@@ -222,7 +222,8 @@ class EdgeScannerTests(unittest.TestCase):
 
     def module_failures(self, source, *, path, exceptions=(), core_tests=(), shared=()):
         """Edges with checklists' app owned by a second module and photo code shared."""
-        write(self.root, "cya/vehicle_checks/__init__.py")
+        if not (self.root / "cya/vehicle_checks/__init__.py").exists():
+            write(self.root, "cya/vehicle_checks/__init__.py")
         write(self.root, "cya/vehicle_checks/facade.py")
         write(self.root, "cya/vehicle_checks/registry.py")
         write(self.root, path, source)
@@ -277,6 +278,31 @@ class EdgeScannerTests(unittest.TestCase):
         self.assertEqual(
             {reason for _edge, reason in failures}, {"core module import bypasses registry"}
         )
+
+    def test_a_module_package_is_not_a_public_face(self):
+        write(self.root, "cya/vehicle_checks/__init__.py", "PRIVATE = 1\n")
+        for path, reason in (
+            ("cya/shell/use.py", "core module import bypasses registry"),
+            ("cya/inventory/source.py", "module import bypasses facade"),
+            ("cya/deficiencies/photo_purge.py", "module import bypasses facade"),
+        ):
+            for source in (
+                "import cya.vehicle_checks\n",
+                "import cya.vehicle_checks as checks\n",
+                "from cya import vehicle_checks\n",
+                "from cya.vehicle_checks import PRIVATE\n",
+                "from cya.vehicle_checks import registry, PRIVATE\n",
+                "from cya.vehicle_checks import *\n",
+                "from importlib import import_module\nimport_module('cya.vehicle_checks')\n",
+            ):
+                with self.subTest(path=path, source=source):
+                    failures = self.module_failures(source, path=path)
+                    self.assertEqual({found for _edge, found in failures}, {reason})
+            with self.subTest(path=path, accepted="registry"):
+                self.assertEqual(
+                    self.module_failures("from cya.vehicle_checks import registry\n", path=path),
+                    (),
+                )
 
     def test_a_module_test_and_a_schema_link_need_only_a_consumes_entry(self):
         for path, source in (

@@ -321,20 +321,23 @@ def scan_edges(root, owners):
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 for module_name, imported in _imported_modules(node, source):
                     target = _module_path(module_name, root)
-                    if target:
-                        edges.append(Edge(source, target, "import", node.lineno, module_name))
+                    child = None
                     if isinstance(node, ast.ImportFrom) and imported not in {"*", "__init__"}:
                         child = _module_path(f"{module_name}.{imported}", root, allow_parent=False)
-                        if child and child != target:
-                            edges.append(
-                                Edge(
-                                    source,
-                                    child,
-                                    "import",
-                                    node.lineno,
-                                    f"{module_name}.{imported}",
-                                )
+                    # "from package import submodule" depends on the submodule. Any other name, and
+                    # "import package", depends on the package itself.
+                    if target and not child:
+                        edges.append(Edge(source, target, "import", node.lineno, module_name))
+                    if child:
+                        edges.append(
+                            Edge(
+                                source,
+                                child,
+                                "import",
+                                node.lineno,
+                                f"{module_name}.{imported}",
                             )
+                        )
             if not isinstance(node, ast.Call):
                 continue
             function = (
@@ -451,15 +454,8 @@ def _label_covers(labels, name):
 
 
 def _is_public_module_import(edge, target_owner, faces):
-    """Whether an import names only one of the target module's public faces.
-
-    ``from cya.<key> import facade`` also yields an edge to the module's own package; that edge
-    is harmless, because the imported name is judged by its own edge.
-    """
-    package = f"cya.{target_owner}"
-    if edge.import_path == package and edge.target == f"cya/{target_owner}/__init__.py":
-        return True
-    return edge.import_path in {f"{package}.{face}" for face in faces}
+    """Whether an import names one of the target module's public faces, not its bare package."""
+    return edge.import_path in {f"cya.{target_owner}.{face}" for face in faces}
 
 
 def _bypassed_face(edge, source_owner, target_owner, module_owners):
