@@ -18,6 +18,7 @@ from cya.inventory.models import (
     CatalogEvent,
     CostCorrection,
     CostLayer,
+    LedgerLine,
     StockBalance,
     SupplierQuote,
 )
@@ -86,6 +87,17 @@ class CostLayerTests(CostCase):
             (Decimal("150.00"), 360, 40),
         )
         self.assertFalse(value.complete)
+
+    def test_line_values_propagates_cost_layer_database_failures(self):
+        transaction_id = self.post("RECEIPT", [self.line(self.shelf, 1, unit_cost="2.00")])
+        line = LedgerLine.objects.get(ledger_transaction_id=transaction_id, base_quantity__gt=0)
+
+        def fail(_instance):
+            raise DatabaseError("synthetic cost layer failure")
+
+        with mock.patch.object(LedgerLine, "layer", property(fail)):
+            with self.assertRaises(DatabaseError):
+                costs.line_values(str(self.org.pk), [line])
 
     def test_stock_leaves_layers_first_in_first_out(self):
         self.post("RECEIPT", [self.line(self.shelf, 10, unit_cost="2.50")])

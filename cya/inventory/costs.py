@@ -569,7 +569,7 @@ def line_values(organization_id, lines, *, limit=None, budget=None):
             continue
         try:
             layer = line.layer
-        except Exception:
+        except CostLayer.DoesNotExist:
             continue
         cost = unit_cost(layer)
         if cost is not None:
