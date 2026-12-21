@@ -435,6 +435,58 @@ def scan_edges(root, owners):
     return tuple(edges)
 
 
+def _is_test_path(path):
+    """Whether a repository-relative path is a test module or test support inside a package."""
+    parts = path.split("/")
+    return "tests" in parts[:-1] or parts[-1] == "tests.py" or parts[-1].startswith("test_")
+
+
+def _test_label(path):
+    return path.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+
+
+def _label_covers(labels, name):
+    """Whether one of the test labels selects the test module *name* (itself or its package)."""
+    return any(name == label or name.startswith(f"{label}.") for label in labels)
+
+
+def _is_public_module_import(edge, target_owner, faces):
+    """Whether an import names only one of the target module's public faces.
+
+    ``from cya.<key> import facade`` also yields an edge to the module's own package; that edge
+    is harmless, because the imported name is judged by its own edge.
+    """
+    package = f"cya.{target_owner}"
+    if edge.import_path == package and edge.target == f"cya/{target_owner}/__init__.py":
+        return True
+    return edge.import_path in {f"{package}.{face}" for face in faces}
+
+
+def _bypassed_face(edge, source_owner, target_owner, module_owners):
+    """The reason a runtime import into a module is refused, or None when it is allowed.
+
+    Core reaches a module only through its registry; another module and the shared stored-file
+    code reach it only through its facade or registry. ``consumes`` cannot excuse these imports.
+    """
+    if (
+        target_owner not in module_owners
+        or edge.kind not in {"import", "dotted-string"}
+        or _is_test_path(edge.source)
+    ):
+        return None
+    if source_owner == "core":
+        if not _is_public_module_import(edge, target_owner, ("registry",)):
+            return "core module import bypasses registry"
+    elif source_owner == "shared" or source_owner in module_owners:
+        if not _is_public_module_import(edge, target_owner, ("facade", "registry")):
+            return "module import bypasses facade"
+    return None
+
+
+def _matches_exception(edge, exception):
+    return _matches(edge.source, exception["source"]) and _matches(edge.target, exception["target"])
+
+
 def check_edges(
     edges,
     owners,
@@ -442,19 +494,22 @@ def check_edges(
     *,
     core_consumes=(),
     full_consumes=(),
+    tooling_consumes=(),
+    shared_consumes=(),
     transitional_exceptions=(),
     private_module_paths=True,
 ):
-    """Return undeclared cross-owner edges and imports that bypass a module registry."""
-    consumed = {}
-    for manifest in manifests:
-        for entry in manifest["consumes"]:
-            consumed.setdefault(manifest["key"], set()).add(entry["path"])
-    for entry in core_consumes:
-        consumed.setdefault("core", set()).add(entry["path"])
-    consumed.setdefault("full", set()).update(full_consumes)
-    failures = []
+    """Return undeclared cross-owner edges and imports that bypass a module's public faces."""
+    consumed = {
+        manifest["key"]: {entry["path"] for entry in manifest["consumes"]} for manifest in manifests
+    }
+    consumed["core"] = {entry["path"] for entry in core_consumes}
+    consumed["full"] = set(full_consumes)
+    consumed["tooling"] = set(tooling_consumes)
+    consumed["shared"] = set(shared_consumes)
+    core_tests = {manifest["key"]: set(manifest.get("core_tests", ())) for manifest in manifests}
     module_owners = {manifest["key"] for manifest in manifests}
+    failures = []
     for edge in edges:
         source_owner = owner_for_path(edge.source, owners)
         target_owner = owner_for_path(edge.target, owners)
@@ -462,37 +517,37 @@ def check_edges(
             continue
         if target_owner not in module_owners and source_owner not in module_owners:
             continue
-        if source_owner == "core" and target_owner in module_owners:
-            public = edge.import_path.endswith(".registry")
-            is_test = (
-                "/tests/" in f"/{edge.source}"
-                or "/test_" in f"/{edge.source}"
-                or edge.source.startswith("tests/")
+        if target_owner in {"core", "shared", "neutral", "tooling"}:
+            continue
+        reason = None
+        if private_module_paths:
+            reason = _bypassed_face(edge, source_owner, target_owner, module_owners)
+        if reason is None:
+            public = edge.kind in {"import", "dotted-string"} and _is_public_module_import(
+                edge, target_owner, ("facade", "registry")
             )
-            if (
-                private_module_paths
-                and edge.kind in {"import", "dotted-string"}
-                and not public
-                and not is_test
-            ):
-                failures.append((edge, "core module import bypasses registry"))
-                continue
-            if public:
-                continue
-        if any(
-            _matches(edge.source, exception["source"])
-            and _matches(edge.target, exception["target"])
-            for exception in transitional_exceptions
+            covered = (
+                public
+                or any(_matches(edge.target, path) for path in consumed.get(source_owner, ()))
+                or (
+                    source_owner == "core"
+                    and _is_test_path(edge.source)
+                    and _label_covers(core_tests.get(target_owner, ()), _test_label(edge.source))
+                )
+            )
+            if not covered:
+                reason = "cross-owner dependency is not declared"
+        if reason is not None and not any(
+            _matches_exception(edge, exception) for exception in transitional_exceptions
         ):
-            continue
-        covered = any(_matches(edge.target, path) for path in consumed.get(source_owner, ()))
-        if target_owner not in module_owners and target_owner in {
-            "core",
-            "shared",
-            "neutral",
-            "tooling",
-        }:
-            continue
-        if not covered:
-            failures.append((edge, "cross-owner dependency is not declared"))
+            failures.append((edge, reason))
     return tuple(failures)
+
+
+def stale_exceptions(failures, exceptions):
+    """Exceptions that excuse none of *failures* (check_edges run without any exception)."""
+    return tuple(
+        exception
+        for exception in exceptions
+        if not any(_matches_exception(edge, exception) for edge, _reason in failures)
+    )

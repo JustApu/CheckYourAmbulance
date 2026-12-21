@@ -11,9 +11,10 @@ imports are checked not to load Django. Optional modules without a registry are 
 Registries expose plain data for routes, view-as access, actions, notification events, command
 apps and jobs, combined-module marks, audit target models and table classifications, test
 truncation order, URL configurations, organization seeders, route fixtures, schema links, role
-guards, role bootstrap hooks, and navigation access. Values that need application imports use
-dotted paths and are resolved only when the integration runs. Duplicate keys or marks fail
-collection instead of silently overriding another module.
+guards, role bootstrap hooks, navigation access, after-command hooks, home panels, troubleshooting
+sections, live-update authorizers, notification recipients, and zone changes. Values that need
+application imports use dotted paths and are resolved only when the integration runs. Duplicate
+keys or marks fail collection instead of silently overriding another module.
 
 Inventory's `cya.inventory.facade` exposes grant, access, and role helpers to its registry and
 to other modules. Core reaches Inventory only through the collected registry hooks. Inventory
@@ -30,13 +31,24 @@ it assigns repository paths to core, shared, tooling, neutral, full-suite, and m
 records permitted core and full-suite consumers and transitional dependencies.
 
 The edge scanner checks Python imports, explicit dotted imports, Django model lookups and model
-strings, migration dependencies, and template includes/extends. Cross-owner dependencies must
-be represented by a module's `consumes` entry, a declared core or full-suite consumer, or an
-explicit transitional exception. Core imports
-from core into a module must use its registry; module-to-module calls use the provider facade or
-registry. The ownership tests also check each path has one
-most-specific owner, module registries import without Django, and module app labels agree with
-the migration graph.
+strings, migration dependencies, and template includes/extends. The rules for a runtime import are:
+
+- Core imports only `cya.<key>.registry`. Everything else it needs from a module is a hook that
+  the registry names and `cya.routing.registries` resolves.
+- A module, or the shared stored-file code, imports another module only through
+  `cya.<key>.facade` or `cya.<key>.registry`. A `consumes` entry does not excuse a private import.
+- A registered hook points into its own module's facade.
+
+Schema links (model strings and migration dependencies), template includes and test imports need a
+declaration instead: the module's `consumes`, the core, shared, full-suite or tooling consumers in
+`tools/module_ownership.py`, or, for a core test, its label in the `core_tests` of the module it
+imports.
+
+`TRANSITIONAL_EXCEPTIONS` lists the runtime imports that still break these rules while
+[issue #724](https://github.com/JustApu/CheckYourAmbulance/issues/724) removes them. The list only
+shrinks: a new private import fails the ownership tests, and so does an entry that no longer
+excuses one. The ownership tests also check that each path has one most-specific owner, module
+registries import without Django, and module app labels agree with the migration graph.
 
 ## Test routing
 

@@ -3,19 +3,42 @@ import sys
 import unittest
 from pathlib import Path
 
-from tools.module_contract import check_edges, owner_for_path, scan_edges, validate_manifests
+from tools.module_contract import (
+    check_edges,
+    owner_for_path,
+    scan_edges,
+    stale_exceptions,
+    validate_manifests,
+)
 from tools.module_ownership import (
     CORE_CONSUMES,
     CORE_PATHS,
     FULL_CONSUMES,
     FULL_PATHS,
+    MODULE_APP_ROOTS,
     NEUTRAL_PATHS,
+    SHARED_CONSUMES,
     SHARED_PATHS,
+    TOOLING_CONSUMES,
     TOOLING_PATHS,
     TRANSITIONAL_EXCEPTIONS,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# Registry names whose values are dotted paths that core resolves and calls.
+HOOK_NAMES = (
+    "ORGANIZATION_SEEDERS",
+    "ROLE_GUARDS",
+    "ROLE_BOOTSTRAP",
+    "NAVIGATION_ACCESS",
+    "AFTER_COMMAND",
+    "HOME_PANELS",
+    "TROUBLESHOOT_SECTIONS",
+    "LIVE_UPDATE_AUTHORIZERS",
+    "NOTIFICATION_RECIPIENTS",
+    "ZONE_CHANGE",
+)
 
 
 def owners_for(manifests):
@@ -85,18 +108,22 @@ class ModuleOwnershipTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_all_cross_owner_edges_are_declared_or_public_registry_edges(self):
+    def undeclared_edges(self, **kwargs):
         manifests = repository_manifests()
         owners = owners_for(manifests)
-        edges = scan_edges(ROOT, owners)
-        failures = check_edges(
-            edges,
+        return check_edges(
+            scan_edges(ROOT, owners),
             owners,
             manifests,
             core_consumes=CORE_CONSUMES,
             full_consumes=FULL_CONSUMES,
-            transitional_exceptions=TRANSITIONAL_EXCEPTIONS,
+            tooling_consumes=TOOLING_CONSUMES,
+            shared_consumes=SHARED_CONSUMES,
+            **kwargs,
         )
+
+    def test_all_cross_owner_edges_are_declared_or_use_a_public_face(self):
+        failures = self.undeclared_edges(transitional_exceptions=TRANSITIONAL_EXCEPTIONS)
         summary = [
             (edge.source, edge.line, edge.kind, edge.import_path, reason)
             for edge, reason in failures[:100]
@@ -104,6 +131,33 @@ class ModuleOwnershipTests(unittest.TestCase):
         self.assertEqual(
             summary, [], f"{len(failures)} undeclared edges; first findings: {summary}"
         )
+
+    def test_every_transitional_exception_still_excuses_an_import(self):
+        self.assertEqual(
+            stale_exceptions(self.undeclared_edges(), TRANSITIONAL_EXCEPTIONS),
+            (),
+            "remove these entries from TRANSITIONAL_EXCEPTIONS",
+        )
+
+    def test_the_ambulance_checks_apps_belong_to_their_module(self):
+        owners = owners_for(repository_manifests())
+        for app in MODULE_APP_ROOTS["vehicle_checks"]:
+            with self.subTest(app=app):
+                path = f"cya/{app.removeprefix('cya_')}/apps.py"
+                self.assertEqual(owner_for_path(path, owners), "vehicle_checks")
+
+    def test_registered_hooks_point_into_their_own_facade(self):
+        from cya.routing.registries import collect
+
+        for name in HOOK_NAMES:
+            for key, value in collect(name):
+                if hasattr(value, "values"):
+                    paths = tuple(value.values())
+                else:
+                    paths = (value,) if isinstance(value, str) else tuple(value)
+                for path in paths:
+                    with self.subTest(hook=name, path=path):
+                        self.assertTrue(path.startswith(f"cya.{key}.facade."), path)
 
 
 if __name__ == "__main__":

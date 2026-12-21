@@ -10,6 +10,7 @@ from tools.module_contract import (
     load_manifest,
     owner_for_path,
     scan_edges,
+    stale_exceptions,
     validate_manifests,
 )
 
@@ -218,6 +219,103 @@ class EdgeScannerTests(unittest.TestCase):
                     ),
                     failures,
                 )
+
+    def module_failures(self, source, *, path, exceptions=(), core_tests=(), shared=()):
+        """Edges with checklists' app owned by a second module and photo code shared."""
+        write(self.root, "cya/vehicle_checks/__init__.py")
+        write(self.root, "cya/vehicle_checks/facade.py")
+        write(self.root, "cya/vehicle_checks/registry.py")
+        write(self.root, path, source)
+        owners = {
+            "core": ("cya/",),
+            "shared": ("cya/deficiencies/photo_purge.py",),
+            "inventory": ("cya/inventory/",),
+            "vehicle_checks": ("cya/vehicle_checks/", "cya/checklists/"),
+        }
+        manifests = [
+            {
+                "key": "inventory",
+                "core_tests": (),
+                "consumes": ({"path": "cya/checklists/", "tests": ("cya.inventory",)},),
+            },
+            {"key": "vehicle_checks", "core_tests": core_tests, "consumes": ()},
+        ]
+        edges = scan_edges(self.root, owners)
+        (self.root / path).unlink()  # each call judges only its own source file
+        return check_edges(
+            edges,
+            owners,
+            manifests,
+            shared_consumes=shared,
+            transitional_exceptions=exceptions,
+        )
+
+    def test_modules_and_shared_code_reach_a_module_only_through_its_public_faces(self):
+        for path in ("cya/inventory/source.py", "cya/deficiencies/photo_purge.py"):
+            for source in (
+                "from cya.vehicle_checks.facade import vehicle\n",
+                "from cya.vehicle_checks import facade\n",
+                "def late():\n    from cya.vehicle_checks import registry\n",
+            ):
+                with self.subTest(path=path, source=source):
+                    self.assertEqual(self.module_failures(source, path=path), ())
+            for source in (
+                "from cya.checklists.models import Vehicle\n",
+                "def late():\n    from cya.checklists import models\n",
+                "from importlib import import_module\nimport_module('cya.checklists.models')\n",
+            ):
+                with self.subTest(path=path, source=source):
+                    failures = self.module_failures(source, path=path)
+                    self.assertEqual(
+                        {reason for _edge, reason in failures}, {"module import bypasses facade"}
+                    )
+
+    def test_core_may_not_import_a_facade(self):
+        failures = self.module_failures(
+            "from cya.vehicle_checks.facade import vehicle\n", path="cya/shell/use.py"
+        )
+        self.assertEqual(
+            {reason for _edge, reason in failures}, {"core module import bypasses registry"}
+        )
+
+    def test_a_module_test_and_a_schema_link_need_only_a_consumes_entry(self):
+        for path, source in (
+            ("cya/inventory/tests/test_x.py", "from cya.checklists.models import Vehicle\n"),
+            ("cya/inventory/source.py", 'MODEL = "cya_checklists.Vehicle"\n'),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.module_failures(source, path=path), ())
+
+    def test_a_shared_schema_link_needs_a_shared_consumer_which_excuses_no_import(self):
+        path = "cya/deficiencies/photo_purge.py"
+        link = 'MODEL = "cya_checklists.Vehicle"\n'
+        shared = ("cya/checklists/",)
+        self.assertTrue(self.module_failures(link, path=path))
+        self.assertEqual(self.module_failures(link, path=path, shared=shared), ())
+        private = "from cya.checklists.models import Vehicle\n"
+        self.assertTrue(self.module_failures(private, path=path, shared=shared))
+
+    def test_a_core_test_must_be_named_by_the_module_it_imports(self):
+        source = "from cya.checklists.models import Vehicle\n"
+        for path, labels in (
+            ("cya/shell/tests.py", ("cya.shell.tests",)),
+            ("cya/shell/tests/support.py", ("cya.shell.tests",)),
+            ("cya/shell/test_home.py", ("cya.shell.test_home",)),
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(self.module_failures(source, path=path))
+                self.assertEqual(self.module_failures(source, path=path, core_tests=labels), ())
+
+    def test_transitional_exceptions_excuse_only_their_edge_and_are_reported_when_stale(self):
+        used = {"source": "cya/shell/use.py", "target": "cya/checklists/"}
+        unused = {"source": "cya/shell/use.py", "target": "cya/inventory/"}
+        source = "from cya.checklists.models import Vehicle\n"
+        path = "cya/shell/use.py"
+        failures = self.module_failures(source, path=path)
+        self.assertTrue(failures)
+        self.assertEqual(self.module_failures(source, path=path, exceptions=(unused,)), failures)
+        self.assertEqual(self.module_failures(source, path=path, exceptions=(used,)), ())
+        self.assertEqual(stale_exceptions(failures, (used, unused)), (unused,))
 
     def test_full_suite_consumers_must_declare_module_dependencies(self):
         source = "from cya.inventory.models import InventoryGrant\n"

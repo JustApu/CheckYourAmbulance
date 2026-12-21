@@ -15,7 +15,7 @@ from pathlib import Path
 
 from cya.routing.catalog import MODULE_KEYS
 from tools.module_contract import load_manifest
-from tools.module_ownership import CONTRACT_TESTS, CORE_LANE
+from tools.module_ownership import CONTRACT_TESTS, CORE_LANE, MODULE_APP_ROOTS
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -930,7 +930,8 @@ class ModuleTestCoverageTests(unittest.TestCase):
         manifest = load_manifest(
             ROOT / "cya/vehicle_checks/manifest.py", root=ROOT, module_keys=MODULE_KEYS
         )
-        self.assertEqual(manifest["tests"], ("cya.vehicle_checks.tests",))
+        apps = {f"cya.{app.removeprefix('cya_')}" for app in MODULE_APP_ROOTS["vehicle_checks"]}
+        self.assertEqual(set(manifest["tests"]), {*apps, "cya.vehicle_checks.tests"})
         self.assertEqual(manifest["ui"]["focused"], ("cya.vehicle_checks.tests",))
 
     def test_every_test_module_is_covered_by_a_ci_lane(self):
