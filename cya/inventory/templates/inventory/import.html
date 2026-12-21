@@ -36,33 +36,162 @@
   </form>
 </section>
 {% if action == "preview" %}
-<section class="panel" aria-labelledby="import-preview">
+<section class="panel" aria-labelledby="import-preview" data-import-preview>
   <h2 id="import-preview">Preview of {{ filename }}</h2>
-  {% if plan.errors %}
-  <p role="alert">This file cannot be confirmed. Correct every listed row and preview it again.</p>
-  <div class="table-scroll" role="region" tabindex="0" aria-label="Import row errors"><table>
-    <caption>Row errors</caption>
-    <thead><tr><th scope="col">Sheet</th><th scope="col">Row</th><th scope="col">Record</th><th scope="col">Identity</th><th scope="col">Error</th><th scope="col">Code</th></tr></thead>
-    <tbody>{% for row in error_rows %}<tr><td>{{ row.source.sheet }}</td><td>{{ row.source.row }}</td><td>{{ row.kind }}</td><td>{{ row.identity }}</td><td>{{ row.message }}</td><td>{{ row.code }}</td></tr>{% endfor %}</tbody>
-  </table></div>
-  {% else %}
-  <p>Ready to apply: created {{ plan.counts.CREATE|default:0 }}, changed {{ plan.counts.CHANGE|default:0 }}, unchanged {{ plan.counts.UNCHANGED|default:0 }}.</p>
-  <div class="table-scroll" role="region" tabindex="0" aria-label="Rows to apply"><table>
-    <caption>Rows to apply</caption>
-    <thead><tr><th scope="col">Sheet</th><th scope="col">Row</th><th scope="col">Record</th><th scope="col">Action</th></tr></thead>
-    <tbody>{% for record in plan.records %}<tr><td>{{ record.source.sheet }}</td><td>{{ record.source.row }}</td><td>{{ record.kind }}</td><td>{{ record.action }}</td></tr>{% endfor %}</tbody>
-  </table></div>
-  <form method="post" enctype="multipart/form-data" aria-label="Confirm inventory import">
-    {% csrf_token %}
-    <input type="hidden" name="action" value="confirm">
-    <input type="hidden" name="token" value="{{ token }}">
-    <input type="hidden" name="operation_id" value="{{ operation_id }}">
-    <p><label>Choose the same file to confirm <input type="file" name="file" accept=".xlsx,.csv,.zip" required></label></p>
-    <p><button type="submit">Apply all rows</button></p>
-  </form>
+  <div class="import-summary" aria-label="Preview summary">
+    <p><strong>{% if plan.ok %}Ready to apply:{% else %}Preview only — this file cannot be confirmed:{% endif %}</strong>
+      created {{ preview_summary.CREATE|default:0 }}, changed {{ preview_summary.CHANGE|default:0 }}, unchanged {{ preview_summary.UNCHANGED|default:0 }}.
+    </p>
+    <ul class="import-summary-grid">
+      <li><strong>{{ preview_summary.records }}</strong> logical record{{ preview_summary.records|pluralize }}</li>
+      <li><strong>{{ preview_summary.rows }}</strong> row{{ preview_summary.rows|pluralize }}</li>
+      <li><strong>{{ preview_summary.errors }}</strong> error{{ preview_summary.errors|pluralize }}</li>
+      <li><strong>{{ preview_summary.warnings }}</strong> warning{{ preview_summary.warnings|pluralize }}</li>
+    </ul>
+    {% if not plan.ok %}<p role="alert">Correct every blocking error, then preview the file again. Warnings do not block confirmation.</p>{% endif %}
+  </div>
+  {% if plan.ok %}
+  <section class="import-confirm" aria-labelledby="import-confirm-heading">
+    <h3 id="import-confirm-heading">Apply this preview</h3>
+    <p>Choose the same file again to confirm. The import applies everything or nothing, and a changed file or inventory is refused.</p>
+    <form method="post" enctype="multipart/form-data" aria-label="Confirm inventory import">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="confirm">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="operation_id" value="{{ operation_id }}">
+      <p><label>Choose the same file to confirm <input type="file" name="file" accept=".xlsx,.csv,.zip" required></label></p>
+      <p><button type="submit">Apply all rows</button></p>
+    </form>
+  </section>
   {% endif %}
+  <form class="import-filters" role="search" aria-label="Filter preview rows" onsubmit="return false">
+    <label>Find rows
+      <input type="search" maxlength="200" autocomplete="off" data-import-search aria-describedby="import-filter-status">
+    </label>
+    <label>Action
+      <select data-import-action>
+        <option value="">All actions</option>
+        <option value="CREATE">Create</option>
+        <option value="CHANGE">Change</option>
+        <option value="UNCHANGED">Unchanged</option>
+      </select>
+    </label>
+    <label>Problems
+      <select data-import-issue>
+        <option value="">All rows</option>
+        <option value="error">Errors only</option>
+        <option value="warning">Warnings only</option>
+      </select>
+    </label>
+    <button type="button" data-import-clear>Clear filters</button>
+    <p id="import-filter-status" role="status" aria-live="polite" data-import-status></p>
+  </form>
+  {% for group in preview_groups %}
+  <details class="import-group" data-import-group{% if group.errors or group.counts.CREATE or group.counts.CHANGE %} open{% endif %}>
+    <summary>
+      <span>{{ group.label }}</span>
+      <span class="muted">{{ group.total }} row{{ group.total|pluralize }} · Create {{ group.counts.CREATE }} · Change {{ group.counts.CHANGE }} · Unchanged {{ group.counts.UNCHANGED }} · Errors {{ group.errors }} · Warnings {{ group.warnings }}</span>
+    </summary>
+    <div class="import-group-body">
+      <div class="table-scroll" role="region" tabindex="0" aria-label="{{ group.label }} preview rows"><table>
+        <caption>{{ group.label }} — sheet, source row, action, identity and proposed data</caption>
+        <thead><tr><th scope="col">Sheet</th><th scope="col">Row</th><th scope="col">Action</th><th scope="col">Identity</th><th scope="col">Proposed data</th></tr></thead>
+        <tbody>{% for row in group.rows %}{% if forloop.counter <= 50 %}{% include "inventory/import_preview_row.html" with row=row %}{% endif %}{% endfor %}</tbody>
+      </table></div>
+      {% if group.total > 50 %}
+      <details class="import-more">
+        <summary>Show the remaining {{ group.total|add:"-50" }} rows</summary>
+        <div class="table-scroll" role="region" tabindex="0" aria-label="Remaining {{ group.label }} rows"><table>
+          <caption>Remaining {{ group.label }} rows</caption>
+          <thead><tr><th scope="col">Sheet</th><th scope="col">Row</th><th scope="col">Action</th><th scope="col">Identity</th><th scope="col">Proposed data</th></tr></thead>
+          <tbody>{% for row in group.rows|slice:"50:" %}{% include "inventory/import_preview_row.html" with row=row %}{% endfor %}</tbody>
+        </table></div>
+      </details>
+      {% endif %}
+    </div>
+  </details>
+  {% empty %}
+  <p>No rows were found in this file.</p>
+  {% endfor %}
 </section>
 {% endif %}
 {% endif %}
 {% endif %}
+{% endblock %}
+{% block scripts %}
+<style>
+.import-summary-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .5rem; }
+.import-summary-grid li { border: 1px solid var(--line-soft); border-radius: var(--radius-card); padding: .6rem; }
+.import-confirm { border-top: 1px solid var(--line-soft); margin-top: 1rem; padding-top: .5rem; }
+.import-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem; align-items: end; margin: 1rem 0; }
+.import-filters label { display: grid; gap: .25rem; }
+.import-filters input, .import-filters select, .import-filters button { box-sizing: border-box; min-height: 48px; max-width: 100%; padding: .5rem .65rem; font: inherit; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: .375rem; }
+.import-filters [role="status"] { grid-column: 1 / -1; margin: 0; }
+.import-group { border: 1px solid var(--line-soft); border-radius: var(--radius-card); margin: .75rem 0; }
+.import-group > summary { display: flex; flex-wrap: wrap; gap: .35rem 1rem; align-items: center; min-height: 48px; box-sizing: border-box; padding: .65rem .75rem; cursor: pointer; font-weight: 600; }
+.import-group > summary:focus-visible, .import-more summary:focus-visible, .import-changes summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.import-group-body { padding: 0 .75rem .75rem; }
+.import-more { margin-top: .5rem; }
+.import-more summary { min-height: 48px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.import-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .15rem .75rem; margin: 0; }
+.import-details dt { font-weight: 600; }
+.import-details dd { margin: 0; overflow-wrap: anywhere; }
+.import-changes { margin-top: .5rem; }
+.import-changes summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--accent); font-weight: 600; }
+[data-import-preview] [hidden] { display: none !important; }
+@media (max-width: 47.999rem) {
+  .import-filters { grid-template-columns: minmax(0, 1fr); }
+  .import-group > summary { display: block; }
+  .import-group > summary .muted { display: block; font-weight: 400; }
+}
+@media (forced-colors: active) {
+  .import-summary-grid li, .import-group { border-color: CanvasText; }
+}
+</style>
+<script>
+(function () {
+  const root = document.querySelector("[data-import-preview]");
+  if (!root) return;
+  const search = root.querySelector("[data-import-search]");
+  const action = root.querySelector("[data-import-action]");
+  const issue = root.querySelector("[data-import-issue]");
+  const status = root.querySelector("[data-import-status]");
+  const clear = root.querySelector("[data-import-clear]");
+  const rows = Array.from(root.querySelectorAll("[data-import-row]"));
+  const groups = Array.from(root.querySelectorAll("[data-import-group]"));
+  function apply() {
+    const query = search.value.trim().toLowerCase();
+    const wantedAction = action.value;
+    const wantedIssue = issue.value;
+    const filtering = Boolean(query || wantedAction || wantedIssue);
+    let shown = 0;
+    for (const row of rows) {
+      const matches = (!query || row.dataset.search.includes(query))
+        && (!wantedAction || row.dataset.action === wantedAction)
+        && (!wantedIssue || row.dataset.issue === wantedIssue);
+      row.hidden = !matches;
+      if (matches) shown += 1;
+    }
+    for (const group of groups) {
+      const visible = group.querySelectorAll("[data-import-row]:not([hidden])").length;
+      group.hidden = filtering && visible === 0;
+      if (filtering) {
+        group.open = true;
+        for (const nested of group.querySelectorAll("details")) nested.open = true;
+      }
+    }
+    status.textContent = filtering ? shown + " of " + rows.length + " rows shown." : "";
+  }
+  search.addEventListener("input", apply);
+  action.addEventListener("change", apply);
+  issue.addEventListener("change", apply);
+  clear.addEventListener("click", function () {
+    search.value = "";
+    action.value = "";
+    issue.value = "";
+    apply();
+    search.focus();
+  });
+})();
+</script>
 {% endblock %}

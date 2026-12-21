@@ -593,6 +593,182 @@ class ImportPreviewTests(ImportCase):
         error = next(error for error in plan.errors if error.kind == "receipt_lines")
         self.assertEqual((error.code, error.source.row), ("STOCK_EXPIRED", 2))
 
+    def test_preview_groups_show_identity_changes_and_error_details(self):
+        from cya.inventory.import_preview import build_preview
+        from cya.inventory.import_views import REFUSALS
+
+        changed = {
+            "item_internal_id": "GLV-1",
+            "name": "Synthetic renamed glove",
+            "base_unit": "each",
+            "category": "Trauma",
+            "kind": "INVENTORY",
+            "tracking_mode": "CONSUMABLE",
+            "lot_policy": "OPTIONAL",
+            "expiry_policy": "REQUIRED",
+            "active": "TRUE",
+        }
+        data = self.files(catalog=[changed])
+        parsed = parse_upload("import.zip", data)
+        self.assertTrue(parsed.ok, parsed.errors)
+        plan = build_plan(self.admin, parsed)
+        self.assertTrue(plan.ok, plan.errors)
+        summary, groups = build_preview(plan, parsed, REFUSALS)
+        self.assertEqual(summary["CHANGE"], 1)
+        group = next(group for group in groups if group["kind"] == "catalog")
+        row = next(row for row in group["rows"] if row["action"] == "CHANGE")
+        self.assertIn("Synthetic renamed glove (GLV-1)", row["identity"])
+        self.assertIn("Trauma", row["identity"])
+        self.assertIn(("Name", "Synthetic exam glove", "Synthetic renamed glove"), row["changes"])
+
+        invalid = self.files(
+            catalog=[
+                {
+                    "item_internal_id": "EXP-GROUP",
+                    "name": "Synthetic expired group item",
+                    "base_unit": "each",
+                    "kind": "INVENTORY",
+                    "tracking_mode": "CONSUMABLE",
+                    "lot_policy": "OPTIONAL",
+                    "expiry_policy": "OPTIONAL",
+                    "active": "TRUE",
+                }
+            ],
+            locations=[
+                {
+                    "parent_path": "[]",
+                    "name": "Synthetic group shelf",
+                    "kind": "ORDINARY",
+                    "state": "ACTIVE",
+                }
+            ],
+            opening_balances=[
+                {
+                    "opening_key": "OPEN-GROUP",
+                    "item_internal_id": "EXP-GROUP",
+                    "location_path": '["Synthetic group shelf"]',
+                    "quantity": "1",
+                    "lot": "OLD",
+                    "expiry": "2020-01-01",
+                }
+            ],
+        )
+        parsed = parse_upload("import.zip", invalid)
+        plan = build_plan(self.admin, parsed)
+        summary, groups = build_preview(plan, parsed, REFUSALS)
+        self.assertEqual((summary["errors"], summary["warnings"]), (1, 0))
+        group = next(group for group in groups if group["kind"] == "opening_balances")
+        error = next(row for row in group["rows"] if row["issue"] == "error")
+        self.assertEqual((error["action"], error["source"].row), ("ERROR", 2))
+        self.assertIn("EXP-GROUP", error["identity"])
+        self.assertIn("already expired", dict(error["details"])["Problem"])
+        self.assertIn("STOCK_EXPIRED", dict(error["details"])["Support code"])
+
+    def test_large_mixed_preview_is_grouped_and_expandable(self):
+        from cya.inventory.import_preview import build_preview
+        from cya.inventory.import_views import REFUSALS
+
+        catalogs = [
+            {
+                "item_internal_id": f"BULK-{number}",
+                "name": f"Synthetic bulk item {number}",
+                "base_unit": "each",
+                "category": "Bulk",
+                "kind": "INVENTORY",
+                "tracking_mode": "CONSUMABLE",
+                "lot_policy": "OPTIONAL",
+                "expiry_policy": "OPTIONAL",
+                "active": "TRUE",
+            }
+            for number in range(120)
+        ]
+        location = {
+            "parent_path": "[]",
+            "name": "Synthetic bulk shelf",
+            "kind": "ORDINARY",
+            "state": "ACTIVE",
+        }
+        openings = [
+            {
+                "opening_key": f"OPEN-BULK-{number}",
+                "item_internal_id": f"BULK-{number}",
+                "location_path": '["Synthetic bulk shelf"]',
+                "quantity": "1",
+            }
+            for number in range(60)
+        ]
+        data = self.files(catalog=catalogs, locations=[location], opening_balances=openings)
+        plan = self.preview(data)
+        self.assertTrue(plan.ok, plan.errors)
+        summary, groups = build_preview(plan, parse_upload("import.zip", data), REFUSALS)
+        self.assertEqual(summary["records"], 181)
+        self.assertEqual(summary["rows"], 181)
+        by_kind = {group["kind"]: group for group in groups}
+        self.assertEqual(by_kind["catalog"]["total"], 120)
+        self.assertEqual(by_kind["locations"]["total"], 1)
+        self.assertEqual(by_kind["opening_balances"]["total"], 60)
+        self.assertGreater(by_kind["catalog"]["total"], 50)
+
+    def test_warning_rows_are_distinct_from_blocking_errors(self):
+        from types import SimpleNamespace
+
+        from cya.inventory.import_planner import ImportPlan
+        from cya.inventory.import_preview import build_preview
+        from cya.inventory.import_views import REFUSALS
+        from cya.inventory.imports import Source
+
+        warning = SimpleNamespace(
+            kind="catalog",
+            source=Source("catalog.csv", 2),
+            code="REVIEW",
+            message="Check this row before applying.",
+        )
+        plan = ImportPlan(
+            (),
+            (),
+            "",
+            {"CREATE": 0, "CHANGE": 0, "UNCHANGED": 0},
+            (warning,),
+        )
+        summary, groups = build_preview(plan, SimpleNamespace(rows=()), REFUSALS)
+        self.assertEqual((summary["errors"], summary["warnings"]), (0, 1))
+        group = next(group for group in groups if group["kind"] == "catalog")
+        self.assertEqual((group["errors"], group["warnings"]), (0, 1))
+        self.assertEqual(group["rows"][0]["issue"], "warning")
+
+    def test_preview_financial_fields_follow_planner_visibility(self):
+        from cya.inventory.import_preview import build_preview
+        from cya.inventory.import_views import REFUSALS
+
+        self.allow("manage_stock", self.shelf, role="SUPERVISOR")
+        self.allow("financial_manage", self.shelf, role="SUPERVISOR")
+        opening = {
+            "opening_key": "OPEN-COST",
+            "item_internal_id": "GLV-1",
+            "location_path": '["Synthetic supply shelf"]',
+            "quantity": "1",
+            "lot": "COST",
+            "expiry": LATER,
+            "unit_cost": "2.50",
+        }
+        data = self.files(opening_balances=[opening])
+        parsed = parse_upload("import.zip", data)
+        supervisor_plan = self.preview(data, actor=self.supervisor)
+        self.assertTrue(supervisor_plan.ok, supervisor_plan.errors)
+        _summary, groups = build_preview(supervisor_plan, parsed, REFUSALS)
+        row = next(
+            row for group in groups if group["kind"] == "opening_balances" for row in group["rows"]
+        )
+        self.assertNotIn("Unit cost", dict(row["details"]))
+        self.assertNotIn("2.50", row["search"])
+
+        admin_plan = self.preview(data)
+        _summary, groups = build_preview(admin_plan, parsed, REFUSALS)
+        row = next(
+            row for group in groups if group["kind"] == "opening_balances" for row in group["rows"]
+        )
+        self.assertIn("Unit cost", dict(row["details"]))
+
     def test_count_line_uses_planned_item_rules_at_preview(self):
         data = self.files(
             catalog=[
@@ -1204,6 +1380,40 @@ class ImportPageTests(ImportCase):
         content = response.content.decode()
         self.assertIn("Support reference", content)
         self.assertNotIn("INTERNAL_DATABASE_DETAIL", content)
+
+    def test_preview_page_has_grouped_accessible_filters_and_rows(self):
+        data = self.files(
+            catalog=[
+                {
+                    "item_internal_id": "NEW-1",
+                    "name": "Synthetic new item",
+                    "base_unit": "each",
+                    "kind": "INVENTORY",
+                    "tracking_mode": "CONSUMABLE",
+                    "lot_policy": "OPTIONAL",
+                    "expiry_policy": "OPTIONAL",
+                    "active": "TRUE",
+                }
+            ]
+        )
+        response = self.call(
+            import_page,
+            self.admin,
+            "post",
+            {"action": "preview", "file": SimpleUploadedFile("import.zip", data)},
+        )
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn("data-import-search", content)
+        self.assertIn("data-import-action", content)
+        self.assertIn("data-import-issue", content)
+        self.assertIn('aria-live="polite"', content)
+        self.assertIn("data-import-group", content)
+        self.assertIn("<summary>", content)
+        self.assertIn('role="region"', content)
+        self.assertIn('tabindex="0"', content)
+        self.assertIn("Synthetic new item (NEW-1)", content)
+        self.assertIn("catalog", content)
 
     def test_import_page_previews_and_confirms_with_the_same_file(self):
         row = {
