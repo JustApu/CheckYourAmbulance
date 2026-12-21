@@ -9,7 +9,21 @@
   <p><a class="button" href="{% url 'inventory-import' %}">Import another file</a> <a href="{% url 'inventory-home' %}">Inventory home</a></p>
 </section>
 {% else %}
-{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if error %}
+<div class="banner banner-error" role="alert">
+  <p>{{ error }}{% if error_code %} <span class="muted">Code: {{ error_code }}</span>{% endif %}</p>
+  {% if error_rows %}
+  <p>The following row{% if error_rows|length != 1 %}s{% endif %} need{% if error_rows|length == 1 %}s{% endif %} attention:</p>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Refused import rows"><table>
+    <caption>Refused row{% if error_rows|length != 1 %}s{% endif %}</caption>
+    <thead><tr><th scope="col">Sheet</th><th scope="col">Row</th><th scope="col">Record</th><th scope="col">Identity</th><th scope="col">What to correct</th><th scope="col">Code</th></tr></thead>
+    <tbody>{% for row in error_rows %}<tr><td>{{ row.source.sheet }}</td><td>{{ row.source.row }}</td><td>{{ row.kind }}</td><td>{{ row.identity }}</td><td>{{ row.message }}</td><td>{{ row.code }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% if commit_state == "no" %}<p>Nothing was committed.</p>{% elif commit_state == "unknown" %}<p>The server could not confirm whether anything was committed. Check whether the import was applied before trying again.</p>{% endif %}
+  {% if correlation_id and unexpected %}<p>Support reference: <code>{{ correlation_id }}</code></p>{% endif %}
+</div>
+{% endif %}
 <section class="panel" aria-labelledby="import-upload">
   <h2 id="import-upload">Upload a file</h2>
   <p>Choose one Excel workbook (.xlsx), one CSV template, or one .zip containing named CSV templates. The preview writes nothing. The largest file is {{ max_megabytes }} MB.</p>
@@ -26,14 +40,14 @@
   <h2 id="import-preview">Preview of {{ filename }}</h2>
   {% if plan.errors %}
   <p role="alert">This file cannot be confirmed. Correct every listed row and preview it again.</p>
-  <div class="table-scroll"><table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Import row errors"><table>
     <caption>Row errors</caption>
-    <thead><tr><th scope="col">Sheet</th><th scope="col">Row</th><th scope="col">Record</th><th scope="col">Error</th></tr></thead>
-    <tbody>{% for error in plan.errors %}<tr><td>{{ error.source.sheet }}</td><td>{{ error.source.row }}</td><td>{{ error.kind }}</td><td>{{ error.code }}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th scope="col">Sheet</th><th scope="col">Row</th><th scope="col">Record</th><th scope="col">Identity</th><th scope="col">Error</th><th scope="col">Code</th></tr></thead>
+    <tbody>{% for row in error_rows %}<tr><td>{{ row.source.sheet }}</td><td>{{ row.source.row }}</td><td>{{ row.kind }}</td><td>{{ row.identity }}</td><td>{{ row.message }}</td><td>{{ row.code }}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% else %}
   <p>Ready to apply: created {{ plan.counts.CREATE|default:0 }}, changed {{ plan.counts.CHANGE|default:0 }}, unchanged {{ plan.counts.UNCHANGED|default:0 }}.</p>
-  <div class="table-scroll"><table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Rows to apply"><table>
     <caption>Rows to apply</caption>
     <thead><tr><th scope="col">Sheet</th><th scope="col">Row</th><th scope="col">Record</th><th scope="col">Action</th></tr></thead>
     <tbody>{% for record in plan.records %}<tr><td>{{ record.source.sheet }}</td><td>{{ record.source.row }}</td><td>{{ record.kind }}</td><td>{{ record.action }}</td></tr>{% endfor %}</tbody>
