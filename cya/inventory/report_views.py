@@ -377,6 +377,8 @@ def report_export(request):
                     status=409,
                     content_type="text/plain",
                 )
+            if "data" not in produced:
+                produced["data"] = render_data()
         except Exception as error:
             from cya.core.audit_commands import CommandDenied, OperationConflict
 
