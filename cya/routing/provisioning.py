@@ -440,8 +440,6 @@ def write_organization(the_plan, name, time_zone, admin_email):
     """
     from cya.accounts.models import Organization, User
     from cya.authorization.roles import grant_initial_crew
-    from cya.deficiencies.categories import ensure_default_categories
-    from cya.deficiencies.severity import ensure_default_severities
     from cya.routing.registries import registered_objects
 
     with use_agency(the_plan.agency_id, the_plan.database_name):
@@ -450,9 +448,6 @@ def write_organization(the_plan, name, time_zone, admin_email):
                 id=the_plan.agency_id, name=name, station_zone=time_zone
             )
             now = timezone.now()
-            ensure_default_severities(organization.pk, now)
-            # Reporting needs a category; without one no Failed check could be recorded (#523).
-            ensure_default_categories(organization.pk, now)
             for _module, seeder in registered_objects("ORGANIZATION_SEEDERS"):
                 seeder(organization.pk, now)
             administrator = User.objects.create(

@@ -219,6 +219,26 @@ class EdgeScannerTests(unittest.TestCase):
                     failures,
                 )
 
+    def test_full_suite_consumers_must_declare_module_dependencies(self):
+        source = "from cya.inventory.models import InventoryGrant\n"
+        write(self.root, "cya/checklists/full_scenario.py", source)
+        edges = scan_edges(self.root, self.owners)
+        manifests = [{"key": "inventory", "consumes": ()}]
+
+        failures = check_edges(edges, self.owners, manifests, private_module_paths=True)
+        self.assertTrue(
+            any(edge.source == "cya/checklists/full_scenario.py" for edge, _ in failures)
+        )
+
+        declared = check_edges(
+            edges,
+            self.owners,
+            manifests,
+            full_consumes=("cya/inventory/",),
+            private_module_paths=True,
+        )
+        self.assertEqual(declared, ())
+
     def test_model_strings_outside_calls_have_accepted_and_rejected_fixtures(self):
         self.assert_accepted_and_rejected('MODEL = "cya_checklists.Vehicle"\n', "model-string")
 

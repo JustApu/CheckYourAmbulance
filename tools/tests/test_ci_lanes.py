@@ -15,7 +15,7 @@ from pathlib import Path
 
 from cya.routing.catalog import MODULE_KEYS
 from tools.module_contract import load_manifest
-from tools.module_ownership import CONTRACT_TESTS
+from tools.module_ownership import CONTRACT_TESTS, CORE_LANE
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -888,7 +888,7 @@ class CoverageMapTests(unittest.TestCase):
         self.assertTrue(harnesses)
         for harness in harnesses:
             with self.subTest(harness.name):
-                self.assertTrue(ci_lanes.HARNESS_PATH.match(str(harness.relative_to(ROOT))))
+                self.assertTrue(ci_lanes.HARNESS_PATH.match(harness.relative_to(ROOT).as_posix()))
 
     def test_each_script_route_has_an_existing_harness_that_reads_its_source(self):
         for source_name, harness_name in ci_lanes.SCRIPT_HARNESSES.items():
@@ -921,6 +921,50 @@ class CoverageMapTests(unittest.TestCase):
                 for django_delimiter in ("{%", "{{", "{#"):
                     with self.subTest(css_path=css_path, delimiter=django_delimiter):
                         self.assertNotIn(django_delimiter, css)
+
+
+class ModuleTestCoverageTests(unittest.TestCase):
+    """Every test package belongs to a focused, contract, core, or full-suite lane."""
+
+    def test_vehicle_checks_manifest_selects_its_real_test_package(self):
+        manifest = load_manifest(
+            ROOT / "cya/vehicle_checks/manifest.py", root=ROOT, module_keys=MODULE_KEYS
+        )
+        self.assertEqual(manifest["tests"], ("cya.vehicle_checks.tests",))
+        self.assertEqual(manifest["ui"]["focused"], ("cya.vehicle_checks.tests",))
+
+    def test_every_test_module_is_covered_by_a_ci_lane(self):
+        manifests = [
+            load_manifest(path, root=ROOT, module_keys=MODULE_KEYS)
+            for path in sorted((ROOT / "cya").glob("*/manifest.py"))
+        ]
+        labels = {
+            *CONTRACT_TESTS,
+            *CORE_LANE,
+            *ci_lanes.FULL_LABELS,
+            "tools.tests",  # the stack-neutral helper test step
+        }
+        for manifest in manifests:
+            labels.update(manifest["tests"])
+            labels.update(manifest["core_tests"])
+            labels.update(manifest["ui"]["focused"])
+            labels.update(manifest["host_checks"]["serial"])
+
+        test_files = (
+            *ROOT.glob("cya/**/tests/test_*.py"),
+            *ROOT.glob("tests/**/test_*.py"),
+            *ROOT.glob("tools/tests/test_*.py"),
+        )
+        uncovered = []
+        for path in test_files:
+            relative = path.relative_to(ROOT).with_suffix("")
+            module_path = ".".join(relative.parts)
+            covered = any(
+                module_path == label or module_path.startswith(label + ".") for label in labels
+            )
+            if not covered:
+                uncovered.append(path.relative_to(ROOT).as_posix())
+        self.assertEqual(uncovered, [])
 
     def test_each_browser_test_path_exists_and_runs_in_the_browser_job(self):
         package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))

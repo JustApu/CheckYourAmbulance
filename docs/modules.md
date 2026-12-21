@@ -27,11 +27,12 @@ loader in `tools/module_contract.py` parses it with Python's AST and `ast.litera
 not execute module code. It validates paths, tests, documents, UI routes, migration inputs, host
 checks, and declared consumes relationships. `tools/module_ownership.py` is also literal metadata:
 it assigns repository paths to core, shared, tooling, neutral, full-suite, and module owners and
-records permitted core consumers and transitional dependencies.
+records permitted core and full-suite consumers and transitional dependencies.
 
 The edge scanner checks Python imports, explicit dotted imports, Django model lookups and model
 strings, migration dependencies, and template includes/extends. Cross-owner dependencies must
-be represented by a module's `consumes` entry or an explicit transitional exception. Core imports
+be represented by a module's `consumes` entry, a declared core or full-suite consumer, or an
+explicit transitional exception. Core imports
 from core into a module must use its registry; module-to-module calls use the provider facade or
 registry. The ownership tests also check each path has one
 most-specific owner, module registries import without Django, and module app labels agree with

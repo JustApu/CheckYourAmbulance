@@ -441,6 +441,7 @@ def check_edges(
     manifests,
     *,
     core_consumes=(),
+    full_consumes=(),
     transitional_exceptions=(),
     private_module_paths=True,
 ):
@@ -451,6 +452,7 @@ def check_edges(
             consumed.setdefault(manifest["key"], set()).add(entry["path"])
     for entry in core_consumes:
         consumed.setdefault("core", set()).add(entry["path"])
+    consumed.setdefault("full", set()).update(full_consumes)
     failures = []
     module_owners = {manifest["key"] for manifest in manifests}
     for edge in edges:
