@@ -25,6 +25,7 @@ from cya.authorization.policy import Role
 from cya.notifications import rules
 from cya.notifications.enqueue import enqueue
 from cya.notifications.models import RECIPIENT_KINDS, NotificationRecipientRule
+from cya.routing.registries import registered_hooks
 
 DEFAULTS_FILE = Path(__file__).with_name("default_recipients.json")
 ROLE_KINDS = {"SUPERVISORS": Role.SUPERVISOR.value, "ADMINISTRATORS": Role.ADMINISTRATOR.value}
@@ -112,10 +113,7 @@ def configuration(organization_id):
 def _crew(receipt, vehicle_id):
     if not vehicle_id:
         return []
-    from cya.operations.assignments import current_crew
-
-    crew = current_crew(str(receipt.organization_id), str(vehicle_id), at=receipt.recorded_at)
-    return [a.person_id for a in crew]
+    return registered_hooks("NOTIFICATION_RECIPIENTS")["VEHICLE_CREW"](receipt, vehicle_id)
 
 
 def notify(

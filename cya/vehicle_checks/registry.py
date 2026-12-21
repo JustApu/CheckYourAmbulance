@@ -578,6 +578,20 @@ TROUBLESHOOT_SECTIONS = MappingProxyType(
     }
 )
 
+# Live updates and crew recipients -----------------------------------------------------------
+
+# Core's live-update sockets ask these whether a user may read a vehicle and a session, and the
+# notification recipients ask for a vehicle's crew. A missing authorizer refuses the socket.
+LIVE_UPDATE_AUTHORIZERS = MappingProxyType(
+    {
+        "vehicle": "cya.vehicle_checks.facade.live_vehicle",
+        "session_participant": "cya.vehicle_checks.facade.live_session_participant",
+    }
+)
+NOTIFICATION_RECIPIENTS = MappingProxyType(
+    {"VEHICLE_CREW": "cya.vehicle_checks.facade.vehicle_crew"}
+)
+
 # Route fixtures -------------------------------------------------------------------------------
 
 # This module has no route fixtures yet.

@@ -1,5 +1,6 @@
 """Current signed-cookie identity and per-vehicle authorization for WebSockets."""
 
+import logging
 import time
 from contextlib import contextmanager
 
@@ -8,12 +9,27 @@ from django.conf import settings
 
 from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY, _is_uuid
 from cya.accounts.models import User
-from cya.checklists.models import Vehicle
 from cya.routing.context import use_agency
 from cya.routing.middleware import agency_for_session
 from cya.routing.models import Agency
+from cya.routing.registries import registered_hooks
 from cya.routing.schema import SchemaBehind, request_lease, require_current_schema
 from cya.shell.navigation import ALL_ROLES, roles_for
+
+logger = logging.getLogger(__name__)
+
+
+def _authorizer(name):
+    """The module's live-update authorizer called *name*, or None.
+
+    Fails closed: an authorizer that is not registered or cannot be loaded is None, which every
+    caller answers with a refusal. It never raises past the refusal and never grants access.
+    """
+    try:
+        return registered_hooks("LIVE_UPDATE_AUTHORIZERS").get(name)
+    except (ImportError, AttributeError, ValueError):
+        logger.error("live-update authorizer %s could not be loaded", name)
+        return None
 
 
 def _active_socket_access(session, vehicle_id):
@@ -40,9 +56,8 @@ def _current_access(user_id, vehicle_id, auth_time):
         return None
     if not roles_for(user) & ALL_ROLES:
         return None
-    if not Vehicle.objects.filter(
-        pk=vehicle_id, organization_id=user.organization_id, active=True
-    ).exists():
+    authorize = _authorizer("vehicle")
+    if authorize is None or not authorize(user.organization_id, vehicle_id):
         return None
     return str(user.pk), str(user.organization_id)
 
@@ -54,14 +69,10 @@ def _session_participant(user_id, organization_id, vehicle_id, session_id):
     participant may read a session's rows, so only a participant's socket joins its group
     (SPEC 8.3.0 §17.3).
     """
-    from cya.inspections.models import InspectionSession, SessionParticipant
-
-    return SessionParticipant.objects.filter(
-        session__in=InspectionSession.objects.filter(
-            organization_id=organization_id, vehicle_id=vehicle_id, pk=session_id
-        ),
-        user_id=user_id,
-    ).exists()
+    authorize = _authorizer("session_participant")
+    if authorize is None:
+        return False
+    return authorize(user_id, organization_id, vehicle_id, session_id)
 
 
 # Each callback receives the socket's agency Selection and enters it itself: Django keeps

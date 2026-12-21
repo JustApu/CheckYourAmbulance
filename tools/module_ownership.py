@@ -99,10 +99,6 @@ FULL_CONSUMES = (
 # import must use the registry or the facade, and an entry that no longer excuses anything fails
 # tools/tests/test_module_ownership.py.
 TRANSITIONAL_EXCEPTIONS = (
-    # Issue #741: Live updates and crew recipients (LIVE_UPDATE_AUTHORIZERS, NOTIFICATION_RECIPIENTS)
-    {"source": "cya/live_updates/auth.py", "target": "cya/checklists/models.py"},
-    {"source": "cya/live_updates/auth.py", "target": "cya/inspections/models.py"},
-    {"source": "cya/notifications/recipients.py", "target": "cya/operations/assignments.py"},
     # Issue #742: Zone change (ZONE_CHANGE)
     {"source": "cya/routing/schema.py", "target": "cya/schedules/zone_change.py"},
     {"source": "cya/routing/zone_changes.py", "target": "cya/schedules/zone_change.py"},
