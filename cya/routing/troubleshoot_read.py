@@ -128,27 +128,32 @@ def configuration(organization_id):
     if relay_row is not None:
         # Compared in the database; the ciphertext itself is never selected.
         relay_row["password_set"] = relay.exclude(password_ciphertext="").exists()
-    return {
-        "organization": Organization.objects.filter(pk=organization_id)
-        .values("name", "station_zone", "active")
-        .first(),
-        "mail_relay": relay_row,
-        "notification_policy": _rows(
-            NotificationPolicy.objects.filter(**org).order_by("event_type", "channel"),
-            "event_type",
-            "channel",
-            "mandatory",
-            limit=CONFIG_LIMIT,
-        ),
-        "recipient_rules": _rows(
-            NotificationRecipientRule.objects.filter(**org).order_by("event_type", "recipient"),
-            "event_type",
-            "recipient",
-            "enabled",
-            limit=CONFIG_LIMIT,
-        ),
-        **section("configuration")(organization_id),
-    }
+
+    def core_keys():
+        return {
+            "organization": Organization.objects.filter(pk=organization_id)
+            .values("name", "station_zone", "active")
+            .first(),
+            "mail_relay": relay_row,
+            "notification_policy": _rows(
+                NotificationPolicy.objects.filter(**org).order_by("event_type", "channel"),
+                "event_type",
+                "channel",
+                "mandatory",
+                limit=CONFIG_LIMIT,
+            ),
+            "recipient_rules": _rows(
+                NotificationRecipientRule.objects.filter(**org).order_by("event_type", "recipient"),
+                "event_type",
+                "recipient",
+                "enabled",
+                limit=CONFIG_LIMIT,
+            ),
+        }
+
+    # The module reads its checklist versions here, after the mail relay and before these keys,
+    # as the one function did before the split, then adds its own keys after core's.
+    return section("configuration")(organization_id, core_keys)
 
 
 def vehicle(organization_id, vehicle_id):

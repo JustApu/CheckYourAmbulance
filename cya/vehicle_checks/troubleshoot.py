@@ -8,8 +8,12 @@ so each returns plain lists and dicts and never an unevaluated queryset. Every q
 from cya.routing.troubleshoot_read import CONFIG_LIMIT, HISTORY_LIMIT, _rows
 
 
-def configuration(organization_id):
-    """The Ambulance checks keys of the agency configuration, after core's own keys."""
+def configuration(organization_id, core_keys):
+    """The agency configuration: core's keys, then the Ambulance checks keys.
+
+    `core_keys` returns core's part. It is called after the checklist versions are read and before
+    the other Ambulance checks keys, which is where those queries ran in the one function.
+    """
     from cya.checklists.models import ChecklistPublication, ChecklistTemplate, ChecklistVersion
     from cya.deficiencies.models import (
         DeficiencyAcknowledgementRule,
@@ -38,6 +42,7 @@ def configuration(organization_id):
     for row in versions:
         row["published_effective_at"] = published.get(row["id"])
     return {
+        **core_keys(),
         "categories": _rows(
             DeficiencyCategory.objects.filter(**org).order_by("label", "-revision"),
             "stable_category_id",
