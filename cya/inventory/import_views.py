@@ -28,6 +28,13 @@ from cya.inventory import import_planner, imports
 from cya.inventory.catalog_views import _context, _operation_id
 from cya.inventory.import_exports import export_kinds, export_records
 from cya.inventory.import_planner import build_plan, import_inventory
+from cya.inventory.import_preview import (
+    KIND_LABELS,
+    build_preview,
+)
+from cya.inventory.import_preview import (
+    row_identity as _row_identity,
+)
 from cya.routing.modules import INVENTORY, require_module
 
 logger = logging.getLogger(__name__)
@@ -80,21 +87,6 @@ REFUSALS = {
     "UNSUPPORTED_FILE": "Choose one .xlsx workbook, one .csv template, or one .zip of CSV templates.",
     "XLSX_UNAVAILABLE": "Excel files are not available on this server.",
     "TOO_MANY_ROWS": "The import has too many rows to preview or apply.",
-}
-KIND_LABELS = {
-    "catalog": "Catalog items",
-    "variants": "Variants",
-    "locations": "Storage locations",
-    "suppliers": "Suppliers",
-    "units": "Packaging units",
-    "barcodes": "Barcodes",
-    "opening_balances": "Opening balances",
-    "thresholds": "Thresholds",
-    "receipts": "Receipts",
-    "receipt_lines": "Receipt lines",
-    "counts": "Counts",
-    "count_lines": "Count lines",
-    "supplier_prices": "Supplier prices",
 }
 
 
@@ -226,71 +218,6 @@ def _run_confirmation(command, correlation_id):
     return None, None, result, None
 
 
-def _row_identity(kind, values):
-    """A compact, non-financial identity for a row, used in error details."""
-    if not values:
-        return KIND_LABELS.get(kind, kind)
-    item = values.get("item_internal_id", "")
-    variant = values.get("variant_internal_id", "")
-    target = variant or item
-
-    def path(value):
-        if isinstance(value, list | tuple):
-            return " / ".join(str(part) for part in value) or "—"
-        return str(value or "—")
-
-    location = path(values.get("location_path") or values.get("scope_location_path") or ())
-    if kind == "catalog":
-        return f"{values.get('name', '')} ({item})"
-    if kind == "variants":
-        return f"{variant} of {item}"
-    if kind == "locations":
-        parent = values.get("parent_path") or ()
-        return f"{path((*parent, values.get('name', '')))} · {values.get('kind', '')}"
-    if kind == "suppliers":
-        return str(values.get("name", ""))
-    if kind in {"units", "barcodes"}:
-        return f"{values.get('unit') or values.get('code', '')} for {target}"
-    if kind == "opening_balances":
-        return f"{target} · {values.get('quantity', '')} {values.get('unit') or '—'} · {location}"
-    if kind == "thresholds":
-        return f"{target} · {values.get('scope', '')} · {location}"
-    if kind == "receipts":
-        return f"{values.get('receipt_key', '')} · {values.get('receipt_type', '')}"
-    if kind == "receipt_lines":
-        return (
-            f"{values.get('receipt_key', '')} line {values.get('line_number', '')} · "
-            f"{target} · {values.get('quantity', '')} {values.get('unit') or '—'} · "
-            f"{location}"
-        )
-    if kind == "counts":
-        return f"{values.get('title', '')} · {location}"
-    if kind == "count_lines":
-        return (
-            f"{values.get('count_key', '')} line {values.get('line_number', '')} · "
-            f"{target} · {location}"
-        )
-    if kind == "supplier_prices":
-        return f"{values.get('supplier_name', '')} · {target}"
-    return KIND_LABELS.get(kind, kind)
-
-
-def _plan_error_rows(parsed, plan):
-    values = {(row.kind, row.source.sheet, row.source.row): row.values for row in parsed.rows}
-    return tuple(
-        {
-            "kind": error.kind,
-            "source": error.source,
-            "code": error.code,
-            "message": REFUSALS.get(error.code, "Correct this row and preview the file again."),
-            "identity": _row_identity(
-                error.kind, values.get((error.kind, error.source.sheet, error.source.row))
-            ),
-        }
-        for error in plan.errors
-    )
-
-
 def _failure_rows(user, data, filename, code):
     """The rows that the current plan associates with a safe confirmation refusal code."""
     if not code:
@@ -381,12 +308,14 @@ def import_page(request):
             else:
                 parsed = imports.parse_upload(filename, data)
                 plan = build_plan(user_actor(user), parsed)
+                preview_summary, preview_groups = build_preview(plan, parsed, REFUSALS)
                 context.update(
                     {
                         "filename": filename,
                         "parsed": parsed,
                         "plan": plan,
-                        "error_rows": _plan_error_rows(parsed, plan),
+                        "preview_summary": preview_summary,
+                        "preview_groups": preview_groups,
                         "token": plan.token,
                         "action": "preview",
                     }

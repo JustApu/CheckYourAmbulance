@@ -1099,7 +1099,11 @@ class ImportPlanner:
             "LEDGER_TRANSACTION",
             target_id,
             action,
-            {"line": line, "transaction_id": transaction_id},
+            {
+                "line": line,
+                "transaction_id": transaction_id,
+                "show_cost": self._may_at("financial_view", location),
+            },
             transaction_id=transaction_id,
         )
         if target_id is None:
@@ -1434,6 +1438,7 @@ class ImportPlanner:
             "lot": values["lot"],
             "expiry": datetime.date.fromisoformat(values["expiry"]) if values["expiry"] else None,
             "unit_cost": values["unit_cost"],
+            "show_cost": self._may_at("financial_view", location),
             "source": line.source,
         }
 
@@ -1738,6 +1743,7 @@ class ImportPlanner:
             "price": price,
             "quoted_on": quoted_on,
             "existing": quote,
+            "show_price": self._root("financial_view"),
         }
         self._finish(
             row,
