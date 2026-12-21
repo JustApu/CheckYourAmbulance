@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from cya.checklists.models import Vehicle
 from cya.inspections.tests.test_crew_ui import CrewUiCase
-from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 from cya.routing.registries import registered_hooks
 from cya.shell import home, navigation
 
@@ -341,7 +341,8 @@ class HomePanelHookTests(CrewUiCase):
 
     def test_a_custom_inventory_role_calls_no_panel(self):
         with (
-            test_agency_modules({INVENTORY}),
+            # Vehicle checks is installed, so only the custom-role return can keep panels out.
+            test_agency_modules({INVENTORY, VEHICLE_CHECKS}),
             mock.patch.object(navigation, "roles_for", return_value=frozenset()),
             mock.patch.object(navigation, "has_custom_inventory_role", return_value=True),
             mock.patch.object(home, "panel", side_effect=AssertionError("no panel")) as panel,
