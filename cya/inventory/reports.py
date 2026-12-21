@@ -1477,7 +1477,7 @@ def _valuation_rows(ctx, filters):
     rows = []
     replays = {}
     for balance in balances:
-        group_value = costs.group_value(balance, replays)
+        group_value = costs.group_value(balance, replays, limit=MAX_SOURCE_ROWS)
         rows.append(
             {
                 **ctx.item_fields(balance.item_id, balance.variant_id),
@@ -1774,7 +1774,7 @@ def _property_assignment_rows(ctx, filters):
         outstanding_value = issued_value = ""
         if show_value and assignment.quantity is not None:
             try:
-                outstanding, issued = costs.assignment_value(assignment)
+                outstanding, issued = costs.assignment_value(assignment, limit=MAX_SOURCE_ROWS)
                 outstanding_value = outstanding.known
                 issued_value = issued.known
             except Exception:

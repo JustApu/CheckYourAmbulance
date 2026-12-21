@@ -281,9 +281,9 @@ def assignment_walk(assignment_id):
     return walk
 
 
-def _replay(organization_id, item_id, variant_id, lot, expiry):
+def _replay(organization_id, item_id, variant_id, lot, expiry, *, limit=None):
     """What each group of one stock identity holds, oldest first: {balance id: [Held]}."""
-    return _replay_all(organization_id, item_id, variant_id, lot, expiry)[0]
+    return _replay_all(organization_id, item_id, variant_id, lot, expiry, limit=limit)[0]
 
 
 # The order in which ledger lines are replayed: by effective instant, then by when they were
@@ -462,7 +462,7 @@ def _replay_all(
     return groups, held_by
 
 
-def assignment_layers(assignment, cache=None):
+def assignment_layers(assignment, cache=None, *, limit=None):
     """What a returnable quantity assignment holds (CST-2): ``(outstanding, issued)``, each a
     list of Held, oldest first within each identity, identities in the order it took them."""
     if assignment.quantity is None:
@@ -474,7 +474,7 @@ def assignment_layers(assignment, cache=None):
         if cache is not None and key in cache:
             result = cache[key]
         else:
-            result = _replay_all(*key)
+            result = _replay_all(*key, limit=limit)
             if cache is not None:
                 cache[key] = result
         pool = result[1].get(str(assignment.pk), {})
@@ -483,7 +483,7 @@ def assignment_layers(assignment, cache=None):
     return outstanding, issued
 
 
-def held(balance, cache=None):
+def held(balance, cache=None, *, limit=None):
     """The layers a stock group holds, oldest first, as Held entries (CST-2)."""
     key = (
         balance.organization_id,
@@ -495,7 +495,7 @@ def held(balance, cache=None):
     if cache is not None and key in cache:
         groups = cache[key]
     else:
-        groups = _replay(*key)
+        groups = _replay(*key, limit=limit)
         if cache is not None:
             cache[key] = groups
     return [entry for entry in groups.get(balance.pk, []) if entry.quantity > 0]
@@ -574,12 +574,12 @@ def _value_of(entries):
     return value
 
 
-def group_value(balance, cache=None):
+def group_value(balance, cache=None, *, limit=None):
     """The value of one stock group from the layers it holds (CST-2, CST-4)."""
-    return _value_of(held(balance, cache))
+    return _value_of(held(balance, cache, limit=limit))
 
 
-def assignment_value(assignment, cache=None):
+def assignment_value(assignment, cache=None, *, limit=None):
     """A returnable quantity assignment's ``(outstanding, issued)`` values (CST-2, CST-4, CST-5).
 
     The outstanding value is the cost of the layers it still holds accountable: what it took less
@@ -587,7 +587,7 @@ def assignment_value(assignment, cache=None):
     but stays readable in its history. Shown only with financial view at the assignment's source
     location (CST-3, ``may_view_costs``). ``cache`` is this function's own (not ``held``'s).
     """
-    outstanding, issued = assignment_layers(assignment, cache)
+    outstanding, issued = assignment_layers(assignment, cache, limit=limit)
     return _value_of(outstanding), _value_of(issued)
 
 
