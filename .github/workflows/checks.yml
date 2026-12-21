@@ -421,6 +421,16 @@ jobs:
       - name: No model change without a migration
         run: local/venv/bin/python manage.py makemigrations --check --dry-run
 
+      - name: Compare vehicle checks with the base branch
+        if: matrix.shard == 1
+        shell: bash
+        run: |
+          if [ -n "${GITHUB_BASE_REF:-}" ]; then
+            local/venv/bin/python tools/check_vehicle_checks_equivalence.py "$GITHUB_BASE_REF"
+          else
+            local/venv/bin/python tools/check_vehicle_checks_equivalence.py origin/main
+          fi
+
       - name: Apply migrations (routing database, then the CI agency database)
         run: |
           local/venv/bin/python manage.py migrate --database routing --noinput
