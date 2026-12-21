@@ -769,40 +769,6 @@ class ImportPreviewTests(ImportCase):
         )
         self.assertIn("Unit cost", dict(row["details"]))
 
-    def test_preview_page_has_grouped_accessible_filters_and_rows(self):
-        data = self.files(
-            catalog=[
-                {
-                    "item_internal_id": "NEW-1",
-                    "name": "Synthetic new item",
-                    "base_unit": "each",
-                    "kind": "INVENTORY",
-                    "tracking_mode": "CONSUMABLE",
-                    "lot_policy": "OPTIONAL",
-                    "expiry_policy": "OPTIONAL",
-                    "active": "TRUE",
-                }
-            ]
-        )
-        response = self.call(
-            import_page,
-            self.admin,
-            "post",
-            {"action": "preview", "file": SimpleUploadedFile("import.zip", data)},
-        )
-        self.assertEqual(response.status_code, 200)
-        content = response.content.decode()
-        self.assertIn("data-import-search", content)
-        self.assertIn("data-import-action", content)
-        self.assertIn("data-import-issue", content)
-        self.assertIn('aria-live="polite"', content)
-        self.assertIn("data-import-group", content)
-        self.assertIn("<summary>", content)
-        self.assertIn('role="region"', content)
-        self.assertIn('tabindex="0"', content)
-        self.assertIn("Synthetic new item (NEW-1)", content)
-        self.assertIn("catalog", content)
-
     def test_count_line_uses_planned_item_rules_at_preview(self):
         data = self.files(
             catalog=[
@@ -1414,6 +1380,40 @@ class ImportPageTests(ImportCase):
         content = response.content.decode()
         self.assertIn("Support reference", content)
         self.assertNotIn("INTERNAL_DATABASE_DETAIL", content)
+
+    def test_preview_page_has_grouped_accessible_filters_and_rows(self):
+        data = self.files(
+            catalog=[
+                {
+                    "item_internal_id": "NEW-1",
+                    "name": "Synthetic new item",
+                    "base_unit": "each",
+                    "kind": "INVENTORY",
+                    "tracking_mode": "CONSUMABLE",
+                    "lot_policy": "OPTIONAL",
+                    "expiry_policy": "OPTIONAL",
+                    "active": "TRUE",
+                }
+            ]
+        )
+        response = self.call(
+            import_page,
+            self.admin,
+            "post",
+            {"action": "preview", "file": SimpleUploadedFile("import.zip", data)},
+        )
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn("data-import-search", content)
+        self.assertIn("data-import-action", content)
+        self.assertIn("data-import-issue", content)
+        self.assertIn('aria-live="polite"', content)
+        self.assertIn("data-import-group", content)
+        self.assertIn("<summary>", content)
+        self.assertIn('role="region"', content)
+        self.assertIn('tabindex="0"', content)
+        self.assertIn("Synthetic new item (NEW-1)", content)
+        self.assertIn("catalog", content)
 
     def test_import_page_previews_and_confirms_with_the_same_file(self):
         row = {
