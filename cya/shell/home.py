@@ -12,10 +12,9 @@ Progress is about task completion only: no scores, rankings or comparisons betwe
 import logging
 
 from django.db import DatabaseError
-from django.db.models import Count, Q
-from django.urls import reverse
 from django.utils import timezone
 
+from cya.routing.registries import registered_hooks
 from cya.shell import navigation
 
 logger = logging.getLogger(__name__)
@@ -33,12 +32,19 @@ class Unavailable:
     unavailable = True
 
 
-def _guarded(name, read):
-    from cya.deficiencies.service import DeficiencyError
+def panel(name):
+    """The registered Vehicle checks reader called *name* (HOME_PANELS, issue #739).
 
+    Resolved at each call, inside the guarded section that uses it, so a reader that cannot be
+    loaded or that fails takes down only its own section.
+    """
+    return registered_hooks("HOME_PANELS")[name]
+
+
+def _guarded(name, read):
     try:
         return read()
-    except (DatabaseError, DeficiencyError, ValueError) as error:
+    except (DatabaseError, ValueError) as error:
         logger.error("home section %s unavailable (%s)", name, type(error).__name__)
         return Unavailable()
 
@@ -58,115 +64,25 @@ def greeting(user, now):
 
 def in_progress(user, now):
     """The user's open sessions, most recently active first, with checked counts."""
-    from cya.checks.models import CheckRecord
-    from cya.inspections.models import SessionParticipant, SessionProjection
-
-    org = user.organization_id
-    mine = SessionParticipant.objects.filter(organization_id=org, user=user).values("session_id")
-    found = (
-        SessionProjection.objects.filter(
-            organization_id=org,
-            session__in=mine,
-            state="OPEN",
-            ends_at__gt=now,  # at its end instant a session reads as Incomplete (SES-9)
-        )
-        .select_related("session__vehicle", "session__checklist_version__template")
-        .order_by("-last_activity_at", "-pk")[:MAX_IN_PROGRESS]
-    )
-    rows = []
-    for projection in found:
-        session = projection.session
-        counts = CheckRecord.objects.filter(organization_id=org, session=session).aggregate(
-            checked=Count("root_check", distinct=True),
-            by_others=Count("root_check", distinct=True, filter=~Q(actor_user=user)),
-        )
-        rows.append(
-            {
-                "vehicle": session.vehicle.display_name,
-                "check": session.checklist_version.template.label,
-                "checked": counts["checked"],
-                "by_others": counts["by_others"],
-                "last_activity_at": projection.last_activity_at,
-                "url": reverse("inspection-session", args=[session.pk]),
-            }
-        )
-    return rows
+    return panel("in_progress")(user, now)
 
 
 def _readiness(user, now):
-    from cya.attention.readiness import fleet_readiness
-
-    return fleet_readiness(str(user.organization_id), now=now)
+    return panel("readiness")(user, now)
 
 
 def due_today(picture):
     """Per vehicle: overdue, due now, due soon and done, from the readiness picture."""
-    rows = []
-    for vehicle in picture.vehicles:
-        counts = vehicle.counts
-        rows.append(
-            {
-                "vehicle_id": str(vehicle.vehicle_id),
-                "vehicle": vehicle.display_name,
-                "url": reverse("inspection-vehicle", args=[vehicle.vehicle_id]),
-                "overdue": counts.get("OVERDUE", 0) + counts.get("MISSED", 0),
-                "due": counts.get("DUE", 0),
-                "soon": counts.get("CURRENT", 0),
-                "done": counts.get("PASSED", 0),
-            }
-        )
-    return {"rows": rows, "truncated": picture.truncated}
+    return panel("due_today")(picture)
 
 
 def problems(user):
-    from cya.deficiencies.models import DeficiencyProjection
-    from cya.deficiencies.transitions import ACTIVE_STATUSES
-    from cya.inspections.workflow_views import STATUS_LABELS
-
-    found = DeficiencyProjection.objects.filter(
-        organization_id=user.organization_id, status__in=ACTIVE_STATUSES
-    )
-    total = found.count()
-    rows = [
-        {
-            "summary": row.deficiency.summary,
-            "vehicle": row.deficiency.vehicle.display_name,
-            "status": STATUS_LABELS.get(row.status, row.status),
-            "severity": row.severity_version.label,
-            "url": reverse("deficiencies-detail", args=[row.deficiency_id]),
-        }
-        for row in found.select_related("deficiency__vehicle", "severity_version").order_by(
-            "-deficiency__reported_at", "-pk"
-        )[:MAX_PROBLEMS]
-    ]
-    return {"rows": rows, "total": total}
+    return panel("problems")(user)
 
 
 def expiring(user, now):
-    """Seals and items expiring soon (SPEC 18.0.0 AEX-4): the warnings, soonest first.
-
-    Every user may see every vehicle (see the module docstring), so everyone sees all of them.
-    A warning only informs; it never changes a seal or readiness (AEX-3).
-    """
-    from cya.seals.expiry import warnings
-
-    found = warnings(str(user.organization_id), at=now)
-    rows = [
-        {
-            "vehicle_id": entry["vehicle_id"],
-            "vehicle": entry["vehicle"],
-            "what": entry["item"] if entry["what"] == "item" else entry["subject"],
-            "where": entry["subject"] if entry["what"] == "item" else None,
-            "seal": entry["what"] == "seal",
-            # A calendar date, not an instant: its ISO text is valid <time> content (no zone).
-            "expires_on": entry["expires_on"].isoformat(),
-            "days_left": entry["days_left"],
-            "interval": entry["interval"],
-            "url": reverse("inspection-vehicle-seals", args=[entry["vehicle_id"]]),
-        }
-        for entry in found
-    ]
-    return {"rows": rows[:MAX_EXPIRING], "total": len(rows), "all_rows": rows}
+    """Seals and items expiring soon (SPEC 18.0.0 AEX-4): the warnings, soonest first."""
+    return panel("expiring")(user, now)
 
 
 def open_problem_count(user):
@@ -175,101 +91,20 @@ def open_problem_count(user):
     The same count as Home's open problems. None when it cannot be read, so the badge is left off
     rather than the page failing.
     """
-    from cya.deficiencies.models import DeficiencyProjection
-    from cya.deficiencies.transitions import ACTIVE_STATUSES
-
     try:
-        return DeficiencyProjection.objects.filter(
-            organization_id=user.organization_id, status__in=ACTIVE_STATUSES
-        ).count()
+        return panel("open_problem_count")(user)
     except DatabaseError as error:
         logger.error("problems badge unavailable (%s)", type(error).__name__)
         return None
 
 
 def last_check(user):
-    from cya.checks.models import CheckRecord
-
-    record = (
-        CheckRecord.objects.filter(organization_id=user.organization_id, actor_user=user)
-        .select_related("vehicle")
-        .order_by("-recorded_at", "-pk")
-        .first()
-    )
-    if record is None:
-        return None
-    return {"vehicle": record.vehicle.display_name, "at": record.recorded_at}
+    return panel("last_check")(user)
 
 
 def supervisor(user, picture):
     """Tiles, the vehicles table and the Needs-you list for Supervisors and Administrators."""
-    from cya.checklists.models import Vehicle
-    from cya.deficiencies.models import DeficiencyProjection
-    from cya.deficiencies.transitions import ACTIVE_STATUSES, PENDING_VERIFICATION
-    from cya.inspections.views import STATUS_LABELS as VEHICLE_STATUS
-    from cya.operations.service import pending_requests
-
-    org = user.organization_id
-    # The readiness picture lists at most VEHICLE_LIMIT vehicles; the fleet total is counted.
-    fleet = Vehicle.objects.filter(organization_id=org, active=True).count()
-    active = DeficiencyProjection.objects.filter(organization_id=org, status__in=ACTIVE_STATUSES)
-    counts = active.aggregate(
-        open=Count("pk"),
-        verifying=Count("pk", filter=Q(status=PENDING_VERIFICATION)),
-        unassigned=Count("pk", filter=Q(assignee__isnull=True)),
-    )
-    per_vehicle = {
-        str(vehicle_id): n
-        for vehicle_id, n in active.values("deficiency__vehicle_id")
-        .annotate(n=Count("pk"))
-        .values_list("deficiency__vehicle_id", "n")
-    }
-    pending = pending_requests(str(org))
-    vehicles = []
-    ready = checked = owed = 0
-    for vehicle in picture.vehicles:
-        ready += vehicle.status == "IN_SERVICE"
-        checked += vehicle.progress.get("checked", 0)
-        owed += vehicle.progress.get("owed", 0)
-        vehicles.append(
-            {
-                "vehicle_id": str(vehicle.vehicle_id),
-                "vehicle": vehicle.display_name,
-                "url": reverse("status-vehicle", args=[vehicle.vehicle_id]),
-                "status": vehicle.status,
-                "status_label": VEHICLE_STATUS.get(vehicle.status, vehicle.status),
-                "checked": vehicle.progress.get("checked", 0),
-                "owed": vehicle.progress.get("owed", 0),
-                "overdue": vehicle.counts.get("OVERDUE", 0) + vehicle.counts.get("MISSED", 0),
-                "problems": per_vehicle.get(str(vehicle.vehicle_id), 0),
-            }
-        )
-    requests = [
-        {
-            "vehicle": row["vehicle"],
-            "requested": VEHICLE_STATUS.get(row["requested_status"], row["requested_status"]),
-            "url": reverse("status-vehicle", args=[row["vehicle_id"]]),
-        }
-        for row in pending["requests"][:MAX_REQUESTS]
-    ]
-    return {
-        "tiles": {
-            "ready": ready,
-            "listed": len(picture.vehicles),
-            "fleet": fleet,
-            "partial": picture.truncated,
-            "checked": checked,
-            "owed": owed,
-            "open_problems": counts["open"],
-            "for_you": len(pending["requests"]) + counts["verifying"] + counts["unassigned"],
-        },
-        "vehicles": vehicles,
-        "truncated": picture.truncated,
-        "requests": requests,
-        "requests_total": len(pending["requests"]),
-        "verifying": counts["verifying"],
-        "unassigned": counts["unassigned"],
-    }
+    return panel("supervisor")(user, picture)
 
 
 def build(user, now=None):
@@ -313,14 +148,12 @@ def build(user, now=None):
             else _guarded("supervisor", lambda: supervisor(user, picture))
         )
     # SPEC 15.4 ASG-7 (issue #202): your truck first, with Extend near its end.
-    from cya.operations import crew_views
-
-    truck = _guarded("your truck", lambda: crew_views.mine(user, now))
+    truck = _guarded("your truck", lambda: panel("mine")(user, now))
     context["truck"] = truck
     if truck is None:
-        context["truck_choices"] = _guarded("vehicles", lambda: crew_views.vehicle_choices(user))
+        context["truck_choices"] = _guarded("vehicles", lambda: panel("vehicle_choices")(user))
         context["truck_operation_id"] = admin_pages_operation_id()
-        context["truck_today"] = now.astimezone(crew_views.zone_of(user)).date().isoformat()
+        context["truck_today"] = now.astimezone(panel("zone_of")(user)).date().isoformat()
     elif not isinstance(truck, Unavailable):
         mine_first(context["due"], truck["vehicle_id"])
         expiring_section = context["expiring"]
@@ -333,7 +166,7 @@ def build(user, now=None):
 
 
 def admin_pages_operation_id():
-    from cya.kits import admin_pages
+    from cya.core import admin_pages
 
     return admin_pages.new_operation_id()
 
