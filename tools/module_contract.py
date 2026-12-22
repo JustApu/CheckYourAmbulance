@@ -622,13 +622,15 @@ def scan_edges(root, owners):
                     # "import cya.x.registry as r" or "from cya.x import registry as r", then
                     # "r.stock.x": the bound name stands for the module it was bound to.
                     parts = bound_modules[parts[0]].split(".") + parts[1:]
-                if len(parts) > 3 and parts[0] == "cya":
-                    for length in range(len(parts) - 1, 2, -1):
+                if len(parts) > 2 and parts[0] == "cya":
+                    for length in range(len(parts), 2, -1):
                         name = ".".join(parts[:length])
                         reached = _module_path(name, root, allow_parent=False)
                         if reached:
-                            if reached.endswith("/registry.py") and parts[length] not in (
-                                registry_names(reached)
+                            if (
+                                reached.endswith("/registry.py")
+                                and length < len(parts)
+                                and parts[length] not in registry_names(reached)
                             ):
                                 # "cya.inventory.registry.stock": a name the registry only
                                 # imports is private code, as in "from ... import stock".

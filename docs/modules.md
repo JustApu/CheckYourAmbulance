@@ -56,7 +56,7 @@ test files, refused with the same reasons):
   A literal prefix followed by a run-time part (`"cya.inventory." + name`) is read as far as it
   goes, and what it can reach is the module's package, which is never a public face, so it is
   refused;
-- an attribute chain through the package (`cya.inventory.stock.x` after `import
+- an attribute chain through the package (`cya.inventory.stock.x`, or the bare `cya.inventory.stock`, after `import
   cya.inventory.registry`): the module it reaches is the import;
 - a name taken from a registry (`from cya.<key>.registry import NAME`, or `cya.<key>.registry.NAME`)
   counts as the registry's public hook only when the registry itself defines `NAME` at its top
