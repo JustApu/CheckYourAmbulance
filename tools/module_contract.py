@@ -448,6 +448,29 @@ def _loaded_module(call, loader_names):
 
 
 def _loaded_object(call, loader_names):
+    """The module a loader call returns, for every order of a multi-item set it unpacks. When
+    the orders disagree the result is their common package (``cya.x`` for ``cya.x.facade`` and
+    ``cya.x.registry``), which is never a public face, so any private name taken from it is
+    refused."""
+    if not isinstance(call, ast.Call):
+        return None
+    found = [
+        dotted
+        for variant in _call_variants(call)
+        if (dotted := _loaded_object_in_order(variant, loader_names))
+    ]
+    if not found:
+        return None
+    parts = [dotted.split(".") for dotted in found]
+    common = []
+    for names in zip(*parts, strict=False):
+        if len(set(names)) != 1:
+            break
+        common.append(names[0])
+    return ".".join(common) if common else None
+
+
+def _loaded_object_in_order(call, loader_names):
     """The dotted module a loader call returns, or None: ``import_module("cya.x.registry")`` is
     that module; ``__import__`` without a fromlist returns the top-level package."""
     if not (isinstance(call, ast.Call) and _called_name(call.func) in loader_names):

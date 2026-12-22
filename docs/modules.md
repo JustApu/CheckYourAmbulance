@@ -48,7 +48,8 @@ test files, refused with the same reasons):
   resolved against a literal `package` argument; literal `*(...)`, `*[...]`, `*{...}` and
   `**{...}` expansions of the
   arguments are read through (a later key wins, as at run time; a multi-item set has no order, so
-  every item is tried as the first argument);
+  every item is tried as the first argument, and a name or attribute chain taken from such a call
+  is read from the common package of the possible modules, so private names are refused);
 - the same call under another name: `from importlib import import_module as load`, or
   `load = importlib.import_module`;
 - a name built from literals (`"cya.inventory." + "stock"`, an f-string without a placeholder).
