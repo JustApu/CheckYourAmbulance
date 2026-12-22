@@ -58,7 +58,9 @@ test files, refused with the same reasons):
   counts as the registry's public hook only when the registry itself defines `NAME` at its top
   level. A name the registry merely imports is the module's private code and is refused, and so is
   a star import from a registry (it would bring those names in). A name bound by `import ... as`
-  or `from ... import ... as` stands for its module in an attribute chain. Registries
+  or `from ... import ... as`, or assigned from such a name (`checks = cya.x`), stands for its
+  module in an attribute chain; a module passed through a container, argument or return value is
+  not followed. Registries
   do not re-export.
 
 Known limits. The scanner reads source, it does not run it. A module name that no literal reaches

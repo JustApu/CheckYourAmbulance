@@ -447,6 +447,26 @@ def scan_edges(root, owners):
                         name, root, allow_parent=False
                     ):
                         bound_modules[aliases[imported]] = name
+        grown = True
+        while grown:
+            # "registry = r" or "checks = cya.vehicle_checks": a plain assignment of a bound
+            # module (or of a dotted cya path) binds the new name to the same module.
+            grown = False
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Assign)
+                    and isinstance(node.value, (ast.Name, ast.Attribute))
+                    and (dotted := _dotted_attribute(node.value))
+                ):
+                    head, _, rest = dotted.partition(".")
+                    if head in bound_modules:
+                        dotted = ".".join(filter(None, (bound_modules[head], rest)))
+                    elif head != "cya":
+                        continue
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and bound_modules.get(target.id) != dotted:
+                            bound_modules[target.id] = dotted
+                            grown = True
         inner_attributes = {
             id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Attribute)
         }

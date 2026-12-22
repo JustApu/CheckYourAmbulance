@@ -353,12 +353,16 @@ class EdgeScannerTests(unittest.TestCase):
             "from cya.vehicle_checks import registry\nregistry.stock.x\n",
             "from cya import vehicle_checks as vc\nvc.stock.x\n",
             "import cya.vehicle_checks as vc\nvc.stock.x\n",
+            "import cya.vehicle_checks.registry as r\nregistry = r\nregistry.stock.x\n",
+            "import cya.vehicle_checks\nchecks = cya.vehicle_checks\nchecks.stock.x\n",
+            "import cya.vehicle_checks as vc\na = vc\nb = a\nb.stock.x\n",
         ):
             self.assert_refused_everywhere(source, registry=self.REGISTRY)
         for source in (
             "import cya.vehicle_checks.registry\ncya.vehicle_checks.registry.HOOKS\n",
             "import cya.vehicle_checks.facade\ncya.vehicle_checks.facade.f()\n",
             "import cya.vehicle_checks.registry as r\nr.HOOKS\n",
+            "import cya.vehicle_checks.registry as r\nregistry = r\nregistry.HOOKS\n",
             "from cya.vehicle_checks import registry as r\nr.hook()\n",
             "from ..vehicle_checks import registry as r\nr.HOOKS\n",
         ):
