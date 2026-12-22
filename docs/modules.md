@@ -45,7 +45,8 @@ test files, refused with the same reasons):
 - `import` and `from ... import`, relative or absolute;
 - a call to `import_module`, `import_string`, `__import__` or `registries.resolve`, with the module
   name as the first argument or as the `name=` or `dotted_path=` keyword, and a relative name
-  resolved against a literal `package` argument; literal `*(...)` and `**{...}` expansions of the
+  resolved against a literal `package` argument; literal `*(...)`, `*[...]`, `*{...}` and
+  `**{...}` expansions of the
   arguments are read through;
 - the same call under another name: `from importlib import import_module as load`, or
   `load = importlib.import_module`;

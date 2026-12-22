@@ -346,8 +346,11 @@ def _flatten_arguments(items):
     for item in items:
         if not isinstance(item, ast.Starred):
             flat.append(item)
-        elif isinstance(item.value, (ast.Tuple, ast.List)):
+        elif isinstance(item.value, (ast.Tuple, ast.List, ast.Set)):
             flat.extend(_flatten_arguments(item.value.elts))
+        elif isinstance(item.value, ast.Dict):
+            # unpacking a dict iterates its keys
+            flat.extend(_flatten_arguments([key for key in item.value.keys if key is not None]))
     return flat
 
 
