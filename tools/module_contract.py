@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import importlib.util
 import itertools
 import re
@@ -383,38 +384,39 @@ def _call_arguments(call):
     return positional, keywords
 
 
+def _multi_item_set_stars(call):
+    """The ``*{...}`` expansions of a multi-item set anywhere in a call's arguments, nested
+    literal expansions included."""
+    return [
+        node
+        for arg in call.args
+        for node in ast.walk(arg)
+        if isinstance(node, ast.Starred)
+        and isinstance(node.value, ast.Set)
+        and len(node.value.elts) > 1
+    ]
+
+
 def _call_variants(call):
     """The call, plus one copy for each order a multi-item ``*{...}`` set can iterate in (a set
     has no source order), so that every first argument it can supply is judged."""
-    sets = [
-        arg
-        for arg in call.args
-        if isinstance(arg, ast.Starred)
-        and isinstance(arg.value, ast.Set)
-        and len(arg.value.elts) > 1
-    ]
-    if not sets:
+    count = len(_multi_item_set_stars(call))
+    if not count:
         return [call]
-    variants = [call]
-    for star in sets:
+    orders = []
+    for star in _multi_item_set_stars(call):
         elts = star.value.elts
-        orders = (
+        orders.append(
             list(itertools.permutations(elts))
             if len(elts) <= 4
-            else [elts[i:] + elts[:i] for i in range(len(elts))]
+            else [tuple(elts[i:] + elts[:i]) for i in range(len(elts))]
         )
-        grown = []
-        for variant in variants:
-            for order in orders:
-                replaced = ast.Starred(value=ast.Tuple(elts=list(order), ctx=ast.Load()))
-                copy = ast.Call(
-                    func=variant.func,
-                    args=[replaced if arg is star else arg for arg in variant.args],
-                    keywords=variant.keywords,
-                )
-                ast.copy_location(copy, call)
-                grown.append(copy)
-        variants = grown
+    variants = []
+    for choice in itertools.product(*orders):
+        copy_call = copy.deepcopy(call)
+        for star, order in zip(_multi_item_set_stars(copy_call), choice, strict=True):
+            star.value = ast.Tuple(elts=[copy.deepcopy(e) for e in order], ctx=ast.Load())
+        variants.append(copy_call)
     return variants
 
 
