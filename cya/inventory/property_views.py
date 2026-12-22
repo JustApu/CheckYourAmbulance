@@ -461,12 +461,10 @@ def _assignment_context(user, access, row):
     offered = vehicles_offered(org_id)
     vehicles = []
     if offered and current is None:
-        from cya.checklists.models import Vehicle
+        from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
         vehicles = list(
-            Vehicle.objects.filter(organization_id=org_id, active=True).order_by(
-                "display_name", "id"
-            )[:CHOICE_LIMIT]
+            vehicle_rows(org_id).filter(active=True).order_by("display_name", "id")[:CHOICE_LIMIT]
         )
     policy = assignments.policy_for(org_id, row.item)
     if policy is None:
@@ -570,12 +568,10 @@ def _quantity_context(user, access, locations):
     offered = vehicles_offered(org_id)
     vehicles = []
     if offered:
-        from cya.checklists.models import Vehicle
+        from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
         vehicles = list(
-            Vehicle.objects.filter(organization_id=org_id, active=True).order_by(
-                "display_name", "id"
-            )[:CHOICE_LIMIT]
+            vehicle_rows(org_id).filter(active=True).order_by("display_name", "id")[:CHOICE_LIMIT]
         )
     return {
         "quantity_assignments": rows,

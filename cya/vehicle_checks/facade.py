@@ -164,3 +164,31 @@ def zone_later_revisions(current, effective_at):
     from cya.schedules import zone_change
 
     return zone_change.later_revisions(current, effective_at)
+
+
+def vehicles(organization_id):
+    """The organization's vehicles, unevaluated: callers keep their own filters and ordering."""
+    from cya.checklists.models import Vehicle
+
+    return Vehicle.objects.filter(organization_id=organization_id)
+
+
+def inspection_items(organization_id):
+    """The organization's inspection items, unevaluated."""
+    from cya.checklists.models import Item
+
+    return Item.objects.filter(organization_id=organization_id)
+
+
+def problems(organization_id):
+    """The organization's problems (deficiencies), unevaluated."""
+    from cya.deficiencies.models import Deficiency
+
+    return Deficiency.objects.filter(organization_id=organization_id)
+
+
+def problem_evidence(organization_id):
+    """The organization's problem evidence rows, unevaluated."""
+    from cya.deficiencies.models import DeficiencyEvidence
+
+    return DeficiencyEvidence.objects.filter(organization_id=organization_id)

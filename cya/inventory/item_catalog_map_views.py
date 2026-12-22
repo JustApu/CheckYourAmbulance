@@ -20,12 +20,12 @@ from django.views.decorators.http import require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
-from cya.checklists.models import Item
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import item_catalog_map as mapping
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import CatalogItem, CatalogVariant
 from cya.routing.modules import BOTH, require_module
+from cya.vehicle_checks.facade import inspection_items
 
 logger = logging.getLogger(__name__)
 DENIAL = "MAP_INSPECTION_ITEM_CATALOG_ITEMS"
@@ -135,7 +135,7 @@ def item_catalog_map(request, item_id):
     org = str(user.organization_id)
     try:
         uuid.UUID(item_id)
-        item = Item.objects.filter(organization_id=org, pk=item_id).first()
+        item = inspection_items(org).filter(pk=item_id).first()
     except ValueError:
         item = None
     except DatabaseError:

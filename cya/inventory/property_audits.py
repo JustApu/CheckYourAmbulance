@@ -206,9 +206,9 @@ def _scope(org_id, values):
             raise CommandRefused("INVALID_SCOPE")
     vehicle_id = _id(values.get("vehicle_id"), "INVALID_SCOPE")
     if vehicle_id:
-        from cya.checklists.models import Vehicle
+        from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
-        scope["vehicle"] = Vehicle.objects.filter(organization_id=org_id, pk=vehicle_id).first()
+        scope["vehicle"] = vehicle_rows(org_id).filter(pk=vehicle_id).first()
         if scope["vehicle"] is None:
             raise CommandRefused("INVALID_SCOPE")
     for field in ("custodian", "responsible"):
@@ -750,9 +750,9 @@ def _plan_finding(org_id, access, actor, row, entry, expected_by, current, seen)
     found_vehicle = None
     vehicle_id = _id(entry.get("found_vehicle_id"), "VEHICLE_NOT_FOUND")
     if vehicle_id:
-        from cya.checklists.models import Vehicle
+        from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
-        found_vehicle = Vehicle.objects.filter(organization_id=org_id, pk=vehicle_id).first()
+        found_vehicle = vehicle_rows(org_id).filter(pk=vehicle_id).first()
         if found_vehicle is None:
             raise CommandRefused("VEHICLE_NOT_FOUND")
     if found_recipient is not None and found_vehicle is not None:

@@ -626,16 +626,16 @@ def _restocking(user, found):
     with a current mapping, whatever the problem's status. It is read-only Inventory data: when
     Inventory fails, the panel says so and the problem page still renders.
     """
-    from cya.inventory import restocking, withdrawals
+    from cya.inventory.facade import links_offered, restocking_panel
 
     if found.item_id is None:
         return None
     try:
         # The module check reads the agency's modules, so its failure is an Inventory failure
         # too (Codex review on #689): the page still renders and says stock is unavailable.
-        if not withdrawals.links_offered(user.organization_id):
+        if not links_offered(user.organization_id):
             return None
-        panel = restocking.panel(user, found)
+        panel = restocking_panel(user, found)
     except Exception as error:  # noqa: BLE001 - any Inventory failure leaves the page usable
         logger.error("restocking panel unavailable (%s)", type(error).__name__)
         return {"unavailable": True}
