@@ -2,6 +2,21 @@
 
 from __future__ import annotations
 
+# Re-exported for the shared stored-file code (issue #737), which reaches Ambulance checks only here.
+from cya.deficiencies.models import (  # noqa: F401
+    DeficiencyLock,
+    DeficiencyPhoto,
+    DeficiencyPhotoEvent,
+    DeficiencyProjection,
+    PhotoPurgeDelivery,
+)
+from cya.deficiencies.transitions import (  # noqa: F401
+    ACTIVE_STATUSES,
+    CLOSED_ADMINISTRATOR,
+    CLOSED_UNVERIFIABLE,
+    CLOSED_VERIFIED,
+)
+
 
 def seed_organization(organization_id, now):
     """Create the deficiency defaults needed by new vehicle checks organizations."""

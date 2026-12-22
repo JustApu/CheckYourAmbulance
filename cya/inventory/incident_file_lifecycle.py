@@ -39,7 +39,6 @@ from cya.core.audit_commands import (
     run_command,
 )
 from cya.core.audit_transactions import AuditPersistenceFailure
-from cya.deficiencies.models import StoredFile, StoredFileEvent
 from cya.deficiencies.photo_archive import PhotoArchiveUnavailable, fetch_archive_file
 from cya.deficiencies.photo_lifecycle import (
     PhotoRestoreReport,
@@ -48,6 +47,7 @@ from cya.deficiencies.photo_lifecycle import (
 )
 from cya.deficiencies.photo_purge_spool import replace_record
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
+from cya.deficiencies.stored_file_models import StoredFile, StoredFileEvent
 from cya.inventory.models import PropertyIncident, PropertyIncidentFile
 from cya.routing.modules import CORE
 from tools.command_identity import worker_operation_id

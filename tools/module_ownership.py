@@ -3,6 +3,7 @@
 CORE_PATHS = ("cya/", "cya/testing/truncation.py")
 SHARED_PATHS = (
     "cya/deficiencies/photo_store.py",
+    "cya/deficiencies/stored_file_models.py",
     "cya/deficiencies/photo_archive.py",
     "cya/deficiencies/photo_processing.py",
     "cya/deficiencies/photo_lifecycle.py",
@@ -98,17 +99,7 @@ FULL_CONSUMES = (
 # removed by one child issue, and the last leaves the tuple empty. Only remove entries: a new
 # import must use the registry or the facade, and an entry that no longer excuses anything fails
 # tools/tests/test_module_ownership.py.
-TRANSITIONAL_EXCEPTIONS = (
-    # Issue #737: Stored-file models and the shared stored-file code
-    {"source": "cya/inventory/incident_file_lifecycle.py", "target": "cya/deficiencies/models.py"},
-    {"source": "cya/inventory/incident_file_purge.py", "target": "cya/deficiencies/models.py"},
-    {"source": "cya/inventory/incident_file_views.py", "target": "cya/deficiencies/models.py"},
-    {"source": "cya/inventory/incident_files.py", "target": "cya/deficiencies/models.py"},
-    {"source": "cya/deficiencies/photo_lifecycle.py", "target": "cya/deficiencies/"},
-    {"source": "cya/deficiencies/photo_lifecycle.py", "target": "cya/inventory/"},
-    {"source": "cya/deficiencies/photo_purge.py", "target": "cya/deficiencies/"},
-    {"source": "cya/deficiencies/photo_purge.py", "target": "cya/inventory/"},
-)
+TRANSITIONAL_EXCEPTIONS = ()
 
 CONTRACT_TESTS = (
     "cya.tests.test_audit_integrity_db",
