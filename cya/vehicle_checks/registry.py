@@ -567,6 +567,17 @@ HOME_PANELS = MappingProxyType(
     }
 )
 
+# Troubleshooting sections ----------------------------------------------------------------------
+
+# Core's system-administrator troubleshooting reads call these for the Ambulance checks data.
+TROUBLESHOOT_SECTIONS = MappingProxyType(
+    {
+        "configuration": "cya.vehicle_checks.facade.troubleshoot_configuration",
+        "vehicle": "cya.vehicle_checks.facade.troubleshoot_vehicle",
+        "vehicle_ids_by_name": "cya.vehicle_checks.facade.troubleshoot_vehicle_ids_by_name",
+    }
+)
+
 # Route fixtures -------------------------------------------------------------------------------
 
 # This module has no route fixtures yet.

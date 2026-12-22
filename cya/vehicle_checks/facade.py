@@ -92,3 +92,21 @@ def home_message_for(request, user):
     from cya.vehicle_checks import home_panels
 
     return home_panels.message_for(request, user)
+
+
+def troubleshoot_configuration(organization_id, core_keys):
+    from cya.vehicle_checks import troubleshoot
+
+    return troubleshoot.configuration(organization_id, core_keys)
+
+
+def troubleshoot_vehicle(organization_id, vehicle_id):
+    from cya.vehicle_checks import troubleshoot
+
+    return troubleshoot.vehicle(organization_id, vehicle_id)
+
+
+def troubleshoot_vehicle_ids_by_name(organization_id, names):
+    from cya.vehicle_checks import troubleshoot
+
+    return troubleshoot.vehicle_ids_by_name(organization_id, names)

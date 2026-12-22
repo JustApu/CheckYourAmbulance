@@ -99,14 +99,6 @@ FULL_CONSUMES = (
 # import must use the registry or the facade, and an entry that no longer excuses anything fails
 # tools/tests/test_module_ownership.py.
 TRANSITIONAL_EXCEPTIONS = (
-    # Issue #740: Troubleshooting (TROUBLESHOOT_SECTIONS)
-    {"source": "cya/routing/troubleshoot_read.py", "target": "cya/checklists/"},
-    {"source": "cya/routing/troubleshoot_read.py", "target": "cya/checks/"},
-    {"source": "cya/routing/troubleshoot_read.py", "target": "cya/deficiencies/"},
-    {"source": "cya/routing/troubleshoot_read.py", "target": "cya/inspections/"},
-    {"source": "cya/routing/troubleshoot_read.py", "target": "cya/odometer/"},
-    {"source": "cya/routing/troubleshoot_read.py", "target": "cya/operations/"},
-    {"source": "cya/routing/troubleshoot_read.py", "target": "cya/schedules/"},
     # Issue #741: Live updates and crew recipients (LIVE_UPDATE_AUTHORIZERS, NOTIFICATION_RECIPIENTS)
     {"source": "cya/live_updates/auth.py", "target": "cya/checklists/models.py"},
     {"source": "cya/live_updates/auth.py", "target": "cya/inspections/models.py"},
