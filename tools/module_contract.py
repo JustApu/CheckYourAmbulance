@@ -522,9 +522,13 @@ def _object_path(node, loader_names):
     """Dotted path of a name, an attribute chain or a loader call with attributes taken from it
     (``import_module("cya.x.registry").stock.x``), or None."""
     parts = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
+    while isinstance(node, (ast.Attribute, ast.NamedExpr)):
+        # "(r := import_module(...)).stock.x": a walrus yields the value it binds.
+        if isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        else:
+            node = node.value
     if isinstance(node, ast.Name):
         parts.append(node.id)
     else:
@@ -593,6 +597,12 @@ def scan_edges(root, owners):
         all_nodes = list(ast.walk(tree))
         loader_names = _loader_names(all_nodes)
         assigns = [node for node in all_nodes if isinstance(node, ast.Assign)]
+        # "(r := import_module(...))" binds r as "r = import_module(...)" does.
+        assigns += [
+            ast.Assign(targets=[node.target], value=node.value, lineno=node.lineno)
+            for node in all_nodes
+            if isinstance(node, ast.NamedExpr)
+        ]
         bound_modules = {}
         ambiguous = set()
         for node in all_nodes:

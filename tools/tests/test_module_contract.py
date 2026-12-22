@@ -389,6 +389,12 @@ class EdgeScannerTests(unittest.TestCase):
             "r = __import__('cya.vehicle_checks.registry')\nr.vehicle_checks.stock.x\n",
             "r = __import__('cya.vehicle_checks.registry', fromlist=['x'])\nr.stock.x\n",
             "r = __import__('cya.vehicle_checks.registry', None, None, ['x'])\nr.stock.x\n",
+            "from importlib import import_module\n(r := import_module('cya.vehicle_checks.registry')).stock.x\n",
+            "(r := __import__('cya.vehicle_checks.registry', fromlist=['x'])).stock.x\n",
+            "from importlib import import_module\n((r := import_module('cya.vehicle_checks.registry'))).stock.x\n",
+            "import cya.vehicle_checks.registry as r\n(q := r).stock.x\n",
+            "from importlib import import_module\n(r := import_module('cya.vehicle_checks.registry'))\nr.stock.x\n",
+            "from importlib import import_module\nprint((r := import_module('cya.vehicle_checks.registry')), r.stock.x)\n",
         ):
             self.assert_refused_everywhere(source, registry=self.REGISTRY)
         for source in (
