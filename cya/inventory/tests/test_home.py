@@ -67,7 +67,7 @@ class InventoryHomePageTests(CatalogCase):
                 ],
                 "control": ["Counts", "Discrepancies", "Holds", "Recall trace"],
                 "replenishment": ["Thresholds", "Replenishment"],
-                "reporting": ["Stock value", "Inventory export"],
+                "reporting": ["Stock value", "Inventory reports", "Inventory export"],
                 "property": [
                     "Property",
                     "Property audits",

@@ -110,6 +110,12 @@ INVENTORY_LINKS = (
         "can_export",
     ),
     (
+        "inventory-reports",
+        "Inventory reports",
+        "Filter, group, sort and export the inventory records you may read.",
+        "can_view_reports",
+    ),
+    (
         "inventory-property",
         "Property",
         "Manage accountable assets, custody and assignments.",
@@ -247,7 +253,7 @@ INVENTORY_GROUPS = (
         "reporting",
         "Reporting",
         "Review stock value and export inventory records.",
-        ("inventory-value", "inventory-export"),
+        ("inventory-value", "inventory-reports", "inventory-export"),
     ),
     (
         "property",
@@ -394,6 +400,9 @@ def home(request):
 
         can_import = _may_enter_import(user)
         can_export = bool(export_kinds(user))
+        from cya.inventory.reports import available_reports
+
+        can_view_reports = bool(available_reports(user))
 
         # Keep this inexpensive. The page performs location-by-location checks; the card
         # can be visible to a manager whose tree is too large for that page to display.
@@ -413,6 +422,7 @@ def home(request):
         can_hold = can_recall = can_print_labels = False
         audits_due = 0
         can_import = can_export = False
+        can_view_reports = False
         can_manage_storage_locations = False
     permissions = {
         "can_manage_inventory_access": can_manage_access,
@@ -438,6 +448,7 @@ def home(request):
         "can_use_property_audits": can_use_property_audits,
         "can_import": can_import,
         "can_export": can_export,
+        "can_view_reports": can_view_reports,
         "can_manage_storage_locations": can_manage_storage_locations,
     }
     links = {

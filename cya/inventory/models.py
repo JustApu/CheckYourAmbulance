@@ -9,6 +9,7 @@ records are written only by cya.inventory.catalog, which keeps CatalogEvent in s
 from django.db import models
 from django.db.models.functions import Abs
 from django.db.models.lookups import Exact
+from django.utils import timezone
 
 from cya.accounts.fields import IdentityIDField, new_id
 from cya.core.fields import organization_fk
@@ -5317,3 +5318,48 @@ class InventoryImportRecord(models.Model):
 
     def __str__(self):
         return f"InventoryImportRecord {self.kind}/{self.key_digest[:12]} ({self.pk})"
+
+
+class SavedFilter(models.Model):
+    """One user's saved Inventory report definition (IRP-3, RPT-3, issue #604).
+
+    A definition names the report kind, its filters, columns, grouping and sort. It is private
+    unless ``shared_roles`` names roles its owner holds; matching role holders may read it. Removing
+    one deactivates it: saved definitions are Inventory records and are never hard-deleted
+    (IRP-6).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    owner = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=120)
+    report_kind = models.CharField(max_length=40)
+    definition = models.JSONField(default=dict)
+    shared_roles = models.JSONField(default=list)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(default=timezone.now)
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "saved_filter"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="saved_filter_org_id"),
+            models.CheckConstraint(
+                condition=models.Q(name__regex=r"\S"), name="saved_filter_named"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(report_kind__regex=r"\S"),
+                name="saved_filter_report_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="saved_filter_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"SavedFilter {self.name} ({self.pk})"
+
+
+# A descriptive alias used by report callers; the table and history are SavedFilter's.
+SavedReport = SavedFilter

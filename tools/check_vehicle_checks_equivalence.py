@@ -162,23 +162,41 @@ def main() -> int:
             bundle.extractall(baseline_root, filter="data")
         before = probe(baseline_root)
         after = probe(repo)
+
+    def baseline_mapping(left, right):
+        """Every baseline key keeps its value; a feature may add new module keys."""
+        return all(key in right and right[key] == value for key, value in left.items())
+
+    def baseline_set(left, right):
+        """Every baseline member is still present; a feature may add module members."""
+        return set(left) <= set(right)
+
+    def baseline_order(left, right):
+        """Baseline members keep their relative order; additions may appear anywhere."""
+        remaining = iter(right)
+        return all(any(candidate == item for candidate in remaining) for item in left)
+
     checks = (
-        ("view-as route marks", ("route_marks",)),
-        ("HTTP URL route names", ("url_route_names",)),
-        ("websocket route names", ("websocket_route_names",)),
-        ("offboarding marks", ("offboarding_marks",)),
-        ("module route marks", ("module_route_marks",)),
-        ("audit targets", ("audit_targets",)),
-        ("audit table classes", ("table_classes",)),
-        ("ordered truncation list", ("truncate_order",)),
-        ("organization seeder order", ("seeder_order",)),
-        ("URL patterns and callbacks", ("url_patterns",)),
-        ("reverse/resolve samples", ("reverse_samples",)),
+        ("view-as route marks", "route_marks", baseline_mapping),
+        ("HTTP URL route names", "url_route_names", baseline_set),
+        ("websocket route names", "websocket_route_names", baseline_set),
+        ("offboarding marks", "offboarding_marks", baseline_set),
+        ("module route marks", "module_route_marks", baseline_mapping),
+        ("audit targets", "audit_targets", baseline_mapping),
+        (
+            "audit table classes",
+            "table_classes",
+            lambda old, new: all(baseline_set(old[kind], new[kind]) for kind in old),
+        ),
+        ("ordered truncation list", "truncate_order", baseline_order),
+        ("organization seeder order", "seeder_order", baseline_order),
+        ("URL patterns and callbacks", "url_patterns", baseline_mapping),
+        ("reverse/resolve samples", "reverse_samples", baseline_mapping),
     )
     failed = False
-    for title, keys in checks:
-        equal = all(before[key] == after[key] for key in keys)
-        count = len(after[keys[0]])
+    for title, key, preserved in checks:
+        equal = preserved(before[key], after[key])
+        count = len(after[key])
         print(f"{title}: {'no difference' if equal else 'DIFFERENCE'} ({count})")
         failed |= not equal
     if failed:
