@@ -462,6 +462,18 @@ def scan_edges(root, owners):
                     dotted, complete = _loaded_module(node.value, loader_names)
                     if not (dotted and complete and dotted.startswith("cya.")):
                         continue
+                    if _called_name(node.value.func) == "__import__":
+                        fromlist = node.value.args[3] if len(node.value.args) > 3 else None
+                        fromlist = fromlist or next(
+                            (kw.value for kw in node.value.keywords if kw.arg == "fromlist"), None
+                        )
+                        empty = fromlist is None or (
+                            isinstance(fromlist, (ast.List, ast.Tuple)) and not fromlist.elts
+                        )
+                        empty = empty or (isinstance(fromlist, ast.Constant) and not fromlist.value)
+                        if empty:
+                            # Without a fromlist __import__ returns the top-level package.
+                            dotted = dotted.split(".")[0]
                 elif isinstance(node.value, (ast.Name, ast.Attribute)) and (
                     dotted := _dotted_attribute(node.value)
                 ):
