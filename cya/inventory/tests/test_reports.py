@@ -3,6 +3,7 @@
 import datetime
 import io
 from decimal import Decimal
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.test import RequestFactory
@@ -14,7 +15,7 @@ from cya.inventory import receiving, reports, suppliers
 from cya.inventory.access import current_role_ids
 from cya.inventory.models import ReceiptType, SavedFilter
 from cya.inventory.report_views import report_export, report_page, saved_filter_save
-from cya.inventory.reports import ReportAccessDenied, ReportError
+from cya.inventory.reports import ReportAccessDenied, ReportError, ReportTooLarge
 from cya.inventory.tests.test_imports import ImportCase
 from cya.inventory.tests.test_suppliers import ACME
 from cya.routing.modules import INVENTORY, test_agency_modules
@@ -364,6 +365,55 @@ class ReportTests(ImportCase):
             with self.assertRaises(ViewAsRefused):
                 report_export(request)
 
+    def test_error_responses_do_not_expose_exception_text(self):
+        secret = "Sensitive report internals: /srv/private/trace"
+        with patch(
+            "cya.inventory.report_views.normalize_definition",
+            side_effect=ReportError(secret),
+        ):
+            response = self.call(report_page, self.admin, data={"report": "stock"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.context_data["error"], "The report request was not valid.")
+        self.assertNotIn(secret, response.context_data["error"])
+
+        export = {
+            "report": "stock",
+            "format": "csv",
+            "operation_id": str(uuid4()),
+        }
+        with patch(
+            "cya.inventory.report_views.normalize_definition",
+            side_effect=ReportTooLarge(secret),
+        ):
+            response = self.call(
+                report_export, self.admin, data=export, path="/inventory/reports/export/"
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.content,
+            b"The report has too many records. Narrow the filters and try again.",
+        )
+        self.assertNotIn(secret.encode(), response.content)
+
+        with patch(
+            "cya.inventory.report_views.save_filter",
+            side_effect=ReportError(secret),
+        ):
+            response = self.call(
+                saved_filter_save,
+                self.admin,
+                "post",
+                {
+                    "report": "stock",
+                    "name": "Safe error",
+                    "operation_id": str(uuid4()),
+                },
+                path="/inventory/reports/save/",
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.content, b"The report request was not valid.")
+        self.assertNotIn(secret.encode(), response.content)
+
     def test_location_financial_view_sees_paid_prices_without_root_access(self):
         self.allow("view_stock", self.shelf, role="SUPERVISOR")
         self.allow("financial_view", self.shelf, role="SUPERVISOR")
@@ -472,6 +522,7 @@ class ReportTests(ImportCase):
             path="/inventory/reports/save/",
         )
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.content, b"Choose a valid grouping.")
         self.assertFalse(SavedFilter.objects.filter(name="Invalid grouping").exists())
 
     def test_saved_definition_post_uses_operation_id_replay(self):

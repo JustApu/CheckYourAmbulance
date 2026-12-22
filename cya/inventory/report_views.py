@@ -55,6 +55,23 @@ FILTER_LABELS = {
 DATE_FILTERS = frozenset({"as_of", "expiry_before", "from", "to"})
 
 
+def _report_error_message(error):
+    if isinstance(error, ReportTooLarge):
+        return "The report has too many records. Narrow the filters and try again."
+    code = error.args[0] if error.args and isinstance(error.args[0], str) else ""
+    if code == "UNKNOWN_REPORT":
+        return "Choose a report type."
+    if code == "INVALID_GROUPING":
+        return "Choose a valid grouping."
+    if code == "INVALID_SORT":
+        return "Choose a valid sort column and direction."
+    if code == "INVALID_FILTER":
+        return "Enter valid filter values."
+    if code == "LOT_REQUIRED":
+        return "Enter a lot to trace."
+    return "The report request was not valid."
+
+
 def _operation_id(value):
     from uuid import UUID
 
@@ -201,7 +218,7 @@ def report_page(request):
     except ReportError as error:
         context.update(
             {
-                "error": str(error),
+                "error": _report_error_message(error),
                 "definition": {
                     "filters": raw.get("filters", {}) if isinstance(raw, dict) else {},
                     "columns": [],
@@ -232,9 +249,9 @@ def report_page(request):
         try:
             result = run_report(user, kind, definition)
         except ReportTooLarge as error:
-            context["error"] = str(error)
+            context["error"] = _report_error_message(error)
         except ReportError as error:
-            context["error"] = str(error)
+            context["error"] = _report_error_message(error)
             return render(request, "inventory/reports.html", context, status=400)
         except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
             logger.error("inventory report unavailable (%s)", type(error).__name__)
@@ -291,7 +308,7 @@ def report_export(request):
             else normalize_definition(user, kind, raw)
         )
     except ReportError as error:
-        return HttpResponse(str(error), status=400, content_type="text/plain")
+        return HttpResponse(_report_error_message(error), status=400, content_type="text/plain")
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("inventory report export unavailable (%s)", type(error).__name__)
         return _unavailable(request, "inventory/reports.html")
@@ -361,7 +378,9 @@ def report_export(request):
             if isinstance(error, ReportAccessDenied):
                 return _deny(request, user, "EXPORT_INVENTORY_REPORTS")
             if isinstance(error, ReportError):
-                return HttpResponse(str(error), status=400, content_type="text/plain")
+                return HttpResponse(
+                    _report_error_message(error), status=400, content_type="text/plain"
+                )
             logger.error("offboarding report export failed (%s)", type(error).__name__)
             return _unavailable(request, "inventory/reports.html")
     else:
@@ -435,7 +454,9 @@ def report_export(request):
             if isinstance(error, ReportAccessDenied):
                 return _deny(request, user, "EXPORT_INVENTORY_REPORTS")
             if isinstance(error, ReportError):
-                return HttpResponse(str(error), status=400, content_type="text/plain")
+                return HttpResponse(
+                    _report_error_message(error), status=400, content_type="text/plain"
+                )
             logger.error("inventory report export failed (%s)", type(error).__name__)
             return _unavailable(request, "inventory/reports.html")
     extension = "csv" if fmt == "csv" else "xlsx"
@@ -521,7 +542,7 @@ def saved_filter_save(request):
                 content_type="text/plain",
             )
         if isinstance(error, ReportError):
-            return HttpResponse(str(error), status=400, content_type="text/plain")
+            return HttpResponse(_report_error_message(error), status=400, content_type="text/plain")
         logger.error("saved report failed (%s)", type(error).__name__)
         return _unavailable(request, "inventory/reports.html")
     if result.operation_reused:
