@@ -338,28 +338,32 @@ def _loader_names(tree):
     return names
 
 
+def _flatten_arguments(items):
+    """The arguments of a call or of a literal ``*(...)``, with literal expansions (nested ones
+    too) read through. An expansion of anything else is read as empty, so a literal after it is
+    taken for the argument it would be if the expansion carried nothing (fail closed)."""
+    flat = []
+    for item in items:
+        if not isinstance(item, ast.Starred):
+            flat.append(item)
+        elif isinstance(item.value, (ast.Tuple, ast.List)):
+            flat.extend(_flatten_arguments(item.value.elts))
+    return flat
+
+
 def _call_arguments(call):
     """``(positional, keywords)`` of a call, reading through ``*(...)`` and ``**{...}`` written
-    as literals. An expansion of anything else is read as empty, so a literal after it is taken
-    for the argument it would be if the expansion carried nothing (the fail-closed reading)."""
-    positional = []
-    for arg in call.args:
-        if isinstance(arg, ast.Starred):
-            if isinstance(arg.value, (ast.Tuple, ast.List)) and not any(
-                isinstance(item, ast.Starred) for item in arg.value.elts
-            ):
-                positional.extend(arg.value.elts)
-            # else: unknown length, read what follows as if it expanded to nothing
-        else:
-            positional.append(arg)
+    as literals; a dict key may be a built string (``"na" + "me"``)."""
+    positional = _flatten_arguments(call.args)
     keywords = {}
     for keyword in call.keywords:
         if keyword.arg:
             keywords[keyword.arg] = keyword.value
         elif isinstance(keyword.value, ast.Dict):
             for key, value in zip(keyword.value.keys, keyword.value.values, strict=True):
-                if isinstance(key, ast.Constant) and isinstance(key.value, str):
-                    keywords[key.value] = value
+                text, complete = _static_string(key) if key is not None else (None, False)
+                if text and complete:
+                    keywords[text] = value
     return positional, keywords
 
 
