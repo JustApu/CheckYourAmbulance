@@ -256,6 +256,13 @@ def report_export(request):
     user = request.cya_user
     if user is None:
         return sign_in_redirect(request)
+    from cya.view_as.context import current as view_as
+
+    if view_as() is not None:
+        from cya.view_as.context import guard_effect
+
+        guard_effect("EXPORT_INVENTORY_REPORTS")
+        return _deny(request, user, "EXPORT_INVENTORY_REPORTS")
     try:
         available = available_reports(user)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
@@ -289,12 +296,10 @@ def report_export(request):
         logger.error("inventory report export unavailable (%s)", type(error).__name__)
         return _unavailable(request, "inventory/reports.html")
 
-    from cya.view_as.context import current as view_as
     from cya.view_as.context import current_offboarding
 
     offboarding = current_offboarding()
-    viewing_as = view_as()
-    read_only_frame = offboarding is not None or viewing_as is not None
+    read_only_frame = offboarding is not None
     produced = {}
     result = None
 
@@ -331,12 +336,8 @@ def report_export(request):
             result = run_report(user, kind, definition)
             data = render_data(result)
             values = values_for(result)
-            if offboarding is not None:
-                actor = RoutingActor.agency_user(str(user.pk))
-                agency_id = offboarding.agency_id
-            else:
-                actor = RoutingActor.system_admin(viewing_as.administrator_id)
-                agency_id = viewing_as.agency_id
+            actor = RoutingActor.agency_user(str(user.pk))
+            agency_id = offboarding.agency_id
             with transaction.atomic(using="routing"):
                 record_change(
                     operation_id=operation_id,

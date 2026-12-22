@@ -342,6 +342,28 @@ class ReportTests(ImportCase):
         self.assertEqual(changed.status_code, 409)
         self.assertEqual(AuditEvent.objects.filter(action="INVENTORY_REPORT_EXPORT").count(), 1)
 
+    def test_view_as_export_is_refused_before_a_file_is_built(self):
+        from cya.view_as.context import ViewAsContext, ViewAsRefused, bind
+
+        request = RequestFactory().get(
+            "/inventory/reports/export/",
+            {
+                "report": "stock",
+                "format": "csv",
+                "operation_id": str(uuid4()),
+            },
+        )
+        request.cya_user = self.admin
+        context = ViewAsContext(
+            access_id=str(uuid4()),
+            administrator_id=str(uuid4()),
+            target_user_id=str(self.supervisor.pk),
+            agency_id=str(self.org.pk),
+        )
+        with test_agency_modules({INVENTORY}), bind(context, request=request):
+            with self.assertRaises(ViewAsRefused):
+                report_export(request)
+
     def test_location_financial_view_sees_paid_prices_without_root_access(self):
         self.allow("view_stock", self.shelf, role="SUPERVISOR")
         self.allow("financial_view", self.shelf, role="SUPERVISOR")
