@@ -366,14 +366,42 @@ def _loaded_module(call, loader_names):
     return text, complete
 
 
-def _dotted_attribute(node):
+def _loaded_object(call, loader_names):
+    """The dotted module a loader call returns, or None: ``import_module("cya.x.registry")`` is
+    that module; ``__import__`` without a fromlist returns the top-level package."""
+    if not (isinstance(call, ast.Call) and _called_name(call.func) in loader_names):
+        return None
+    dotted, complete = _loaded_module(call, loader_names)
+    if not (dotted and complete and dotted.startswith("cya.")):
+        return None
+    if _called_name(call.func) == "__import__":
+        fromlist = call.args[3] if len(call.args) > 3 else None
+        fromlist = fromlist or next(
+            (kw.value for kw in call.keywords if kw.arg == "fromlist"), None
+        )
+        empty = fromlist is None or (
+            isinstance(fromlist, (ast.List, ast.Tuple)) and not fromlist.elts
+        )
+        empty = empty or (isinstance(fromlist, ast.Constant) and not fromlist.value)
+        if empty:
+            return dotted.split(".")[0]
+    return dotted
+
+
+def _object_path(node, loader_names):
+    """Dotted path of a name, an attribute chain or a loader call with attributes taken from it
+    (``import_module("cya.x.registry").stock.x``), or None."""
     parts = []
     while isinstance(node, ast.Attribute):
         parts.append(node.attr)
         node = node.value
-    if not isinstance(node, ast.Name):
-        return None
-    parts.append(node.id)
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    else:
+        loaded = _loaded_object(node, loader_names)
+        if not loaded:
+            return None
+        parts.append(loaded)
     return ".".join(reversed(parts))
 
 
@@ -455,27 +483,13 @@ def scan_edges(root, owners):
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Assign):
                     continue
-                if isinstance(node.value, ast.Call) and (
-                    _called_name(node.value.func) in loader_names
-                ):
+                if isinstance(node.value, ast.Call):
                     # "registry = import_module('cya.x.registry')": the loaded module is bound.
-                    dotted, complete = _loaded_module(node.value, loader_names)
-                    if not (dotted and complete and dotted.startswith("cya.")):
+                    dotted = _loaded_object(node.value, loader_names)
+                    if not dotted:
                         continue
-                    if _called_name(node.value.func) == "__import__":
-                        fromlist = node.value.args[3] if len(node.value.args) > 3 else None
-                        fromlist = fromlist or next(
-                            (kw.value for kw in node.value.keywords if kw.arg == "fromlist"), None
-                        )
-                        empty = fromlist is None or (
-                            isinstance(fromlist, (ast.List, ast.Tuple)) and not fromlist.elts
-                        )
-                        empty = empty or (isinstance(fromlist, ast.Constant) and not fromlist.value)
-                        if empty:
-                            # Without a fromlist __import__ returns the top-level package.
-                            dotted = dotted.split(".")[0]
                 elif isinstance(node.value, (ast.Name, ast.Attribute)) and (
-                    dotted := _dotted_attribute(node.value)
+                    dotted := _object_path(node.value, loader_names)
                 ):
                     head, _, rest = dotted.partition(".")
                     if head in bound_modules:
@@ -495,7 +509,7 @@ def scan_edges(root, owners):
             if isinstance(node, ast.Attribute) and id(node) not in inner_attributes:
                 # "import cya.inventory.registry" then "cya.inventory.stock.x": the attribute
                 # chain reaches the module stock, so it is an import of it.
-                dotted = _dotted_attribute(node)
+                dotted = _object_path(node, loader_names)
                 parts = dotted.split(".") if dotted else []
                 if parts and parts[0] in bound_modules:
                     # "import cya.x.registry as r" or "from cya.x import registry as r", then

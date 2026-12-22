@@ -59,7 +59,8 @@ test files, refused with the same reasons):
   level. A name the registry merely imports is the module's private code and is refused, and so is
   a star import from a registry (it would bring those names in). A name bound by `import ... as`
   or `from ... import ... as`, assigned from such a name (`checks = cya.x`) or returned by a loader
-  call with a literal name (`r = import_module("cya.x.registry")`), stands for its
+  call with a literal name (`r = import_module("cya.x.registry")`, or the call itself followed by
+  `.stock.x`), stands for its
   module in an attribute chain; a module passed through a container, argument or return value is
   not followed. Registries
   do not re-export.

@@ -356,6 +356,9 @@ class EdgeScannerTests(unittest.TestCase):
             "import cya.vehicle_checks.registry as r\nregistry = r\nregistry.stock.x\n",
             "import cya.vehicle_checks\nchecks = cya.vehicle_checks\nchecks.stock.x\n",
             "import cya.vehicle_checks as vc\na = vc\nb = a\nb.stock.x\n",
+            "from importlib import import_module\nimport_module('cya.vehicle_checks.registry').stock.x\n",
+            "r = __import__('cya.vehicle_checks.registry', fromlist=['x']).stock.x\n",
+            "from importlib import import_module\nm = import_module('cya.vehicle_checks.registry').stock\nm.x\n",
             "from importlib import import_module\nregistry = import_module('cya.vehicle_checks.registry')\nregistry.stock.x\n",
             "from importlib import import_module as im\nm = im(name='cya.vehicle_checks')\nm.stock.x\n",
             "r = __import__('cya.vehicle_checks.registry')\nr.vehicle_checks.stock.x\n",
@@ -370,6 +373,8 @@ class EdgeScannerTests(unittest.TestCase):
             "import cya.vehicle_checks.registry as r\nregistry = r\nregistry.HOOKS\n",
             "from importlib import import_module\nregistry = import_module('cya.vehicle_checks.registry')\nregistry.HOOKS\n",
             "r = __import__('cya.vehicle_checks.registry')\nr.stock.x\n",
+            "from importlib import import_module\nimport_module('cya.vehicle_checks.registry').HOOKS\n",
+            "from importlib import import_module\nimport_module('cya.vehicle_checks.registry').hook()\n",
             "from cya.vehicle_checks import registry as r\nr.hook()\n",
             "from ..vehicle_checks import registry as r\nr.HOOKS\n",
         ):
