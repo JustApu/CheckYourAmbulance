@@ -79,6 +79,16 @@ class FacadeQuerysetTests(DeficiencyCase):
         self.assertFalse(facade.problems(self.other.pk).exists())
         self.assertFalse(facade.problem_evidence(self.other.pk).exists())
 
+    def test_each_query_is_scoped_to_the_organization_it_was_given(self):
+        # The problems and evidence tables hold rows of one organization in this fixture, so a
+        # dropped filter would still return the right rows here. Prove the scope in the query.
+        for name, (function, _model) in self.functions().items():
+            for org in (self.org, self.other):
+                with self.subTest(name=name, org=org.name):
+                    sql, params = function(org.pk).query.sql_with_params()
+                    self.assertIn("organization_id", sql)
+                    self.assertEqual([str(p) for p in params].count(str(org.pk)), 1)
+
     def test_an_unknown_organization_gets_nothing(self):
         for name, (function, _model) in self.functions().items():
             with self.subTest(name=name):
