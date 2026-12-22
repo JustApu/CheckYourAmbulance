@@ -84,6 +84,7 @@ from cya.routing.schema import (
     lock_name,
     lower_zone_fence,
     raise_zone_fence,
+    zone_change_hook,
     zone_fence_operation,
 )
 
@@ -177,7 +178,7 @@ def pending_change(agency_id):
 
 
 def _spec(change):
-    from cya.schedules.zone_change import ZoneChange
+    ZoneChange = zone_change_hook("ZoneChange")
 
     return ZoneChange(
         operation_id=str(change.operation_id),
@@ -203,7 +204,10 @@ class Preview:
 def _read_agency(agency, new_zone, effective_at, reason):
     """Read the agency's zone and plan the change in its database; refuse what cannot apply."""
     from cya.accounts.models import Organization
-    from cya.schedules.zone_change import ZoneChange, later_revisions, plan_zone_change
+
+    ZoneChange = zone_change_hook("ZoneChange")
+    later_revisions = zone_change_hook("later_revisions")
+    plan_zone_change = zone_change_hook("plan_zone_change")
 
     with use_agency(str(agency.pk), agency.database_name):
         old_zone = Organization.objects.values_list("station_zone", flat=True).get(
@@ -461,7 +465,7 @@ def _applied_audit(change, label, now):
 
 def _receipt_exists(agency, operation_id):
     """Whether the agency's transaction of the change has committed (read in its database)."""
-    from cya.schedules.zone_change import receipt_exists
+    receipt_exists = zone_change_hook("receipt_exists")
 
     with use_agency(str(agency.pk), agency.database_name):
         return receipt_exists(str(agency.pk), str(operation_id))
@@ -470,7 +474,10 @@ def _receipt_exists(agency, operation_id):
 def _check_applicable(agency, change):
     """Before the fence goes up: refuse a change the agency's transaction would refuse."""
     from cya.accounts.models import Organization
-    from cya.schedules.zone_change import current_revisions, later_revisions, receipt_exists
+
+    current_revisions = zone_change_hook("current_revisions")
+    later_revisions = zone_change_hook("later_revisions")
+    receipt_exists = zone_change_hook("receipt_exists")
 
     agency_id = str(agency.pk)
     with use_agency(agency_id, agency.database_name):
@@ -548,7 +555,8 @@ def apply_change(change, *, label=JOB_LABEL, now=None):
                     )
                 if drop_begun(agency_id):
                     raise ZoneChangeBlocked("agency_state", "the agency's drop has begun")
-                from cya.schedules.zone_change import apply_zone_change, receipt_exists
+                apply_zone_change = zone_change_hook("apply_zone_change")
+                receipt_exists = zone_change_hook("receipt_exists")
 
                 with use_agency(agency_id, agency.database_name):
                     if not receipt_exists(agency_id, operation_id):
