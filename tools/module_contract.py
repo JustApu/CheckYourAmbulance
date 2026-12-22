@@ -439,13 +439,14 @@ def scan_edges(root, owners):
                 for alias in node.names:
                     if alias.asname and alias.name.startswith("cya."):
                         bound_modules[alias.asname] = alias.name
-            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
-                for alias in node.names:
-                    name = f"{node.module}.{alias.name}"
-                    if node.module.startswith("cya") and _module_path(
+            elif isinstance(node, ast.ImportFrom):
+                aliases = {alias.name: alias.asname or alias.name for alias in node.names}
+                for module_name, imported in _imported_modules(node, source):
+                    name = f"{module_name}.{imported}"
+                    if module_name.startswith("cya") and _module_path(
                         name, root, allow_parent=False
                     ):
-                        bound_modules[alias.asname or alias.name] = name
+                        bound_modules[aliases[imported]] = name
         inner_attributes = {
             id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Attribute)
         }

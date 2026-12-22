@@ -348,6 +348,7 @@ class EdgeScannerTests(unittest.TestCase):
             "import cya.vehicle_checks.registry\ncya.vehicle_checks.registry.stock.x\n",
             "import cya.vehicle_checks.registry as r\nr.stock.x\n",
             "from cya.vehicle_checks import registry as r\nr.stock.x\n",
+            "from .. import vehicle_checks as vc\nvc.stock.x\n",
             "from cya.vehicle_checks import registry\nregistry.stock.x\n",
             "from cya import vehicle_checks as vc\nvc.stock.x\n",
             "import cya.vehicle_checks as vc\nvc.stock.x\n",
