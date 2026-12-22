@@ -446,6 +446,58 @@ class EdgeScannerTests(unittest.TestCase):
                 with self.subTest(path=path, source=source):
                     self.assertEqual(self.module_failures(source, path=path), ())
 
+    def test_a_name_bound_twice_to_different_modules_ends_the_scan_and_is_refused(self):
+        for source in (
+            "from importlib import import_module\n"
+            "m = import_module('cya.vehicle_checks.registry')\n"
+            "m = import_module('cya.vehicle_checks.facade')\n"
+            "m.stock.x\n",
+            "import cya.vehicle_checks.registry as a\n"
+            "import cya.vehicle_checks.facade as b\n"
+            "a = b\nb = a\na.stock.x\n",
+            "import cya.vehicle_checks.registry as a\nb = a\na = b\nb = a\nb.stock.x\n",
+        ):
+            self.assert_refused_everywhere(source)
+
+    def test_a_mapping_that_is_not_written_out_may_replace_the_name_before_it(self):
+        for source in (
+            "from importlib import import_module\n"
+            "import_module(**{'name': 'cya.vehicle_checks.facade', **opts})\n",
+            "from importlib import import_module\n"
+            "import_module(**{'name': 'cya.vehicle_checks.facade', **{'x': 1}, **opts})\n",
+        ):
+            self.assert_refused_everywhere(source)
+        for source in (
+            "from importlib import import_module\n"
+            "import_module(**{**opts, 'name': 'cya.vehicle_checks.facade'})\n",
+        ):
+            for path, _reason in self.SOURCES[1:]:
+                with self.subTest(path=path, source=source):
+                    self.assertEqual(self.module_failures(source, path=path), ())
+
+    def test_a_dynamic_name_that_starts_at_cya_may_reach_any_module(self):
+        write(self.root, "cya/__init__.py")
+        for source in (
+            "from importlib import import_module\nimport_module('cya.' + name)\n",
+            "from importlib import import_module\nimport_module(f'cya.{name}')\n",
+            "from importlib import import_module\nimport_module('cya.' + name + '.x')\n",
+        ):
+            for path, _reason in self.SOURCES:
+                with self.subTest(path=path, source=source):
+                    failures = self.module_failures(source, path=path)
+                    self.assertEqual(
+                        {found for _edge, found in failures},
+                        {"dynamic import under cya/ cannot be checked"},
+                    )
+        with self.subTest(kind="test file"):
+            self.assertEqual(
+                self.module_failures(
+                    "from importlib import import_module\nimport_module('cya.' + name)\n",
+                    path="cya/inventory/tests/test_x.py",
+                ),
+                (),
+            )
+
     def test_a_name_known_only_at_run_time_is_the_documented_limit(self):
         # docs/modules.md: a module name that no literal reaches cannot be checked statically.
         for source in (

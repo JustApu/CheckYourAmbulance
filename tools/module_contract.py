@@ -313,14 +313,15 @@ def _called_name(node):
     return node.attr if isinstance(node, ast.Attribute) else None
 
 
-def _loader_names(tree):
+def _loader_names(nodes):
     """The names a file calls to load a module: the loaders, and any alias it gives them by
     ``from x import import_module as load`` or ``load = importlib.import_module``."""
     names = set(_LOADERS)
+    relevant = [node for node in nodes if isinstance(node, (ast.ImportFrom, ast.Assign))]
     grown = True
     while grown:
         grown = False
-        for node in ast.walk(tree):
+        for node in relevant:
             if isinstance(node, ast.ImportFrom):
                 pairs = [
                     (alias.name, alias.asname)
@@ -364,6 +365,8 @@ def _dict_pairs(node):
         if key is None:
             if isinstance(value, ast.Dict):
                 pairs.extend(_dict_pairs(value))
+            else:
+                pairs.append((None, value))  # a mapping not written out: it may replace any key
         else:
             text, complete = _static_string(key)
             if text and complete:
@@ -380,7 +383,15 @@ def _call_arguments(call):
         if keyword.arg:
             keywords[keyword.arg] = keyword.value
         elif isinstance(keyword.value, ast.Dict):
-            keywords.update(_dict_pairs(keyword.value))
+            for name, value in _dict_pairs(keyword.value):
+                if name is None:
+                    # a mapping update that is not a literal may replace what came before it
+                    for earlier, held in list(keywords.items()):
+                        marked = copy.copy(held)
+                        marked.uncertain = True
+                        keywords[earlier] = marked
+                else:
+                    keywords[name] = value
     return positional, keywords
 
 
@@ -435,6 +446,9 @@ def _loaded_module(call, loader_names):
     text, complete = _static_string(value)
     if not text:
         return None, False
+    if getattr(value, "uncertain", False) and "." in text:
+        # Something later may have replaced this name: trust only the package it points into.
+        text, complete = text.rsplit(".", 1)[0] + ".", False
     if text.startswith("."):
         package = args[1] if len(args) > 1 else keywords.get("package")
         package_text, package_complete = _static_string(package) if package else (None, False)
@@ -445,6 +459,18 @@ def _loaded_module(call, loader_names):
         except (ImportError, ValueError, TypeError):
             return None, False
     return text, complete
+
+
+def _common_package(first, second):
+    """The longest dotted prefix two module names share (``first`` may be None)."""
+    if first is None:
+        return second
+    common = []
+    for left, right in zip(first.split("."), second.split("."), strict=False):
+        if left != right:
+            break
+        common.append(left)
+    return ".".join(common)
 
 
 def _loaded_object(call, loader_names):
@@ -461,13 +487,10 @@ def _loaded_object(call, loader_names):
     ]
     if not found:
         return None
-    parts = [dotted.split(".") for dotted in found]
-    common = []
-    for names in zip(*parts, strict=False):
-        if len(set(names)) != 1:
-            break
-        common.append(names[0])
-    return ".".join(common) if common else None
+    common = found[0]
+    for dotted in found[1:]:
+        common = _common_package(common, dotted)
+    return common or None
 
 
 def _loaded_object_in_order(call, loader_names):
@@ -567,9 +590,11 @@ def scan_edges(root, owners):
             tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=source)
         except (OSError, SyntaxError, UnicodeError) as exc:
             raise ManifestError(f"cannot scan {source}: {exc}") from exc
-        loader_names = _loader_names(tree)
+        all_nodes = list(ast.walk(tree))
+        loader_names = _loader_names(all_nodes)
+        assigns = [node for node in all_nodes if isinstance(node, ast.Assign)]
         bound_modules = {}
-        for node in ast.walk(tree):
+        for node in all_nodes:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.asname and alias.name.startswith("cya."):
@@ -587,9 +612,7 @@ def scan_edges(root, owners):
             # "registry = r" or "checks = cya.vehicle_checks": a plain assignment of a bound
             # module (or of a dotted cya path) binds the new name to the same module.
             grown = False
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Assign):
-                    continue
+            for node in assigns:
                 if isinstance(node.value, ast.Call):
                     # "registry = import_module('cya.x.registry')": the loaded module is bound.
                     dotted = _loaded_object(node.value, loader_names)
@@ -606,13 +629,16 @@ def scan_edges(root, owners):
                 else:
                     continue
                 for target in node.targets:
-                    if isinstance(target, ast.Name) and bound_modules.get(target.id) != dotted:
-                        bound_modules[target.id] = dotted
+                    if not isinstance(target, ast.Name):
+                        continue
+                    # A name bound twice to different modules keeps their common package, which
+                    # only ever gets shorter, so this loop ends.
+                    merged = _common_package(bound_modules.get(target.id), dotted)
+                    if bound_modules.get(target.id) != merged:
+                        bound_modules[target.id] = merged
                         grown = True
-        inner_attributes = {
-            id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Attribute)
-        }
-        for node in ast.walk(tree):
+        inner_attributes = {id(node.value) for node in all_nodes if isinstance(node, ast.Attribute)}
+        for node in all_nodes:
             if isinstance(node, ast.Attribute) and id(node) not in inner_attributes:
                 # "import cya.inventory.registry" then "cya.inventory.stock.x": the attribute
                 # chain reaches the module stock, so it is an import of it.
@@ -856,6 +882,16 @@ def check_edges(
     module_owners = {manifest["key"] for manifest in manifests}
     failures = []
     for edge in edges:
+        if (
+            edge.kind == "dotted-string"
+            and edge.import_path == "cya.<dynamic>"
+            and not _is_test_path(edge.source)
+        ):
+            # "cya." + name can name any module, and its package is core-owned, so the owner
+            # rules below would let it through: refuse it for every source.
+            if not any(_matches_exception(edge, e) for e in transitional_exceptions):
+                failures.append((edge, "dynamic import under cya/ cannot be checked"))
+            continue
         source_owner = owner_for_path(edge.source, owners)
         target_owner = owner_for_path(edge.target, owners)
         if not source_owner or not target_owner or source_owner == target_owner:

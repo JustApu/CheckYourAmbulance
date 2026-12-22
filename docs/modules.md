@@ -55,7 +55,10 @@ test files, refused with the same reasons):
 - a name built from literals (`"cya.inventory." + "stock"`, an f-string without a placeholder).
   A literal prefix followed by a run-time part (`"cya.inventory." + name`) is read as far as it
   goes, and what it can reach is the module's package, which is never a public face, so it is
-  refused;
+  refused. A prefix that is only `"cya."` can reach any module (its package is core's), so it is refused
+  for every source outside tests. A name written as a literal in a `**{...}` mapping that is
+  followed by a mapping update that is not a literal (`**{"name": "cya.x.facade", **opts}`) may
+  have been replaced, so it is read as the package it points into and refused;
 - an attribute chain through the package (`cya.inventory.stock.x`, or the bare `cya.inventory.stock`, after `import
   cya.inventory.registry`): the module it reaches is the import;
 - a name taken from a registry (`from cya.<key>.registry import NAME`, or `cya.<key>.registry.NAME`)
