@@ -349,6 +349,7 @@ class EdgeScannerTests(unittest.TestCase):
             "import cya.vehicle_checks.registry as r\nr.stock.x\n",
             "from cya.vehicle_checks import registry as r\nr.stock.x\n",
             "from .. import vehicle_checks as vc\nvc.stock.x\n",
+            "from ..vehicle_checks import registry as r\nr.stock.x\n",
             "from cya.vehicle_checks import registry\nregistry.stock.x\n",
             "from cya import vehicle_checks as vc\nvc.stock.x\n",
             "import cya.vehicle_checks as vc\nvc.stock.x\n",
@@ -359,6 +360,7 @@ class EdgeScannerTests(unittest.TestCase):
             "import cya.vehicle_checks.facade\ncya.vehicle_checks.facade.f()\n",
             "import cya.vehicle_checks.registry as r\nr.HOOKS\n",
             "from cya.vehicle_checks import registry as r\nr.hook()\n",
+            "from ..vehicle_checks import registry as r\nr.HOOKS\n",
         ):
             for path, _reason in self.SOURCES[1:]:
                 with self.subTest(path=path, source=source):
