@@ -592,6 +592,21 @@ NOTIFICATION_RECIPIENTS = MappingProxyType(
     {"VEHICLE_CREW": "cya.vehicle_checks.facade.vehicle_crew"}
 )
 
+# Agency time-zone change --------------------------------------------------------------------
+
+# Core's zone change (the fence, the lock, the job and the receipts) reaches the Ambulance checks
+# schedules through these. A missing hook raises: it never reads as "no receipt".
+ZONE_CHANGE = MappingProxyType(
+    {
+        "ZoneChange": "cya.vehicle_checks.facade.zone_change_spec",
+        "plan_zone_change": "cya.vehicle_checks.facade.zone_plan_zone_change",
+        "apply_zone_change": "cya.vehicle_checks.facade.zone_apply_zone_change",
+        "receipt_exists": "cya.vehicle_checks.facade.zone_receipt_exists",
+        "current_revisions": "cya.vehicle_checks.facade.zone_current_revisions",
+        "later_revisions": "cya.vehicle_checks.facade.zone_later_revisions",
+    }
+)
+
 # Route fixtures -------------------------------------------------------------------------------
 
 # This module has no route fixtures yet.

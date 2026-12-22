@@ -99,9 +99,6 @@ FULL_CONSUMES = (
 # import must use the registry or the facade, and an entry that no longer excuses anything fails
 # tools/tests/test_module_ownership.py.
 TRANSITIONAL_EXCEPTIONS = (
-    # Issue #742: Zone change (ZONE_CHANGE)
-    {"source": "cya/routing/schema.py", "target": "cya/schedules/zone_change.py"},
-    {"source": "cya/routing/zone_changes.py", "target": "cya/schedules/zone_change.py"},
     # Issue #743: Inventory and Ambulance checks, facade only
     {"source": "cya/inventory/assignment.py", "target": "cya/checklists/models.py"},
     {"source": "cya/inventory/item_catalog_map.py", "target": "cya/checklists/models.py"},

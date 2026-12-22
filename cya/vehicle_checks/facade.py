@@ -128,3 +128,39 @@ def vehicle_crew(receipt, vehicle_id):
     from cya.vehicle_checks import crew_recipients
 
     return crew_recipients.vehicle_crew(receipt, vehicle_id)
+
+
+def zone_change_spec(operation_id, old_zone, new_zone, effective_at, reason):
+    from cya.schedules import zone_change
+
+    return zone_change.ZoneChange(operation_id, old_zone, new_zone, effective_at, reason)
+
+
+def zone_plan_zone_change(organization_id, change):
+    from cya.schedules import zone_change
+
+    return zone_change.plan_zone_change(organization_id, change)
+
+
+def zone_apply_zone_change(organization_id, change):
+    from cya.schedules import zone_change
+
+    return zone_change.apply_zone_change(organization_id, change)
+
+
+def zone_receipt_exists(organization_id, operation_id):
+    from cya.schedules import zone_change
+
+    return zone_change.receipt_exists(organization_id, operation_id)
+
+
+def zone_current_revisions(organization_id):
+    from cya.schedules import zone_change
+
+    return zone_change.current_revisions(organization_id)
+
+
+def zone_later_revisions(current, effective_at):
+    from cya.schedules import zone_change
+
+    return zone_change.later_revisions(current, effective_at)
