@@ -45,7 +45,8 @@ test files, refused with the same reasons):
 - `import` and `from ... import`, relative or absolute;
 - a call to `import_module`, `import_string`, `__import__` or `registries.resolve`, with the module
   name as the first argument or as the `name=` or `dotted_path=` keyword, and a relative name
-  resolved against a literal `package` argument;
+  resolved against a literal `package` argument; literal `*(...)` and `**{...}` expansions of the
+  arguments are read through;
 - the same call under another name: `from importlib import import_module as load`, or
   `load = importlib.import_module`;
 - a name built from literals (`"cya.inventory." + "stock"`, an f-string without a placeholder).
@@ -70,7 +71,8 @@ is not checked: `import_module(name)`, a name read from a setting or a variable,
 module, `exec`, and a dotted string that is only configuration (for example `CSRF_FAILURE_VIEW` in
 settings). The settings-driven loaders in `cya/` (`import_string(path)` on a configured path) are
 accepted on purpose; a new loader of that kind needs a reviewer to confirm that its path names a
-public face. A relative name without a literal `package`, and a loader passed around as a value
+public face. A relative name without a literal `package`, an expansion that is not a literal
+(`import_module(*args)`, `**kwargs`), and a loader passed around as a value
 (`handlers = [import_module]`), are likewise not followed.
 
 Schema links (model strings and migration dependencies), template includes and test imports need a

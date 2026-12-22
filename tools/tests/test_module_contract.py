@@ -337,6 +337,11 @@ class EdgeScannerTests(unittest.TestCase):
             "from importlib import import_module\nimport_module(f'cya.vehicle_checks.stock')\n",
             "from importlib import import_module\nimport_module('cya.vehicle_checks.' + name)\n",
             "from importlib import import_module\nimport_module(f'cya.vehicle_checks.{name}')\n",
+            "from importlib import import_module\nimport_module(**{'name': 'cya.vehicle_checks.stock'})\n",
+            "from importlib import import_module\nimport_module(*('cya.vehicle_checks.stock',))\n",
+            "from importlib import import_module\nimport_module(*['.stock'], **{'package': 'cya.vehicle_checks'})\n",
+            "from django.utils.module_loading import import_string\nimport_string(**{'dotted_path': 'cya.vehicle_checks.stock.x'})\n",
+            "r = __import__('cya.vehicle_checks.registry', *args)\nr.stock.x\n",
             "from importlib import import_module\nimport_module('cya.' + 'vehicle_checks.stock')\n",
         ):
             self.assert_refused_everywhere(source)
@@ -425,6 +430,9 @@ class EdgeScannerTests(unittest.TestCase):
         # docs/modules.md: a module name that no literal reaches cannot be checked statically.
         for source in (
             "from importlib import import_module\nimport_module(name)\n",
+            "from importlib import import_module\nimport_module(*args)\n",
+            "from importlib import import_module\nimport_module(**kwargs)\n",
+            "from importlib import import_module\nimport_module(**{name: 'cya.vehicle_checks.stock'})\n",
             "from importlib import import_module\nimport_module(settings.LOADER)\n",
             "from importlib import import_module\nimport_module(name + '.stock')\n",
             "from importlib import import_module\nimport_module('.stock', package)\n",

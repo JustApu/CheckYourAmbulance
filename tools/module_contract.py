@@ -338,24 +338,48 @@ def _loader_names(tree):
     return names
 
 
+def _call_arguments(call):
+    """``(positional, keywords)`` of a call, reading through ``*(...)`` and ``**{...}`` written
+    as literals. An expansion of anything else ends the positional list there and adds no
+    keyword, so what follows it is not guessed."""
+    positional = []
+    for arg in call.args:
+        if isinstance(arg, ast.Starred):
+            if isinstance(arg.value, (ast.Tuple, ast.List)) and not any(
+                isinstance(item, ast.Starred) for item in arg.value.elts
+            ):
+                positional.extend(arg.value.elts)
+                continue
+            break
+        positional.append(arg)
+    keywords = {}
+    for keyword in call.keywords:
+        if keyword.arg:
+            keywords[keyword.arg] = keyword.value
+        elif isinstance(keyword.value, ast.Dict):
+            for key, value in zip(keyword.value.keys, keyword.value.values, strict=True):
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    keywords[key.value] = value
+    return positional, keywords
+
+
 def _loaded_module(call, loader_names):
     """``(text, complete)`` of the module a loader call names, or ``(None, False)``.
 
     The first positional argument or the ``name`` / ``dotted_path`` keyword is read; a relative
     name is resolved against a literal ``package`` argument.
     """
-    value = call.args[0] if call.args else None
+    args, keywords = _call_arguments(call)
+    value = args[0] if args else None
     if value is None:
-        value = next((kw.value for kw in call.keywords if kw.arg in _LOADER_NAME_KEYWORDS), None)
+        value = next((keywords[name] for name in _LOADER_NAME_KEYWORDS if name in keywords), None)
     if value is None:
         return None, False
     text, complete = _static_string(value)
     if not text:
         return None, False
     if text.startswith("."):
-        package = call.args[1] if len(call.args) > 1 else None
-        if package is None:
-            package = next((kw.value for kw in call.keywords if kw.arg == "package"), None)
+        package = args[1] if len(args) > 1 else keywords.get("package")
         package_text, package_complete = _static_string(package) if package else (None, False)
         if not (complete and package_complete):
             return None, False
@@ -375,10 +399,13 @@ def _loaded_object(call, loader_names):
     if not (dotted and complete and dotted.startswith("cya.")):
         return None
     if _called_name(call.func) == "__import__":
-        fromlist = call.args[3] if len(call.args) > 3 else None
-        fromlist = fromlist or next(
-            (kw.value for kw in call.keywords if kw.arg == "fromlist"), None
-        )
+        args, keywords = _call_arguments(call)
+        fromlist = args[3] if len(args) > 3 else keywords.get("fromlist")
+        if fromlist is None and (
+            any(isinstance(arg, ast.Starred) for arg in call.args)
+            or any(keyword.arg is None for keyword in call.keywords)
+        ):
+            return dotted  # an expansion may carry a fromlist: assume it does
         empty = fromlist is None or (
             isinstance(fromlist, (ast.List, ast.Tuple)) and not fromlist.elts
         )
