@@ -594,6 +594,7 @@ def scan_edges(root, owners):
         loader_names = _loader_names(all_nodes)
         assigns = [node for node in all_nodes if isinstance(node, ast.Assign)]
         bound_modules = {}
+        ambiguous = set()
         for node in all_nodes:
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -634,6 +635,9 @@ def scan_edges(root, owners):
                     # A name bound twice to different modules keeps their common package, which
                     # only ever gets shorter, so this loop ends.
                     merged = _common_package(bound_modules.get(target.id), dotted)
+                    previous = bound_modules.get(target.id)
+                    if merged == "cya" and previous not in (None, dotted):
+                        ambiguous.add(target.id)  # bound to modules of different packages
                     if bound_modules.get(target.id) != merged:
                         bound_modules[target.id] = merged
                         grown = True
@@ -647,6 +651,15 @@ def scan_edges(root, owners):
                 if parts and parts[0] in bound_modules:
                     # "import cya.x.registry as r" or "from cya.x import registry as r", then
                     # "r.stock.x": the bound name stands for the module it was bound to.
+                    if parts[0] in ambiguous and len(parts) > 1:
+                        # Bound to modules of different packages: whichever one it is at run
+                        # time is unknown, and so is what its attribute reaches.
+                        target = _module_path("cya", root)
+                        if target:
+                            edges.append(
+                                Edge(source, target, "dotted-string", node.lineno, "cya.<dynamic>")
+                            )
+                        continue
                     parts = bound_modules[parts[0]].split(".") + parts[1:]
                 if len(parts) > 2 and parts[0] == "cya":
                     for length in range(len(parts), 2, -1):

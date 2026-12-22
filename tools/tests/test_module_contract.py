@@ -475,6 +475,26 @@ class EdgeScannerTests(unittest.TestCase):
                 with self.subTest(path=path, source=source):
                     self.assertEqual(self.module_failures(source, path=path), ())
 
+    def test_a_name_bound_to_modules_of_different_packages_is_refused(self):
+        write(self.root, "cya/__init__.py")
+        write(self.root, "cya/inventory/registry.py")
+        for source in (
+            "from importlib import import_module\n"
+            "m = import_module('cya.inventory.registry')\n"
+            "m = import_module('cya.vehicle_checks.registry')\n"
+            "m.stock.x\n",
+            "import cya.inventory.registry as m\n"
+            "import cya.vehicle_checks.registry as n\n"
+            "m = n\nm.stock.x\n",
+        ):
+            for path, _reason in self.SOURCES:
+                with self.subTest(path=path, source=source):
+                    failures = self.module_failures(source, path=path)
+                    self.assertEqual(
+                        {found for _edge, found in failures},
+                        {"dynamic import under cya/ cannot be checked"},
+                    )
+
     def test_a_dynamic_name_that_starts_at_cya_may_reach_any_module(self):
         write(self.root, "cya/__init__.py")
         for source in (

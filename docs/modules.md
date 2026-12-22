@@ -58,7 +58,10 @@ test files, refused with the same reasons):
   refused. A prefix that is only `"cya."` can reach any module (its package is core's), so it is refused
   for every source outside tests. A name written as a literal in a `**{...}` mapping that is
   followed by a mapping update that is not a literal (`**{"name": "cya.x.facade", **opts}`) may
-  have been replaced, so it is read as the package it points into and refused;
+  have been replaced, so it is read as the package it points into and refused. A name bound to
+  modules of different packages (`m = import_module("cya.a.registry")`, later
+  `m = import_module("cya.b.registry")`) is refused when an attribute is taken from it, as which
+  module it is at run time is unknown;
 - an attribute chain through the package (`cya.inventory.stock.x`, or the bare `cya.inventory.stock`, after `import
   cya.inventory.registry`): the module it reaches is the import;
 - a name taken from a registry (`from cya.<key>.registry import NAME`, or `cya.<key>.registry.NAME`)
