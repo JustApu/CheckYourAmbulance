@@ -39,6 +39,36 @@ strings, migration dependencies, and template includes/extends. The rules for a 
   `cya.<key>.facade` or `cya.<key>.registry`. A `consumes` entry does not excuse a private import.
 - A registered hook points into its own module's facade.
 
+The scanner reads these forms of a runtime import, each judged by the same rules (and, outside
+test files, refused with the same reasons):
+
+- `import` and `from ... import`, relative or absolute;
+- a call to `import_module`, `import_string`, `__import__` or `registries.resolve`, with the module
+  name as the first argument or as the `name=` or `dotted_path=` keyword, and a relative name
+  resolved against a literal `package` argument;
+- the same call under another name: `from importlib import import_module as load`, or
+  `load = importlib.import_module`;
+- a name built from literals (`"cya.inventory." + "stock"`, an f-string without a placeholder).
+  A literal prefix followed by a run-time part (`"cya.inventory." + name`) is read as far as it
+  goes, and what it can reach is the module's package, which is never a public face, so it is
+  refused;
+- an attribute chain through the package (`cya.inventory.stock.x` after `import
+  cya.inventory.registry`): the module it reaches is the import;
+- a name taken from a registry (`from cya.<key>.registry import NAME`, or `cya.<key>.registry.NAME`)
+  counts as the registry's public hook only when the registry itself defines `NAME` at its top
+  level. A name the registry merely imports is the module's private code and is refused, and so is
+  a star import from a registry (it would bring those names in). A name bound by `import ... as`
+  or `from ... import ... as` stands for its module in an attribute chain. Registries
+  do not re-export.
+
+Known limits. The scanner reads source, it does not run it. A module name that no literal reaches
+is not checked: `import_module(name)`, a name read from a setting or a variable, `getattr` on a
+module, `exec`, and a dotted string that is only configuration (for example `CSRF_FAILURE_VIEW` in
+settings). The settings-driven loaders in `cya/` (`import_string(path)` on a configured path) are
+accepted on purpose; a new loader of that kind needs a reviewer to confirm that its path names a
+public face. A relative name without a literal `package`, and a loader passed around as a value
+(`handlers = [import_module]`), are likewise not followed.
+
 Schema links (model strings and migration dependencies), template includes and test imports need a
 declaration instead: the module's `consumes`, the core, shared, full-suite or tooling consumers in
 `tools/module_ownership.py`, or, for a core test, its label in the `core_tests` of the module it
