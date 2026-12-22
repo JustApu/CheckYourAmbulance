@@ -110,3 +110,21 @@ def troubleshoot_vehicle_ids_by_name(organization_id, names):
     from cya.vehicle_checks import troubleshoot
 
     return troubleshoot.vehicle_ids_by_name(organization_id, names)
+
+
+def live_vehicle(organization_id, vehicle_id):
+    from cya.vehicle_checks import live_authorizers
+
+    return live_authorizers.vehicle(organization_id, vehicle_id)
+
+
+def live_session_participant(user_id, organization_id, vehicle_id, session_id):
+    from cya.vehicle_checks import live_authorizers
+
+    return live_authorizers.session_participant(user_id, organization_id, vehicle_id, session_id)
+
+
+def vehicle_crew(receipt, vehicle_id):
+    from cya.vehicle_checks import crew_recipients
+
+    return crew_recipients.vehicle_crew(receipt, vehicle_id)
