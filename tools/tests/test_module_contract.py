@@ -369,6 +369,7 @@ class EdgeScannerTests(unittest.TestCase):
             "import cya.vehicle_checks.registry as r\nr.HOOKS\n",
             "import cya.vehicle_checks.registry as r\nregistry = r\nregistry.HOOKS\n",
             "from importlib import import_module\nregistry = import_module('cya.vehicle_checks.registry')\nregistry.HOOKS\n",
+            "r = __import__('cya.vehicle_checks.registry')\nr.stock.x\n",
             "from cya.vehicle_checks import registry as r\nr.hook()\n",
             "from ..vehicle_checks import registry as r\nr.HOOKS\n",
         ):
