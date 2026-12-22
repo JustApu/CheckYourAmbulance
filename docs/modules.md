@@ -28,7 +28,7 @@ loader in `tools/module_contract.py` parses it with Python's AST and `ast.litera
 not execute module code. It validates paths, tests, documents, UI routes, migration inputs, host
 checks, and declared consumes relationships. `tools/module_ownership.py` is also literal metadata:
 it assigns repository paths to core, shared, tooling, neutral, full-suite, and module owners and
-records permitted core and full-suite consumers and transitional dependencies.
+records permitted core and full-suite consumers.
 
 The edge scanner checks Python imports, explicit dotted imports, Django model lookups and model
 strings, migration dependencies, and template includes/extends. The rules for a runtime import are:
@@ -44,11 +44,11 @@ declaration instead: the module's `consumes`, the core, shared, full-suite or to
 `tools/module_ownership.py`, or, for a core test, its label in the `core_tests` of the module it
 imports.
 
-`TRANSITIONAL_EXCEPTIONS` lists the runtime imports that still break these rules while
-[issue #724](https://github.com/JustApu/CheckYourAmbulance/issues/724) removes them. The list only
-shrinks: a new private import fails the ownership tests, and so does an entry that no longer
-excuses one. The ownership tests also check that each path has one most-specific owner, module
-registries import without Django, and module app labels agree with the migration graph.
+`TRANSITIONAL_EXCEPTIONS` in `tools/module_ownership.py` is empty, and a test asserts it: no runtime
+import is excused ([issue #724](https://github.com/JustApu/CheckYourAmbulance/issues/724) removed the
+last ones). A new private import fails the ownership tests, and the tuple must stay empty. The
+ownership tests also check that each path has one most-specific owner, module registries import
+without Django, and module app labels agree with the migration graph.
 
 ## Test routing
 
