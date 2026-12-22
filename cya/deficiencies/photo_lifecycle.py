@@ -24,15 +24,6 @@ from cya.core.audit_commands import (
 )
 from cya.core.audit_transactions import AuditPersistenceFailure
 from cya.core.models import CommandReceipt
-from cya.deficiencies.models import (
-    DeficiencyLock,
-    DeficiencyPhoto,
-    DeficiencyProjection,
-    PhotoPurgeDelivery,
-    PhotoPurgeOutbox,
-    StoredFile,
-    StoredFileEvent,
-)
 from cya.deficiencies.photo_archive import (
     PhotoArchiveUnavailable,
     archive_file,
@@ -46,14 +37,19 @@ from cya.deficiencies.photo_purge_spool import (
     replace_record,
 )
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
+from cya.deficiencies.stored_file_models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 from cya.deficiencies.stored_file_owners import lock_registered_owner
-from cya.deficiencies.transitions import (
+from cya.routing.modules import CORE
+from cya.vehicle_checks.facade import (
     ACTIVE_STATUSES,
     CLOSED_ADMINISTRATOR,
     CLOSED_UNVERIFIABLE,
     CLOSED_VERIFIED,
+    DeficiencyLock,
+    DeficiencyPhoto,
+    DeficiencyProjection,
+    PhotoPurgeDelivery,
 )
-from cya.routing.modules import CORE
 from tools.command_identity import worker_operation_id
 
 logger = logging.getLogger(__name__)
@@ -872,24 +868,9 @@ def _purge_owner(organization_id, outbox):
     file (PHO-10), which orders this with that owner's other file writers.
     """
     if outbox.incident_file_id is not None:
-        from cya.inventory.models import PropertyIncident, PropertyIncidentFile
+        from cya.inventory.facade import incident_file_owner
 
-        file_row = (
-            PropertyIncidentFile.objects.select_related("stored_file")
-            .filter(organization_id=organization_id, pk=outbox.incident_file_id)
-            .first()
-        )
-        if file_row is None:
-            return None
-
-        def lock_incident():
-            return (
-                PropertyIncident.objects.select_for_update()
-                .filter(organization_id=organization_id, pk=file_row.incident_id)
-                .first()
-            )
-
-        return lock_incident, file_row.stored_file.content_hash
+        return incident_file_owner(organization_id, outbox.incident_file_id)
     photo = DeficiencyPhoto.objects.filter(
         organization_id=organization_id, pk=outbox.photo_id
     ).first()

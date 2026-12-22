@@ -23,13 +23,8 @@ from uuid import uuid4
 from cya.accounts.models import Organization
 from cya.authorization.persistence import digest
 from cya.core.audit_commands import Actor, Plan, run_command
-from cya.deficiencies.models import (
-    PhotoPurgeDelivery,
-    PhotoPurgeOutbox,
-    StoredFile,
-    StoredFileEvent,
-)
 from cya.deficiencies.photo_store import PhotoStoreError
+from cya.deficiencies.stored_file_models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 from cya.inventory.incident_files import PURGE, REMOVE, TARGET
 from cya.inventory.models import (
     PropertyIncident,
@@ -37,6 +32,7 @@ from cya.inventory.models import (
     PropertyIncidentFileEvent,
 )
 from cya.routing.modules import CORE
+from cya.vehicle_checks.facade import PhotoPurgeDelivery
 from tools.command_identity import worker_operation_id
 
 RESTORE_SERVICE = "worker.photo_purge_restore"

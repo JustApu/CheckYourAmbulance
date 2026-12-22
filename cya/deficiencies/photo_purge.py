@@ -18,7 +18,6 @@ from django.db.models import Q
 from django.utils import timezone
 
 from cya.core.audit_transactions import AuditPersistenceFailure
-from cya.deficiencies.models import PhotoPurgeDelivery, PhotoPurgeOutbox
 from cya.deficiencies.photo_purge_spool import (
     pending_purges,
     pending_records,
@@ -26,10 +25,12 @@ from cya.deficiencies.photo_purge_spool import (
     remove_record,
     write_record,
 )
+from cya.deficiencies.stored_file_models import PhotoPurgeOutbox
 from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import Agency, RoutingPhotoPurge
 from cya.routing.modules import CORE
+from cya.vehicle_checks.facade import PhotoPurgeDelivery
 from tools.command_identity import worker_operation_id
 
 logger = logging.getLogger(__name__)
@@ -485,16 +486,11 @@ def _apply_restore_purge_page(organization_id, limit):
     from cya.accounts.models import Organization
     from cya.authorization.persistence import digest
     from cya.core.audit_commands import Actor, Plan, run_command
-    from cya.deficiencies.models import (
-        DeficiencyLock,
-        DeficiencyPhoto,
-        DeficiencyPhotoEvent,
-        StoredFile,
-        StoredFileEvent,
-    )
     from cya.deficiencies.photo_lifecycle import _remove_purged_server_copy
     from cya.deficiencies.photo_store import PhotoStoreError, delete_file
+    from cya.deficiencies.stored_file_models import StoredFile, StoredFileEvent
     from cya.routing.schema import FENCE_MANUAL, fence_holder
+    from cya.vehicle_checks.facade import DeficiencyLock, DeficiencyPhoto, DeficiencyPhotoEvent
 
     maintenance, holder = fence_holder(organization_id)
     if not maintenance or holder != FENCE_MANUAL:
@@ -546,7 +542,7 @@ def _apply_restore_purge_page(organization_id, limit):
             raise ValueError("restore purge spool timestamp must include a timezone")
         owner_kind, file_kind = _owner(payload)
         if owner_kind == INCIDENT_FILE:
-            from cya.inventory.incident_file_purge import replay_restore_purge
+            from cya.inventory.facade import replay_restore_purge
 
             outbox = replay_restore_purge(
                 organization_id, payload, source_operation_id, recorded_at
