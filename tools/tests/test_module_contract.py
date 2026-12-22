@@ -356,6 +356,9 @@ class EdgeScannerTests(unittest.TestCase):
             "import cya.vehicle_checks.registry as r\nregistry = r\nregistry.stock.x\n",
             "import cya.vehicle_checks\nchecks = cya.vehicle_checks\nchecks.stock.x\n",
             "import cya.vehicle_checks as vc\na = vc\nb = a\nb.stock.x\n",
+            "from importlib import import_module\nregistry = import_module('cya.vehicle_checks.registry')\nregistry.stock.x\n",
+            "from importlib import import_module as im\nm = im(name='cya.vehicle_checks')\nm.stock.x\n",
+            "__import__('cya.vehicle_checks.registry')\nr = __import__('cya.vehicle_checks.registry')\nr.stock.x\n",
         ):
             self.assert_refused_everywhere(source, registry=self.REGISTRY)
         for source in (
@@ -363,6 +366,7 @@ class EdgeScannerTests(unittest.TestCase):
             "import cya.vehicle_checks.facade\ncya.vehicle_checks.facade.f()\n",
             "import cya.vehicle_checks.registry as r\nr.HOOKS\n",
             "import cya.vehicle_checks.registry as r\nregistry = r\nregistry.HOOKS\n",
+            "from importlib import import_module\nregistry = import_module('cya.vehicle_checks.registry')\nregistry.HOOKS\n",
             "from cya.vehicle_checks import registry as r\nr.hook()\n",
             "from ..vehicle_checks import registry as r\nr.HOOKS\n",
         ):

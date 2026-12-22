@@ -453,20 +453,29 @@ def scan_edges(root, owners):
             # module (or of a dotted cya path) binds the new name to the same module.
             grown = False
             for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.Assign)
-                    and isinstance(node.value, (ast.Name, ast.Attribute))
-                    and (dotted := _dotted_attribute(node.value))
+                if not isinstance(node, ast.Assign):
+                    continue
+                if isinstance(node.value, ast.Call) and (
+                    _called_name(node.value.func) in loader_names
+                ):
+                    # "registry = import_module('cya.x.registry')": the loaded module is bound.
+                    dotted, complete = _loaded_module(node.value, loader_names)
+                    if not (dotted and complete and dotted.startswith("cya.")):
+                        continue
+                elif isinstance(node.value, (ast.Name, ast.Attribute)) and (
+                    dotted := _dotted_attribute(node.value)
                 ):
                     head, _, rest = dotted.partition(".")
                     if head in bound_modules:
                         dotted = ".".join(filter(None, (bound_modules[head], rest)))
                     elif head != "cya":
                         continue
-                    for target in node.targets:
-                        if isinstance(target, ast.Name) and bound_modules.get(target.id) != dotted:
-                            bound_modules[target.id] = dotted
-                            grown = True
+                else:
+                    continue
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and bound_modules.get(target.id) != dotted:
+                        bound_modules[target.id] = dotted
+                        grown = True
         inner_attributes = {
             id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Attribute)
         }
