@@ -340,8 +340,8 @@ def _loader_names(tree):
 
 def _call_arguments(call):
     """``(positional, keywords)`` of a call, reading through ``*(...)`` and ``**{...}`` written
-    as literals. An expansion of anything else ends the positional list there and adds no
-    keyword, so what follows it is not guessed."""
+    as literals. An expansion of anything else is read as empty, so a literal after it is taken
+    for the argument it would be if the expansion carried nothing (the fail-closed reading)."""
     positional = []
     for arg in call.args:
         if isinstance(arg, ast.Starred):
@@ -349,9 +349,9 @@ def _call_arguments(call):
                 isinstance(item, ast.Starred) for item in arg.value.elts
             ):
                 positional.extend(arg.value.elts)
-                continue
-            break
-        positional.append(arg)
+            # else: unknown length, read what follows as if it expanded to nothing
+        else:
+            positional.append(arg)
     keywords = {}
     for keyword in call.keywords:
         if keyword.arg:

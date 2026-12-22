@@ -72,7 +72,8 @@ module, `exec`, and a dotted string that is only configuration (for example `CSR
 settings). The settings-driven loaders in `cya/` (`import_string(path)` on a configured path) are
 accepted on purpose; a new loader of that kind needs a reviewer to confirm that its path names a
 public face. A relative name without a literal `package`, an expansion that is not a literal
-(`import_module(*args)`, `**kwargs`), and a loader passed around as a value
+(`import_module(*args)`, `**kwargs`; a literal that follows one is read as if the expansion were
+empty), and a loader passed around as a value
 (`handlers = [import_module]`), are likewise not followed.
 
 Schema links (model strings and migration dependencies), template includes and test imports need a

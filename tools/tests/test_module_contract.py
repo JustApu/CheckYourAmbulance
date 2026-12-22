@@ -340,6 +340,8 @@ class EdgeScannerTests(unittest.TestCase):
             "from importlib import import_module\nimport_module(**{'name': 'cya.vehicle_checks.stock'})\n",
             "from importlib import import_module\nimport_module(*('cya.vehicle_checks.stock',))\n",
             "from importlib import import_module\nimport_module(*['.stock'], **{'package': 'cya.vehicle_checks'})\n",
+            "from importlib import import_module\nimport_module(*args, 'cya.vehicle_checks.stock')\n",
+            "from importlib import import_module\nimport_module(*args, name='cya.vehicle_checks.stock')\n",
             "from django.utils.module_loading import import_string\nimport_string(**{'dotted_path': 'cya.vehicle_checks.stock.x'})\n",
             "r = __import__('cya.vehicle_checks.registry', *args)\nr.stock.x\n",
             "from importlib import import_module\nimport_module('cya.' + 'vehicle_checks.stock')\n",
