@@ -57,9 +57,7 @@ from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
-from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
-from cya.deficiencies.models import Deficiency
 from cya.inventory import (
     allocation,
     backdating,
@@ -87,6 +85,8 @@ from cya.inventory.models import (
 from cya.inventory.receiving import Access, _plain, _revision, _run, instant
 from cya.routing.modules import BOTH, VEHICLE_CHECKS, agency_modules, has_module
 from cya.shell import navigation
+from cya.vehicle_checks.facade import problems
+from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
 HEADER_FIELDS = frozenset(
     {"destination", "custom_destination_id", "vehicle_id", "destination_text", "notes"}
@@ -164,9 +164,7 @@ def linkable_deficiency(organization_id, deficiency_id, user=None):
     except (TypeError, ValueError):
         return None
     found = (
-        Deficiency.objects.filter(organization_id=organization_id, pk=deficiency_id)
-        .select_related("vehicle", "item")
-        .first()
+        problems(organization_id).filter(pk=deficiency_id).select_related("vehicle", "item").first()
     )
     if found is None or found.item_id is None:
         return None
@@ -327,7 +325,7 @@ def _check_header(org_id, values, current=None):
         if vehicles_offered(org_id):
             if values["vehicle_id"] is None or values["destination_text"]:
                 raise CommandRefused("VEHICLE_REQUIRED")
-            row = Vehicle.objects.filter(organization_id=org_id, pk=values["vehicle_id"]).first()
+            row = vehicle_rows(org_id).filter(pk=values["vehicle_id"]).first()
             if row is None:
                 raise CommandRefused("VEHICLE_NOT_FOUND")
             kept = current is not None and str(current.vehicle_id) == str(row.pk)

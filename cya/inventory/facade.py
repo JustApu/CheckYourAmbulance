@@ -45,3 +45,24 @@ __all__ = (
 )
 
 set_inventory_grant = inventory_grants.set_inventory_grant
+
+
+def links_offered(organization_id):
+    """Whether the agency has both modules, so problem pages may link to stock (INT-1)."""
+    from cya.inventory import withdrawals
+
+    return withdrawals.links_offered(organization_id)
+
+
+def restocking_panel(user, found):
+    """The INT-3 restocking panel for a problem, or None when there is nothing to show."""
+    from cya.inventory import restocking
+
+    return restocking.panel(user, found)
+
+
+def may_map_items(user):
+    """Whether ``user`` may map inspection items to catalog items now."""
+    from cya.inventory import item_catalog_map
+
+    return item_catalog_map.may_map(user)

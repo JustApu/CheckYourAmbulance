@@ -36,9 +36,9 @@ Nothing here writes, and nothing here reads beyond the problem, its evidence che
 from collections import namedtuple
 
 from cya.core.audit_commands import CommandRefused
-from cya.deficiencies.models import DeficiencyEvidence
 from cya.inventory import allocation, holds, item_catalog_map, stock, units, withdrawals
 from cya.inventory.models import CatalogVariant, StockBalance, StorageLocation
+from cya.vehicle_checks.facade import problem_evidence
 
 Suggestion = namedtuple("Suggestion", "quantity unit target observed")
 Target = namedtuple("Target", "item variant")
@@ -64,8 +64,8 @@ def suggestion(deficiency):
     if deficiency.item_id is None:
         return None
     evidence = (
-        DeficiencyEvidence.objects.filter(
-            organization_id=deficiency.organization_id,
+        problem_evidence(deficiency.organization_id)
+        .filter(
             deficiency_id=deficiency.pk,
             check_record__item_id=deficiency.item_id,
             check_record__vehicle_id=deficiency.vehicle_id,

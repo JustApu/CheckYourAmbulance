@@ -29,10 +29,10 @@ def _catalog_map_link(user):
 
     if not module_is_subscribed(BOTH):
         return False
-    from cya.inventory.item_catalog_map import may_map
+    from cya.inventory.facade import may_map_items
 
     try:
-        return may_map(user)
+        return may_map_items(user)
     except Exception as error:  # noqa: BLE001 - a link only; the page reports its own failure
         logger.error("catalog mapping link unavailable (%s)", type(error).__name__)
         return False

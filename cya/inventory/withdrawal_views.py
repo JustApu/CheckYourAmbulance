@@ -37,7 +37,6 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
-from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory import (
     allocation,
@@ -63,6 +62,7 @@ from cya.inventory.models import (
     UnitConversion,
 )
 from cya.routing.modules import INVENTORY, require_module
+from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
 logger = logging.getLogger(__name__)
 EMPTY_ROWS = 5
@@ -325,9 +325,7 @@ def _choices(user, access, lines=(), row=None):
                 str(found.pk),
                 found.display_name if found.active else f"{found.display_name} (inactive)",
             )
-            for found in Vehicle.objects.filter(organization_id=org_id).order_by(
-                "display_name", "id"
-            )
+            for found in vehicle_rows(org_id).order_by("display_name", "id")
             if found.active or str(found.pk) == current_vehicle
         ]
     return {
@@ -913,7 +911,7 @@ def _history(access, row):
     locations = found(StorageLocation, "location")
     balances = found(StockBalance, "balance")
     customs = found(InventoryDestination, "custom")
-    vehicles = found(Vehicle, "vehicle")
+    vehicles = {str(hit.pk): hit for hit in vehicle_rows(org_id).filter(pk__in=ids["vehicle"])}
     shown = []
     for event in events:
         values = event.snapshot

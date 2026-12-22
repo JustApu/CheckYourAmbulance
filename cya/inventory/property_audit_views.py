@@ -156,7 +156,7 @@ def _homes(user, access):
 
 
 def _scope_form(user, access):
-    from cya.checklists.models import Vehicle
+    from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
     return {
         "homes": _homes(user, access),
@@ -168,9 +168,7 @@ def _scope_form(user, access):
         ],
         "vehicles": [
             (str(found.pk), found.display_name)
-            for found in Vehicle.objects.filter(organization_id=user.organization_id).order_by(
-                "display_name", "id"
-            )
+            for found in vehicle_rows(user.organization_id).order_by("display_name", "id")
         ],
         "recipients": [
             (str(found.pk), found.name)
