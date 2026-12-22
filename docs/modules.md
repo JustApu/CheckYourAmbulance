@@ -47,7 +47,8 @@ test files, refused with the same reasons):
   name as the first argument or as the `name=` or `dotted_path=` keyword, and a relative name
   resolved against a literal `package` argument; literal `*(...)`, `*[...]`, `*{...}` and
   `**{...}` expansions of the
-  arguments are read through;
+  arguments are read through (a later key wins, as at run time; a multi-item set has no order, so
+  every item is tried as the first argument);
 - the same call under another name: `from importlib import import_module as load`, or
   `load = importlib.import_module`;
 - a name built from literals (`"cya.inventory." + "stock"`, an f-string without a placeholder).

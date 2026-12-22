@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import itertools
 import re
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
@@ -354,6 +355,21 @@ def _flatten_arguments(items):
     return flat
 
 
+def _dict_pairs(node):
+    """``(name, value)`` pairs of a literal dict in source order, reading a literal ``**{...}``
+    inside it; a later pair for the same name wins at run time, so callers assign in order."""
+    pairs = []
+    for key, value in zip(node.keys, node.values, strict=True):
+        if key is None:
+            if isinstance(value, ast.Dict):
+                pairs.extend(_dict_pairs(value))
+        else:
+            text, complete = _static_string(key)
+            if text and complete:
+                pairs.append((text, value))
+    return pairs
+
+
 def _call_arguments(call):
     """``(positional, keywords)`` of a call, reading through ``*(...)`` and ``**{...}`` written
     as literals; a dict key may be a built string (``"na" + "me"``)."""
@@ -363,11 +379,43 @@ def _call_arguments(call):
         if keyword.arg:
             keywords[keyword.arg] = keyword.value
         elif isinstance(keyword.value, ast.Dict):
-            for key, value in zip(keyword.value.keys, keyword.value.values, strict=True):
-                text, complete = _static_string(key) if key is not None else (None, False)
-                if text and complete:
-                    keywords[text] = value
+            keywords.update(_dict_pairs(keyword.value))
     return positional, keywords
+
+
+def _call_variants(call):
+    """The call, plus one copy for each order a multi-item ``*{...}`` set can iterate in (a set
+    has no source order), so that every first argument it can supply is judged."""
+    sets = [
+        arg
+        for arg in call.args
+        if isinstance(arg, ast.Starred)
+        and isinstance(arg.value, ast.Set)
+        and len(arg.value.elts) > 1
+    ]
+    if not sets:
+        return [call]
+    variants = [call]
+    for star in sets:
+        elts = star.value.elts
+        orders = (
+            list(itertools.permutations(elts))
+            if len(elts) <= 4
+            else [elts[i:] + elts[:i] for i in range(len(elts))]
+        )
+        grown = []
+        for variant in variants:
+            for order in orders:
+                replaced = ast.Starred(value=ast.Tuple(elts=list(order), ctx=ast.Load()))
+                copy = ast.Call(
+                    func=variant.func,
+                    args=[replaced if arg is star else arg for arg in variant.args],
+                    keywords=variant.keywords,
+                )
+                ast.copy_location(copy, call)
+                grown.append(copy)
+        variants = grown
+    return variants
 
 
 def _loaded_module(call, loader_names):
@@ -616,8 +664,10 @@ def scan_edges(root, owners):
                 and node.func.value.id == "registries"
             )
             if function in loader_names or is_registry_resolve:
-                text, complete = _loaded_module(node, loader_names)
-                if text:
+                for variant in _call_variants(node):
+                    text, complete = _loaded_module(variant, loader_names)
+                    if not text:
+                        continue
                     # A name built from literals is read whole; "cya.inventory." + name is read
                     # as far as it goes, and what it can reach is the package itself.
                     target = _module_path(text if complete else text.rstrip("."), root)
