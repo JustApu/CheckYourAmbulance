@@ -23,12 +23,15 @@ def _authorizer(name):
     """The module's live-update authorizer called *name*, or None.
 
     Fails closed: an authorizer that is not registered or cannot be loaded is None, which every
-    caller answers with a refusal. It never raises past the refusal and never grants access.
+    caller answers with a refusal. It never raises past the refusal and never grants access. Any
+    failure while loading a registered authorizer counts (a missing module, a syntax error, an
+    error while the module initializes); only the loading is covered, so an exception raised when
+    a loaded authorizer runs still propagates as before.
     """
     try:
         return registered_hooks("LIVE_UPDATE_AUTHORIZERS").get(name)
-    except (ImportError, AttributeError, ValueError):
-        logger.error("live-update authorizer %s could not be loaded", name)
+    except Exception:
+        logger.exception("live-update authorizer %s could not be loaded", name)
         return None
 
 

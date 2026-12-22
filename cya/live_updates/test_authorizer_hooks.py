@@ -53,7 +53,14 @@ class FailClosedTests(SimpleTestCase):
             self.assertIs(auth._session_participant("u", "o", "v", "s"), False)
 
     def test_an_authorizer_that_cannot_be_loaded_refuses_instead_of_raising(self):
-        for error in (ImportError("gone"), AttributeError("gone"), ValueError("duplicate")):
+        errors = (
+            ImportError("gone"),
+            AttributeError("gone"),
+            ValueError("duplicate"),
+            SyntaxError("invalid syntax"),
+            RuntimeError("failed while the module initialized"),
+        )
+        for error in errors:
             with self.subTest(error=error):
                 with (
                     mock.patch.object(auth, "registered_hooks", side_effect=error),
@@ -134,3 +141,19 @@ class CrewRecipientsTests(SimpleTestCase):
         with mock.patch.object(recipients, "registered_hooks", return_value=hooks):
             self.assertEqual(recipients._crew(receipt, "vehicle-1"), ["a", "b"])
         self.assertEqual(seen, [(receipt, "vehicle-1")])
+
+
+class LoadedAuthorizerTests(SimpleTestCase):
+    def test_an_error_raised_by_a_loaded_authorizer_still_propagates(self):
+        # Only loading is fail-closed here; a loaded authorizer's own failure is not swallowed.
+        def broken(*args):
+            raise RuntimeError("authorizer failed")
+
+        patcher = user_found()
+        self.addCleanup(patcher.stop)
+        with (
+            mock.patch.object(auth, "roles_for", return_value=ALL_ROLES),
+            mock.patch.object(auth, "registered_hooks", return_value={"vehicle": broken}),
+            self.assertRaises(RuntimeError),
+        ):
+            auth._current_access("user-1", "vehicle-1", AUTH_TIME)
