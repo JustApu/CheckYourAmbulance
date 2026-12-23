@@ -2,7 +2,6 @@ MANIFEST = {
     "key": "vehicle_checks",
     "paths": (
         "cya/vehicle_checks/",
-        "cya/vehicle_checks/testing.py",
         "cya/attention/",
         "cya/checklists/",
         "cya/checks/",

@@ -10,7 +10,7 @@ from django.db import DatabaseError
 from django.test import RequestFactory
 
 from cya.inspections.workflow_views import deficiency as deficiency_page
-from cya.inventory.tests.test_restocking import RestockingCase
+from cya.inventory.testing import RestockingCase
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS
 
 
