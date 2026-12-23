@@ -95,10 +95,9 @@ FULL_CONSUMES = (
     "cya/testing/resolution.py",
 )
 
-# Runtime imports that still bypass a module's registry or facade (issue #724). Each group is
-# removed by one child issue, and the last leaves the tuple empty. Only remove entries: a new
-# import must use the registry or the facade, and an entry that no longer excuses anything fails
-# tools/tests/test_module_ownership.py.
+# Runtime imports excused from the registry-or-facade rule (issue #724). The list ended empty and
+# must stay empty: a new import has to use the registry or the facade. Never add an entry;
+# tools/tests/test_module_ownership.py asserts the tuple is empty.
 TRANSITIONAL_EXCEPTIONS = ()
 
 CONTRACT_TESTS = (

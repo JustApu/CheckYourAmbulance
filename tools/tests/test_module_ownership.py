@@ -132,6 +132,9 @@ class ModuleOwnershipTests(unittest.TestCase):
             summary, [], f"{len(failures)} undeclared edges; first findings: {summary}"
         )
 
+    def test_the_transitional_exception_list_is_empty(self):
+        self.assertEqual(TRANSITIONAL_EXCEPTIONS, ())
+
     def test_every_transitional_exception_still_excuses_an_import(self):
         self.assertEqual(
             stale_exceptions(self.undeclared_edges(), TRANSITIONAL_EXCEPTIONS),
