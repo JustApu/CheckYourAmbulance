@@ -638,6 +638,23 @@ def output_lines(decision):
     ]
 
 
+def summary_markdown(decision):
+    """The lane decision as Markdown for the job's step summary: validated values only."""
+    lanes = " ".join(decision["django-lanes"]) or "none"
+    labels = " ".join(decision["django-labels"]) or "none"
+    return (
+        "### CI lane decision\n\n"
+        f"- Django job: {'yes' if decision['run-django'] else 'no'} ({decision['django-mode']})\n"
+        f"- Module lanes: {lanes}\n"
+        f"- Test labels: `{labels}`\n"
+        f"- Shards: {decision['django-shard-count']}\n"
+        f"- Excluded tags: {' '.join(decision['django-exclude-tags']) or 'none'}\n"
+        f"- Client scripts: {'yes' if decision['run-client-scripts'] else 'no'}; "
+        f"browser smoke: {'yes' if decision['run-browser-smoke'] else 'no'}\n\n"
+        "The reason line lists the paths that decided it; it is in the job log.\n"
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
@@ -648,6 +665,7 @@ def main(argv=None):
     parser.add_argument("--query-failed", action="store_true")
     parser.add_argument("--changed-files", help="the PR's total changed-file count")
     parser.add_argument("--github-output")
+    parser.add_argument("--summary", help="append the decision as Markdown (the step summary)")
     args = parser.parse_args(argv)
     if args.all:
         decision = _decision(
@@ -664,6 +682,9 @@ def main(argv=None):
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
+    if args.summary:
+        with open(args.summary, "a", encoding="utf-8") as handle:
+            handle.write(summary_markdown(decision))
     return 0
 
 

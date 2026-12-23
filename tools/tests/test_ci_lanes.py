@@ -1325,5 +1325,60 @@ class RepositoryLaneTests(unittest.TestCase):
             self.assertTrue(ci_lanes.lane_labels(key))
 
 
+class WorkflowTests(unittest.TestCase):
+    """The workflow applies the classifier's output only after validating it (issue #725)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.workflow = (ROOT / ".github/workflows/checks.yml").read_text(encoding="utf-8")
+
+    def test_every_label_and_lane_key_is_guarded_before_the_test_command(self):
+        guard = self.workflow.index("a test label failed validation")
+        lane_guard = self.workflow.index("a lane key failed validation")
+        command = self.workflow.index("manage.py test $DJANGO_LABELS")
+        self.assertLess(guard, command)
+        self.assertLess(lane_guard, command)
+        self.assertIn(r"'^(cya|tests)(\.[A-Za-z_][A-Za-z0-9_]*)*$'", self.workflow)
+        self.assertIn("'^[a-z][a-z0-9_]*$'", self.workflow)
+        # A rejected value is never echoed into the log.
+        self.assertNotIn('echo "$label"', self.workflow)
+        self.assertNotIn("echo $label", self.workflow)
+
+    def test_the_selected_lanes_reach_the_step_summary_in_every_classification(self):
+        self.assertEqual(self.workflow.count('--summary "$GITHUB_STEP_SUMMARY"'), 3)
+        self.assertIn("django-lanes: ${{ steps.filter.outputs.django-lanes }}", self.workflow)
+
+    def test_lane_runs_use_the_shard_count_and_full_mode_steps_do_not_change(self):
+        self.assertIn('if [ "$SHARD_COUNT" -gt 1 ]; then', self.workflow)
+        self.assertEqual(
+            self.workflow.count(
+                "needs.stack-neutral.outputs.django-mode == 'full' && matrix.shard == 1"
+            ),
+            2,
+        )
+        self.assertIn("python3 tools/ci_lanes.py --all", self.workflow)
+        self.assertIn("python3 tools/ci_lanes.py --query-failed", self.workflow)
+        self.assertIn(
+            '--changed-files "${{ github.event.pull_request.changed_files }}"', self.workflow
+        )
+        self.assertIn("  schedule:\n", self.workflow)
+        self.assertIn("  workflow_dispatch:\n", self.workflow)
+
+    def test_every_action_stays_pinned_to_a_commit(self):
+        uses = re.findall(r"^\s*(?:-\s*)?uses:\s*(\S+)", self.workflow, re.MULTILINE)
+        self.assertTrue(uses)
+        for reference in uses:
+            with self.subTest(reference=reference):
+                self.assertRegex(reference, r"@[0-9a-f]{40}$")
+
+    def test_the_step_summary_carries_only_validated_values(self):
+        text = ci_lanes.summary_markdown(classify(["cya/inventory/receiving.py"]))
+        self.assertIn("Module lanes: inventory", text)
+        self.assertIn("Shards: 1", text)
+        hostile = classify(["cya/inspections/templates/$(touch x)\n::set-output.html"])
+        self.assertNotIn("touch", ci_lanes.summary_markdown(hostile))
+        self.assertNotIn("::", ci_lanes.summary_markdown(hostile))
+
+
 if __name__ == "__main__":
     unittest.main()
