@@ -15,15 +15,11 @@ MANIFEST = {
         "cya/testing/transfers.py",
     ),
     "tests": ("cya.inventory",),
-    "core_tests": (
-        "cya.authorization.test_custom_role_module",
-        "cya.authorization.test_custom_roles",
-        "cya.routing.test_module_console",
-    ),
+    "core_tests": (),
     "shards": 1,
     "documents": ("docs/data-model-contracts.md",),
     "ui": {
-        "focused": ("cya.inventory",),
+        "focused": {},
         "harnesses": {},
         "browser_scripts": (),
         "browser_css": (),
@@ -40,14 +36,15 @@ MANIFEST = {
         "cya/inventory/tests/test_catalog.py",
         "cya/checklists/tests/support.py",
     ),
-    "consumes": (
-        {"path": "cya/checks/", "tests": ("cya.inventory",)},
-        {"path": "cya/checklists/", "tests": ("cya.inventory",)},
-        {"path": "cya/deficiencies/", "tests": ("cya.inventory",)},
-        {"path": "cya/inspections/", "tests": ("cya.inventory",)},
-        {"path": "cya/kits/", "tests": ("cya.inventory",)},
-        {"path": "cya/obligations/", "tests": ("cya.inventory",)},
-        {"path": "tools/module_ownership.py", "tests": ("cya.inventory",)},
+    # Ambulance checks is a provider by schema links only; the contract tests every lane runs cover
+    # them, so a change there adds no Inventory test (issue #725).
+    "uses": {"vehicle_checks": ()},
+    # Core tests that import Inventory code through its registry; they run in this lane.
+    "integration_tests": (
+        "cya.authorization.test_custom_role_module",
+        "cya.authorization.test_custom_roles",
+        "cya.routing.test_module_console",
+        "cya.tests.test_shell",
     ),
     "host_checks": {
         "serial": (

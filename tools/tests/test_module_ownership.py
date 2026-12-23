@@ -5,9 +5,11 @@ from pathlib import Path
 
 from tools.module_contract import (
     check_edges,
+    load_schema_links,
     owner_for_path,
     scan_edges,
     stale_exceptions,
+    stale_schema_links,
     validate_manifests,
 )
 from tools.module_ownership import (
@@ -16,6 +18,7 @@ from tools.module_ownership import (
     FULL_CONSUMES,
     FULL_PATHS,
     MODULE_APP_ROOTS,
+    MODULE_FULL_USES,
     NEUTRAL_PATHS,
     SHARED_CONSUMES,
     SHARED_PATHS,
@@ -116,11 +119,19 @@ class ModuleOwnershipTests(unittest.TestCase):
             owners,
             manifests,
             core_consumes=CORE_CONSUMES,
+            module_full_uses=MODULE_FULL_USES,
+            schema_links=load_schema_links(ROOT, [m["key"] for m in manifests]),
             full_consumes=FULL_CONSUMES,
             tooling_consumes=TOOLING_CONSUMES,
             shared_consumes=SHARED_CONSUMES,
             **kwargs,
         )
+
+    def test_every_schema_link_is_used_by_a_scanned_edge(self):
+        manifests = repository_manifests()
+        owners = owners_for(manifests)
+        links = load_schema_links(ROOT, [manifest["key"] for manifest in manifests])
+        self.assertEqual(stale_schema_links(scan_edges(ROOT, owners), owners, links), ())
 
     def test_all_cross_owner_edges_are_declared_or_use_a_public_face(self):
         failures = self.undeclared_edges(transitional_exceptions=TRANSITIONAL_EXCEPTIONS)
