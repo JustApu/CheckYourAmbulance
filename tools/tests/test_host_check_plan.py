@@ -87,6 +87,28 @@ class ModulePlanTests(unittest.TestCase):
         )
         self.assertEqual(sum(s["id"].startswith("round-trip-") for s in two["steps"]), 2)
 
+    def test_a_non_integral_or_malformed_count_needs_the_full_validation(self):
+        for count in (1.5, 0.5, float("nan"), float("inf"), "1.5", "1e2", " ", [], {}, "9" * 5000):
+            with self.subTest(count=count):
+                result = host_check_plan.plan([AMBULANCE_PATH], changed_files=count)
+                self.assertEqual(result["scope"], "full")
+        self.assertEqual(
+            host_check_plan.plan([AMBULANCE_PATH], changed_files="1")["scope"], "module"
+        )
+
+    def test_a_migration_another_module_depends_on_plans_only_its_own_migration_tests(self):
+        result = make_plan("cya/checks/migrations/0099_example.py")
+        step = next(s for s in result["steps"] if s["id"] == "dependent-migrations-inventory")
+        for label in CONTRACT.migration_labels("inventory"):
+            self.assertIn(label, step["command"])
+        self.assertNotIn("cya.inventory ", step["command"] + " ")
+        self.assertNotIn("cya.vehicle_checks", step["command"])
+        # The reverse needs nothing of Ambulance checks, and a non-migration change neither.
+        ids = [s["id"] for s in make_plan("cya/inventory/migrations/0099_example.py")["steps"]]
+        self.assertFalse([i for i in ids if i.startswith("dependent-migrations-")])
+        ids = [s["id"] for s in make_plan(AMBULANCE_PATH)["steps"]]
+        self.assertFalse([i for i in ids if i.startswith("dependent-migrations-")])
+
     def test_a_changed_registry_plans_the_audit_verification_without_a_round_trip(self):
         ids = [step["id"] for step in make_plan("cya/inventory/registry.py")["steps"]]
         self.assertIn("audit", ids)

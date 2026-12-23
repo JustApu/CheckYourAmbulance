@@ -375,12 +375,16 @@ class EdgeScannerTests(unittest.TestCase):
     }
 
     def test_a_module_test_needs_the_uses_declaration(self):
+        # Documented rule (docs/modules.md): a test import needs a declaration, not a facade.
         path, source = (
             "cya/inventory/tests/test_x.py",
             "from cya.checklists.models import Vehicle\n",
         )
         self.assertEqual(self.module_failures(source, path=path), ())
         self.assertTrue(self.module_failures(source, path=path, uses=False))
+        # Outside tests a uses declaration never excuses a private import.
+        failures = self.module_failures(source, path="cya/inventory/source.py")
+        self.assertEqual({reason for _edge, reason in failures}, {"module import bypasses facade"})
 
     def test_a_public_import_between_modules_needs_the_uses_declaration(self):
         source = "from cya.vehicle_checks.facade import vehicle\n"
@@ -452,6 +456,10 @@ class EdgeScannerTests(unittest.TestCase):
             "SCHEMA_LINKS = ({'from': 'a'},)\n",
             'SCHEMA_LINKS = ({"from": "a", "target": "Cya_X.Y", "spec": "SPEC 1 z"},)\n',
             'SCHEMA_LINKS = ({"from": "a", "target": "cya_x.y", "spec": "no spec"},)\n',
+            # A repeated assignment (the last would win) and a repeated row are refused.
+            f"SCHEMA_LINKS = ({entry},)\nSCHEMA_LINKS = ()\n",
+            f"SCHEMA_LINKS = ()\nSCHEMA_LINKS = ({entry},)\n",
+            f"SCHEMA_LINKS = ({entry}, {entry})\n",
         ):
             with self.subTest(bad=bad):
                 write(self.root, "cya/vehicle_checks/registry.py", bad)

@@ -677,6 +677,35 @@ class MigrationRoutingTests(unittest.TestCase):
         self.assertEqual(decision["django-lanes"], ("vehicle_checks",))
         self.assertEqual(decision["django-exclude-tags"], ())
 
+    def test_a_non_integral_or_malformed_count_runs_everything(self):
+        for count in (
+            1.5,
+            2999.9,
+            0.5,
+            float("nan"),
+            float("inf"),
+            -1,
+            "1.5",
+            "1e2",
+            "٣",
+            " ",
+            [],
+            {},
+            "9" * 5000,
+        ):
+            with self.subTest(count=count):
+                decision = ci_lanes.classify([TEMPLATE], changed_files=count)
+                self.assertEqual(decision["django-mode"], "full")
+                self.assertIn("changed-file count", decision["reason"])
+        for count in (1, 2999, "7", " 7 "):
+            with self.subTest(count=count):
+                self.assertEqual(
+                    ci_lanes.classify([TEMPLATE], changed_files=count)["django-mode"], "focused"
+                )
+        self.assertIsNone(ci_lanes.parse_count(1.0))
+        self.assertIsNone(ci_lanes.parse_count(True))
+        self.assertEqual(ci_lanes.parse_count(12), 12)
+
     def test_a_migration_another_module_depends_on_adds_its_declared_migration_tests(self):
         decision = classify(["cya/checks/migrations/0099_example.py"])
         self.assertEqual(decision["django-lanes"], ("vehicle_checks",))

@@ -532,10 +532,14 @@ def load_schema_links(root, module_keys):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         value = ()
+        assignments = 0
         for node in tree.body:
             if isinstance(node, ast.Assign) and any(
                 isinstance(t, ast.Name) and t.id == "SCHEMA_LINKS" for t in node.targets
             ):
+                assignments += 1
+                if assignments > 1:
+                    raise ManifestError(f"{key} assigns SCHEMA_LINKS more than once")
                 try:
                     value = ast.literal_eval(node.value)
                 except ValueError as error:
@@ -551,6 +555,9 @@ def load_schema_links(root, module_keys):
                 or not entry["spec"].startswith("SPEC ")
             ):
                 raise ManifestError(f"{key} SCHEMA_LINKS has a malformed entry: {entry!r}")
+        rows = [tuple(sorted(entry.items())) for entry in value]
+        if len(set(rows)) != len(rows):
+            raise ManifestError(f"{key} SCHEMA_LINKS repeats an entry")
         links[key] = value
     return links
 

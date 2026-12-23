@@ -37,6 +37,8 @@ strings, migration dependencies, and template includes/extends. The rules for a 
   the registry names and `cya.routing.registries` resolves.
 - A module, or the shared stored-file code, imports another module only through
   `cya.<key>.facade` or `cya.<key>.registry`. A `uses` declaration does not excuse a private import.
+  Test modules are the exception: a test of one module may import another module's code (and its
+  test support) when the first module declares `uses` for it.
 - A registered hook points into its own module's facade.
 
 Every other dependency needs a declaration, and a module-to-module dependency needs two:

@@ -111,7 +111,7 @@ The full Django job has a 30-minute cap. On 2026-12-17 PR #707's ready-head run 
 
 ## Issue #692: the inventory lane
 
-Issue #725 generalized this lane to every module with a manifest; the details below stay true for Inventory, and [Issue #725: module lanes](#issue-725-module-lanes) is the current rule.
+Issue #725 generalized this lane to every module with a manifest. This section records how the Inventory lane worked when it was introduced; where it differs, for example in its table's last row (a PR touching Inventory and another module now runs the union of only those modules' lanes) and in the statement that an Inventory path without focused coverage runs every lane, [Issue #725: module lanes](#issue-725-module-lanes) supersedes it.
 
 Which suite runs when:
 
@@ -120,12 +120,12 @@ Which suite runs when:
 | Push to `main`, manual dispatch, nightly schedule | Full suite, every shard, migration tests included. |
 | Pull request whose every path is under `cya/inventory/` (code, tests, templates, static files, migrations), `docs/data-model-contracts.md`, or neutral (documentation such as `docs/inventory-*.md`, issue templates) | Inventory lane: one focused job. |
 | Pull request with documentation only, `docs/inventory-*.md` included | No Django job. |
-| Pull request with any other path as well, core or another module | The rules above, as before: usually the full suite. |
+| Pull request with any other path as well, core or another module | Superseded by issue #725: the union of the touched modules' lanes, or the full suite when any path is core, shared, tooling or unowned. |
 
 The inventory lane runs the `cya.inventory` tests and these contract tests, which collect what the module registers: `cya.tests.test_audit_integrity_db`, `cya.tests.test_audit_schema`, `cya.tests.test_cross_organization_isolation`, `cya.tests.test_shell`, `cya.routing.tests`, `cya.routing.test_modules` and `cya.view_as.test_routes`; the core tests of the code that uses inventory, `cya.authorization.test_custom_role_module`, `cya.authorization.test_custom_roles` and `cya.routing.test_module_console`; and the audit helper tests `tests.test_contract_manifest`, `tests.test_audit_enforcement` and `tests.test_audit_grants`, which read the audit table lists that now include the inventory module's own (`lane_labels("inventory")` in `tools/ci_lanes.py`). They run as labels of the lane's Django job; the workflow's separate `tests/` step still runs only in full mode. Shard 1's other steps run as in every Django job: lint and format, the system checks, the missing-migration check and the migrations.
 
 - **Migration tests.** The audit lifecycle tests in `cya.tests.test_audit_integrity_db` and the populated condition migration tests in `cya.inventory.tests.test_property_condition_migration` (issue #617) carry the `migration_rollback` tag. The lane leaves them out unless the pull request changes a migration input (`is_migration_input`), for example a file in `cya/inventory/migrations/`. The tool tests check that every tagged test module is inside the lane's labels, so an inventory migration reaches every tagged test, as a full run would.
-- **Templates and client files.** Inventory UI paths follow the UI rules above, with the lane's labels as the app's focused set: an HTML template adds the browser smoke; a script or style file without a harness or browser route runs every lane. Outside the lane, an inventory template still has no focused coverage and runs every lane.
+- **Templates and client files.** Inventory UI paths follow the UI rules above, with the lane's labels as the app's focused set: an HTML template adds the browser smoke; a script or style file without a harness or browser route runs every lane. Superseded by issue #725: a module page without a focused suite uses that module's lane labels.
 - **The contracts document.** Nearly every inventory feature adds a table and its row in `docs/data-model-contracts.md`, a document a server test reads. With inventory paths it stays in the lane, whose labels include its reader, `tests.test_contract_manifest` (the manifest's `documents`; the tool tests check that every reader is in the labels). Alone, or with any path outside the lane, it still runs the full suite, and the other server documents always do.
 - **Safety net.** Core tests not in the labels run on `main` and nightly only, for example tests of other core code that imports inventory modules.
 
@@ -209,7 +209,9 @@ module's `host_checks.serial` labels (its lane labels when it declares none). An
 appears only for the test labels it declares in `uses` for a changed provider. It prints the
 full host validation for core, shared, tooling, full-suite and unowned paths, `deploy/**`,
 `requirements/**`, settings, a changed manifest, an invalid contract, a missing or possibly
-incomplete list, and `--release`, and nothing for documentation only. A release candidate always
+incomplete list, and `--release`, and nothing for documentation only. A changed migration that another module's apps
+depend on also lists that module's own migration tests (`dependent-migrations-<key>`), as the
+classifier does, and nothing else of that module. A release candidate always
 gets the full host validation ([deployment runbook](deployment-runbook.md#post-deploy-checks)).
 `tools/module_lane.py --labels <key|core>` prints a lane's labels for a local run.
 

@@ -384,6 +384,24 @@ def _lane_only(paths, contract):
     return touched
 
 
+def parse_count(value):
+    """The changed-file count as an int, or None for anything but a whole number.
+
+    A bool, a float (1.5 would otherwise truncate to 1), None and text that is not plain digits
+    are all refused.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        try:
+            return int(value.strip())
+        except ValueError:  # more digits than the interpreter converts
+            return None
+    return None
+
+
 def classify(paths, query_failed=False, changed_files=None, root=None):
     """Return the lane decision for an iterable of changed paths.
 
@@ -392,11 +410,8 @@ def classify(paths, query_failed=False, changed_files=None, root=None):
     decision fails closed.
     """
     paths = [p.strip() for p in paths if p.strip()]
-    try:
-        count = int(changed_files)
-    except (TypeError, ValueError):
-        count = None
-    if isinstance(changed_files, bool) or count is None or count < 0 or count >= FILE_LIST_LIMIT:
+    count = parse_count(changed_files)
+    if count is None or count < 0 or count >= FILE_LIST_LIMIT:
         return _decision(
             full=True,
             client=True,

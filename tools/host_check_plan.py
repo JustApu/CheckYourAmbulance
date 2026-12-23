@@ -70,17 +70,8 @@ def plan(paths, *, release=False, query_failed=False, changed_files=None, root=N
     paths = sorted({p.strip() for p in paths if p.strip()})
     if release:
         return _full_plan("a release candidate always gets the full host validation")
-    try:
-        count = int(changed_files)
-    except (TypeError, ValueError):
-        count = None
-    if (
-        query_failed
-        or not paths
-        or isinstance(changed_files, bool)
-        or count is None
-        or not 0 <= count < ci_lanes.FILE_LIST_LIMIT
-    ):
+    count = ci_lanes.parse_count(changed_files)
+    if query_failed or not paths or count is None or not 0 <= count < ci_lanes.FILE_LIST_LIMIT:
         return _full_plan("the changed-file list may be missing or incomplete")
     contract, error = ci_lanes.load_contract(root)
     if error is not None:
@@ -125,6 +116,20 @@ def plan(paths, *, release=False, query_failed=False, changed_files=None, root=N
                 f"{MANAGE} migrate {app} <previous migration>; {MANAGE} migrate {app}",
             )
         )
+    dependents = []
+    for path in migrations:
+        for other in contract.dependent_modules(owners[path]):
+            labels = contract.migration_labels(other)
+            if labels and other not in dependents:
+                dependents.append(other)
+                steps.append(
+                    _step(
+                        f"dependent-migrations-{other}",
+                        f"A migration the {other} module's apps depend on changed: run only "
+                        f"the {other} module's own migration tests, serially.",
+                        f"{MANAGE} test {' '.join(labels)} --noinput",
+                    )
+                )
     if migrations or registries:
         steps.append(
             _step(
