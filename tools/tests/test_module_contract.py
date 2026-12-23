@@ -1,3 +1,4 @@
+import ast
 import sys
 import tempfile
 import unittest
@@ -6,6 +7,7 @@ from pathlib import Path
 from cya.routing.registries import resolve
 from tools.module_contract import (
     ManifestError,
+    _call_variants,
     check_edges,
     label_exists,
     load_manifest,
@@ -586,6 +588,51 @@ class EdgeScannerTests(unittest.TestCase):
                 ),
                 (),
             )
+
+    def test_an_incomplete_relative_name_keeps_its_known_prefix(self):
+        # A relative name with a run-time tail still resolves against a literal package up to
+        # the part that is written out: ".stock" + suffix can be the private module itself.
+        for source in (
+            "from importlib import import_module\nimport_module('.stock' + suffix, package='cya.vehicle_checks')\n",
+            "from importlib import import_module\nimport_module('.stock' + suffix, 'cya.vehicle_checks')\n",
+            "from importlib import import_module\nimport_module(name='.stock' + suffix, package='cya.vehicle_checks')\n",
+        ):
+            for path, reason in self.SOURCES:
+                with self.subTest(path=path, source=source):
+                    failures = self.module_failures(source, path=path)
+                    self.assertEqual({found for _edge, found in failures}, {reason})
+
+    def test_every_order_and_pairing_of_a_set_of_five_is_judged(self):
+        # '.stock' first and the package second is one of the 120 orders of this set.
+        source = (
+            "from importlib import import_module\n"
+            "import_module(*{'.stock', 'a', 'b', 'c', 'cya.vehicle_checks'})\n"
+        )
+        for path, reason in self.SOURCES:
+            with self.subTest(path=path):
+                failures = self.module_failures(source, path=path)
+                self.assertEqual({found for _edge, found in failures}, {reason})
+
+    def test_an_expansion_that_is_too_large_to_judge_fails_closed(self):
+        write(self.root, "cya/__init__.py")
+        stars = ", ".join("*{'a', 'b'}" for _ in range(30))
+        six_items = "*{'a', 'b', 'c', 'd', 'e', 'f'}"
+        for call in (stars, six_items):
+            source = f"from importlib import import_module\nimport_module({call})\n"
+            tree = ast.parse(source)
+            node = next(item for item in ast.walk(tree) if isinstance(item, ast.Call))
+            self.assertIsNone(_call_variants(node))
+            for path, _reason in self.SOURCES:
+                failures = self.module_failures(source, path=path)
+                self.assertEqual(
+                    {found for _edge, found in failures},
+                    {"dynamic import under cya/ cannot be checked"},
+                )
+
+    def test_a_small_set_is_still_expanded_exactly(self):
+        node = ast.parse("f(*{'a', 'b', 'c'}, *{'d', 'e'})").body[0].value
+        self.assertEqual(len(_call_variants(node)), 12)
+        self.assertEqual(len(_call_variants(ast.parse("f(*{'a'})").body[0].value)), 1)
 
     def test_a_name_known_only_at_run_time_is_the_documented_limit(self):
         # docs/modules.md: a module name that no literal reaches cannot be checked statically.

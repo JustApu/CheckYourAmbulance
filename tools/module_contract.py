@@ -6,6 +6,7 @@ import ast
 import copy
 import importlib.util
 import itertools
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
@@ -438,20 +439,31 @@ def _multi_item_set_stars(call):
     ]
 
 
+_MAX_SET_ITEMS = 5
+_MAX_VARIANTS = 256
+
+
 def _call_variants(call):
     """The call, plus one copy for each order a multi-item ``*{...}`` set can iterate in (a set
-    has no source order), so that every first argument it can supply is judged."""
-    count = len(_multi_item_set_stars(call))
-    if not count:
+    has no source order), so that every first argument it can supply, and every pairing of
+    arguments, is judged.
+
+    The work is bounded: a set of more than ``_MAX_SET_ITEMS`` items, or more than
+    ``_MAX_VARIANTS`` combinations of orders in one call, returns None. The caller then fails
+    closed (the call may load any module) instead of expanding it.
+    """
+    stars = _multi_item_set_stars(call)
+    if not stars:
         return [call]
-    orders = []
-    for star in _multi_item_set_stars(call):
-        elts = star.value.elts
-        orders.append(
-            list(itertools.permutations(elts))
-            if len(elts) <= 4
-            else [tuple(elts[i:] + elts[:i]) for i in range(len(elts))]
-        )
+    combinations = 1
+    for star in stars:
+        items = len(star.value.elts)
+        if items > _MAX_SET_ITEMS:
+            return None
+        combinations *= math.factorial(items)
+        if combinations > _MAX_VARIANTS:
+            return None
+    orders = [list(itertools.permutations(star.value.elts)) for star in stars]
     variants = []
     for choice in itertools.product(*orders):
         copy_call = copy.deepcopy(call)
@@ -482,10 +494,12 @@ def _loaded_module(call, loader_names):
     if text.startswith("."):
         package = args[1] if len(args) > 1 else keywords.get("package")
         package_text, package_complete = _static_string(package) if package else (None, False)
-        if not (complete and package_complete):
+        if not package_complete:
             return None, False
         try:
-            return importlib.util.resolve_name(text, package_text), True
+            # An incomplete name keeps its known prefix: ".stock" + suffix is read as far as
+            # ".stock" resolves, and what it can reach is that module's package.
+            return importlib.util.resolve_name(text, package_text), complete
         except (ImportError, ValueError, TypeError):
             return None, False
     return text, complete
@@ -510,10 +524,13 @@ def _loaded_object(call, loader_names):
     refused."""
     if not isinstance(call, ast.Call):
         return None
+    variants = _call_variants(call)
+    if variants is None:
+        # Too many orders to judge one by one: it may return any module of cya, so only the
+        # top-level package is known, which is never a public face.
+        return "cya" if _called_name(call.func) in loader_names else None
     found = [
-        dotted
-        for variant in _call_variants(call)
-        if (dotted := _loaded_object_in_order(variant, loader_names))
+        dotted for variant in variants if (dotted := _loaded_object_in_order(variant, loader_names))
     ]
     if not found:
         return None
@@ -770,8 +787,14 @@ def scan_edges(root, owners):
                 and node.func.value.id == "registries"
             )
             if function in loader_names or is_registry_resolve:
-                for variant in _call_variants(node):
-                    text, complete = _loaded_module(variant, loader_names)
+                variants = _call_variants(node)
+                if variants is None:
+                    # Too many set orders to judge one by one: fail closed, as for a name that
+                    # starts at "cya." and may reach any module.
+                    pairs = [("cya.", False)]
+                else:
+                    pairs = [_loaded_module(variant, loader_names) for variant in variants]
+                for text, complete in pairs:
                     if not text:
                         continue
                     # A name built from literals is read whole; "cya.inventory." + name is read

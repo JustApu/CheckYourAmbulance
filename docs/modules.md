@@ -51,11 +51,13 @@ test files, refused with the same reasons):
   `**{...}` expansions of the
   arguments are read through (a later key wins, as at run time; a multi-item set has no order, so
   every item is tried as the first argument, and a name or attribute chain taken from such a call
-  is read from the common package of the possible modules, so private names are refused);
+  is read from the common package of the possible modules, so private names are refused. A set of
+  more than five items, or a call whose set orders multiply past 256, is not expanded one order at
+  a time: it is refused like a name that starts at `cya.`, and the work stays bounded);
 - the same call under another name: `from importlib import import_module as load`, or
   `load = importlib.import_module`;
 - a name built from literals (`"cya.inventory." + "stock"`, an f-string without a placeholder).
-  A literal prefix followed by a run-time part (`"cya.inventory." + name`) is read as far as it
+  A literal prefix followed by a run-time part (`"cya.inventory." + name`, or a relative `".stock" + name` with a literal `package`) is read as far as it
   goes, and what it can reach is the module's package, which is never a public face, so it is
   refused. A prefix that is only `"cya."` can reach any module (its package is core's), so it is refused
   for every source outside tests. A name written as a literal in a `**{...}` mapping that is
