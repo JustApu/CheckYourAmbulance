@@ -22,6 +22,7 @@ from cya.inventory.models import (
     InventoryCount,
     InventoryCountEvent,
     InventoryDiscrepancyEvent,
+    InventoryGrant,
     InventoryTransferShortfall,
     PropertyAssignmentEvent,
     PropertyIncidentEvent,
@@ -331,6 +332,19 @@ class CountNoticeTests(NoticeMixin, CountCase):
         ):
             self.assertEqual(notices.count_differences(row), 1)
         self.assertEqual(len(queries), 1)
+
+    def test_a_notice_stops_showing_once_the_recipient_loses_access(self):
+        count_id = self.open()["count_id"]
+        self.record(count_id, [self.identity(3)])
+        self.finish(count_id)
+        user = User.objects.get(pk=self.supervisor.pk)
+        with inventory_on(self.org):
+            self.assertEqual(len(inbox.inbox(user)["items"]), 1)
+            self.assertEqual(inbox.unread_count(user), 1)
+            InventoryGrant.objects.all().delete()  # access revoked after the notice was queued
+            self.assertEqual(inbox.inbox(user), {"items": [], "truncated": False})
+            self.assertEqual(inbox.unread_count(user), 0)
+        self.assertTrue(self.notices("inventory.count_awaiting_review"))  # the row is kept
 
     def test_a_differing_spot_count_awaits_review(self):
         body = self.invoke(counts.spot_count, line=self.identity(3)).body
