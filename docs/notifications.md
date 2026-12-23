@@ -356,7 +356,7 @@ owner's input before production, not before this mechanism merges.
 `cya.notifications.commands`: `set_policy` (administrator only,
 `configure_schedules_thresholds_notifications`), `set_preference` (own preference, any role holder)
 and `mark_read` (recipient only; another user's item looks absent). Reads are `inbox.inbox`,
-`inbox.unread_count` and `delivery.failures`; each filters by the caller's own user and
+`inbox.unread_summary` (and `inbox.unread_count`, its count alone) and `delivery.failures`; each filters by the caller's own user and
 organization server-side.
 
 ## HTTP endpoints
@@ -368,7 +368,7 @@ it (a replay returns the first result; reuse with different content is `409 OPER
 
 | Route | Who | Meaning |
 |---|---|---|
-| `GET /api/v1/notifications?limit=&unread=1` | any role holder | The caller's own in-app items, newest first (default 50, maximum 200), each with a deep link and read flag, plus `unread_count`. |
+| `GET /api/v1/notifications?limit=&unread=1` | any role holder | The caller's own in-app items, newest first (default 50, maximum 200), each with a deep link and read flag, plus `unread_count` and `unread_count_capped`. Inventory items are re-checked against the reader's current access on every read, over at most the newest 1,000 rows; when `unread_count_capped` is true, `unread_count` is a lower bound and must be shown as N or more. |
 | `POST /api/v1/notifications/{id}/reads` | the recipient | Mark one item read. Another user's or an email item is `404`; repeating returns `ALREADY_READ`. |
 | `GET`/`POST /api/v1/notification-preferences` | any role holder | Own optional switches, each with its `frequency`; an inventory email may take `DAILY` or `WEEKLY` (optional `frequency` field). Setting a mandatory pair off is `409 MANDATORY_EVENT`. |
 | `GET`/`POST /api/v1/notification-policy` | Administrator | List or set mandatory event/channel pairs; audited. |

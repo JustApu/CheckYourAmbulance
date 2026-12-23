@@ -88,11 +88,20 @@ def inbox(user, *, limit=DEFAULT_LIMIT, unread_only=False):
     }
 
 
-def unread_count(user):
-    """Unread items the user may still see (counted over at most ``MAX_SCAN`` newest rows)."""
+def unread_summary(user):
+    """(count, capped): the unread items the user may still see among the newest ``MAX_SCAN`` rows.
+
+    When ``capped`` is true the count is a lower bound (the user has at least this many, and
+    possibly more); a caller must show it as "N or more", never as exact.
+    """
     read = NotificationRead.objects.filter(outbox=OuterRef("pk"))
-    found, _ = _visible(_own(user).filter(~Exists(read)), user, MAX_SCAN)
-    return len(found)
+    found, capped = _visible(_own(user).filter(~Exists(read)), user, MAX_SCAN + 1)
+    return len(found), capped
+
+
+def unread_count(user):
+    """Unread items the user may still see; a lower bound when ``unread_summary`` says capped."""
+    return unread_summary(user)[0]
 
 
 def preferences(user):

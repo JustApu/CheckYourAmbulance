@@ -110,7 +110,7 @@ def notifications(request):
         return _reply(400, "MALFORMED_REQUEST", correlation_id, [("$", "INVALID_FIELDS")])
     try:
         page = inbox.inbox(user, limit=int(limit), unread_only=unread == "1")
-        unread_total = inbox.unread_count(user)
+        unread_total, unread_capped = inbox.unread_summary(user)
     except ValueError:
         return _reply(400, "MALFORMED_REQUEST", correlation_id, [("limit", "INVALID")])
     except DatabaseError:
@@ -118,7 +118,13 @@ def notifications(request):
     for item in page["items"]:
         item["recorded_at"] = _stamp(item["recorded_at"])
     return JsonResponse(
-        {"status": "OK", "correlation_id": correlation_id, "unread_count": unread_total, **page}
+        {
+            "status": "OK",
+            "correlation_id": correlation_id,
+            "unread_count": unread_total,
+            "unread_count_capped": unread_capped,
+            **page,
+        }
     )
 
 

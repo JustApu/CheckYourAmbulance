@@ -1,5 +1,6 @@
 """In-app inbox: per-user scope, mark read, bounds."""
 
+from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, transaction
@@ -66,6 +67,13 @@ class InboxTests(NotificationCase):
         for bad in (0, 201, True, "5"):
             with self.subTest(bad), self.assertRaises(ValueError):
                 inbox.inbox(self.crew, limit=bad)
+
+    def test_an_unread_count_past_the_scan_bound_says_it_is_a_lower_bound(self):
+        for _ in range(3):
+            self.emit(user_ids=[str(self.crew.pk)])
+        self.assertEqual(inbox.unread_summary(self.crew), (3, False))
+        with mock.patch.object(inbox, "MAX_SCAN", 2):
+            self.assertEqual(inbox.unread_summary(self.crew), (2, True))
 
     def test_read_marks_are_append_only(self):
         self.emit(user_ids=[str(self.crew.pk)])
