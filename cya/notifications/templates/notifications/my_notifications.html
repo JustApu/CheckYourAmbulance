@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 {% if unavailable %}
 <div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Your notifications could not be loaded. Reload the page to try again.</p></div></div>
@@ -9,7 +10,7 @@
 {% if recent.items %}
 <ul aria-labelledby="recent-heading">
   {% for item in recent.items %}
-  <li><a href="{{ item.deep_link }}">{{ item.label }}</a>, {{ item.recorded_at|date:"Y-m-d H:i" }}{% if not item.read %} <strong>(unread)</strong>{% endif %}{% if item.mandatory %} (required by your agency){% endif %}</li>
+  <li><a href="{{ item.deep_link }}">{{ item.label }}</a>, {{ item.recorded_at|station_time }}{% if not item.read %} <strong>(unread)</strong>{% endif %}{% if item.mandatory %} (required by your agency){% endif %}</li>
   {% endfor %}
 </ul>
 {% if recent.truncated %}<p>Only the newest {{ recent.items|length }} are shown.</p>{% endif %}
