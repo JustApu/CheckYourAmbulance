@@ -2114,6 +2114,8 @@ migrations. Reversal on a populated database has not been rehearsed.
 
 ### Post-deploy checks
 
+A release candidate always gets the full validation below. `tools/host_check_plan.py` prints the narrower advisory plan for a change inside one module, and `--release` prints this full one; neither replaces these checks for a release.
+
 1. `verify_audit_schema` (schema owner), then `verify_audit_runtime`,
    `for_agencies --all-agencies -- verify_audit_runtime`, `check --fail-level WARNING` and `check --deploy` (runtime), as in
    [Database setup and migrations](#database-setup-and-migrations). All are clean, except that

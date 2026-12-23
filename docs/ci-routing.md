@@ -28,9 +28,9 @@ The vehicle-checks equivalence check preserves baseline behavior while allowing 
 
 The path-trigger policy is:
 
-- CSS-only changes in `BROWSER_CSS` use the deterministic browser smoke. The stack-neutral classifier tests reject Django template delimiters (`{%`, `{{`, `{#`) in each raw CSS source; because the files contain no template tags, the browser receives the same CSS that Django would render. A future template token fails the stack-neutral check, so it cannot bypass Django rendering coverage. The readiness stylesheet is included in the same smoke with synthetic readiness cards. Server-rendered HTML still uses focused Django tests and the browser smoke; only shell leaf templates are focused, while shared `base.html`, `save_state.html`, and unmapped shell templates run the full suite because other apps extend/include them. Client scripts use their mapped offline Node harness and focused owning Django suite. Scripts explicitly registered in `BROWSER_SCRIPTS` are instead executed by the Chromium smoke and run their owning focused Django tests. These UI changes do not deploy to a host.
+- CSS-only changes in a manifest's `ui.browser_css` or in `CORE_BROWSER_CSS` use the deterministic browser smoke. The stack-neutral classifier tests reject Django template delimiters (`{%`, `{{`, `{#`) in each raw CSS source; because the files contain no template tags, the browser receives the same CSS that Django would render. A future template token fails the stack-neutral check, so it cannot bypass Django rendering coverage. The readiness stylesheet is included in the same smoke with synthetic readiness cards. Server-rendered HTML still uses focused Django tests and the browser smoke; only shell leaf templates are focused, while shared `base.html`, `save_state.html`, and unmapped shell templates run the full suite because other apps extend/include them. Client scripts use their mapped offline Node harness and focused owning Django suite. Scripts explicitly registered in a manifest's `ui.browser_scripts` or in `CORE_BROWSER_SCRIPTS` are instead executed by the Chromium smoke and run their owning focused Django tests. These UI changes do not deploy to a host.
 - Issue and pull request templates are repository metadata, not CI configuration (issue #574). Markdown templates were already neutral, like all Markdown. Everything under `.github/ISSUE_TEMPLATE/` is neutral too, including issue template configuration and issue forms (`*.yml` or `*.yaml`). A non-Markdown template file still creates a workflow run, because the `pull_request.paths` filter skips only Markdown, but the classifier then starts no Django, client-script or browser lane. Any other `.github/` path, including workflows and `dependabot.yml`, still runs every lane.
-- Python, migrations, dependencies, CI/deploy configuration, unknown paths, and changed-file lookup failures run the full server matrix, except that a pull request changing only the inventory module runs the inventory lane (issue #692, below). This is required CI coverage; it does not automatically install or deploy to a host.
+- Python, migrations, dependencies, CI/deploy configuration, unknown paths, and changed-file lookup failures run the full server matrix, except that a pull request whose changes are all inside one or more modules runs only those modules' lanes (issues #692 and #725, below). This is required CI coverage; it does not automatically install or deploy to a host.
 - A change to `deploy/**`, runtime/server settings, dependencies, migrations, or the release build is assessed for a throwaway-host check under issue #6 and its runbook before the corresponding release/rehearsal is accepted. Issue #6 requires a deployable build and an owner/operator-provided host.
 - Issue #10 lists issue #6 (host) and issue #7 Part A (restore timing) as dependencies, and its load criteria also require a deployable build and host. Follow the current issue status/dependency record when scheduling its rehearsal. The current-read rehearsal in issue #70 also needs the issue #67 projection and must be scheduled with the issue #10 host owner; do not overlap measurements on the same host/history.
 - Before pilot/full M5 exit, the owner must record completion or an accepted exception for the host/runbook, restore, monitoring and load-verification child issues on M5 tracking issue #2. These are milestone gates; this policy creates no automatic or periodic host run.
@@ -49,7 +49,7 @@ The PR proposes three conservative routing changes:
    Issue #103 extends the same smoke to run the real checklist script with a synthetic checklist API at the same viewport sizes: compartment progress and kit-instance grouping, the flat and attention-filter views, touch targets/overflow, and per-user/session resume isolation. The script records no real user or vehicle data.
    Issue #101 adds `tools/vehicle_landing_smoke.mjs` for the inspection landing page and registers it in `BROWSER_TEST_PATHS`; a change to that test source runs both the full Django suite and browser smoke.
    Issue #107 extends the same cross-device smoke with the deficiency detail summary, visible next action, initially collapsed secondary actions, keyboard expansion/collapse, and the disclosure touch target.
-   The role-administration browser journey reads and executes `cya/authorization/templates/authorization/roles.js`; it checks the staged checkbox change, keyboard review/confirmation, responsive layout and forced-colors styling. This script is listed in `BROWSER_SCRIPTS` and routed to the focused authorization tests plus browser smoke.
+   The role-administration browser journey reads and executes `cya/authorization/templates/authorization/roles.js`; it checks the staged checkbox change, keyboard review/confirmation, responsive layout and forced-colors styling. This script is listed in `CORE_BROWSER_SCRIPTS` and routed to the focused authorization tests plus browser smoke.
 3. Keep HTML and context-bearing client-script changes on the owning focused Django tests. Client scripts use their explicit Node harness or browser-smoke route. Unknown, server, migration, security, authorization, inspection/deficiency, and CI-config paths keep their existing full routing unless a path has a focused route above.
 
 At the time, a CSS-only change started both MariaDB jobs and accounted for 6.8 of the 7.0 runner-minutes in the sampled focused UI workflow. The browser-only route removes those database jobs. The browser job on PR #114 full-check run 42958166677 took 35 seconds (about 0.6 runner-minutes), so the estimated net saving for a CSS-only change is about 6.2 runner-minutes. This estimate subtracts the measured browser cost from the prior UI-run database cost; an actual CSS-only lane total has not yet been observed. Playwright 1.65.0 installs its matching Chromium revision; the downloaded browser archive is not separately verified against a pinned digest. Shared shell templates use the full suite, while the four shell leaf pages use `cya.tests.test_shell`; savings for those leaf pages are estimated pending a representative shell-leaf PR. These are estimates, not promised percentages. Compare new action job durations before claiming observed lane savings.
@@ -101,7 +101,7 @@ The owner deferred options 2 and 3 on 2026-11-16 and asked to revisit them on 20
 - a test module with a tagged class, or a test-support module those modules import, directly or through each other (`MIGRATION_TEST_INPUTS`);
 - the shared test package `cya/testing/`, settings, the database session checks in `cya/core/db.py`, `manage.py`, `pyproject.toml`, dependencies, the tag check, and the classifier and its tests.
 
-The tool tests fail if a tagged module, a test-support module it imports, or a module a migration imports is missing from these lists, and check that no UI focused label reaches a tagged module (the inventory lane's labels do, and that lane passes the tag itself; issue #692). Every fail-closed route also runs the tagged tests: a failed, empty or possibly truncated changed-file query, CI configuration, an unclassified path, and a UI path without focused coverage. A PR that changes migrations therefore keeps the same handoff coverage as before ([issue #158](https://github.com/JustApu/CheckYourAmbulance/issues/158) acceptance criteria).
+The tool tests fail if a tagged module, a test-support module it imports, or a module a migration imports is missing from these lists, and check that no UI focused label reaches a tagged module (a module lane's labels do, and a lane passes the tag itself; issues #692 and #725). Every fail-closed route also runs the tagged tests: a failed, empty or possibly truncated changed-file query, CI configuration, an unclassified path, and a UI path without focused coverage. A PR that changes migrations therefore keeps the same handoff coverage as before ([issue #158](https://github.com/JustApu/CheckYourAmbulance/issues/158) acceptance criteria).
 
 Pushes to `main`, manual dispatches and a new nightly scheduled run (10:23 UTC, `main` only) run the whole suite, including the tagged tests. The trade-off, which is the owner's decision in approving this option: a PR that changes application code without touching any migration input, but still breaks a migration test (for example through a model or service the test uses after reapplying migrations), is caught by the `main` push run or the nightly run after merge, not before. GitHub notifies the author of the most recent change to the schedule when a scheduled run fails, and disables schedules in a public repository after 60 days without repository activity.
 
@@ -110,6 +110,8 @@ Pushes to `main`, manual dispatches and a new nightly scheduled run (10:23 UTC, 
 The full Django job has a 30-minute cap. On 2026-12-17 PR #707's ready-head run [50154367771](https://github.com/JustApu/CheckYourAmbulance/actions/runs/50154367771) reached it: shards 2 and 3 passed after about 27 and 30 minutes, and shard 1 was cancelled at 30 minutes while still testing. Setup and migrations took about 8 of those minutes. The owner chose a fourth shard over a longer cap, so `DJANGO_SHARDS` is now 4. That means 4 full jobs instead of 3. This PR's own full run is the measurement; its shard times are recorded in its pull request.
 
 ## Issue #692: the inventory lane
+
+Issue #725 generalized this lane to every module with a manifest; the details below stay true for Inventory, and [Issue #725: module lanes](#issue-725-module-lanes) is the current rule.
 
 Which suite runs when:
 
@@ -120,11 +122,11 @@ Which suite runs when:
 | Pull request with documentation only, `docs/inventory-*.md` included | No Django job. |
 | Pull request with any other path as well, core or another module | The rules above, as before: usually the full suite. |
 
-The inventory lane runs the `cya.inventory` tests and these contract tests, which collect what the module registers: `cya.tests.test_audit_integrity_db`, `cya.tests.test_audit_schema`, `cya.tests.test_cross_organization_isolation`, `cya.tests.test_shell`, `cya.routing.tests`, `cya.routing.test_modules` and `cya.view_as.test_routes`; the core tests of the code that uses inventory, `cya.authorization.test_custom_role_module`, `cya.authorization.test_custom_roles` and `cya.routing.test_module_console`; and the audit helper tests `tests.test_contract_manifest`, `tests.test_audit_enforcement` and `tests.test_audit_grants`, which read the audit table lists that now include the inventory module's own (`INVENTORY_LABELS` in `tools/ci_lanes.py`). They run as labels of the lane's Django job; the workflow's separate `tests/` step still runs only in full mode. Shard 1's other steps run as in every Django job: lint and format, the system checks, the missing-migration check and the migrations.
+The inventory lane runs the `cya.inventory` tests and these contract tests, which collect what the module registers: `cya.tests.test_audit_integrity_db`, `cya.tests.test_audit_schema`, `cya.tests.test_cross_organization_isolation`, `cya.tests.test_shell`, `cya.routing.tests`, `cya.routing.test_modules` and `cya.view_as.test_routes`; the core tests of the code that uses inventory, `cya.authorization.test_custom_role_module`, `cya.authorization.test_custom_roles` and `cya.routing.test_module_console`; and the audit helper tests `tests.test_contract_manifest`, `tests.test_audit_enforcement` and `tests.test_audit_grants`, which read the audit table lists that now include the inventory module's own (`lane_labels("inventory")` in `tools/ci_lanes.py`). They run as labels of the lane's Django job; the workflow's separate `tests/` step still runs only in full mode. Shard 1's other steps run as in every Django job: lint and format, the system checks, the missing-migration check and the migrations.
 
 - **Migration tests.** The audit lifecycle tests in `cya.tests.test_audit_integrity_db` and the populated condition migration tests in `cya.inventory.tests.test_property_condition_migration` (issue #617) carry the `migration_rollback` tag. The lane leaves them out unless the pull request changes a migration input (`is_migration_input`), for example a file in `cya/inventory/migrations/`. The tool tests check that every tagged test module is inside the lane's labels, so an inventory migration reaches every tagged test, as a full run would.
 - **Templates and client files.** Inventory UI paths follow the UI rules above, with the lane's labels as the app's focused set: an HTML template adds the browser smoke; a script or style file without a harness or browser route runs every lane. Outside the lane, an inventory template still has no focused coverage and runs every lane.
-- **The contracts document.** Nearly every inventory feature adds a table and its row in `docs/data-model-contracts.md`, a document a server test reads. With inventory paths it stays in the lane, whose labels include its reader, `tests.test_contract_manifest` (`INVENTORY_DOCUMENTS`; the tool tests check that every reader is in the labels). Alone, or with any path outside the lane, it still runs the full suite, and the other server documents always do.
+- **The contracts document.** Nearly every inventory feature adds a table and its row in `docs/data-model-contracts.md`, a document a server test reads. With inventory paths it stays in the lane, whose labels include its reader, `tests.test_contract_manifest` (the manifest's `documents`; the tool tests check that every reader is in the labels). Alone, or with any path outside the lane, it still runs the full suite, and the other server documents always do.
 - **Safety net.** Core tests not in the labels run on `main` and nightly only, for example tests of other core code that imports inventory modules.
 
 Inventory registers itself, so a typical inventory pull request touches no core path:
@@ -150,3 +152,63 @@ Core collects module integration data in stable `MODULE_KEYS` order through
 Inventory's `cya.inventory.facade` supplies the core-facing grant and access operations. The
 project keeps every installed application and migration in its shared Django graph; only selected
 test labels are module-specific.
+
+## Issue #725: module lanes
+
+`tools/ci_lanes.py` reads each module's literal manifest (`cya/<key>/manifest.py`) and the
+ownership literals in `tools/module_ownership.py`, with `ast.literal_eval` and without importing
+either, so it runs on plain `python3`. A new module gets its own lane by adding a manifest; the
+classifier needs no change. The rules, in order:
+
+1. A failed or empty file query, a missing, malformed or possibly truncated changed-file count
+   (3,000 or more, or absent), an invalid module contract (reason "module contract invalid") and
+   an ownership error run the full suite and every lane.
+2. Each path has one owner. A path owned by core, shared, tooling, the full suite or nobody, a
+   changed manifest (`cya/<key>/manifest.py`, whoever owns it), CI configuration and the other
+   fail-closed paths of the earlier rules run the full suite, as before.
+3. For each module with a changed path, the lane's labels are its `tests`, `host_checks.serial`,
+   `core_tests`, `integration_tests` and the contract tests (`CONTRACT_TESTS`). Several modules run
+   the union. The shard count is the largest `shards` among the selected modules (1 to
+   `DJANGO_SHARDS`).
+4. A changed Python path of a provider adds the labels each other module declares for it in
+   `uses`, and nothing else of that module. An Ambulance-checks-only change runs no Inventory test,
+   and an Inventory-only change runs only the three Ambulance-checks test modules that import
+   Inventory code.
+5. UI paths follow the earlier rules using the merged maps: a module's `ui.focused` (by app),
+   `ui.harnesses`, `ui.browser_scripts` and `ui.browser_css`, and the core maps that remain in
+   `tools/ci_lanes.py`. A module page with no focused suite of its own uses the module's lane
+   labels; a script or style without a route runs every lane.
+6. A migration keeps the `migration_rollback` tests in the run. A migration that another module's
+   apps depend on (the closure in `MODULE_INSTALL_APPS`) also adds the dependent module's own
+   migration tests, taken from its `migration_test_inputs`, not its whole lane.
+7. Documents a test reads stay in a lane only when the touched module lists them in `documents`;
+   other server documents run the full suite; other documentation runs nothing.
+
+Every value the classifier prints is a validated identifier: a test label must match
+`^(cya|tests)(\.[A-Za-z_][A-Za-z0-9_]*)*$` and name an existing package or module file (so the
+bare `tests` and `cya` labels pass), a lane key `^[a-z][a-z0-9_]*$`, and a shard count an integer
+from 1 to `DJANGO_SHARDS`. A decision with any other value is replaced by the full run. The new
+`django-lanes` output lists the selected lanes, and `--summary` writes the decision to the job's
+step summary.
+
+`checks.yml` repeats the check before it builds the test command: each label and lane key is
+matched against the same patterns, and a rejected value is not echoed into the log. Lane runs use
+the shard count the classifier selects (more than one for Ambulance checks). Pushes to `main`,
+manual dispatch, the nightly schedule and the full-mode steps (the `tests/` helper step and the
+authorization policy step) are unchanged.
+
+### Module-scoped host checks
+
+`tools/host_check_plan.py` is advisory: it prints a checklist from the same path list and runs
+nothing, and no CI job calls it. For changes inside one or more modules it lists `check
+--fail-level WARNING`, `makemigrations --check --dry-run`, a migration round trip for each app with
+a changed migration (schema digests compared before and after), `verify_audit_schema` and
+`verify_audit_runtime` when a registry or a migration changed, and a serial run of each touched
+module's `host_checks.serial` labels (its lane labels when it declares none). Another module
+appears only for the test labels it declares in `uses` for a changed provider. It prints the
+full host validation for core, shared, tooling, full-suite and unowned paths, `deploy/**`,
+`requirements/**`, settings, a changed manifest, an invalid contract, a missing or possibly
+incomplete list, and `--release`, and nothing for documentation only. A release candidate always
+gets the full host validation ([deployment runbook](deployment-runbook.md#post-deploy-checks)).
+`tools/module_lane.py --labels <key|core>` prints a lane's labels for a local run.
+

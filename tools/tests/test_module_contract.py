@@ -34,7 +34,7 @@ def base_manifest(**overrides):
         "integration_tests": (),
         "shards": 1,
         "documents": (),
-        "ui": {"focused": (), "harnesses": {}, "browser_scripts": (), "browser_css": ()},
+        "ui": {"focused": {}, "harnesses": {}, "browser_scripts": (), "browser_css": ()},
         "migration_test_inputs": (),
         "uses": {},
         "host_checks": {"serial": ()},
@@ -46,6 +46,10 @@ def base_manifest(**overrides):
 
 def manifest_source(manifest):
     return "MANIFEST = " + repr(manifest) + "\n"
+
+
+# Built at run time so the repository-wide edge scan does not read these fixtures as links.
+CHECKLISTS = "cya_" + "checklists"
 
 
 class ManifestLoaderTests(unittest.TestCase):
@@ -121,7 +125,7 @@ class ManifestLoaderTests(unittest.TestCase):
 
     def test_rejects_bad_ui_host_uses_and_integration_shapes(self):
         cases = (
-            base_manifest(ui={"focused": (), "harnesses": {}}),
+            base_manifest(ui={"focused": {}, "harnesses": {}}),
             base_manifest(host_checks={"wrong": ()}),
             base_manifest(host_checks={"serial": ("cya.missing.test",)}),
             base_manifest(uses=()),
@@ -364,9 +368,9 @@ class EdgeScannerTests(unittest.TestCase):
 
     LINKS = {
         "vehicle_checks": (
-            {"from": "inventory", "target": "cya_checklists.vehicle", "spec": "SPEC 10.13 x"},
-            {"from": "inventory", "target": "cya_checklists", "spec": "SPEC 10.13 x"},
-            {"from": "shared", "target": "cya_checklists.vehicle", "spec": "SPEC 10.13 x"},
+            {"from": "inventory", "target": f"{CHECKLISTS}.vehicle", "spec": "SPEC 10.13 x"},
+            {"from": "inventory", "target": CHECKLISTS, "spec": "SPEC 10.13 x"},
+            {"from": "shared", "target": f"{CHECKLISTS}.vehicle", "spec": "SPEC 10.13 x"},
         )
     }
 
@@ -415,7 +419,7 @@ class EdgeScannerTests(unittest.TestCase):
     def test_a_schema_link_entry_names_its_direction(self):
         wrong = {
             "vehicle_checks": (
-                {"from": "shared", "target": "cya_checklists.vehicle", "spec": "SPEC 10.13 x"},
+                {"from": "shared", "target": f"{CHECKLISTS}.vehicle", "spec": "SPEC 10.13 x"},
             )
         }
         source = 'MODEL = "cya_checklists.Vehicle"\n'
@@ -430,7 +434,7 @@ class EdgeScannerTests(unittest.TestCase):
             "vehicle_checks": ("cya/vehicle_checks/", "cya/checklists/"),
         }
         edges = scan_edges(self.root, owners)
-        stale = {"from": "inventory", "target": "cya_checklists.item", "spec": "SPEC 10.13 x"}
+        stale = {"from": "inventory", "target": f"{CHECKLISTS}.item", "spec": "SPEC 10.13 x"}
         links = {"vehicle_checks": (*self.LINKS["vehicle_checks"][:1], stale)}
         self.assertEqual(stale_schema_links(edges, owners, links), (("vehicle_checks", stale),))
 
