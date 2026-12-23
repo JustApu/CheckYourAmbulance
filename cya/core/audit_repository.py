@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from cya.accounts.models import Organization, User
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.inventory.registry import AUDIT_TARGET_MODELS as INVENTORY_AUDIT_TARGETS
+from cya.routing import registries
 from tools.command_identity import canonical_uuid, receipt_identity, worker_operation_id
 
 CANONICAL_ROLES = frozenset(
@@ -213,24 +213,10 @@ def append_audit(
             "ORGANIZATION": Organization,
             "COMMAND_RECEIPT": CommandReceipt,
         }
-        if target_type in INVENTORY_AUDIT_TARGETS:
-            # The inventory module registers its target types (issue #692); its models are
-            # imported only for their own target types, as below.
-            from cya.inventory import models as inventory_models
-
-            targets[target_type] = getattr(inventory_models, INVENTORY_AUDIT_TARGETS[target_type])
-        if target_type in {"DEFICIENCY", "DEFICIENCY_PHOTO", "STORED_FILE"}:
-            # Import these models only for their target types so core's audit writer stays
-            # independent of the deficiencies app for all existing audit events.
-            from cya.deficiencies.models import Deficiency, DeficiencyPhoto, StoredFile
-
-            targets.update(
-                {
-                    "DEFICIENCY": Deficiency,
-                    "DEFICIENCY_PHOTO": DeficiencyPhoto,
-                    "STORED_FILE": StoredFile,
-                }
-            )
+        audit_target_models = registries.merged_mapping("AUDIT_TARGET_MODELS")
+        if target_type in audit_target_models:
+            # Modules register dotted model paths; import only the model used by this event.
+            targets[target_type] = registries.resolve(audit_target_models[target_type])
         if target_type not in targets:
             raise ValidationError("unregistered audit target type")
         if target_type == "ORGANIZATION":

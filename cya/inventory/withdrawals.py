@@ -20,13 +20,16 @@ line's location, before and after the change (MOV-5), and *view stock* there to 
 an empty draft needs withdraw at one active location or more. Others find a draft absent; a
 posted or discarded withdrawal is seen with view stock at one of its lines' locations.
 
-**Posting and overdraw (MOV-6, LED-4).** Posting is effective now: there is no backdated
-withdrawal here, so the LCR-2 refusal of a backdated overdraw cannot arise. Each confirmed group
-gives up its confirmed quantity, or what it holds by then if that is less: its balance floors at
-zero (``ledger.prepare_posting(floor_at_zero=True)``). A group that has become expired,
-quarantined or in transit since the draft is refused, not floored: no override issues expired
-stock. Each line records what was removed and what was overdrawn, the quantity taken less what
-was removed; for an overdrawn line an OVERDRAW discrepancy is opened in the same command for
+**Posting and overdraw (MOV-6, LED-4).** A withdrawal posted effective now gives up, from each
+confirmed group, its confirmed quantity, or what it holds by then if that is less: its balance
+floors at zero (``ledger.prepare_posting(floor_at_zero=True)``). A withdrawal backdated under the
+agency's window (``effective_at``, LCR-3; issue #597) never floors: every line must be fully
+picked, and each group must have held its pick at the effective instant and at every later one,
+or the withdrawal is refused (``INSUFFICIENT_STOCK``, LCR-2) and stays a draft. A group that is
+expired at the effective instant (on the agency's date then), or quarantined or in transit now,
+is refused, not floored: no override issues expired stock. Each line records what was removed
+and what was overdrawn, the quantity taken less what was removed (only a withdrawal effective now
+can overdraw); for an overdrawn line an OVERDRAW discrepancy is opened in the same command for
 that quantity (DSC-1), naming the posted transaction. When no line removes anything (the record
 says there is none) the withdrawal still posts, with no ledger transaction, and its discrepancies
 name no transaction; the line links its discrepancy either way, and the history records both.
@@ -54,11 +57,10 @@ from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
-from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
-from cya.deficiencies.models import Deficiency
 from cya.inventory import (
     allocation,
+    backdating,
     discrepancies,
     holds,
     item_catalog_map,
@@ -83,6 +85,8 @@ from cya.inventory.models import (
 from cya.inventory.receiving import Access, _plain, _revision, _run, instant
 from cya.routing.modules import BOTH, VEHICLE_CHECKS, agency_modules, has_module
 from cya.shell import navigation
+from cya.vehicle_checks.facade import problems
+from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
 HEADER_FIELDS = frozenset(
     {"destination", "custom_destination_id", "vehicle_id", "destination_text", "notes"}
@@ -160,9 +164,7 @@ def linkable_deficiency(organization_id, deficiency_id, user=None):
     except (TypeError, ValueError):
         return None
     found = (
-        Deficiency.objects.filter(organization_id=organization_id, pk=deficiency_id)
-        .select_related("vehicle", "item")
-        .first()
+        problems(organization_id).filter(pk=deficiency_id).select_related("vehicle", "item").first()
     )
     if found is None or found.item_id is None:
         return None
@@ -323,7 +325,7 @@ def _check_header(org_id, values, current=None):
         if vehicles_offered(org_id):
             if values["vehicle_id"] is None or values["destination_text"]:
                 raise CommandRefused("VEHICLE_REQUIRED")
-            row = Vehicle.objects.filter(organization_id=org_id, pk=values["vehicle_id"]).first()
+            row = vehicle_rows(org_id).filter(pk=values["vehicle_id"]).first()
             if row is None:
                 raise CommandRefused("VEHICLE_NOT_FOUND")
             kept = current is not None and str(current.vehicle_id) == str(row.pk)
@@ -358,7 +360,7 @@ def _base_quantity(org_id, line):
     return entered["base_quantity"]
 
 
-def _suggestion(user, line, quantity):
+def _suggestion(user, line, quantity, as_of=None):
     return allocation.suggest(
         user,
         operation="WITHDRAWAL",
@@ -366,17 +368,20 @@ def _suggestion(user, line, quantity):
         variant_id=line["variant_id"],
         location_id=line["location_id"],
         quantity=quantity,
+        effective_at=as_of,
     )
 
 
-def _select(user, org_id, lines):
-    """Each line's base quantity and confirmed groups, checked against current stock (MOV-2)."""
+def _select(user, org_id, lines, as_of=None):
+    """Each line's base quantity and confirmed groups, checked against current stock (MOV-2).
+
+    Expiry is judged at ``as_of`` when the draft is chosen for an earlier posting (LCR-3)."""
     groups = set()
     for line in lines:
         base = _base_quantity(org_id, line)
         line["base_quantity"] = base
         if not line["picks"]:
-            if _suggestion(user, line, base).lines:
+            if _suggestion(user, line, base, as_of).lines:
                 raise CommandRefused("SELECTION_REQUIRED")
             line["physical_override"] = False
             continue
@@ -388,8 +393,12 @@ def _select(user, org_id, lines):
             location_id=line["location_id"],
             quantity=base,
             picks=line["picks"],
+            effective_at=as_of,
         )
-        if selection.shortfall and _suggestion(user, line, base).shortfall < selection.shortfall:
+        if (
+            selection.shortfall
+            and _suggestion(user, line, base, as_of).shortfall < selection.shortfall
+        ):
             raise CommandRefused("SELECTION_SHORT")
         for pick in line["picks"]:
             if pick["balance_id"] in groups:
@@ -547,18 +556,22 @@ def _plan(withdrawal_id, apply, audit, prior=None, body=None):
 # Commands -------------------------------------------------------------------------------------
 
 
-def create_withdrawal(*, header, lines=(), deficiency_id=None, **context):
+def create_withdrawal(*, header, lines=(), deficiency_id=None, as_of=None, **context):
     """Create a draft withdrawal with its destination and any lines (MOV-3, MOV-4).
 
     ``deficiency_id`` links it to a problem (INT-3): only on create, only while the agency has
     both modules (LINK_NOT_OFFERED otherwise), and only to a problem about a mapped inspection
     item whose vehicle is the ambulance named (DEFICIENCY_NOT_FOUND otherwise).
+
+    ``as_of`` chooses and checks the groups as they were at an earlier instant, for a posting to
+    be backdated there (LCR-3); the posting decides its own instant.
     """
     org_id = context["organization_id"]
     withdrawal_id = new_id()
     request = {"header": header, "lines": lines}
     if deficiency_id is not None:
         request["deficiency_id"] = deficiency_id
+    request.update(backdating.as_of_field(as_of))
 
     def build(actor):
         values = _header(header)
@@ -571,7 +584,7 @@ def create_withdrawal(*, header, lines=(), deficiency_id=None, **context):
             else _check_link(actor.user, org_id, values, deficiency_id)
         )
         _check_header(org_id, values)
-        _select(actor.user, org_id, cleaned)
+        _select(actor.user, org_id, cleaned, backdating.as_of_instant(as_of))
         audit = {}
 
         def apply(receipt, current):
@@ -591,7 +604,7 @@ def create_withdrawal(*, header, lines=(), deficiency_id=None, **context):
     return _run(context, "INVENTORY_WITHDRAWAL_CREATE", request, build)
 
 
-def update_withdrawal(*, withdrawal_id, revision, header, lines, **context):
+def update_withdrawal(*, withdrawal_id, revision, header, lines, as_of=None, **context):
     """Replace a draft's destination and all its lines; drafts only, at the current revision.
 
     A problem link is kept as it is: the header cannot name one (INVALID_WITHDRAWAL), and a
@@ -609,7 +622,7 @@ def update_withdrawal(*, withdrawal_id, revision, header, lines, **context):
         # change cannot turn the answer into one about the destination's references.
         _keep_link(row, values)
         _check_header(org_id, values, row)
-        _select(actor.user, org_id, cleaned)
+        _select(actor.user, org_id, cleaned, backdating.as_of_instant(as_of))
         prior = snapshot(row, existing)
         audit = {}
 
@@ -627,7 +640,13 @@ def update_withdrawal(*, withdrawal_id, revision, header, lines, **context):
     return _run(
         context,
         "INVENTORY_WITHDRAWAL_UPDATE",
-        {"withdrawal_id": withdrawal_id, "revision": revision, "header": header, "lines": lines},
+        {
+            "withdrawal_id": withdrawal_id,
+            "revision": revision,
+            "header": header,
+            "lines": lines,
+            **backdating.as_of_field(as_of),
+        },
         build,
     )
 
@@ -669,8 +688,13 @@ def _ledger_text(row):
     return row.destination_text
 
 
-def post_withdrawal(*, withdrawal_id, revision, **context):
-    """Post a draft, revalidated now, as one WITHDRAWAL transaction; open overdraws (MOV-6)."""
+def post_withdrawal(*, withdrawal_id, revision, effective_at=None, reason="", **context):
+    """Post a draft, revalidated now, as one WITHDRAWAL transaction; open overdraws (MOV-6).
+
+    A backdated withdrawal (``effective_at``, with ``reason`` beyond the agency's window, LCR-3)
+    does not floor at zero: it is refused (``INSUFFICIENT_STOCK``) when any line would take more
+    than its groups held at that instant or later, and so never opens an overdraw.
+    """
     withdrawal_id = canonical_id(withdrawal_id)
     org_id = context["organization_id"]
     transaction_id = new_id()
@@ -681,8 +705,10 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
         if not existing:
             raise CommandRefused("WITHDRAWAL_HAS_NO_LINES")
         _require_drafting(actor, Access(actor.user), [], existing)
+        instant = backdating.ledger_effective_at(effective_at)
         for line in existing:
-            # A line that confirmed no group is posted only while there is still none (MOV-2).
+            # A line that confirmed no group is posted only while there is still none (MOV-2),
+            # judged at the effective instant (LCR-3).
             values = {
                 "item_id": str(line.item_id),
                 "variant_id": str(line.variant_id) if line.variant_id else None,
@@ -690,7 +716,7 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
             }
             if (
                 not _ordered_picks(line)
-                and _suggestion(actor.user, values, line.base_quantity).lines
+                and _suggestion(actor.user, values, line.base_quantity, instant).lines
             ):
                 raise CommandRefused("SELECTION_REQUIRED")
         # LED-6, STO-3: every line's target and source location are checked as a withdrawal
@@ -710,7 +736,10 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
         picks = [(line, pick) for line in existing for pick in _ordered_picks(line)]
         # LOT-4, MOV-6: a group that is no longer usable is refused, not floored; there is no
         # override that issues expired stock. The ledger checks expiry and quarantine again.
-        today = stock.agency_today(actor.user.organization)
+        # Expiry is judged on the agency's date at the effective instant (LCR-3): a backdated
+        # withdrawal may take a group expired now that was usable then. Holds and the location's
+        # kind are as they are now.
+        today = stock.agency_today(actor.user.organization, instant)
         held = holds.held_quantities([pick.balance for _line, pick in picks])
         for _line, pick in picks:
             held_quantity = held.get(str(pick.balance.pk), 0)
@@ -737,6 +766,15 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
             .values_list("pk", "quantity")
         )
         removes = any(min(pick.quantity, held.get(pick.balance_id, 0)) > 0 for _line, pick in picks)
+        backdated = effective_at is not None
+        if backdated:
+            # LCR-2: nothing floors in the past; a line not fully picked would be an overdraw.
+            if any(
+                sum(pick.quantity for pick in _ordered_picks(line)) != line.base_quantity
+                for line in existing
+            ):
+                raise CommandRefused("INSUFFICIENT_STOCK")
+            removes = True
         post = None
         if removes:
             post = ledger.prepare_posting(
@@ -757,7 +795,9 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
                 ],
                 destination=row.destination,
                 destination_text=_ledger_text(row),
-                floor_at_zero=True,
+                floor_at_zero=not backdated,
+                effective_at=effective_at,
+                reason=reason,
             )
         prior = snapshot(row, existing)
         audit = {}
@@ -766,7 +806,12 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
             transaction = None
             removed = [0] * len(picks)
             if post is not None:
-                created, removed = post(receipt, current)
+                if backdated:
+                    # No floor in the past: every pick is removed in full or the post refuses.
+                    created = post(receipt, current)
+                    removed = [pick.quantity for _line, pick in picks]
+                else:
+                    created, removed = post(receipt, current)
                 if not created:
                     raise RuntimeError("withdrawal stock moved under the agency lock")
                 transaction = LedgerTransaction.objects.get(pk=transaction_id)
@@ -811,7 +856,11 @@ def post_withdrawal(*, withdrawal_id, revision, **context):
     return _run(
         context,
         "INVENTORY_WITHDRAWAL_POST",
-        {"withdrawal_id": withdrawal_id, "revision": revision},
+        {
+            "withdrawal_id": withdrawal_id,
+            "revision": revision,
+            **backdating.request_fields(effective_at, reason),
+        },
         build,
     )
 

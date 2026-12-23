@@ -21,9 +21,9 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from cya.core import admin_pages
+from cya.core.admin_pages import UNAVAILABLE, context_ids
 from cya.core.audit_commands import CommandDenied, OperationConflict
-from cya.kits import admin_pages
-from cya.kits.views import UNAVAILABLE, _context_ids
 from cya.notifications import delivery
 from cya.notifications import relay as relay_rules
 from cya.notifications.commands import (
@@ -120,7 +120,7 @@ def _ids(request, user):
     operation_id = admin_pages.operation_id_from(request)
     if operation_id is None:
         return None
-    return {**_context_ids(user), "operation_id": operation_id}
+    return {**context_ids(user), "operation_id": operation_id}
 
 
 def _run(request, render_error, call):

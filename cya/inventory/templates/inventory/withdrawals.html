@@ -20,7 +20,7 @@
     <td><a href="{% url 'inventory-withdrawal' row.pk %}"><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time></a></td>
     <td>{{ row.destination_label }}</td>
     <td>{{ row.creator_name }}</td>
-    <td>{% if row.posted_at %}<time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>{% else %}—{% endif %}</td>
+    <td>{% if row.posted_at %}<time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>{% include "inventory/backdated_note.html" %}{% else %}—{% endif %}</td>
     <td>{{ row.status_label }}</td>
   </tr>
   {% endfor %}

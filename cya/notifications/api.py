@@ -30,13 +30,13 @@ from django.views.decorators.http import require_http_methods
 
 from cya.authorization.backend import canonical_id
 from cya.authorization.policy import permitted
-from cya.checks.api import _reply
-from cya.deficiencies.api import _json_body, _run, _stamp
-from cya.deficiencies.service import DeficiencyError
+from cya.core.json_api import ApiError, operation, reader
+from cya.core.json_api import json_body as _json_body
+from cya.core.json_api import reply as _reply
+from cya.core.json_api import run as _run
+from cya.core.json_api import stamp as _stamp
 from cya.notifications import commands, delivery, inbox, recipients
 from cya.notifications.rules import NotificationError
-from cya.operations.api import _operation, _reader
-from cya.operations.commands import StatusError
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ def _post(request, label, command, fields, optional=frozenset(), **fixed):
     def call(user, correlation_id):
         try:
             body = _json_body(request, fields, optional)
-            operation_id = _operation(body["operation_id"])
+            operation_id = operation(body["operation_id"])
             ids = {}
             for name, value in fixed.items():
                 try:
@@ -72,8 +72,8 @@ def _post(request, label, command, fields, optional=frozenset(), **fixed):
                 **{k: v for k, v in body.items() if k != "operation_id"},
                 **ids,
             )
-        except (NotificationError, StatusError) as error:
-            raise DeficiencyError(
+        except NotificationError as error:
+            raise ApiError(
                 error.code, str(error), status=error.status, path=getattr(error, "path", None)
             ) from None
         return operation_id, result, lambda stored: dict(stored.body)
@@ -83,7 +83,7 @@ def _post(request, label, command, fields, optional=frozenset(), **fixed):
 
 def _administrator(request, allowed=frozenset()):
     """(user, None, correlation id) for a permitted administrator GET, else the refusal."""
-    user, refusal, correlation_id = _reader(request, allowed)
+    user, refusal, correlation_id = reader(request, allowed)
     if refusal is not None:
         return None, refusal, correlation_id
     from cya.notifications.commands import POLICY_ACTION
@@ -102,7 +102,7 @@ def _unavailable(label, correlation_id):
 @never_cache
 @require_http_methods(["GET"])
 def notifications(request):
-    user, refusal, correlation_id = _reader(request, frozenset({"limit", "unread"}))
+    user, refusal, correlation_id = reader(request, frozenset({"limit", "unread"}))
     if refusal is not None:
         return refusal
     limit, unread = request.GET.get("limit", str(inbox.DEFAULT_LIMIT)), request.GET.get("unread")
@@ -141,7 +141,7 @@ def preferences(request):
             PREF_FIELDS,
             PREF_OPTIONAL,
         )
-    user, refusal, correlation_id = _reader(request, frozenset())
+    user, refusal, correlation_id = reader(request, frozenset())
     if refusal is not None:
         return refusal
     try:

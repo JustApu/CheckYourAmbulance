@@ -47,7 +47,7 @@
     <td>{{ row.source_location.name }}</td>
     <td>{{ row.destination_location.name }}</td>
     <td>{{ row.creator_name }}</td>
-    <td>{% if row.posted_at %}<time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>{% elif row.dispatched_at %}<time datetime="{{ row.dispatched_at|utc_iso }}">{{ row.dispatched_at|station_time }}</time>{% else %}—{% endif %}</td>
+    <td>{% if row.posted_at %}<time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>{% elif row.dispatched_at %}<time datetime="{{ row.dispatched_at|utc_iso }}">{{ row.dispatched_at|station_time }}</time>{% else %}—{% endif %}{% include "inventory/backdated_note.html" %}</td>
     <td>{{ row.status_label }}</td>
   </tr>
   {% endfor %}

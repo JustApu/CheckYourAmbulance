@@ -63,7 +63,7 @@ All four have the audit target `INVENTORY_RECEIPT`.
 - **Saving validates.** Saving checks the header and every line as a posting made then would (catalog, units, locations, policies, the usable-through date, duplicate groups), so mistakes show early.
 - **Posting validates again.** Everything is checked again when posting, against the state at that moment: an item, variant, unit or location made inactive or retired since, a changed lot or expiry policy, or a supplier made inactive, refuses the posting with its reason. Nothing changes.
 - **One transaction.** Posting writes exactly one `RECEIPT` ledger transaction, whose lines are the receipt's lines in order, with one cost layer per line (CST-2), and marks the receipt posted with that transaction and the posting time. It is one command and one database transaction: the receipt is posted and the stock moves together, or neither happens.
-- **Effective now.** The transaction is effective when it is posted (its recorded instant).
+- **Effective now, or earlier.** The transaction is effective when it is posted (its recorded instant), or at an earlier instant given under the agency's [backdating window](inventory-backdating.md).
 - **No empty posting.** A draft with no lines is refused with `RECEIPT_HAS_NO_LINES`.
 - **Concurrency.** Every command holds the agency lock and checks the revision: a stale revision is refused with `STALE_REVISION`, and only a draft changes (`RECEIPT_NOT_DRAFT`).
 - **Replay (REC-4).** Sending a command again with the same operation id returns the original result and changes nothing.
@@ -155,6 +155,6 @@ Each receipt command appends exactly one `inventory_receipt_event` in the same t
 ## Boundaries
 
 - **Corrections (#596):** a posted receipt is corrected by a linked ledger transaction (LCR-1, `LedgerTransaction.corrects`). That includes a cost: a layer's cost is corrected with `COST_CORRECT` (see [inventory-costs.md](inventory-costs.md)).
-- **Backdating (#597):** posting is effective now. `received_on` does not backdate the posting; posting effective at an earlier instant within the agency's backdating window belongs to #597.
+- **Backdating (#597):** `received_on` does not backdate the posting. The posting is backdated only by the effective instant entered when posting, under the ledger's [backdating window](inventory-backdating.md); `received_on` stays the document's date.
 - **Imports (#605):** receipts are not imported yet. An import must apply the same validation and permissions.
 - **Scanning (CAT-9):** filling lines by scanning is not part of this page yet.

@@ -30,7 +30,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import returns, stock, transfers, withdrawals
+from cya.inventory import backdating_entry, returns, stock, transfers, withdrawals
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import (
     InventoryTransferShortfall,
@@ -70,6 +70,7 @@ ROW_FIELDS = (
 )
 INVALID_REQUEST = "The request was not valid. Reload the page and try again."
 REFUSALS = {
+    **backdating_entry.REFUSALS,
     "INVALID_RETURN": "The return details were not valid.",
     "INVALID_SOURCE": "Choose where the stock came back from, and fill in only what it needs.",
     "INVALID_SOURCE_TEXT": "Enter up to 200 characters on one line.",
@@ -182,7 +183,7 @@ def return_list(request):
         ):
             return _deny(request, user, "VIEW_INVENTORY_RETURNS")
         rows, more = returns.visible_returns(user)
-        rows = [_label(row) for row in rows]
+        rows = backdating_entry.mark_backdated([_label(row) for row in rows])
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("return list unavailable (%s)", type(error).__name__)
         return _unavailable(request, "inventory/returns.html")
@@ -491,10 +492,17 @@ def return_new(request):
                 error, refused, result = _run(
                     request,
                     user,
-                    lambda: returns.post_return(header=values, lines=lines, **context),
+                    lambda: returns.post_return(
+                        header=values,
+                        lines=lines,
+                        **backdating_entry.entered(request.POST),
+                        **context,
+                    ),
                     REFUSALS,
                 )
-                if refused == 403:
+                if refused == 403 and backdating_entry.backdated(request.POST):
+                    error = backdating_entry.DENIED
+                elif refused == 403:
                     return _forbidden(request)
                 if error is None:
                     target = reverse("inventory-return", args=[result.body["return_id"]])
@@ -530,6 +538,7 @@ def return_new(request):
             "operation_id": str(uuid.uuid4()),
             "error": error,
             **choices,
+            **backdating_entry.context(user, request.POST if request.method == "POST" else None),
         },
         status=status,
     )

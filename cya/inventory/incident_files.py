@@ -36,7 +36,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
-from cya.deficiencies.models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
+from cya.deficiencies.stored_file_models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 from cya.inventory import property as assets
 from cya.inventory.incidents import _incident, _run, _subject_home, is_own
 from cya.inventory.models import (

@@ -1,0 +1,117 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>Storage Location Management</h1>{% endblock %}
+{% block main_class %} class="main-wide"{% endblock %}
+
+{% block content %}
+<div class="location-management">
+  {% if saved %}<p class="alert alert-success" role="status">Storage location saved.</p>{% endif %}
+  {% if action_message %}<p class="alert alert-danger" role="alert">{{ action_message }}</p>{% endif %}
+
+  <p class="text-muted">Create, rename, move, retire and restore locations within your storage-management scope. Import remains available for larger changes.</p>
+
+  <form method="get" action="{% url 'location-manage' %}" role="search">
+    <label for="location-search">Find locations by name or path</label>
+    <input id="location-search" name="q" type="search" value="{{ query }}" autocomplete="off">
+    <label for="action-target-search">Find an action target</label>
+    <input id="action-target-search" name="target_q" type="search" value="{{ target_query }}" autocomplete="off">
+    <label for="action-parent-search">Find an active parent</label>
+    <input id="action-parent-search" name="parent_q" type="search" value="{{ parent_query }}" autocomplete="off">
+    <button type="submit">Search locations</button>
+    {% if query or target_query or parent_query %}<a href="{% url 'location-manage' %}">Clear search</a>{% endif %}
+  </form>
+
+  <section aria-labelledby="location-action-heading">
+    <h2 id="location-action-heading">Location action</h2>
+    <form method="post" action="{% url 'location-manage' %}">
+      {% csrf_token %}
+      {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+      {% if target_query %}<input type="hidden" name="target_q" value="{{ target_query }}">{% endif %}
+      {% if parent_query %}<input type="hidden" name="parent_q" value="{{ parent_query }}">{% endif %}
+      <div class="form-row">
+        <label for="location-action">Action</label>
+        <select id="location-action" name="action" required>
+          <option value="create">Create location</option>
+          <option value="rename">Rename location</option>
+          <option value="move">Move location</option>
+          <option value="retire">Retire location</option>
+          <option value="restore">Restore location</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="location-target">Location (for rename, move, retire or restore)</label>
+        <select id="location-target" name="location_id">
+          <option value="">Choose a location</option>
+          {% for loc in all_locations %}
+          <option value="{{ loc.id }}">{{ loc.path }} — {{ loc.state }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="location-name">Name (for create or rename)</label>
+        <input id="location-name" name="name" maxlength="200" autocomplete="off">
+      </div>
+      <div class="form-row">
+        <label for="location-kind">Kind (for create)</label>
+        <select id="location-kind" name="kind">
+          <option value="ORDINARY">Ordinary</option>
+          <option value="QUARANTINE">Quarantine</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="location-parent">Parent (for create or move)</label>
+        <select id="location-parent" name="parent_id">
+          {% if can_manage_at_root %}<option value="">Agency root</option>{% else %}<option value="">Choose an active parent</option>{% endif %}
+          {% for loc in active_locations %}
+          <option value="{{ loc.id }}">{{ loc.path }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% if has_more_target_locations or has_more_parent_locations %}<p role="status">Action lists show up to 100 matches each. Refine the target or parent search to find another location.</p>{% endif %}
+      <button type="submit">Apply location action</button>
+    </form>
+  </section>
+
+  {% if kind_counts %}
+  <div class="location-summary">
+    <h2>Location Summary</h2>
+    <ul>
+      {% for kind, count in kind_counts.items %}
+      <li>{{ kind }}: {{ count }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if locations %}
+  <div class="location-list">
+    <div class="table-scroll" role="region" aria-label="Manageable storage locations table" tabindex="0">
+    <table class="data-table" aria-label="Manageable storage locations">
+      <thead>
+        <tr><th>Name</th><th>Kind</th><th>State</th><th>Path</th><th>History</th></tr>
+      </thead>
+      <tbody>
+        {% for loc in locations %}
+        <tr class="{{ loc.state|lower }}">
+          <td>{{ loc.name }}{% if loc.state == 'RETIRED' %} <span class="badge badge-retired">Retired</span>{% endif %}</td>
+          <td>{{ loc.kind }}</td>
+          <td>{% if loc.state == 'ACTIVE' %}<span class="badge badge-active">{{ loc.state }}</span>{% else %}<span class="badge badge-retired">{{ loc.state }}</span>{% endif %}</td>
+          <td>{{ loc.path }}</td>
+          <td>{{ loc.event_count }} change{% if loc.event_count != 1 %}s{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+  {% if locations.has_other_pages %}
+  <nav aria-label="Location pages">
+    {% if locations.has_previous %}<a href="?page={{ locations.previous_page_number }}{% if query %}&amp;q={{ query|urlencode }}{% endif %}">Previous</a>{% endif %}
+    <span>Page {{ locations.number }} of {{ locations.paginator.num_pages }}</span>
+    {% if locations.has_next %}<a href="?page={{ locations.next_page_number }}{% if query %}&amp;q={{ query|urlencode }}{% endif %}">Next</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="alert alert-info"><p>No storage locations are in your management scope.</p></div>
+  {% endif %}
+</div>
+{% endblock %}

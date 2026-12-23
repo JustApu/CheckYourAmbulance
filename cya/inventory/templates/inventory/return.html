@@ -11,6 +11,7 @@
   <dl>
     <dt>Came back from</dt><dd>{{ row.source_label }}</dd>
     <dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time> by {{ row.posted_by.display_name }}; transaction <a href="{% url 'inventory-transaction' row.posted_transaction_id %}"><code>{{ row.posted_transaction_id }}</code></a></dd>
+    {% include "inventory/backdated_fields.html" with transaction=row.posted_transaction %}
     {% if withdrawal %}<dt>Original withdrawal</dt><dd><a href="{% url 'inventory-withdrawal' withdrawal.pk %}">The withdrawal this stock came from</a></dd>{% endif %}
     {% if row.notes %}<dt>Notes</dt><dd>{{ row.notes|linebreaksbr }}</dd>{% endif %}
   </dl>
@@ -111,7 +112,8 @@
     </table>
     {% if not withdrawal %}<p><button type="submit" class="button" name="action" value="more">Add 5 more rows</button></p>{% endif %}
   </section>
-  <p class="hint">Posting adds the stock to each location as one transaction, effective now, and cannot be undone here.</p>
+  {% include "inventory/effective_fields.html" with prefix="return-post" %}
+  <p class="hint">Posting adds the stock to each location as one transaction, effective now{% if backdating_entry %} unless you give an earlier date and time, never before what it returns{% endif %}, and cannot be undone here.</p>
   <p><button type="submit" class="button" name="action" value="post">Post the return</button></p>
 </form>
 {% endif %}

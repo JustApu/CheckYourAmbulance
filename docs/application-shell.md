@@ -53,6 +53,10 @@ These tables are marked: vehicle administration, checklist templates, kit defini
   - a **Vehicles** table: status, checks done, overdue, problems.
 - **Progress means task completion only.** There are no scores, rankings or comparisons between people.
 
+## Inventory landing (issue #717)
+
+`/inventory/` uses the Administration landing page's `admin-group` and `admin-cards` pattern in the wide layout. `INVENTORY_LINKS` and `INVENTORY_GROUPS` in `cya/inventory/home_views.py` order the cards by task: stock and movement, stock control and safety, replenishment, reporting, accountable property, then administration. A card appears only when the user's current grants allow that destination, and a group with no available cards is omitted. **My property** and **Property incidents** remain available to everyone who may open Inventory. **Scan a code** and **Labels** follow their separate page permissions, so a user who may scan but may not open Labels does not get a dead link. Operational movement, count and threshold cards follow the active-location or root gates of their pages; **Stock**, **Holds**, **Recall trace** and **Discrepancies** intentionally retain historical visibility at retired locations. Each destination keeps its own server-side authorization.
+
 ## Roles and enforcement
 
 Navigation shows a section only if the user holds one of its roles, but the **server enforces every section** (SPEC §3.2): signed-out visitors are redirected to sign-in, and a user without a permitted role gets 403.

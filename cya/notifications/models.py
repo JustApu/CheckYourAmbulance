@@ -12,7 +12,7 @@ guards. Writers go through cya.notifications.enqueue, .commands and .delivery.
 from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
-from cya.checklists.models import non_blank, organization_fk
+from cya.core.fields import non_blank, organization_fk
 
 CHANNELS = ("IN_APP", "EMAIL")
 OUTCOMES = ("SENT", "RETRY", "GAVE_UP")

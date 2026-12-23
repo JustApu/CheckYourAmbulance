@@ -20,7 +20,14 @@ from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
-from cya.inventory import allocation, disposition_reasons, dispositions, stock, units
+from cya.inventory import (
+    allocation,
+    backdating_entry,
+    disposition_reasons,
+    dispositions,
+    stock,
+    units,
+)
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import (
     CatalogItem,
@@ -48,6 +55,7 @@ EVENT_LABELS = {
 FILTERS = {"drafts": "DRAFT", "posted": "POSTED", "discarded": "DISCARDED"}
 INVALID_REQUEST = "The request was not valid. Reload the page and try again."
 REFUSALS = {
+    **backdating_entry.REFUSALS,
     "DISPOSITION_NOT_FOUND": "That disposition was not found.",
     "DISPOSITION_NOT_DRAFT": "This disposition is no longer a draft.",
     "DISPOSITION_HAS_NO_LINES": "Add at least one line before posting.",
@@ -80,7 +88,10 @@ REFUSALS = {
     "LOCATION_QUARANTINED": "Stock in quarantine is disposed of only from quarantine.",
     "STOCK_GROUP_NOT_FOUND": "A stock group is no longer at that location. Choose another group.",
     "DUPLICATE_STOCK_GROUP": "A stock group is named twice. Combine its quantities.",
-    "INSUFFICIENT_STOCK": "A stock group holds less than the quantity chosen from it.",
+    "INSUFFICIENT_STOCK": (
+        "A stock group holds less than the quantity chosen from it, now or, for a backdated "
+        "posting, at some time since."
+    ),
     "SELECTION_EXCEEDS_REQUEST": "A line's groups add up to more than the quantity.",
     "SELECTION_REQUIRED": "Choose the stock groups to dispose of.",
     "SELECTION_SHORT": "A line's groups must add up to the whole quantity; there is no overdraw.",
@@ -554,7 +565,9 @@ def disposition_list(request):
         shown = request.GET.get("show", "drafts")
         if shown not in FILTERS:
             shown = "drafts"
-        rows = [_label(row) for row in dispositions.visible_dispositions(user, FILTERS[shown])]
+        rows = backdating_entry.mark_backdated(
+            [_label(row) for row in dispositions.visible_dispositions(user, FILTERS[shown])]
+        )
         creators = {
             str(found.pk): found.display_name
             for found in User.objects.filter(
@@ -692,7 +705,10 @@ def disposition_detail(request, disposition_id):
 
                     def command():
                         return dispositions.post_disposition(
-                            disposition_id=str(row.pk), revision=revision, **context
+                            disposition_id=str(row.pk),
+                            revision=revision,
+                            **backdating_entry.entered(request.POST, reason=False),
+                            **context,
                         )
 
                 else:
@@ -713,7 +729,9 @@ def disposition_detail(request, disposition_id):
                     rows = _raw_line_rows(request.POST)
             else:
                 error, refused, _result = _run(request, user, command, REFUSALS)
-                if refused == 403:
+                if refused == 403 and action == "post" and backdating_entry.backdated(request.POST):
+                    error = backdating_entry.DENIED
+                elif refused == 403:
                     return _forbidden(request)
                 if error is None:
                     done = {"post": "posted", "discard": "discarded"}
@@ -752,6 +770,7 @@ def disposition_detail(request, disposition_id):
                 )
                 | {"header": header or _header_of(row)}
             )
+            context.update(backdating_entry.context(user, request.POST))
         context["may_manage_reasons"] = stock.allowed_at_root(user, "inventory_settings")
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("disposition page unavailable")

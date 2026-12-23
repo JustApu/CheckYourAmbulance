@@ -12,6 +12,7 @@
     <dt>Recorded</dt><dd><time datetime="{{ row.recorded_at|utc_iso }}">{{ row.recorded_at|station_time }}</time> by {{ row.actor_user.display_name|default:row.actor_user.email }}</dd>
     {% if destination_label %}<dt>Destination</dt><dd>{{ destination_label }}</dd>{% endif %}
     {% if row.reason %}<dt>Reason</dt><dd>{{ row.reason }}</dd>{% endif %}
+    {% if row.count_line_id %}<dt>Count</dt><dd>{% if adjusted_count %}Count adjustment of a line of <a href="{% url 'inventory-count' adjusted_count.pk %}">{{ adjusted_count.title|default:"this count" }}</a>{% else %}Count adjustment of a counted line{% endif %}</dd>{% endif %}
     {% if row.corrects %}<dt>Corrects</dt><dd><a href="{% url 'inventory-transaction' row.corrects_id %}">{{ row.corrects.type_label }} <code>{{ row.corrects_id }}</code></a></dd>{% endif %}
     <dt>Transaction</dt><dd><code>{{ row.pk }}</code></dd>
   </dl>
@@ -47,6 +48,11 @@
   <h2 id="transaction-workflow">Correcting this transaction</h2>
   <p>{{ workflow.0 }} <a href="{% url workflow.1 %}">Go there</a>.</p>
 </section>
+{% elif needs_override and not can_correct %}
+<section class="panel" aria-labelledby="transaction-override">
+  <h2 id="transaction-override">Correcting this transaction</h2>
+  <p>A correction takes this transaction's effective date, which is earlier than the agency's backdating window allows. Correcting it needs the <em>backdate beyond the configured window</em> permission at each location the correction touches, and you do not have it at any location this transaction touched.</p>
+</section>
 {% elif can_correct %}
 <form method="post" class="panel" aria-labelledby="transaction-correct">
   {% csrf_token %}
@@ -54,6 +60,7 @@
   <input type="hidden" name="revision" value="{{ revision }}">
   <h2 id="transaction-correct">Correct this transaction</h2>
   <p>The correction takes back what you enter below, at this transaction's effective date, and can post a replacement. The original stays in the history. A transfer's two legs are taken back together, by the same quantity.</p>
+  {% if needs_override %}<p>This transaction's effective date is earlier than the agency's backdating window allows, so a correction needs the <em>backdate beyond the configured window</em> permission at each location it touches. You have it at only some of this transaction's locations, so correct only lines there.</p>{% endif %}
   <fieldset>
     <legend>Take back (base units)</legend>
     {% for line in lines %}

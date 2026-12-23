@@ -30,7 +30,7 @@ from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import receipt_types, receiving, stock, suppliers
+from cya.inventory import backdating_entry, receipt_types, receiving, stock, suppliers
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import (
     CatalogItem,
@@ -64,6 +64,7 @@ RECEIPT_ACTIONS = frozenset({"save", "more", "post", "discard", "supplier"})
 FILTERS = {"drafts": "DRAFT", "posted": "POSTED", "discarded": "DISCARDED"}
 WHOLE = re.compile(r"^-?[0-9]{1,9}$")
 REFUSALS = {
+    **backdating_entry.REFUSALS,
     "RECEIPT_NOT_FOUND": "That receipt was not found.",
     "RECEIPT_NOT_DRAFT": "This receipt is no longer a draft.",
     "STALE_REVISION": "Someone changed this receipt. Review the latest details and try again.",
@@ -162,6 +163,7 @@ def receipt_list(request):
         if shown not in FILTERS:
             shown = "drafts"
         rows, more = receiving.visible_receipts(user, FILTERS[shown])
+        backdating_entry.mark_backdated(rows)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("receipt list unavailable (%s)", type(error).__name__)
         return _unavailable(request, "inventory/receipts.html")
@@ -671,7 +673,12 @@ def _command(request, user, row, lines, action):
             receipt_id=str(row.pk), revision=revision, header=header, lines=values, **context
         )
     if action == "post":
-        return lambda: receiving.post_receipt(receipt_id=str(row.pk), revision=revision, **context)
+        return lambda: receiving.post_receipt(
+            receipt_id=str(row.pk),
+            revision=revision,
+            **backdating_entry.entered(request.POST),
+            **context,
+        )
     if action == "discard":
         return lambda: receiving.discard_receipt(
             receipt_id=str(row.pk), revision=revision, **context
@@ -723,7 +730,11 @@ def receipt_detail(request, receipt_id):
                     # Options A and B (owner, 2026-12-16): a known cost that finance did not
                     # author, or that went stale, needs financial manage to post. The refusal
                     # names no reason, so it reveals nothing about costs.
-                    error = POST_DENIED
+                    error = (
+                        backdating_entry.DENIED
+                        if backdating_entry.backdated(request.POST)
+                        else POST_DENIED
+                    )
                 elif refused == 403:
                     return render(
                         request, "shell/forbidden.html", {"title": "Not permitted"}, status=403
@@ -763,6 +774,7 @@ def receipt_detail(request, receipt_id):
                 )
             )
             context["may_add_supplier"] = _may_add_supplier(user)
+            context.update(backdating_entry.context(user, request.POST))
         context["any_cost_visible"] = any(line.cost_visible for line in context["lines"])
         context["history"] = _history(access, row)
     except (DatabaseError, AuthorizationUnavailable, ValueError):

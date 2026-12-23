@@ -23,7 +23,7 @@ from types import MappingProxyType
 
 from django.http import HttpResponse, HttpResponseNotFound
 
-from cya.inventory import registry as inventory_registry
+from cya.routing import registries
 from cya.routing.context import ROUTING_ALIAS, selected
 from cya.routing.models import MODULE_INVENTORY, MODULE_KEYS, MODULE_VEHICLE_CHECKS
 
@@ -109,142 +109,10 @@ CORE_ROUTES = frozenset(
         "system-admin-ticket-delete",
     }
 )
-VEHICLE_CHECKS_ROUTES = frozenset(
-    {
-        "fleet-readiness",
-        "fleet-readiness-panel",
-        "inspection",
-        "inspection-search",
-        "inspection-vehicle",
-        "inspection-vehicle-seals",
-        "inspection-vehicle-find-item",
-        "inspection-vehicle-print",
-        "inspection-kit-reference",
-        "inspection-session",
-        "inspection-paper-entry-new",
-        "inspection-paper-entry",
-        "inspection-paper-entry-seals",
-        "deficiencies",
-        "deficiency-queue",
-        "deficiency-verification",
-        "deficiency-verification-items",
-        "deficiencies-detail",
-        "inspection-deficiency-report",
-        "inspection-check-history",
-        "inspection-paper-entries",
-        "status",
-        "status-vehicle",
-        "status-vehicle-panel",
-        "vehicle-crew",
-        "crew-assignment-settings",
-        "inspection-session-settings",
-        "deficiency-configuration",
-        "api-deficiency-configuration",
-        "api-deficiency-category-configuration",
-        "api-deficiency-severity-configuration",
-        "api-deficiency-severity-reorder",
-        "item-alternate-names",
-        "item-alternate-name-detail",
-        "kit-library",
-        "kit-library-template",
-        "kit-library-export",
-        "kit-definitions",
-        "kit-definition",
-        "kit-definition-content-new",
-        "kit-definition-content",
-        "kit-definition-duplicate",
-        "kit-instance-inventory",
-        "kit-instance-locations",
-        "seal-audit-programs",
-        "seal-audit-selection",
-        "kit-instance-vehicles",
-        "vehicle-kit-instances",
-        "vehicle-admin-list",
-        "vehicle-admin",
-        "vehicle-bindings",
-        "vehicle-duplicate",
-        "vehicle-item-requirements",
-        "position-vehicles",
-        "vehicle-positions",
-        "checklist-templates",
-        "checklist-template",
-        "checklist-template-item-new",
-        "checklist-template-item",
-        "checklist-template-duplicate",
-        "checklist-override",
-        "checklist-override-item-new",
-        "checklist-override-item",
-        "vehicle-files",
-        "vehicle-file-template",
-        "vehicle-file-export",
-        "api-checks",
-        "api-seal-command",
-        "api-seal-subjects",
-        "api-seal-scope",
-        "api-inspection-sessions",
-        "api-inspection-session-reopen",
-        "api-inspection-session-end",
-        "api-vehicle-checklist",
-        "api-view-preferences",
-        "api-obligation-unable-completions",
-        "api-obligation-determination-invalidations",
-        "api-check-corrections",
-        "api-check-invalidations",
-        "api-fleet-readiness",
-        "api-deficiencies",
-        "api-deficiency-severities",
-        "api-deficiency-suggestions",
-        "api-deficiency-links",
-        "api-deficiency-link-removals",
-        "api-deficiency-photos",
-        "api-deficiency-photo-image",
-        "api-deficiency-photo-removals",
-        "api-deficiency-photo-purges",
-        "api-deficiency-severity-changes",
-        "api-deficiency-severity",
-        "api-deficiency-assignments",
-        "api-deficiency-deadlines",
-        "api-deficiency-work-starts",
-        "api-deficiency-corrections",
-        "api-deficiency-assignment",
-        "api-deficiency-dependencies",
-        "api-deficiency-dependency-revisions",
-        "api-deficiency-dependency-exits",
-        "api-deficiency-dependency",
-        "api-deficiency-progress-notes",
-        "api-deficiency-extension-requests",
-        "api-deficiency-extension-decisions",
-        "api-deficiency-deadline",
-        "api-deficiency-escalation-acknowledgements",
-        "api-deficiency-escalation-acknowledgement",
-        "api-deficiency-administrator-closures",
-        "api-deficiency-empty-scope-closures",
-        "api-deficiency-scope-expansions",
-        "api-deficiency-check-suspensions",
-        "api-deficiency-check-suspension-ends",
-        "api-deficiency-added-verifications",
-        "api-deficiency-administrator-reopenings",
-        "api-deficiency-acknowledgement-maximum",
-        "api-deficiency-age-rule",
-        "api-vehicle-status",
-        "api-ad-hoc-inspections",
-        "api-vehicle-status-changes",
-        "api-vehicle-status-requests",
-        "api-status-requests",
-        "api-status-request-decisions",
-        "api-odometer-entries",
-        "api-paper-entry-batches",
-        "api-paper-entry-batch-invalidations",
-        "api-paper-entry-performers",
-        "api-reading-corrections",
-        "api-reading-invalidations",
-        "vehicle-live-updates",
-    }
+COMBINED_REGISTRATIONS = registries.merged_mapping("COMBINED")
+BOTH_ROUTES = frozenset(
+    route for definition in COMBINED_REGISTRATIONS.values() for route in definition["routes"]
 )
-# The inventory module registers its own routes (issue #692).
-INVENTORY_ROUTES = inventory_registry.ROUTES
-# SPEC §10.16 INT-1, INT-2 (issue #610): only while the agency has both modules.
-BOTH_ROUTES = frozenset({"inspection-item-catalog-map"})
 
 # Shared notification endpoints are core, but each event is owned by the module that produces it.
 # Unknown event types fail closed so adding a producer requires an explicit module decision.
@@ -272,19 +140,7 @@ NOTIFICATION_MODULES = MappingProxyType(
         "vehicle.expiration_warning": VEHICLE_CHECKS,
         "seal_audit.selected": VEHICLE_CHECKS,
         "seal_audit.fulfilled": VEHICLE_CHECKS,
-        # SPEC IRP-1, NOT-6 (issue #602): inventory and accountable-property events.
-        "inventory.discrepancy_opened": INVENTORY,
-        "inventory.discrepancy_assigned": INVENTORY,
-        "inventory.count_opened": INVENTORY,
-        "inventory.count_awaiting_review": INVENTORY,
-        "inventory.hold_placed": INVENTORY,
-        "inventory.hold_released": INVENTORY,
-        "inventory.transfer_dispatched": INVENTORY,
-        "inventory.transfer_received_short": INVENTORY,
-        "inventory.asset_assigned": INVENTORY,
-        "inventory.assignment_returned": INVENTORY,
-        "inventory.incident_reported": INVENTORY,
-        "inventory.incident_resolved": INVENTORY,
+        **{event: module for event, module in registries.merged_set("NOTIFICATION_EVENTS").items()},
     }
 )
 
@@ -312,10 +168,12 @@ CORE_ACTIONS = frozenset(
     }
 )
 INVENTORY_ACTIONS = frozenset(
-    {"manage_inventory_catalog_orders", "configure_inventory_expiry_warnings"}
+    action for action, module in registries.merged_set("ACTIONS").items() if module == INVENTORY
 )
 # §3.3a: "Map an inspection item to equivalent catalog items" needs both modules (INT-1).
-BOTH_ACTIONS = frozenset({"map_inspection_item_catalog_items"})
+BOTH_ACTIONS = frozenset(
+    action for definition in COMBINED_REGISTRATIONS.values() for action in definition["actions"]
+)
 VEHICLE_CHECKS_ACTIONS = frozenset(
     {
         "record_check",
@@ -398,7 +256,7 @@ COMMAND_APPS = MappingProxyType(
         "cya.conditions": VEHICLE_CHECKS,
         "cya.deficiencies": VEHICLE_CHECKS,
         "cya.inspections": VEHICLE_CHECKS,
-        "cya.inventory": INVENTORY,
+        **registries.merged_set("APPS"),
         "cya.kits": VEHICLE_CHECKS,
         "cya.obligations": VEHICLE_CHECKS,
         "cya.odometer": VEHICLE_CHECKS,
@@ -430,12 +288,10 @@ JOB_MODULES = MappingProxyType(
         "notify_expiration_warnings": VEHICLE_CHECKS,
         "notify_overdue": VEHICLE_CHECKS,
         "select_kit_audits": VEHICLE_CHECKS,
-        # SPEC IRP-1, NOT-6 (issue #602): an inventory digest is sent only while the agency has
-        # Inventory (INVM-5); its held emails wait meanwhile.
-        "send_inventory_digests": INVENTORY,
         "prune_closed_deficiency_photo_copies": CORE,
         "restore_open_deficiency_photo_copies": CORE,
         "sweep_deficiency_photo_orphans": CORE,
+        **registries.merged_set("JOBS"),
     }
 )
 # Any other command for_agencies runs is an operator's deliberate command (migrations, audit and
@@ -446,14 +302,16 @@ def _route_marks():
     marks = {}
     for module, names in (
         (CORE, CORE_ROUTES),
-        (VEHICLE_CHECKS, VEHICLE_CHECKS_ROUTES),
-        (INVENTORY, INVENTORY_ROUTES),
         (BOTH, BOTH_ROUTES),
     ):
         for name in names:
             if name in marks:
                 raise ValueError(f"route {name} has two module marks")
             marks[name] = module
+    for name, module in registries.merged_set("ROUTES").items():
+        if name in marks:
+            raise ValueError(f"route {name} has two module marks")
+        marks[name] = module
     return MappingProxyType(marks)
 
 

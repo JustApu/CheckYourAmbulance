@@ -9,7 +9,7 @@ from cya.core.audit_schema import (
     inspect_audit_guards,
     inspect_command_receipt_guards,
 )
-from cya.inventory import registry as inventory_registry
+from cya.routing import registries
 
 
 class PhysicalAuditManifestTests(TestCase):
@@ -108,7 +108,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "paper_entry_kit_version",
                     "paper_entry_invalidation_event",
                 }
-                | inventory_registry.APPEND_ONLY_TABLES,
+                | frozenset(registries.merged_set("APPEND_ONLY_TABLES")),
             )
 
     def test_every_table_with_command_id_has_receipt_insert_guard(self):

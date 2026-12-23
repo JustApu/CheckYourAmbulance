@@ -1,0 +1,133 @@
+# Module boundaries and registries
+
+This document describes the repository's current module contract. The catalogue in
+`cya/routing/catalog.py` defines stable module keys, labels, inventory metadata, and route marks
+without importing Django. Each installed module may expose a Django-free `cya.<key>.registry`.
+Core collects those registries in catalogue order through `cya.routing.registries`; registry
+imports are checked not to load Django. Optional modules without a registry are skipped.
+
+## Registration surfaces
+
+Registries expose plain data for routes, view-as access, actions, notification events, command
+apps and jobs, combined-module marks, audit target models and table classifications, test
+truncation order, URL configurations, organization seeders, route fixtures, schema links, role
+guards, role bootstrap hooks, navigation access, after-command hooks, home panels, troubleshooting
+sections, live-update authorizers, notification recipients, and zone changes. Values that need
+application imports use dotted paths and are resolved only when the integration runs. Duplicate
+keys or marks fail collection instead of silently overriding another module.
+
+Inventory's `cya.inventory.facade` exposes grant, access, and role helpers to its registry and
+to other modules. Core reaches Inventory only through the collected registry hooks. Inventory
+migration dependencies and Django app installation remain intact; module ownership does not imply
+optional installation.
+
+## Manifests and ownership
+
+Each module manifest is a literal `MANIFEST` dictionary at `cya/<key>/manifest.py`. The static
+loader in `tools/module_contract.py` parses it with Python's AST and `ast.literal_eval`; it does
+not execute module code. It validates paths, tests, documents, UI routes, migration inputs, host
+checks, and the declared `uses` providers and `integration_tests`. `tools/module_ownership.py` is also literal metadata:
+it assigns repository paths to core, shared, tooling, neutral, full-suite, and module owners and
+records permitted core and full-suite consumers.
+
+The edge scanner checks Python imports, explicit dotted imports, Django model lookups and model
+strings, migration dependencies, and template includes/extends. The rules for a runtime import are:
+
+- Core imports only `cya.<key>.registry`. Everything else it needs from a module is a hook that
+  the registry names and `cya.routing.registries` resolves.
+- A module, or the shared stored-file code, imports another module only through
+  `cya.<key>.facade` or `cya.<key>.registry`. A `uses` declaration does not excuse a private import.
+  Test modules are the exception: a test of one module may import another module's code (and its
+  test support) when the first module declares `uses` for it.
+- A registered hook points into its own module's facade.
+
+The scanner reads these forms of a runtime import, each judged by the same rules (and, outside
+test files, refused with the same reasons):
+
+- `import` and `from ... import`, relative or absolute;
+- a call to `import_module`, `import_string`, `__import__` or the registry resolver (`registries.resolve`, or `resolve` imported from `cya.routing.registries`, by `import *` or by a relative import, under any name), with the module
+  name as the first argument or as the `name=` or `dotted_path=` keyword, and a relative name
+  resolved against a literal `package` argument; literal `*(...)`, `*[...]`, `*{...}` and
+  `**{...}` expansions of the
+  arguments are read through (a later key wins, as at run time; a multi-item set has no order, so
+  every item is tried as the first argument, and a name or attribute chain taken from such a call
+  is read from the common package of the possible modules, so private names are refused. A set of
+  more than five items, or a call whose set orders multiply past 256, is not expanded one order at
+  a time: it is refused like a name that starts at `cya.`, and the work stays bounded);
+- the same call under another name: `from importlib import import_module as load`, or
+  `load = importlib.import_module`;
+- a name built from literals (`"cya.inventory." + "stock"`, an f-string without a placeholder).
+  A literal prefix followed by a run-time part (`"cya.inventory." + name`, or a relative `".stock" + name` with a literal `package`) is read as far as it
+  goes, and what it can reach is the module's package, which is never a public face, so it is
+  refused. A prefix that is only `"cya."` can reach any module (its package is core's), so it is refused
+  for every source outside tests. A name written as a literal in a `**{...}` mapping that is
+  followed by a mapping update that is not a literal (`**{"name": "cya.x.facade", **opts}`) may
+  have been replaced, so it is read as the package it points into and refused. A name bound to
+  modules of different packages (`m = import_module("cya.a.registry")`, later
+  `m = import_module("cya.b.registry")`) is refused when an attribute is taken from it, as which
+  module it is at run time is unknown;
+- an attribute chain through the package (`cya.inventory.stock.x`, or the bare `cya.inventory.stock`, after `import
+  cya.inventory.registry`): the module it reaches is the import;
+- a name taken from a registry (`from cya.<key>.registry import NAME`, or `cya.<key>.registry.NAME`)
+  counts as the registry's public hook only when the registry itself defines `NAME` at its top
+  level. A name the registry merely imports is the module's private code and is refused, and so is
+  a star import from a registry (it would bring those names in). A name bound by `import ... as`
+  or `from ... import ... as`, assigned from such a name (`checks = cya.x`) or returned by a loader
+  call with a literal name (`r = import_module("cya.x.registry")`, or the call itself followed by
+  `.stock.x`), stands for its
+  module in an attribute chain; a module passed through a container, argument or return value is
+  not followed. Registries
+  do not re-export.
+
+Known limits. The scanner reads source, it does not run it. A module name that no literal reaches
+is not checked: `import_module(name)`, a name read from a setting or a variable, `getattr` on a
+module, `exec`, and a dotted string that is only configuration (for example `CSRF_FAILURE_VIEW` in
+settings). The settings-driven loaders in `cya/` (`import_string(path)` on a configured path) are
+accepted on purpose; a new loader of that kind needs a reviewer to confirm that its path names a
+public face. A relative name without a literal `package`, an expansion that is not a literal
+(`import_module(*args)`, `**kwargs`; a literal that follows one is read as if the expansion were
+empty), and a loader passed around as a value
+(`handlers = [import_module]`), are likewise not followed.
+
+Every other dependency needs a declaration, and a module-to-module dependency needs two:
+
+- A module that reaches another module names it in `uses`, a mapping from the provider's key to the
+  test labels that run when the provider's Python code changes. The labels belong to the module that
+  declares them (the manifest validator refuses a label outside its `tests` or `integration_tests`)
+  and may be empty. They name the consumer's own tests that import the provider, never whole apps
+  of the other module, so a change in one module runs none of the other's tests unless it declares
+  them. The `uses` of Inventory and Ambulance checks for each other are empty today.
+- A model string, `apps.get_model` call or migration dependency that crosses owners must also be
+  listed in the provider registry's `SCHEMA_LINKS`, a literal tuple of `{"from", "target", "spec"}`
+  entries: `from` is the linking module or `shared`, `target` is the lower-case model string or
+  app label, and `spec` names the SPEC feature that needs the link. The loader reads it with the
+  AST, and a test fails for an entry that no scanned edge uses.
+- A core test that imports module code is listed in that module's `integration_tests`; CI runs it
+  in the module's lane. `core_tests` only adds core labels to a lane and never excuses an import.
+- Template includes and imports of full-suite or tooling files use the consumers in
+  `tools/module_ownership.py` (`MODULE_FULL_USES` for a module's use of full-suite support files).
+
+`TRANSITIONAL_EXCEPTIONS` in `tools/module_ownership.py` is empty, and a test asserts it: no runtime
+import is excused ([issue #724](https://github.com/JustApu/CheckYourAmbulance/issues/724) removed the
+last ones). A new private import fails the ownership tests, and the tuple must stay empty. The
+ownership tests also check that each path has one most-specific owner, module registries import
+without Django, and module app labels agree with the migration graph.
+
+## Test routing
+
+Module manifests are the source for module test labels, core integration tests, serial host
+checks, focused UI suites, client-script harnesses, browser-smoke scripts and styles, and
+migration test inputs. `tools/ci_lanes.py` reads every `cya/*/manifest.py` and builds each module's
+lane (tests, serial host checks, core tests, integration tests and the contract tests). A module
+needs no classifier change to get a lane, and tests build a synthetic module to prove it. A pull
+request that touches one module runs only that module's lane; several modules run the union; a
+provider's change adds only the labels its users declare in `uses`. Core, shared, tooling,
+full-suite and unowned paths, a changed manifest and an invalid contract run the full suite. See
+[CI routing](ci-routing.md#issue-725-module-lanes). `tools/module_lane.py --labels <key|core>`
+prints a lane's labels for a local run, and `tools/host_check_plan.py` prints the advisory
+module-scoped host checks. The lane selects tests only: all module apps remain installed in every
+agency's Django project and migrations continue to run through the shared graph.
+
+When adding a module, register its key in the catalogue and provide its literal manifest and
+registry. Keep ownership declarations and consumers explicit, add focused boundary and routing
+tests, and update this guide when the contract changes.

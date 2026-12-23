@@ -56,25 +56,32 @@ def conversion_snapshot(row):
     }
 
 
-def available_units(item, variant=None):
+def available_units(item, variant=None, *, overlay=None):
     """The active packaging units a quantity of this item or variant may be entered in (CAT-6).
 
     A variant's own unit replaces an item unit of the same name (CAT-2). The base unit, with a
-    conversion of one, is always available as well and is not listed here. Sorted by size.
+    conversion of one, is always available as well and is not listed here. Sorted by size. A
+    read-only ``overlay`` contributes records an outer command plans to create or change.
     """
-    rows = UnitConversion.objects.filter(item=item, state="ACTIVE")
+    variant_id = str(variant.pk) if variant is not None else None
+    overlaid = {}
+    if overlay is not None:
+        overlaid = {str(row.pk): row for row in overlay.units_for(str(item.pk), variant_id)}
+    rows = UnitConversion.objects.filter(item_id=item.pk, state="ACTIVE")
     if variant is None:
         rows = rows.filter(variant__isnull=True)
     else:
-        rows = rows.filter(Q(variant__isnull=True) | Q(variant=variant))
+        rows = rows.filter(Q(variant__isnull=True) | Q(variant_id=variant_id))
+    available = [row for row in rows.select_related("variant") if str(row.pk) not in overlaid]
+    available.extend(row for row in overlaid.values() if row.state == "ACTIVE")
     chosen = {}
-    for row in rows.select_related("variant"):
+    for row in available:
         if row.variant_id is not None or row.unit_key not in chosen:
             chosen[row.unit_key] = row
     return sorted(chosen.values(), key=lambda row: (row.base_quantity, row.unit_key, str(row.pk)))
 
 
-def entered_quantity(*, item, quantity, variant=None, unit_conversion_id=None):
+def entered_quantity(*, item, quantity, variant=None, unit_conversion_id=None, overlay=None):
     """The quantity, unit and conversion as entered, and the base quantity (LED-2, CAT-7).
 
     ``unit_conversion_id`` None means the base unit. A retired unit, or one the item or variant
@@ -98,7 +105,7 @@ def entered_quantity(*, item, quantity, variant=None, unit_conversion_id=None):
             "base_quantity": quantity,
         }
     canonical_id(unit_conversion_id)
-    for row in available_units(item, variant):
+    for row in available_units(item, variant, overlay=overlay):
         if str(row.pk) == unit_conversion_id:
             return {
                 "quantity": quantity,

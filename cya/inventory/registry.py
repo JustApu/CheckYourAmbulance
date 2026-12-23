@@ -19,6 +19,16 @@ from types import MappingProxyType
 ROUTES = frozenset(
     {
         "inventory-home",
+        # Location history is readable as the target user; the management view refuses every
+        # mutation under view-as and offboarding through the request effect guard.
+        "location-manage",
+        "inventory-import",
+        "inventory-import-template",
+        "inventory-export",
+        "inventory-reports",
+        "inventory-report-export",
+        "inventory-reports-save",
+        "inventory-reports-remove",
         "inventory-stock",
         "inventory-value",
         "inventory-receipts",
@@ -56,6 +66,7 @@ ROUTES = frozenset(
         "inventory-discrepancy",
         "inventory-scan",
         "inventory-labels",
+        "inventory-backdating",
         "inventory-catalog",
         "inventory-catalog-item",
         "inventory-suppliers",
@@ -78,6 +89,10 @@ ROUTES = frozenset(
         "inventory-incident-file",
         "inventory-incident-file-remove",
         "inventory-incident-file-purge",
+        "inventory-property-audits",
+        "inventory-property-audit-new",
+        "inventory-property-audit-schedules",
+        "inventory-property-audit",
     }
 )
 # The access page is served from cya/inventory/urls.py but is a core route: core marks it itself
@@ -91,6 +106,11 @@ URL_NAMES = ROUTES | {ACCESS_ROUTE}
 VIEW_AS_READABLE = frozenset(
     {
         "inventory-home",
+        "location-manage",
+        # Imports (SPEC 10.12 IRP-4): the preview page is readable as the target user;
+        # confirmation and any write are POSTs refused under view-as by the middleware. The
+        # export and template downloads are not view-as-readable: the frame refuses attachments.
+        "inventory-import",
         # The catalog (SPEC 10.6, issue #580) is readable as the target user; its writes are
         # POSTs, refused under view-as by the middleware.
         "inventory-catalog",
@@ -127,6 +147,9 @@ VIEW_AS_READABLE = frozenset(
         "inventory-incident",
         # An incident's files (PHO-10, issue #617 part B) are left out: under view-as the
         # incident page lists only who added each file and when, and serves no content.
+        # Reports (SPEC 10.12 IRP-3, issue #604) are read-only and filtered by the target
+        # user's permissions; exports and saved-definition writes are refused downloads/writes.
+        "inventory-reports",
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
         # locations where the target user may view stock.
         "inventory-stock",
@@ -208,6 +231,16 @@ VIEW_AS_READABLE = frozenset(
         # show what the target user may see.
         "inventory-scan",
         "inventory-labels",
+        # Property audits (issue #616): readable as the target user; every change is a POST,
+        # refused under view-as by the middleware.
+        "inventory-property-audits",
+        "inventory-property-audit-new",
+        "inventory-property-audit-schedules",
+        "inventory-property-audit",
+        # The backdating window (SPEC 10.9 LCR-3, issue #597) shows the window in force and its
+        # history only to a target user with inventory settings at the agency root; changing it
+        # is a POST, refused under view-as by the middleware.
+        "inventory-backdating",
         ACCESS_ROUTE,
     }
 )
@@ -216,6 +249,10 @@ VIEW_AS_READABLE = frozenset(
 READABLE_WHILE_OFFBOARDING = frozenset(
     {
         "inventory-home",
+        # Exports remain readable while offboarding so the agency can take its records.
+        "inventory-export",
+        "inventory-reports",
+        "inventory-report-export",
         "inventory-catalog",
         "inventory-catalog-item",
         "inventory-suppliers",
@@ -272,6 +309,11 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-discrepancy",
         "inventory-scan",
         "inventory-labels",
+        "inventory-property-audits",
+        "inventory-property-audit-new",
+        "inventory-property-audit-schedules",
+        "inventory-property-audit",
+        "inventory-backdating",
     }
 )
 
@@ -281,33 +323,37 @@ READABLE_WHILE_OFFBOARDING = frozenset(
 # (cya.core.audit_repository.append_audit) imports the model only for its own target type.
 AUDIT_TARGET_MODELS = MappingProxyType(
     {
-        "STORAGE_LOCATION": "StorageLocation",
-        "CATALOG_ITEM": "CatalogItem",
-        "SUPPLIER": "Supplier",
-        "RECIPIENT": "Recipient",
-        "LEDGER_TRANSACTION": "LedgerTransaction",
-        "INVENTORY_RECEIPT": "InventoryReceipt",
-        "RECEIPT_TYPE": "ReceiptType",
-        "INVENTORY_DISCREPANCY": "InventoryDiscrepancy",
-        "SCAN_LABEL": "ScanLabel",
-        "PROPERTY_ASSET": "PropertyAsset",
-        "INVENTORY_WITHDRAWAL": "InventoryWithdrawal",
-        "INVENTORY_DESTINATION": "InventoryDestination",
-        "INVENTORY_TRANSFER": "InventoryTransfer",
-        "INVENTORY_COUNT": "InventoryCount",
-        "INVENTORY_RETURN": "InventoryReturn",
-        "INVENTORY_DISPOSITION": "InventoryDisposition",
-        "INVENTORY_DISPOSITION_REASON": "InventoryDispositionReason",
-        "INSPECTION_ITEM_CATALOG_MAP": "InspectionItemCatalogMap",
-        "PROPERTY_ASSIGNMENT": "PropertyAssignment",
-        "PROPERTY_RETURN_POLICY": "PropertyReturnPolicy",
-        "PROPERTY_CONDITION": "PropertyCondition",
-        "PROPERTY_INCIDENT": "PropertyIncident",
-        "PROPERTY_INCIDENT_FILE": "PropertyIncidentFile",
-        "STOCK_HOLD": "StockHold",
+        "STORAGE_LOCATION": "cya.inventory.models.StorageLocation",
+        "CATALOG_ITEM": "cya.inventory.models.CatalogItem",
+        "SUPPLIER": "cya.inventory.models.Supplier",
+        "RECIPIENT": "cya.inventory.models.Recipient",
+        "LEDGER_TRANSACTION": "cya.inventory.models.LedgerTransaction",
+        "INVENTORY_RECEIPT": "cya.inventory.models.InventoryReceipt",
+        "RECEIPT_TYPE": "cya.inventory.models.ReceiptType",
+        "INVENTORY_DISCREPANCY": "cya.inventory.models.InventoryDiscrepancy",
+        "SCAN_LABEL": "cya.inventory.models.ScanLabel",
+        "PROPERTY_ASSET": "cya.inventory.models.PropertyAsset",
+        "INVENTORY_WITHDRAWAL": "cya.inventory.models.InventoryWithdrawal",
+        "INVENTORY_DESTINATION": "cya.inventory.models.InventoryDestination",
+        "INVENTORY_TRANSFER": "cya.inventory.models.InventoryTransfer",
+        "INVENTORY_COUNT": "cya.inventory.models.InventoryCount",
+        "INVENTORY_RETURN": "cya.inventory.models.InventoryReturn",
+        "INVENTORY_DISPOSITION": "cya.inventory.models.InventoryDisposition",
+        "INVENTORY_DISPOSITION_REASON": "cya.inventory.models.InventoryDispositionReason",
+        "INSPECTION_ITEM_CATALOG_MAP": "cya.inventory.models.InspectionItemCatalogMap",
+        "PROPERTY_ASSIGNMENT": "cya.inventory.models.PropertyAssignment",
+        "PROPERTY_RETURN_POLICY": "cya.inventory.models.PropertyReturnPolicy",
+        "PROPERTY_CONDITION": "cya.inventory.models.PropertyCondition",
+        "PROPERTY_INCIDENT": "cya.inventory.models.PropertyIncident",
+        "PROPERTY_INCIDENT_FILE": "cya.inventory.models.PropertyIncidentFile",
+        "STOCK_HOLD": "cya.inventory.models.StockHold",
         # A guided correction's CORRECTION transaction (LCR-1, issue #596).
-        "LEDGER_CORRECTION": "LedgerTransaction",
-        "STOCK_THRESHOLD": "StockThreshold",
+        "LEDGER_CORRECTION": "cya.inventory.models.LedgerTransaction",
+        "STOCK_THRESHOLD": "cya.inventory.models.StockThreshold",
+        # Property audits and their schedules (PROP-10, PROP-11, issue #616).
+        "PROPERTY_AUDIT": "cya.inventory.models.PropertyAudit",
+        "PROPERTY_AUDIT_SCHEDULE": "cya.inventory.models.PropertyAuditSchedule",
+        "INVENTORY_BACKDATING_WINDOW": "cya.inventory.models.InventoryBackdatingWindow",
     }
 )
 
@@ -337,7 +383,11 @@ APPEND_ONLY_TABLES = frozenset(
         "inventory_destination_event",  # issue #590: custom destination history (MOV-4)
         "inventory_count_group",  # issue #598: blind session worklist, fixed at opening (CNT-1)
         "inventory_count_line",  # issue #598: count lines, never edited (SPEC 10.10 CNT-1)
+        "inventory_import_record",  # issue #605: imported record keys and targets (IRP-4)
         "inventory_count_event",  # issue #598: count history (SPEC 10.10 CNT-3, AUD-1)
+        "inventory_count_reconciliation",  # issue #599: reconciliation runs (SPEC 10.10 CNT-4)
+        "inventory_count_line_result",  # issue #599: expected and difference per line (CNT-4)
+        "inventory_count_recount_request",  # issue #599: lines marked for recount (CNT-4)
         "inventory_return",  # issue #593: posted return, written once (SPEC 10.8 MOV-9)
         "inventory_return_line",  # issue #593: return lines, written once (MOV-9, LED-2)
         "inventory_return_event",  # issue #593: return history (SPEC 10.8 MOV-9, AUD-1)
@@ -355,6 +405,11 @@ APPEND_ONLY_TABLES = frozenset(
         "property_incident_file_event",  # issue #617: file removals with a reason (PHO-10)
         "stock_hold",  # issue #595: immutable hold placements (MOV-12)
         "stock_hold_event",  # issue #595: release and disposal history (MOV-12)
+        "property_audit_expected",  # issue #616: what an audit expects, fixed at opening
+        "property_audit_finding",  # issue #616: audit findings, replaced never edited (PROP-10)
+        "property_audit_resolution",  # issue #616: how a finding was reconciled (PROP-11)
+        "property_audit_event",  # issue #616: audit history (PROP-10, AUD-1)
+        "property_audit_schedule_event",  # issue #616: schedule history (PROP-10, AUD-1)
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -387,6 +442,9 @@ MUTABLE_TABLES = frozenset(
         "inventory_disposition_pick",  # issue #594: confirmed stock groups (MOV-2)
         "property_condition",  # issue #617: agency condition values, never deleted (PROP-12)
         "property_incident",  # issue #617: loss and damage reports, resolved once (PROP-12)
+        "property_audit",  # issue #616: audit header, closed once (SPEC 10.13 PROP-10)
+        "property_audit_schedule",  # issue #616: recurring audit scopes, stopped never deleted
+        "saved_filter",  # issue #604: saved report definitions, deactivated never deleted
     }
 )
 # Versioned tables: each change is a new revision row that names its prior one.
@@ -395,6 +453,7 @@ VERSIONED_TABLES = frozenset(
         "property_return_policy",  # issue #613: return policies, revised never edited (PROP-6)
         "stock_threshold",  # issue #600: threshold identities, never changed (RPL-1, RPL-2)
         "stock_threshold_event",  # issue #600: SET/CLEARED level revisions (RPL-1, AUD-4)
+        "inventory_backdating_window",  # issue #597: window revisions (LCR-3, OQ-99)
     }
 )
 
@@ -404,6 +463,14 @@ VERSIONED_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "saved_filter",
+    "property_audit_event",
+    "property_audit_resolution",
+    "property_audit_finding",
+    "property_audit_expected",
+    "property_audit",
+    "property_audit_schedule_event",
+    "property_audit_schedule",
     "inspection_item_catalog_map",
     "property_incident_file_event",
     "property_incident_file",
@@ -412,6 +479,7 @@ TEST_TRUNCATE_TABLES = (
     "property_assignment_event",
     "property_assignment",
     "property_return_policy",
+    "inventory_backdating_window",
     "inventory_disposition_event",
     "inventory_disposition_pick",
     "inventory_disposition_line",
@@ -434,6 +502,9 @@ TEST_TRUNCATE_TABLES = (
     "inventory_withdrawal",
     "inventory_destination_event",
     "inventory_destination",
+    "inventory_count_recount_request",
+    "inventory_count_line_result",
+    "inventory_count_reconciliation",
     "inventory_count_event",
     "inventory_count_line",
     "inventory_count_group",
@@ -472,3 +543,67 @@ TEST_TRUNCATE_TABLES = (
     "catalog_item",
     "inventory_grant",
 )
+
+# Runtime integration hooks. Dotted strings keep this registry importable by stack-neutral tools;
+# core resolves them only at the point where the integration is used.
+ACTIONS = frozenset({"manage_inventory_catalog_orders", "configure_inventory_expiry_warnings"})
+# SPEC IRP-1, NOT-6 (issue #602): inventory and accountable-property events.
+NOTIFICATION_EVENTS = frozenset(
+    {
+        "inventory.discrepancy_opened",
+        "inventory.discrepancy_assigned",
+        "inventory.count_opened",
+        "inventory.count_awaiting_review",
+        "inventory.hold_placed",
+        "inventory.hold_released",
+        "inventory.transfer_dispatched",
+        "inventory.transfer_received_short",
+        "inventory.asset_assigned",
+        "inventory.assignment_returned",
+        "inventory.incident_reported",
+        "inventory.incident_resolved",
+    }
+)
+COMBINED = {
+    "inventory+vehicle_checks": {
+        "routes": frozenset({"inspection-item-catalog-map"}),
+        "actions": frozenset({"map_inspection_item_catalog_items"}),
+    }
+}
+URLCONFS = (("inventory/", "cya.inventory.urls"), ("", "cya.inventory.combined_urls"))
+ORGANIZATION_SEEDERS = (
+    "cya.inventory.facade.ensure_default_receipt_types",
+    "cya.inventory.facade.ensure_default_disposition_reasons",
+    "cya.inventory.facade.ensure_default_conditions",
+)
+ROUTE_FIXTURES = "cya.inventory.tests.route_fixtures"
+SCHEMA_LINKS = (
+    # Ambulance checks owns the vehicle, item and deficiency rows that Inventory points at.
+    {
+        "from": "vehicle_checks",
+        "target": "cya_inventory",
+        "spec": "SPEC 10.13 accountable property",
+    },
+    {
+        "from": "vehicle_checks",
+        "target": "cya_inventory.propertyincidentfile",
+        "spec": "SPEC 10.13 accountable property",
+    },
+    {
+        "from": "shared",
+        "target": "cya_inventory.propertyincidentfile",
+        "spec": "SPEC 10.13 accountable property",
+    },
+)
+ROLE_GUARDS = {
+    "removes_last_active_root_access_manager": "cya.inventory.facade.removes_last_active_root_access_manager",
+    "current_role_ids": "cya.inventory.facade.current_role_ids",
+}
+ROLE_BOOTSTRAP = {
+    "inventory_access_grant_definition": "cya.inventory.facade.inventory_access_grant_definition",
+}
+NAVIGATION_ACCESS = "cya.inventory.facade.effective_access"
+APPS = frozenset({"cya.inventory"})
+# SPEC IRP-1, NOT-6 (issue #602): an inventory digest is sent only while the agency has Inventory
+# (INVM-5); its held emails wait meanwhile.
+JOBS = frozenset({"send_inventory_digests"})

@@ -59,6 +59,7 @@ jobs:
       django-exclude-tags: ${{ steps.filter.outputs.django-exclude-tags }}
       django-shard-count: ${{ steps.filter.outputs.django-shard-count }}
       django-shards: ${{ steps.filter.outputs.django-shards }}
+      django-lanes: ${{ steps.filter.outputs.django-lanes }}
       run-client-scripts: ${{ steps.filter.outputs.run-client-scripts }}
       run-browser-smoke: ${{ steps.filter.outputs.run-browser-smoke }}
     env:
@@ -137,14 +138,16 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "Non-PR event (push, dispatch or schedule); running all checks in both lanes."
-            python3 tools/ci_lanes.py --all --github-output "$GITHUB_OUTPUT"
+            python3 tools/ci_lanes.py --all --github-output "$GITHUB_OUTPUT" \
+              --summary "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
           # Include filename and previous_filename so renamed files do not escape checks.
           if ! files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)'); then
             echo "Failed to query changed files from GitHub API; failing closed to both lanes."
-            python3 tools/ci_lanes.py --query-failed --github-output "$GITHUB_OUTPUT"
+            python3 tools/ci_lanes.py --query-failed --github-output "$GITHUB_OUTPUT" \
+              --summary "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
@@ -156,7 +159,8 @@ jobs:
           # classifier treat a list that may be truncated as incomplete.
           printf '%s\n' "$files" | python3 tools/ci_lanes.py \
             --changed-files "${{ github.event.pull_request.changed_files }}" \
-            --github-output "$GITHUB_OUTPUT"
+            --github-output "$GITHUB_OUTPUT" \
+            --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Unit tests for the check tools (including the lane classifier)
         run: python3 -m unittest discover -s tools/tests -v
@@ -338,7 +342,7 @@ jobs:
     # The serial suite reached the old 15-minute cap (PR 186 (https://github.com/JustApu/CheckYourAmbulance-archive/pull/186)); tests now run in up to 4 processes (issue #158)
     # and the cap keeps a margin. MariaDB 11.8 ran about 30% slower on the rehearsal hosts (issue
     # 56), so the cap is 30 minutes.
-    timeout-minutes: 30
+    timeout-minutes: 45
     # SPEC 17.5 (8.8.0, issue 352): MariaDB 11.8 is the only supported version. A full run
     # splits the suite into shards by test class (issue #158); a focused run has one shard.
     strategy:
@@ -421,6 +425,16 @@ jobs:
       - name: No model change without a migration
         run: local/venv/bin/python manage.py makemigrations --check --dry-run
 
+      - name: Compare vehicle checks with the base branch
+        if: matrix.shard == 1
+        shell: bash
+        run: |
+          if [ -n "${GITHUB_BASE_REF:-}" ]; then
+            local/venv/bin/python tools/check_vehicle_checks_equivalence.py "$GITHUB_BASE_REF"
+          else
+            local/venv/bin/python tools/check_vehicle_checks_equivalence.py origin/main
+          fi
+
       - name: Apply migrations (routing database, then the CI agency database)
         run: |
           local/venv/bin/python manage.py migrate --database routing --noinput
@@ -438,6 +452,7 @@ jobs:
       - name: Offline tests against MariaDB ${{ matrix.mariadb.version }} (${{ needs.stack-neutral.outputs.django-mode }}, shard ${{ matrix.shard }}/${{ needs.stack-neutral.outputs.django-shard-count }})
         env:
           DJANGO_LABELS: ${{ needs.stack-neutral.outputs.django-labels }}
+          DJANGO_LANES: ${{ needs.stack-neutral.outputs.django-lanes }}
           DJANGO_EXCLUDE_TAGS: ${{ needs.stack-neutral.outputs.django-exclude-tags }}
           SHARD: ${{ matrix.shard }}
           SHARD_COUNT: ${{ needs.stack-neutral.outputs.django-shard-count }}
@@ -445,6 +460,16 @@ jobs:
         run: |
           test "${CYA_DB_SECURITY_TESTS:-}" = 1
           test -n "$DJANGO_LABELS"
+          # Every label and lane key is a validated identifier (issue #725). A rejected value is
+          # not echoed, so a bad value cannot inject workflow commands into the log.
+          for label in $DJANGO_LABELS; do
+            printf '%s\n' "$label" | grep -Eq '^(cya|tests)(\.[A-Za-z_][A-Za-z0-9_]*)*$' \
+              || { echo "a test label failed validation"; exit 1; }
+          done
+          for lane in $DJANGO_LANES; do
+            printf '%s\n' "$lane" | grep -Eq '^[a-z][a-z0-9_]*$' \
+              || { echo "a lane key failed validation"; exit 1; }
+          done
           # The classifier prints only its own constants; refuse anything else.
           case "$DJANGO_EXCLUDE_TAGS" in ''|migration_rollback) ;; *) echo "unexpected tag: $DJANGO_EXCLUDE_TAGS"; exit 1 ;; esac
           case "$SHARD" in ''|*[!0-9]*) echo "bad shard: $SHARD"; exit 1 ;; esac

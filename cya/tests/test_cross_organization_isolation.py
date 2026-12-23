@@ -37,13 +37,17 @@ from cya.authorization.commands import change_role
 from cya.authorization.roles import grant_initial_crew
 from cya.checklists.tests.support import ids
 from cya.inspections.tests.test_crew_ui import CrewUiCase
-from cya.inventory.tests.route_fixtures import ISOLATION_MARKERS, InventoryIsolationFixtures
 from cya.kits.definitions import create_kit_definition
 from cya.notifications.tests.test_mail_relay import KEY as RELAY_KEY
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import ServerRelay
+from cya.routing.registries import registered_objects
 from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.role_http import real_collaborator_settings
+
+_inventory_route_fixtures = registered_objects("ROUTE_FIXTURES")[0][1]
+ISOLATION_MARKERS = _inventory_route_fixtures.ISOLATION_MARKERS
+InventoryIsolationFixtures = _inventory_route_fixtures.InventoryIsolationFixtures
 
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
 LITERAL_PARAMETERS = {"fmt", "kind", "name", "action"}

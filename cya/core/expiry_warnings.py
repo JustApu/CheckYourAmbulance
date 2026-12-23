@@ -11,7 +11,7 @@ Only an Administrator changes them (§3.3): the default under the core notificat
 Ambulance checks override under that module's thresholds action, and the Inventory override
 under configure_inventory_expiry_warnings, the same row's Inventory part (§3.3a). The module gate
 refuses a module's override while the agency does not have that module. The organization row lock serializes revision numbers.
-The authorizer comes from cya.kits.definitions (a lazy import), as other core Administration
+The authorizer comes from cya.core.authorizers (a lazy import), as other core Administration
 commands' do (cya.accounts.administration).
 """
 
@@ -114,7 +114,7 @@ def set_expiry_warnings(
 ):
     """An Administrator sets a scope's intervals, or (for a module) returns it to the default."""
     from cya.authorization.backend import canonical_id
-    from cya.kits import definitions
+    from cya.core.authorizers import authorizer
 
     canonical_id(organization_id)
     canonical_id(actor_id)
@@ -180,6 +180,6 @@ def set_expiry_warnings(
         request_digest=digest({"scope": scope, "days": days, "use_default": use_default}),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=definitions.authorizer(org, actor_id, ACTIONS[scope], lock_organization=True),
+        authorize=authorizer(org, actor_id, ACTIONS[scope], lock_organization=True),
         prepare=build,
     )

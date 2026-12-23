@@ -420,15 +420,15 @@ def _assignee(org_id, kind, assignee_id, vehicle_text, asset):
             raise CommandRefused("ASSIGNEE_REQUIRED")
         fields["recipient"] = assets._recipient(org_id, assignee_id)
     elif kind == "VEHICLE":
-        from cya.checklists.models import Vehicle
         from cya.inventory.withdrawals import vehicles_offered
+        from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
         if vehicles_offered(org_id):
             if vehicle_text:
                 raise CommandRefused("ASSIGNEE_INVALID")
             if assignee_id is None:
                 raise CommandRefused("VEHICLE_REQUIRED")
-            vehicle = Vehicle.objects.filter(organization_id=org_id, pk=assignee_id).first()
+            vehicle = vehicle_rows(org_id).filter(pk=assignee_id).first()
             if vehicle is None:
                 raise CommandRefused("VEHICLE_NOT_FOUND")
             if not vehicle.active:

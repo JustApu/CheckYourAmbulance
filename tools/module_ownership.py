@@ -1,0 +1,172 @@
+"""Literal ownership and lane metadata for the module-boundary contract."""
+
+CORE_PATHS = ("cya/", "cya/testing/truncation.py")
+SHARED_PATHS = (
+    "cya/deficiencies/photo_store.py",
+    "cya/deficiencies/stored_file_models.py",
+    "cya/deficiencies/photo_archive.py",
+    "cya/deficiencies/photo_processing.py",
+    "cya/deficiencies/photo_lifecycle.py",
+    "cya/deficiencies/photo_purge.py",
+    "cya/deficiencies/photo_purge_spool.py",
+    "cya/deficiencies/photo_scan.py",
+    "cya/deficiencies/photo_codec_worker.py",
+    "cya/deficiencies/stored_file_owners.py",
+)
+TOOLING_PATHS = ("tools/", "tests/", "manage.py")
+NEUTRAL_PATHS = (
+    ".github/ISSUE_TEMPLATE/",
+    "docs/",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "CONTRIBUTING.md",
+    "OPEN_QUESTIONS.md",
+    "PROJECT_HANDOFF.md",
+    "README.md",
+    "REQUIREMENTS.md",
+    "SECURITY.md",
+    "SPEC.md",
+    "LICENSE",
+)
+FULL_PATHS = (
+    ".github/",
+    ".gitignore",
+    "compose.yaml",
+    "deploy/",
+    "package-lock.json",
+    "package.json",
+    "prototype/",
+    "pyproject.toml",
+    "requirements/",
+    "spike/",
+    "cya/testing/",
+    "cya/inventory/manifest.py",
+    "cya/vehicle_checks/manifest.py",
+    "tools/ci_lanes.py",
+    "tools/module_contract.py",
+    "tools/module_ownership.py",
+    "tools/tests/",
+)
+
+# Core dependencies on paths outside a module manifest's integration_tests. These entries drive
+# test-lane expansion when a path used by core changes.
+CORE_CONSUMES = (
+    {
+        "path": "cya/testing/bindings.py",
+        "tests": ("cya.tests.test_scenarios",),
+    },
+    # Home's template includes the crew stylesheet; a template include is not an import.
+    {
+        "path": "cya/inspections/templates/inspections/inspection.css",
+        "tests": ("cya.tests.test_home",),
+    },
+)
+
+# Full-suite support paths that a module's code or tests use, by module key. A change to one of
+# them runs the full suite, so these entries only excuse the dependency in the edge check.
+MODULE_FULL_USES = {
+    "inventory": ("tools/module_ownership.py",),
+    "vehicle_checks": (
+        "cya/testing/agency.py",
+        "cya/testing/fixtures.py",
+        "cya/testing/network.py",
+        "cya/testing/notifications.py",
+        "cya/testing/role_http.py",
+        "cya/testing/scenarios.py",
+        "cya/testing/stubs.py",
+    ),
+}
+
+# Schema links from the shared stored-file code: its models name the photo and incident-file owner
+# rows as model strings. Imports are not excused; they use the module facades.
+SHARED_CONSUMES = ("cya/deficiencies/", "cya/inventory/")
+
+# Operator tools that build synthetic histories through the Ambulance checks commands. Their own
+# tests (cya.tests.test_load_prepare, cya.tests.test_rehearsal_history) are in that module's
+# manifest.
+TOOLING_CONSUMES = (
+    "cya/checklists/",
+    "cya/checks/",
+    "cya/deficiencies/",
+    "cya/obligations/",
+    "cya/schedules/",
+)
+
+# Full-suite scenario dispatchers are shared by multiple modules. These vehicle-checks adapters
+# are intentional dependencies of the dispatcher, not core runtime imports.
+FULL_CONSUMES = (
+    "cya/conditions/evaluator.py",
+    "cya/testing/inspections.py",
+    "cya/testing/obligations.py",
+    "cya/testing/resolution.py",
+)
+
+# Runtime imports excused from the registry-or-facade rule (issue #724). The list ended empty and
+# must stay empty: a new import has to use the registry or the facade. Never add an entry;
+# tools/tests/test_module_ownership.py asserts the tuple is empty.
+TRANSITIONAL_EXCEPTIONS = ()
+
+CONTRACT_TESTS = (
+    "cya.tests.test_audit_integrity_db",
+    "cya.tests.test_audit_schema",
+    "cya.tests.test_cross_organization_isolation",
+    "cya.tests.test_module_installation_contract",
+    "cya.tests.test_shell",
+    "cya.routing.tests",
+    "cya.routing.test_modules",
+    "cya.view_as.test_routes",
+    "tests.test_contract_manifest",
+    "tests.test_audit_enforcement",
+    "tests.test_audit_grants",
+)
+
+MODULE_APP_ROOTS = {
+    "inventory": ("cya_inventory",),
+    "vehicle_checks": (
+        "cya_attention",
+        "cya_checklists",
+        "cya_checks",
+        "cya_conditions",
+        "cya_deficiencies",
+        "cya_inspections",
+        "cya_kits",
+        "cya_obligations",
+        "cya_odometer",
+        "cya_operations",
+        "cya_paper",
+        "cya_schedules",
+        "cya_seals",
+    ),
+}
+
+# Cross-module app labels in the transitive migration closure of each module's app roots.
+# These are separate from MODULE_APP_ROOTS: the contract test derives the closure from Django's
+# migration graph, so a new cross-module dependency must update this reviewed contract.
+MODULE_INSTALL_APPS = {
+    "inventory": (
+        "cya_checklists",
+        "cya_checks",
+        "cya_conditions",
+        "cya_deficiencies",
+        "cya_inspections",
+        "cya_kits",
+        "cya_obligations",
+        "cya_paper",
+        "cya_schedules",
+        "cya_seals",
+    ),
+    "vehicle_checks": ("cya_inventory",),
+}
+
+CORE_LANE = (
+    "cya.accounts",
+    "cya.authorization",
+    "cya.core",
+    "cya.live_updates",
+    "cya.notifications",
+    "cya.routing",
+    "cya.shell",
+    "cya.tests",
+    "cya.view_as",
+    "tests",
+)

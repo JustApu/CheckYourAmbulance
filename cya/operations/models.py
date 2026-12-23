@@ -11,24 +11,10 @@ from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
 from cya.checklists.models import Vehicle, non_blank, organization_fk
+from cya.core.evidence import MAX_TEXT, Evidence
 
 STATUSES = ("IN_SERVICE", "LIMITED_SERVICE", "OUT_OF_SERVICE")
 REQUEST_ACTIONS = ("REQUEST", "APPROVE", "DENY")
-MAX_TEXT = 4000
-
-
-class Evidence(models.Model):
-    """Receipt, recorded time and actor shared by every historical row (contracts section 2)."""
-
-    command = models.ForeignKey(
-        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
-    )
-    recorded_at = models.DateTimeField()
-    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
-    actor_roles_at_time = models.JSONField(default=list)
-
-    class Meta:
-        abstract = True
 
 
 class VehicleStatusEvent(Evidence):

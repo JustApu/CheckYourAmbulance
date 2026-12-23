@@ -94,12 +94,28 @@ MAX_GROUPS = 2000
 # Access ---------------------------------------------------------------------------------------
 
 
-def within(access, location_id, scope_location_id):
+def within(access, location_id, scope_location_id, *, overlay=None):
     """Whether ``location_id`` is the scope location or beneath it (STO-1)."""
     location_id = str(location_id)
-    if not access.known(location_id):
-        return False
-    return str(scope_location_id) in access._path(location_id)
+    if overlay is None:
+        if not access.known(location_id):
+            return False
+        return str(scope_location_id) in access._path(location_id)
+    scope_location_id = str(scope_location_id)
+    current = location_id
+    seen = set()
+    while current is not None and current not in seen:
+        if current == scope_location_id:
+            return True
+        seen.add(current)
+        planned = overlay.locations.get(current)
+        if planned is not None:
+            current = str(planned.parent_id) if planned.parent_id else None
+        elif access.known(current):
+            current = access.parents.get(current)
+        else:
+            return False
+    return False
 
 
 def may_view(access, row):
@@ -345,8 +361,10 @@ def _row_identity(row):
 # Checks against the agency ---------------------------------------------------------------------
 
 
-def _location(org_id, location_id):
-    row = StorageLocation.objects.filter(organization_id=org_id, pk=location_id).first()
+def _location(org_id, location_id, *, overlay=None):
+    row = overlay.locations.get(str(location_id)) if overlay is not None else None
+    if row is None:
+        row = StorageLocation.objects.filter(organization_id=org_id, pk=location_id).first()
     if row is None:
         raise CommandRefused("LOCATION_NOT_FOUND")
     if row.state != "ACTIVE":
@@ -356,13 +374,15 @@ def _location(org_id, location_id):
     return row
 
 
-def _item(org_id, item_id, variant_id, *, scope=False):
+def _item(org_id, item_id, variant_id, *, scope=False, overlay=None):
     """A countable item and variant: inventory stock, not individual property (CAT-2, CAT-3).
 
     An inactive item can still be counted (CAT-1). A line of an item with variants names its
     variant; a scope may name the item alone to cover all its variants.
     """
-    item = CatalogItem.objects.filter(organization_id=org_id, pk=item_id).first()
+    item = overlay.items.get(str(item_id)) if overlay is not None else None
+    if item is None:
+        item = CatalogItem.objects.filter(organization_id=org_id, pk=item_id).first()
     if item is None:
         raise CommandRefused("CATALOG_ITEM_NOT_FOUND")
     if item.kind != "INVENTORY":
@@ -371,23 +391,32 @@ def _item(org_id, item_id, variant_id, *, scope=False):
         raise CommandRefused("ITEM_IS_ASSET")
     variant = None
     if variant_id is not None:
-        variant = CatalogVariant.objects.filter(
-            organization_id=org_id, pk=variant_id, item=item
-        ).first()
+        variant = overlay.variants.get(str(variant_id)) if overlay is not None else None
         if variant is None:
+            variant = CatalogVariant.objects.filter(
+                organization_id=org_id, pk=variant_id, item_id=item.pk
+            ).first()
+        if variant is None or str(variant.item_id) != str(item.pk):
             raise CommandRefused("CATALOG_VARIANT_NOT_FOUND")
-    elif not scope and CatalogVariant.objects.filter(organization_id=org_id, item=item).exists():
-        raise CommandRefused("VARIANT_REQUIRED")
+    elif not scope:
+        has_variants = bool(overlay is not None and overlay.variants_by_item.get(str(item.pk)))
+        if not has_variants:
+            has_variants = CatalogVariant.objects.filter(
+                organization_id=org_id, item_id=item.pk
+            ).exists()
+        if has_variants:
+            raise CommandRefused("VARIANT_REQUIRED")
     return item, variant
 
 
-def _check_line_identity(org_id, access, count, values):
+def _check_line_identity(org_id, access, count, values, *, overlay=None):
     """A line's location, item and variant against the agency and the count's scope (CNT-1)."""
-    if not access.known(values["location_id"]):
+    planned_location = overlay is not None and str(values["location_id"]) in overlay.locations
+    if not planned_location and not access.known(values["location_id"]):
         raise CommandRefused("LOCATION_NOT_FOUND")
-    _location(org_id, values["location_id"])
-    item, _variant = _item(org_id, values["item_id"], values["variant_id"])
-    if not within(access, values["location_id"], count.location_id):
+    _location(org_id, values["location_id"], overlay=overlay)
+    item, _variant = _item(org_id, values["item_id"], values["variant_id"], overlay=overlay)
+    if not within(access, values["location_id"], count.location_id, overlay=overlay):
         raise CommandRefused("OUT_OF_SCOPE_LOCATION")
     if count.item_id is not None and (
         str(count.item_id) != str(item.pk)

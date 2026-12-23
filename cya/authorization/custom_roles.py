@@ -6,6 +6,7 @@ from cya.authorization.commands import _authorizer
 from cya.authorization.models import CustomRole, CustomRoleAssignment, CustomRoleEvent
 from cya.authorization.persistence import DatabaseRoleBackend, current_custom_role_ids, digest
 from cya.core.audit_commands import CommandRefused, Plan, run_command
+from cya.routing import registries
 
 MAX_NAME = 100
 
@@ -145,7 +146,9 @@ def _edit_role(
             command_type = "CUSTOM_ROLE_RENAME"
             event_type = "RENAMED"
         else:
-            from cya.inventory.grants import removes_last_active_root_access_manager
+            removes_last_active_root_access_manager = registries.registered_hooks("ROLE_GUARDS")[
+                "removes_last_active_root_access_manager"
+            ]
 
             if removes_last_active_root_access_manager(
                 organization_id=organization_id,
@@ -248,8 +251,11 @@ def assign_custom_role(
         if current == assigned:
             raise CommandRefused("NO_CHANGE")
         if not assigned:
-            from cya.inventory.access import current_role_ids
-            from cya.inventory.grants import removes_last_active_root_access_manager
+            role_guards = registries.registered_hooks("ROLE_GUARDS")
+            current_role_ids = role_guards["current_role_ids"]
+            removes_last_active_root_access_manager = role_guards[
+                "removes_last_active_root_access_manager"
+            ]
 
             roles_after = set(current_role_ids(target))
             roles_after.discard(str(role.pk))

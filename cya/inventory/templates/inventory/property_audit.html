@@ -1,0 +1,123 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>
+{% elif saved == "record" %}<p class="banner" role="status">The finding was recorded.</p>
+{% elif saved == "finish" %}<p class="banner" role="status">The audit was finished. Each finding that needs attention opened a discrepancy.</p>
+{% elif saved == "cancel" %}<p class="banner" role="status">The audit was cancelled.</p>
+{% elif saved == "reconcile" %}<p class="banner" role="status">The finding was reconciled.</p>{% endif %}
+{% if not unavailable %}
+<dl>
+  <dt>Scope</dt><dd>{{ scope_label }}</dd>
+  <dt>Status</dt><dd>{{ status_label }}</dd>
+  <dt>Opened</dt><dd><time datetime="{{ row.opened_at|utc_iso }}">{{ row.opened_at|station_time }}</time> by {{ row.opened_by.display_name }}</dd>
+  {% if row.due_on %}<dt>Scheduled for</dt><dd>{{ row.due_on }}</dd>{% endif %}
+  {% if row.finished_at %}<dt>Finished</dt><dd><time datetime="{{ row.finished_at|utc_iso }}">{{ row.finished_at|station_time }}</time> by {{ row.finished_by.display_name }}</dd>{% endif %}
+  {% if row.cancelled_at %}<dt>Cancelled</dt><dd><time datetime="{{ row.cancelled_at|utc_iso }}">{{ row.cancelled_at|station_time }}</time> by {{ row.cancelled_by.display_name }}: {{ row.cancel_reason }}</dd>{% endif %}
+</dl>
+<p class="hint">An audit records what was found. It never reassigns, moves, returns or writes off property: make those changes through the property's own pages, then reconcile the finding here.</p>
+
+<section class="panel" aria-labelledby="audit-expected">
+<h2 id="audit-expected">Expected</h2>
+{% if expected %}
+<table>
+  <caption class="visually-hidden">Expected property</caption>
+  <thead><tr><th scope="col">#</th><th scope="col">Property</th><th scope="col">Recorded at</th><th scope="col">Recorded with</th><th scope="col">Outstanding</th><th scope="col">Found</th></tr></thead>
+  <tbody>
+  {% for entry in expected %}
+  <tr>
+    <th scope="row">{{ forloop.counter }}</th>
+    <td>{% if entry.asset_id %}<a href="{% url 'inventory-property-asset' entry.asset_id %}">{{ entry.asset.asset_tag }}</a> {{ entry.item.name }}{% else %}<a href="{% url 'inventory-assignment' entry.assignment_id %}">{{ entry.item.name }}</a>{% endif %}</td>
+    <td>{{ entry.location.name|default:"—" }}</td>
+    <td>{{ entry.custodian.name|default:entry.vehicle_text|default:"—" }}</td>
+    <td>{% if entry.outstanding_quantity %}{{ entry.outstanding_quantity }} {{ entry.item.base_unit }}{% else %}—{% endif %}</td>
+    <td>{% if entry.found %}Yes{% else %}Not yet{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p>No expected property you may see.</p>{% endif %}
+</section>
+
+{% if open_audit %}
+<section class="panel" aria-labelledby="audit-record">
+<h2 id="audit-record">Record a finding</h2>
+<form method="post" aria-labelledby="audit-record">
+  {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="record">
+  <p><label for="finding-code">Asset tag, barcode or serial number</label> <input id="finding-code" name="asset_code" maxlength="128" autocomplete="off"></p>
+  {% if quantity_entries %}
+  <p><label for="finding-assignment">Or a quantity issued</label>
+  <select id="finding-assignment" name="assignment_id"><option value="">—</option>{% for entry in quantity_entries %}<option value="{{ entry.assignment_id }}">{{ entry.item.name }} ({{ entry.outstanding_quantity }} outstanding)</option>{% endfor %}</select></p>
+  {% endif %}
+  <p><label for="finding-other-assignment">Or an assignment ID not on the list</label> <input id="finding-other-assignment" name="other_assignment_id" maxlength="36" autocomplete="off"></p>
+  <p><label for="finding-quantity">Quantity found (quantities only)</label> <input id="finding-quantity" name="quantity" type="number" min="0"></p>
+  <p><label for="finding-location">Found at (optional)</label>
+  <select id="finding-location" name="found_location_id"><option value="">—</option>{% for value, label in locations %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+  <p><label for="finding-recipient">Found with (optional)</label>
+  <select id="finding-recipient" name="found_recipient_id"><option value="">—</option>{% for value, label in recipients %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+  <p><label for="finding-vehicle">Found on vehicle (optional)</label>
+  <select id="finding-vehicle" name="found_vehicle_id"><option value="">—</option>{% for value, label in vehicles %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+  {% if conditions %}<p><label for="finding-condition">Condition (optional, assets only)</label>
+  <select id="finding-condition" name="condition_id"><option value="">—</option>{% for condition in conditions %}<option value="{{ condition.pk }}">{{ condition.name }}</option>{% endfor %}</select></p>{% endif %}
+  <p><input id="finding-damaged" name="damaged" type="checkbox"> <label for="finding-damaged">Damaged</label></p>
+  <p><label for="finding-note">Note (optional)</label> <textarea id="finding-note" name="note" maxlength="2000"></textarea></p>
+  <p><label for="finding-replaces">Replaces finding (optional)</label>
+  <select id="finding-replaces" name="replaces_finding_id"><option value="">—</option>{% for finding in findings %}{% if finding.is_current %}<option value="{{ finding.pk }}">{{ finding.finding_number }}: {{ finding.kind_label }}</option>{% endif %}{% endfor %}</select></p>
+  <p><button type="submit" class="button">Record</button></p>
+</form>
+</section>
+{% if may_manage %}
+<section class="panel" aria-labelledby="audit-close">
+<h2 id="audit-close">Finish or cancel</h2>
+<form method="post" aria-label="Finish the audit">
+  {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="finish"><input type="hidden" name="revision" value="{{ row.revision }}">
+  <p class="hint">Finishing marks each expected item without a finding missing, and opens a discrepancy for each finding that needs attention.</p>
+  <p><button type="submit" class="button">Finish the audit</button></p>
+</form>
+<form method="post" aria-label="Cancel the audit">
+  {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="cancel"><input type="hidden" name="revision" value="{{ row.revision }}">
+  <p><label for="cancel-reason">Reason for cancelling</label> <textarea id="cancel-reason" name="reason" maxlength="2000" required></textarea></p>
+  <p><button type="submit" class="button">Cancel the audit</button></p>
+</form>
+</section>
+{% endif %}
+{% endif %}
+
+<section class="panel" aria-labelledby="audit-findings">
+<h2 id="audit-findings">Findings</h2>
+{% if findings %}
+<ol>
+{% for finding in findings %}
+<li value="{{ finding.finding_number }}">
+  <p><strong>{{ finding.kind_label }}</strong>: {% if finding.asset_id %}<a href="{% url 'inventory-property-asset' finding.asset_id %}">{{ finding.asset.asset_tag }}</a>{% else %}<a href="{% url 'inventory-assignment' finding.assignment_id %}">quantity issued</a>, {{ finding.counted_quantity|default_if_none:"none" }} found{% endif %}
+  {% if finding.found_location %}, at {{ finding.found_location.name }}{% endif %}{% if finding.found_recipient %}, with {{ finding.found_recipient.name }}{% endif %}{% if finding.found_vehicle %}, on {{ finding.found_vehicle.display_name }}{% endif %}{% if finding.condition %}, condition {{ finding.condition.name }}{% endif %}{% if finding.damaged %}, damaged{% endif %}.
+  {{ finding.actor_user.display_name }}, <time datetime="{{ finding.recorded_at|utc_iso }}">{{ finding.recorded_at|station_time }}</time>.{% if not finding.is_current %} Replaced.{% endif %}</p>
+  {% if finding.note %}<p>{{ finding.note|linebreaksbr }}</p>{% endif %}
+  {% for discrepancy_id in finding.discrepancy_ids %}<p><a href="{% url 'inventory-discrepancy' discrepancy_id %}">Discrepancy</a></p>{% endfor %}
+  {% if finding.reconciled %}<p>Reconciled: {{ finding.outcome_label }}{% if finding.reconciled.reason %}: {{ finding.reconciled.reason }}{% endif %}</p>{% endif %}
+  {% if finding.reconcilable %}
+  <form method="post" aria-label="Reconcile finding {{ finding.finding_number }}">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="reconcile"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="finding_id" value="{{ finding.pk }}">
+    <p><label for="outcome-{{ finding.pk }}">Outcome</label>
+    <select id="outcome-{{ finding.pk }}" name="outcome"><option value="CONFIRMED_RECORD">The record was right</option><option value="RECORDS_CORRECTED">Records corrected</option><option value="NO_ACTION">No action</option></select></p>
+    <p><label for="link-kind-{{ finding.pk }}">Corrected by (for records corrected)</label>
+    <select id="link-kind-{{ finding.pk }}" name="link_kind"><option value="">—</option><option value="asset_event">An asset change</option><option value="assignment_event">An assignment change</option><option value="incident">An incident</option></select>
+    <label for="link-id-{{ finding.pk }}">Its id</label> <input id="link-id-{{ finding.pk }}" name="link_id" maxlength="36"></p>
+    <p><label for="reason-{{ finding.pk }}">Reason</label> <textarea id="reason-{{ finding.pk }}" name="reason" maxlength="2000"></textarea></p>
+    <p><button type="submit" class="button">Reconcile</button></p>
+  </form>
+  {% endif %}
+</li>
+{% endfor %}
+</ol>
+{% else %}<p>No findings you may see.</p>{% endif %}
+</section>
+
+{% if history %}
+<section class="panel" aria-labelledby="audit-history">
+<h2 id="audit-history">History</h2>
+<ol>{% for event in history %}<li>{{ event.label }}: {{ event.actor }}, <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time></li>{% endfor %}</ol>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -20,9 +20,10 @@ from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import discrepancies
+from cya.inventory import discrepancies, property_audits
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import InventoryDiscrepancy, InventoryDiscrepancyEvent
+from cya.inventory.receiving import Access
 from cya.routing.modules import INVENTORY, require_module
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,7 @@ REFUSALS = {
     "CORRECTION_IS_SOURCE": "That transaction is the discrepancy's source, not a correction.",
     "CORRECTION_ALREADY_LINKED": "That correction is already linked.",
     "NOT_A_CORRECTION": "That transaction does not correct another one.",
+    "NOT_LINKABLE": "A property finding is reconciled from its audit, not by a correction.",
 }
 
 
@@ -136,12 +138,46 @@ def _visible(user, discrepancy_id):
         raise Http404 from None
     row = (
         InventoryDiscrepancy.objects.filter(organization_id=user.organization_id, pk=discrepancy_id)
-        .select_related("location", "item", "variant", "assignee", "source_transaction")
+        .select_related(
+            "location",
+            "item",
+            "variant",
+            "assignee",
+            "source_transaction",
+            "source_count_line",
+            "source_audit_finding__audit",
+            "source_audit_finding__asset",
+            "source_audit_finding__expected",
+        )
         .first()
     )
     if row is None or not discrepancies.may(user, "view_stock", row.location_id):
         raise Http404
     return row
+
+
+def _audit_finding(user, row):
+    """The context of a PROPERTY_FINDING's audit finding (DSC-1, #616). Its fields are audit
+    records, so they are shown only to a viewer who may both see the finding (property at its
+    subject home) and view its audit (property at the audit's scope home), as on the audit page;
+    any other viewer sees the discrepancy's own facts only (IAZ-2, IAZ-5)."""
+    finding = row.source_audit_finding
+    if finding is None:
+        return None
+    access = Access(user)
+    if not (
+        property_audits.may_see(access, finding.home_location_id)
+        and property_audits.may_view(access, finding.audit)
+    ):
+        return None
+    return {
+        "finding": finding,
+        "kind_label": property_audits.KIND_LABELS[finding.kind],
+        "audit": finding.audit,
+        "expected_quantity": (
+            finding.expected.outstanding_quantity if finding.expected is not None else None
+        ),
+    }
 
 
 def _command(request, user, row, action):
@@ -220,8 +256,9 @@ def discrepancy_detail(request, discrepancy_id):
             if can_manage
             else []
         )
-    except DatabaseError:
-        logger.error("discrepancy history unavailable")
+        audit_finding = _audit_finding(user, row)
+    except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
+        logger.error("discrepancy history unavailable (%s)", type(failure).__name__)
         return _unavailable(request, "inventory/discrepancy.html")
     for event in events:
         event.label = EVENT_LABELS[event.event_type]
@@ -234,6 +271,7 @@ def discrepancy_detail(request, discrepancy_id):
             "row": _label(row),
             "events": events,
             "can_manage": can_manage,
+            "audit_finding": audit_finding,
             "users": users,
             "statuses": tuple(STATUS_LABELS.items()),
             "operation_id": str(uuid.uuid4()),

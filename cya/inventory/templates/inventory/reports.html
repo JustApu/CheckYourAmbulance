@@ -1,0 +1,118 @@
+{% extends "shell/base.html" %}
+{% block page_heading %}<h1>Inventory reports</h1>{% endblock %}
+{% block content %}
+{% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
+{% if error %}<div class="banner banner-error" role="alert"><p>{{ error }}</p></div>{% endif %}
+<section class="panel" aria-labelledby="report-types">
+  <h2 id="report-types">Reports</h2>
+  <ul class="report-type-list">
+    {% for key, label in available.items %}<li><a href="?report={{ key }}"{% if key == kind %} aria-current="page"{% endif %}>{{ label }}</a></li>{% endfor %}
+  </ul>
+</section>
+<section class="panel" aria-labelledby="report-heading">
+  <h2 id="report-heading">{{ label }}</h2>
+  <p>{{ description }}</p>
+  <form method="get" action="" aria-label="Report filters">
+    <input type="hidden" name="report" value="{{ kind }}">
+    <input type="hidden" name="run" value="1">
+    <div class="report-filters">
+      {% for field in filter_fields %}
+      <label>{{ field.label }}
+        <input type="{% if field.date %}date{% else %}text{% endif %}" name="filter_{{ field.key }}" value="{{ field.value }}" maxlength="200"{% if field.key == "lot" %} required{% endif %}>
+      </label>
+      {% endfor %}
+      <label>Group by
+        <select name="group_by">
+          {% for value, text in group_choices %}<option value="{{ value }}"{% if definition.group_by == value %} selected{% endif %}>{{ text }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Sort by
+        <select name="sort">
+          {% for value, text in sort_choices %}<option value="{{ value }}"{% if definition.sort == value %} selected{% endif %}>{{ text }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Direction
+        <select name="direction">
+          <option value="asc"{% if definition.direction == "asc" %} selected{% endif %}>Ascending</option>
+          <option value="desc"{% if definition.direction == "desc" %} selected{% endif %}>Descending</option>
+        </select>
+      </label>
+    </div>
+    <fieldset><legend>Columns</legend>
+      <div class="report-columns">
+        {% for column in column_choices %}<label class="check"><input type="checkbox" name="column" value="{{ column.key }}"{% if column.checked %} checked{% endif %}> {{ column.label }}{% if column.financial %} (financial){% endif %}</label>{% endfor %}
+      </div>
+    </fieldset>
+    <p><button type="submit">Run report</button> <a href="?report={{ kind }}">Reset</a></p>
+  </form>
+</section>
+{% if result %}
+<section class="panel" aria-labelledby="report-results">
+  <h2 id="report-results">Results</h2>
+  <p role="status">{{ result.message }}{% if screen_truncated %} The screen shows the first {{ screen_rows|length }} rows; export includes up to the bounded result.{% endif %}</p>
+  <p>
+    <a class="button" href="?{{ export_query }}&amp;operation_id={{ export_csv_operation_id }}&amp;format=csv">Download CSV</a>
+    <a class="button" href="?{{ export_query }}&amp;operation_id={{ export_xlsx_operation_id }}&amp;format=xlsx">Download Excel</a>
+  </p>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="{{ label }} results"><table>
+    <caption>{{ label }}</caption>
+    <thead><tr>{% for column in result.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in screen_rows %}<tr>{% for cell in row %}<td>{% if cell == "" or cell == None %}—{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>{% empty %}<tr><td colspan="{{ result.columns|length|default:1 }}">No rows match these filters.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+<section class="panel" aria-labelledby="saved-reports">
+  <h2 id="saved-reports">Saved definitions</h2>
+  {% if saved_filters %}
+  <ul class="saved-filter-list">
+    {% for saved_filter in saved_filters %}
+    <li>
+      <a href="?saved={{ saved_filter.pk }}">{{ saved_filter.name }}</a> — {{ saved_filter.report_kind }}{% if saved_filter.shared_roles %} · shared{% endif %}
+      {% if saved_filter.owned %}
+      <form method="post" action="{% url 'inventory-reports-remove' %}" class="inline-form">
+        {% csrf_token %}
+        <input type="hidden" name="filter_id" value="{{ saved_filter.pk }}">
+        <input type="hidden" name="revision" value="{{ saved_filter.revision }}">
+        <input type="hidden" name="operation_id" value="{{ saved_filter.remove_operation_id }}">
+        <button type="submit">Remove</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p>No saved definitions yet.</p>{% endif %}
+  {% if not saved or is_owner %}
+  <h3>{% if saved %}Update this definition{% else %}Save this definition{% endif %}</h3>
+  <form method="post" action="{% url 'inventory-reports-save' %}" aria-label="Save report definition">
+    {% csrf_token %}
+    <input type="hidden" name="report" value="{{ kind }}">
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    {% if saved %}<input type="hidden" name="filter_id" value="{{ saved.pk }}"><input type="hidden" name="revision" value="{{ saved.revision }}">{% endif %}
+    {% for field in filter_fields %}<input type="hidden" name="filter_{{ field.key }}" value="{{ field.value }}">{% endfor %}
+    {% for column in column_choices %}{% if column.checked %}<input type="hidden" name="column" value="{{ column.key }}">{% endif %}{% endfor %}
+    <input type="hidden" name="group_by" value="{{ definition.group_by }}">
+    <input type="hidden" name="sort" value="{{ definition.sort }}">
+    <input type="hidden" name="direction" value="{{ definition.direction }}">
+    <p><label>Name <input name="name" maxlength="120" required value="{% if saved %}{{ saved.name }}{% endif %}"></label></p>
+    <fieldset><legend>Share with roles you hold</legend>
+      {% for role in shareable_roles %}<label class="check"><input type="checkbox" name="shared_role" value="{{ role }}"{% if saved and role in saved.shared_roles %} checked{% endif %}> {{ role }}</label>{% endfor %}
+    </fieldset>
+    <p><button type="submit">Save definition</button></p>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<style>
+.report-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem; }
+.report-filters label { display: grid; gap: .25rem; }
+.report-filters input, .report-filters select, .report-columns input, .saved-filter-list input { min-height: 44px; max-width: 100%; padding: .45rem .6rem; font: inherit; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: .375rem; }
+.report-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .35rem; }
+.report-type-list, .saved-filter-list { display: grid; gap: .4rem; padding-left: 1.2rem; }
+.inline-form { display: inline; margin-left: .5rem; }
+.inline-form button { min-height: 44px; }
+@media (max-width: 47.999rem) { .report-filters { grid-template-columns: minmax(0, 1fr); } }
+@media (forced-colors: active) { .report-filters input, .report-filters select { border-color: CanvasText; } }
+</style>
+{% endblock %}

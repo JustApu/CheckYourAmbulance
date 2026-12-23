@@ -12,7 +12,7 @@
   <tbody>
   {% for row in rows %}
   <tr>
-    <td><a href="{% url 'inventory-return' row.pk %}"><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time></a></td>
+    <td><a href="{% url 'inventory-return' row.pk %}"><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time></a>{% include "inventory/backdated_note.html" %}</td>
     <td>{{ row.source_label }}</td>
     <td>{{ row.posted_by.display_name }}</td>
     <td>{% if row.withdrawal_id %}Linked{% else %}—{% endif %}</td>

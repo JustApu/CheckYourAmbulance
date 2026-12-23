@@ -197,6 +197,44 @@ class HoldCommandTests(HoldCase):
         )
         self.assertEqual(placed.body["scope"], "LOCATION")
 
+    def test_denied_place_and_release_audit_name_the_actor(self):
+        with self.assertRaises(CommandDenied):
+            self.invoke(
+                holds.place_hold,
+                actor=self.supervisor,
+                target_kind="ITEM",
+                scope="AGENCY",
+                item_id=self.item_id,
+                reason="Synthetic hold",
+            )
+        placed = self.place(scope="AGENCY").body
+        with self.assertRaises(CommandDenied):
+            self.invoke(
+                holds.release_hold,
+                actor=self.supervisor,
+                hold_id=placed["hold_ids"][0],
+            )
+        for action in ("STOCK_HOLD_PLACE", "STOCK_HOLD_RELEASE"):
+            with self.subTest(action=action):
+                event = AuditEvent.objects.get(action=action, outcome="DENIED")
+                self.assertEqual(event.actor_user, self.supervisor)
+
+    def test_denied_quantity_placement_audits_the_actor(self):
+        self.allow("adjust", self.shelf)
+        with self.assertRaises(CommandDenied):
+            self.invoke(
+                holds.place_hold,
+                actor=self.supervisor,
+                target_kind="QUANTITY",
+                scope="LOCATION",
+                location_id=self.shelf,
+                item_id=self.item_id,
+                quantity=1,
+                reason="Synthetic hold",
+            )
+        event = AuditEvent.objects.get(action="STOCK_HOLD_PLACE", outcome="DENIED")
+        self.assertEqual(event.actor_user, self.supervisor)
+
     def test_invalid_hold_targets_and_quantities_are_refused(self):
         cases = (
             ({"reason": ""}, "HOLD_REASON_REQUIRED"),

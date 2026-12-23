@@ -30,7 +30,6 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
-from cya.deficiencies.models import StoredFile, StoredFileEvent
 from cya.deficiencies.photo_archive import PhotoArchiveUnavailable, fetch_archive_file
 from cya.deficiencies.photo_processing import (
     PDF_SIGNATURE,
@@ -47,6 +46,7 @@ from cya.deficiencies.photo_processing import (
     stage_document,
 )
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
+from cya.deficiencies.stored_file_models import StoredFile, StoredFileEvent
 from cya.inventory import incident_files
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.incident_views import (

@@ -10,7 +10,7 @@ from django.utils import timezone
 from cya.accounts.models import Organization, User
 from cya.core.audit_schema import inspect_audit_guards, inspect_command_receipt_guards
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.inventory import registry as inventory_registry
+from cya.routing import registries
 from tools.audit_enforcement import (
     APPEND_ONLY,
     IMMUTABLE_HEADERS,
@@ -329,7 +329,7 @@ class AuditIntegrityTests(TestCase):
             "photo_purge_outbox",
             "photo_purge_delivery",
         }
-        | inventory_registry.APPEND_ONLY_TABLES,
+        | frozenset(registries.merged_set("APPEND_ONLY_TABLES")),
         # issue 147 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/147): administrator-set mandatory event/channel pairs
         # issue 14 (https://github.com/JustApu/CheckYourAmbulance/issues/14): administrator overrides of the default recipients
         "M": {
@@ -342,7 +342,7 @@ class AuditIntegrityTests(TestCase):
             "obligation_projection",
             "kit_definition",  # issue #129: kit types, key immutable
         }
-        | inventory_registry.MUTABLE_TABLES,
+        | frozenset(registries.merged_set("MUTABLE_TABLES")),
         # issue 80 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/80): administrator-configured severity levels
         "V": {
             "deficiency_severity",
@@ -353,7 +353,7 @@ class AuditIntegrityTests(TestCase):
             "vehicle_kit_requirement",  # issue #129: kit list lines (definition, slot, count)
             "kit_audit_program",  # issue #608: audit program revisions (KAUD-1)
         }
-        | inventory_registry.VERSIONED_TABLES,
+        | frozenset(registries.merged_set("VERSIONED_TABLES")),
     }
 
     def test_manifest_is_the_frozen_baseline_plus_the_declared_additions(self):
@@ -485,7 +485,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "custom_role_event",
                         "custom_role_assignment",
                     }
-                    | inventory_registry.APPEND_ONLY_TABLES,
+                    | frozenset(registries.merged_set("APPEND_ONLY_TABLES")),
                 )
             finally:
                 for suffix in ("bu", "bd"):
@@ -618,7 +618,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "custom_role_event",
                     "custom_role_assignment",
                 }
-                | inventory_registry.APPEND_ONLY_TABLES,
+                | frozenset(registries.merged_set("APPEND_ONLY_TABLES")),
             )
             cursor.execute(
                 "SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME IN ('receipt_actor_org_fk','audit_actor_org_fk','audit_command_org_fk')"

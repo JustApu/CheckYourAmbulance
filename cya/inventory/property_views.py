@@ -461,12 +461,10 @@ def _assignment_context(user, access, row):
     offered = vehicles_offered(org_id)
     vehicles = []
     if offered and current is None:
-        from cya.checklists.models import Vehicle
+        from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
         vehicles = list(
-            Vehicle.objects.filter(organization_id=org_id, active=True).order_by(
-                "display_name", "id"
-            )[:CHOICE_LIMIT]
+            vehicle_rows(org_id).filter(active=True).order_by("display_name", "id")[:CHOICE_LIMIT]
         )
     policy = assignments.policy_for(org_id, row.item)
     if policy is None:
@@ -570,12 +568,10 @@ def _quantity_context(user, access, locations):
     offered = vehicles_offered(org_id)
     vehicles = []
     if offered:
-        from cya.checklists.models import Vehicle
+        from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
         vehicles = list(
-            Vehicle.objects.filter(organization_id=org_id, active=True).order_by(
-                "display_name", "id"
-            )[:CHOICE_LIMIT]
+            vehicle_rows(org_id).filter(active=True).order_by("display_name", "id")[:CHOICE_LIMIT]
         )
     return {
         "quantity_assignments": rows,
@@ -760,6 +756,20 @@ def property_detail(request, asset_id):
             .select_related("reported_by")
             .order_by("status", "-reported_at", "-id")[:PAGE_SIZE]
         )
+        # Its audit findings (PROP-10, #616): readable here, as the asset is; the audit itself is
+        # linked only where the viewer has property at the audit's scope (IAZ-5).
+        from cya.inventory import property_audits
+        from cya.inventory.models import PropertyAuditFinding
+
+        audit_findings = list(
+            PropertyAuditFinding.objects.filter(organization_id=user.organization_id, asset=row)
+            .select_related("audit")
+            .order_by("-recorded_at", "-id")[:PAGE_SIZE]
+        )
+        audit_access = property_audits.Access(user)
+        for finding in audit_findings:
+            finding.kind_label = property_audits.KIND_LABELS[finding.kind]
+            finding.audit_visible = property_audits.may_view(audit_access, finding.audit)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("property asset unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template)
@@ -793,6 +803,7 @@ def property_detail(request, asset_id):
             "permanently_issued": row.status == "PERMANENTLY_ISSUED",
             "conditions": condition_choices,
             "incidents": incident_rows,
+            "audit_findings": audit_findings,
             **assigning,
             "error": error,
             "operation_id": str(uuid.uuid4()),

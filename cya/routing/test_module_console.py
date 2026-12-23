@@ -95,7 +95,7 @@ class ModuleChangeServiceTests(ModuleChangeCase):
         self.assertTrue(
             RoutingAuditOutbox.objects.using(ROUTING_ALIAS).filter(event=event).exists()
         )
-        from cya.inventory.models import InventoryGrant
+        from cya.inventory.facade import InventoryGrant
 
         grants = InventoryGrant.objects.filter(organization_id=TEST_AGENCY_ID)
         self.assertEqual(grants.count(), 13)

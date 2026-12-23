@@ -29,6 +29,8 @@ ISOLATION_MARKERS = frozenset(
         # #613: the agency-A assigned asset's tag.
         "ISO-ASSET-2",
         "Synthetic isolation monitor",
+        # #616: the agency-A property audit's title.
+        "Synthetic isolation property audit",
         # #617: the agency-A incident's description.
         "Synthetic isolation incident",
         "Synthetic isolation hold",  # #595: the agency-A hold reason
@@ -73,6 +75,7 @@ class InventoryIsolationFixtures:
             "disposition_id": self.agency_a_disposition(),
             "hold_id": self.agency_a_hold(),
             "threshold_id": self.agency_a_threshold(),
+            "audit_id": self.agency_a_property_audit(),
         }
         objects["incident_id"] = self.agency_a_incident(objects["asset_id"])
         objects["file_id"] = self.agency_a_incident_file(objects["incident_id"])
@@ -164,6 +167,15 @@ class InventoryIsolationFixtures:
             title="Synthetic isolation count",
             # Its own category, so the open scope blocks no other fixture's catalog writes.
             category="Synthetic isolation count category",
+        ).pk
+
+    def agency_a_property_audit(self):
+        """One open property audit of agency A (#616), for the audit page route. The database
+        admits an audit only from its open command, so a synthetic one is recorded."""
+        from cya.testing.property_audits import record_audit
+
+        return record_audit(
+            organization=self.org, user=self.crew, title="Synthetic isolation property audit"
         ).pk
 
     def agency_a_receipt(self):
@@ -397,6 +409,7 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-property-asset": (("asset_id", "asset_id"),),
     "inventory-assignment": (("assignment_id", "assignment_id"),),
     "inventory-incident": (("incident_id", "incident_id"),),
+    "inventory-property-audit": (("audit_id", "audit_id"),),
     "inventory-hold": (("hold_id", "hold_id"),),
     "inventory-threshold": (("threshold_id", "threshold_id"),),
     "inventory-transfer-receive": (("transfer_id", "incoming_transfer_id"),),
@@ -637,6 +650,12 @@ def seed_view_as_records(*, organization, crew, admin_context):
     # names the same asset in its query (VIEW_AS_ROUTE_QUERY).
     incident_id = report_incident(admin_context(), str(asset.pk), "Synthetic view-as incident")
 
+    # An open property audit of the whole agency (#616) for the audit page, which those with
+    # property at the agency root see; the Administrator's grant at the root covers it.
+    from cya.testing.property_audits import record_audit
+
+    audit = record_audit(organization=organization, user=crew, title="Synthetic view-as audit")
+
     return {
         "incoming_transfer_id": str(incoming.pk),
         "discrepancy_id": str(discrepancy.pk),
@@ -652,6 +671,7 @@ def seed_view_as_records(*, organization, crew, admin_context):
         "asset_id": str(asset.pk),
         "assignment_id": str(assignment.pk),
         "incident_id": incident_id,
+        "audit_id": str(audit.pk),
         "hold_id": str(hold.pk),
         # #596: the posted return's RETURN transaction, for the transaction page.
         "transaction_id": str(returned.posted_transaction_id),

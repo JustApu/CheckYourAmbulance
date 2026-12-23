@@ -70,6 +70,25 @@ CENT = Decimal("0.01")
 MAX_REASON = 2000
 
 
+class ReplayLimit(ValueError):
+    """A bounded cost-history replay would exceed its line budget."""
+
+
+class ReplayBudget:
+    """The total ledger history one report may replay, across stock identities."""
+
+    def __init__(self, limit):
+        self.remaining = max(0, int(limit))
+
+    def window(self, limit=None):
+        return self.remaining if limit is None else min(limit, self.remaining)
+
+    def consume(self, count):
+        if count > self.remaining:
+            raise ReplayLimit("too many ledger lines to replay in one report")
+        self.remaining -= count
+
+
 # Values ---------------------------------------------------------------------------------------
 
 
@@ -281,12 +300,35 @@ def assignment_walk(assignment_id):
     return walk
 
 
-def _replay(organization_id, item_id, variant_id, lot, expiry):
+def _replay(organization_id, item_id, variant_id, lot, expiry, *, limit=None, budget=None):
     """What each group of one stock identity holds, oldest first: {balance id: [Held]}."""
-    return _replay_all(organization_id, item_id, variant_id, lot, expiry)[0]
+    return _replay_all(
+        organization_id, item_id, variant_id, lot, expiry, limit=limit, budget=budget
+    )[0]
 
 
-def _replay_all(organization_id, item_id, variant_id, lot, expiry):
+# The order in which ledger lines are replayed: by effective instant, then by when they were
+# recorded, then by transaction and line. ``ledger._never_negative`` walks a group's history in
+# this same order, so the balances it checks are the ones this replay derives costs from.
+REPLAY_ORDER = (
+    "effective_at",
+    "ledger_transaction__recorded_at",
+    "ledger_transaction_id",
+    "line_number",
+)
+
+
+def _replay_all(
+    organization_id,
+    item_id,
+    variant_id,
+    lot,
+    expiry,
+    *,
+    include_taken=False,
+    limit=None,
+    budget=None,
+):
     """``_replay``'s groups, and what each returnable quantity assignment holds of this identity:
     {assignment id: {OUTSTANDING: [Held], ISSUED: [Held]}} (CST-2)."""
     lines = LedgerLine.objects.filter(
@@ -296,14 +338,21 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
         lot=lot,
         expiry=expiry,
         ledger_transaction__recorded_at__isnull=False,
-    ).order_by(
-        "effective_at", "ledger_transaction__recorded_at", "ledger_transaction_id", "line_number"
-    )
+    ).order_by(*REPLAY_ORDER)
     if variant_id is None:
         lines = lines.filter(variant_id__isnull=True)
     if expiry is None:
         lines = lines.filter(expiry__isnull=True)
-    lines = list(lines.select_related("ledger_transaction"))
+    lines = lines.select_related("ledger_transaction")
+    read_limit = budget.window(limit) if budget is not None else limit
+    if read_limit is not None:
+        lines = list(lines[: read_limit + 1])
+        if len(lines) > read_limit:
+            raise ReplayLimit("too many ledger lines to replay in one report")
+    else:
+        lines = list(lines)
+    if budget is not None:
+        budget.consume(len(lines))
     layers = {
         layer.ledger_line_id: layer
         for layer in CostLayer.objects.filter(ledger_line__in=[line.pk for line in lines])
@@ -313,6 +362,7 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
     # and has not been brought back by a correction yet.
     brought = {}
     took = {}
+    took_values = {}
     # Returnable assignments of this identity (CST-2): their pools, and their steps not yet run.
     pools = {}
     pending = {}
@@ -375,6 +425,7 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
                     Held(held.layer, held.quantity, held.received_at, held.transferred)
                     for held in taken
                 )
+                took_values[str(line.pk)] = _value_of(taken)
                 if kind == "TRANSFER" or (
                     kind == "CORRECTION" and line.counterpart_location_id is not None
                 ):
@@ -411,6 +462,10 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
                 if remaining > 0:
                     queue.append(Held(None, remaining, line.effective_at, True))
                 brought[str(line.pk)] = {held.layer.pk for held in taken if held.layer}
+                took_values[str(line.pk)] = _value_of(
+                    list(taken)
+                    + ([Held(None, remaining, line.effective_at, True)] if remaining > 0 else [])
+                )
             elif paired or (kind == RETURN_IN and line.property_assignment_id):
                 if paired:
                     source = moving.get((line.counterpart_location_id, line.location_id), deque())
@@ -424,6 +479,10 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
                 if missing > 0:
                     queue.append(Held(None, missing, line.effective_at, True))
                 brought[str(line.pk)] = {held.layer.pk for held in taken if held.layer}
+                took_values[str(line.pk)] = _value_of(
+                    list(taken)
+                    + ([Held(None, missing, line.effective_at, True)] if missing > 0 else [])
+                )
             else:
                 layer = layers.get(line.pk)
                 queue.append(Held(layer, line.base_quantity, line.effective_at))
@@ -438,10 +497,12 @@ def _replay_all(organization_id, item_id, variant_id, lot, expiry):
         }
         for assignment_id, pool in pools.items()
     }
+    if include_taken:
+        return groups, held_by, took_values
     return groups, held_by
 
 
-def assignment_layers(assignment, cache=None):
+def assignment_layers(assignment, cache=None, *, limit=None, budget=None):
     """What a returnable quantity assignment holds (CST-2): ``(outstanding, issued)``, each a
     list of Held, oldest first within each identity, identities in the order it took them."""
     if assignment.quantity is None:
@@ -453,7 +514,7 @@ def assignment_layers(assignment, cache=None):
         if cache is not None and key in cache:
             result = cache[key]
         else:
-            result = _replay_all(*key)
+            result = _replay_all(*key, limit=limit, budget=budget)
             if cache is not None:
                 cache[key] = result
         pool = result[1].get(str(assignment.pk), {})
@@ -462,7 +523,7 @@ def assignment_layers(assignment, cache=None):
     return outstanding, issued
 
 
-def held(balance, cache=None):
+def held(balance, cache=None, *, limit=None, budget=None):
     """The layers a stock group holds, oldest first, as Held entries (CST-2)."""
     key = (
         balance.organization_id,
@@ -474,7 +535,7 @@ def held(balance, cache=None):
     if cache is not None and key in cache:
         groups = cache[key]
     else:
-        groups = _replay(*key)
+        groups = _replay(*key, limit=limit, budget=budget)
         if cache is not None:
             cache[key] = groups
     return [entry for entry in groups.get(balance.pk, []) if entry.quantity > 0]
@@ -486,6 +547,34 @@ def unit_cost(layer):
         return None
     corrected = CostCorrection.objects.filter(layer=layer).order_by("-sequence").first()
     return corrected.unit_cost if corrected else layer.unit_cost
+
+
+def line_values(organization_id, lines, *, limit=None, budget=None):
+    """The known cost of each line's stock movement, by ledger line id (CST-2/CST-3).
+
+    Incoming layers use their own cost. An outgoing line uses what the FIFO replay took at that
+    point, including later cost corrections. A transfer's incoming end carries what its outgoing
+    end took, and a linked return carries the assignment's own layers. Unknown cost, and a positive
+    transfer end whose paired outgoing end is not in the replay, returns no entry.
+    """
+    replay = {}
+    found = {}
+    for line in lines:
+        key = (organization_id, line.item_id, line.variant_id, line.lot, line.expiry)
+        if key not in replay:
+            replay[key] = _replay_all(*key, include_taken=True, limit=limit, budget=budget)[2]
+        taken = replay[key].get(str(line.pk))
+        if taken is not None:
+            found[str(line.pk)] = taken.known if taken.complete else None
+            continue
+        try:
+            layer = line.layer
+        except CostLayer.DoesNotExist:
+            continue
+        cost = unit_cost(layer)
+        if cost is not None:
+            found[str(line.pk)] = cost * abs(line.base_quantity)
+    return found
 
 
 # Valuation ------------------------------------------------------------------------------------
@@ -526,12 +615,12 @@ def _value_of(entries):
     return value
 
 
-def group_value(balance, cache=None):
+def group_value(balance, cache=None, *, limit=None, budget=None):
     """The value of one stock group from the layers it holds (CST-2, CST-4)."""
-    return _value_of(held(balance, cache))
+    return _value_of(held(balance, cache, limit=limit, budget=budget))
 
 
-def assignment_value(assignment, cache=None):
+def assignment_value(assignment, cache=None, *, limit=None, budget=None):
     """A returnable quantity assignment's ``(outstanding, issued)`` values (CST-2, CST-4, CST-5).
 
     The outstanding value is the cost of the layers it still holds accountable: what it took less
@@ -539,7 +628,7 @@ def assignment_value(assignment, cache=None):
     but stays readable in its history. Shown only with financial view at the assignment's source
     location (CST-3, ``may_view_costs``). ``cache`` is this function's own (not ``held``'s).
     """
-    outstanding, issued = assignment_layers(assignment, cache)
+    outstanding, issued = assignment_layers(assignment, cache, limit=limit, budget=budget)
     return _value_of(outstanding), _value_of(issued)
 
 

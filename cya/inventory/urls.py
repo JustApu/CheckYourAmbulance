@@ -7,6 +7,7 @@ from django.urls import path
 
 from cya.inventory import access_views as inventory_access_views
 from cya.inventory import assignment_views as inventory_assignment_views
+from cya.inventory import backdating_views as inventory_backdating_views
 from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import condition_views as inventory_condition_views
 from cya.inventory import cost_views as inventory_cost_views
@@ -15,13 +16,17 @@ from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import disposition_views as inventory_disposition_views
 from cya.inventory import hold_views as inventory_holds_views
 from cya.inventory import home_views as inventory_home_views
+from cya.inventory import import_views as inventory_import_views
 from cya.inventory import incident_file_views as inventory_incident_file_views
 from cya.inventory import incident_views as inventory_incident_views
+from cya.inventory import location_management as inventory_location_management
+from cya.inventory import property_audit_views as inventory_property_audit_views
 from cya.inventory import property_views as inventory_property_views
 from cya.inventory import recall_views as inventory_recall_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
 from cya.inventory import receiving_views as inventory_receiving_views
 from cya.inventory import recipient_views as inventory_recipient_views
+from cya.inventory import report_views as inventory_report_views
 from cya.inventory import return_views as inventory_return_views
 from cya.inventory import scan_views as inventory_scan_views
 from cya.inventory import stock_views as inventory_stock_views
@@ -33,6 +38,29 @@ from cya.inventory import withdrawal_views as inventory_withdrawal_views
 
 urlpatterns = [
     path("", inventory_home_views.home, name="inventory-home"),
+    path("imports/", inventory_import_views.import_page, name="inventory-import"),
+    path(
+        "imports/templates/",
+        inventory_import_views.import_templates,
+        name="inventory-import-template",
+    ),
+    path("exports/", inventory_import_views.export_page, name="inventory-export"),
+    path("reports/", inventory_report_views.report_page, name="inventory-reports"),
+    path(
+        "reports/export/",
+        inventory_report_views.report_export,
+        name="inventory-report-export",
+    ),
+    path(
+        "reports/save/",
+        inventory_report_views.saved_filter_save,
+        name="inventory-reports-save",
+    ),
+    path(
+        "reports/remove/",
+        inventory_report_views.saved_filter_remove,
+        name="inventory-reports-remove",
+    ),
     path("access/", inventory_access_views.access, name="inventory-access"),
     path("stock/", inventory_stock_views.stock_list, name="inventory-stock"),
     path("value/", inventory_cost_views.stock_value, name="inventory-value"),
@@ -150,6 +178,11 @@ urlpatterns = [
         name="inventory-property-conditions",
     ),
     path(
+        "backdating/",
+        inventory_backdating_views.backdating_window,
+        name="inventory-backdating",
+    ),
+    path(
         "transfers/",
         inventory_transfer_views.transfer_list,
         name="inventory-transfers",
@@ -232,6 +265,28 @@ urlpatterns = [
         inventory_assignment_views.return_policies,
         name="inventory-return-policies",
     ),
+    # Property audits (PROP-10, PROP-11, issue #616); the fixed routes come before the audit
+    # route, which would otherwise take ``new`` or ``schedules`` as an audit id.
+    path(
+        "property-audits/",
+        inventory_property_audit_views.audit_list,
+        name="inventory-property-audits",
+    ),
+    path(
+        "property-audits/new/",
+        inventory_property_audit_views.audit_new,
+        name="inventory-property-audit-new",
+    ),
+    path(
+        "property-audits/schedules/",
+        inventory_property_audit_views.schedule_list,
+        name="inventory-property-audit-schedules",
+    ),
+    path(
+        "property-audits/<str:audit_id>/",
+        inventory_property_audit_views.audit_detail,
+        name="inventory-property-audit",
+    ),
     path("incidents/", inventory_incident_views.incident_list, name="inventory-incidents"),
     # Before the incident route, which would otherwise take ``new`` as an incident id.
     path(
@@ -266,4 +321,5 @@ urlpatterns = [
     ),
     path("scan/", inventory_scan_views.scan, name="inventory-scan"),
     path("labels/", inventory_scan_views.labels, name="inventory-labels"),
+    path("locations/", inventory_location_management.location_management, name="location-manage"),
 ]

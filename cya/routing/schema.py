@@ -422,6 +422,17 @@ def _change_fence_row(agency_id, decide, audit=None):
                 cursor.execute("SET SESSION innodb_lock_wait_timeout = DEFAULT")
 
 
+def zone_change_hook(name):
+    """The module's zone-change function called *name* (the ZONE_CHANGE hook).
+
+    Raises KeyError when it is not registered. A missing hook must never read as "no receipt": that
+    would lower a fence that has to stay up.
+    """
+    from cya.routing.registries import registered_hooks
+
+    return registered_hooks("ZONE_CHANGE")[name]
+
+
 def _refuse_if_zone_committed(agency_id):
     """Raise ZoneChangeCommitted if the fence is held for a Pending zone change whose agency
     transaction has committed. Read in the agency's database; if it cannot be read, the error propagates and
@@ -436,7 +447,7 @@ def _refuse_if_zone_committed(agency_id):
     ).exists()
     if not pending:
         return  # an ended change's fence: the operator inspects it and lowers it
-    from cya.schedules.zone_change import receipt_exists
+    receipt_exists = zone_change_hook("receipt_exists")
 
     row = Agency.objects.filter(pk=agency_id).values_list("database_name", flat=True).first()
     with use_agency(agency_id, row):

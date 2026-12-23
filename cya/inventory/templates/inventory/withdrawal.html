@@ -16,6 +16,7 @@
     {% if linked_problem %}<dt>Restocks problem</dt><dd><a href="{{ linked_problem.url }}">{{ linked_problem.summary }}</a></dd>{% endif %}
     <dt>Created</dt><dd><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time> by {{ row.created_by.display_name }}</dd>
     {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>{% if row.posted_transaction_id %}; transaction <a href="{% url 'inventory-transaction' row.posted_transaction_id %}"><code>{{ row.posted_transaction_id }}</code></a>{% else %}; nothing was removed from the recorded stock{% endif %}</dd>{% endif %}
+    {% include "inventory/backdated_fields.html" with transaction=row.posted_transaction %}
     {% if row.notes %}<dt>Notes</dt><dd>{{ row.notes|linebreaksbr }}</dd>{% endif %}
   </dl>
   {% if row.status == "POSTED" %}<p class="hint">A posted withdrawal is never changed. Stock taken beyond what was recorded is an overdraw, and a discrepancy was opened for it.</p>{% endif %}
@@ -119,6 +120,7 @@
   </section>
   <section class="panel" aria-labelledby="withdrawal-editor">
     <h2 id="withdrawal-editor">Lines</h2>
+    {% include "inventory/as_of_fields.html" with prefix="withdrawal-lines" %}
     <p><label for="withdrawal-scan">Scan or enter a code</label>
     <input id="withdrawal-scan" name="scan_code" maxlength="200" autocomplete="off" aria-describedby="withdrawal-scan-hint">
     <button type="submit" class="button" name="action" value="scan">Add by code</button></p>
@@ -183,9 +185,10 @@
 {% if row %}
 <section class="panel" aria-labelledby="withdrawal-finish">
   <h2 id="withdrawal-finish">Post or discard</h2>
-  <p class="hint">Save your changes first. Posting removes the saved groups from stock as one transaction, effective now, and cannot be undone here. A group that holds less than confirmed gives up what it holds, and the rest is recorded as an overdraw with a discrepancy. Discarding keeps the draft but it never posts.</p>
+  <p class="hint">Save your changes first. Posting removes the saved groups from stock as one transaction, effective now, and cannot be undone here. A group that holds less than confirmed gives up what it holds, and the rest is recorded as an overdraw with a discrepancy.{% if backdating_entry %} A withdrawal effective earlier is refused instead when it would take more than was recorded then or since.{% endif %} Discarding keeps the draft but it never posts.</p>
   <form method="post" aria-label="Post the withdrawal">
     {% csrf_token %}<input type="hidden" name="action" value="post"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
+    {% include "inventory/effective_fields.html" with prefix="withdrawal-post" %}
     <p><button type="submit" class="button">Post the withdrawal</button></p>
   </form>
   <form method="post" aria-label="Discard the draft">

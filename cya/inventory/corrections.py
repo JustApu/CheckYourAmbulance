@@ -12,9 +12,10 @@ touches corrects it with one ``INVENTORY_CORRECT`` command:
 - optionally a **replacement**, a transaction of the corrected one's type that names it too and is
   posted through the ledger with that type's own rules (a CORRECTION is not replaced).
 
-Both are effective at the corrected transaction's effective instant (LCR-1). Until the agency
-backdating window exists (#597) it is zero, so a correction needs *backdate beyond window* at every
-location it touches too (LCR-3), and always a reason. A correction that would take a stock group
+Both are effective at the corrected transaction's effective instant (LCR-1), so a correction is a
+backdated posting: when that instant is earlier than the agency's backdating window allows before
+the correction's recorded instant, it needs *backdate beyond window* at every location it touches
+too (LCR-3, #597; cya.inventory.backdating), judged once, against its recorded instant. It always needs a reason, which is the reason LCR-3 asks for. A correction that would take a stock group
 below zero at that instant or any later one, or below what is held in it now, is refused
 (``WOULD_GO_NEGATIVE``, ``STOCK_HELD``) and writes nothing (LCR-2); the page then offers to record
 the reversal for reconciliation instead: ``record_reversal_impossible`` opens a
@@ -22,7 +23,7 @@ REVERSAL_IMPOSSIBLE discrepancy and changes no stock (DSC-1).
 
 Two-stage transfer legs, transit shortfalls and property issues and returns are corrected by their
 own workflows, never here (SPEC 18.6.0, OQ-111): ``workflow`` names which, and the command refuses
-them (``NOT_CORRECTABLE``).
+them (``NOT_CORRECTABLE``). A count adjustment (CNT-4, #599) is answered by a recount instead.
 
 **Holds (MOV-12).** Taking a disposition back gives the held units it disposed back to their
 quantity holds, held units first (cya.inventory.holds.plan_restorations), unless a hold has been
@@ -37,13 +38,11 @@ replacement's incoming lines get their own layers as any posting's do. Changing 
 cost correction (cya.inventory.costs.correct_cost), not this command.
 """
 
-from django.utils import timezone
-
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan, run_command
-from cya.inventory import discrepancies, holds, ledger
+from cya.inventory import backdating, discrepancies, holds, ledger
 from cya.inventory.commands import authorizer
 from cya.inventory.models import LedgerLine, LedgerTransaction, StockBalance, StorageLocation
 
@@ -77,6 +76,9 @@ def workflow(transaction):
     kind = transaction.transaction_type
     if kind in ("PROPERTY_ASSIGN", "PROPERTY_RETURN"):
         return "PROPERTY"
+    if kind == "COUNT_ADJUSTMENT":
+        # CNT-4 (#599): a count adjustment is answered by a recount, never corrected here.
+        return "COUNT"
     if kind == "TRANSIT_SHORTFALL" or transaction.command.command_type in TWO_STAGE_COMMANDS:
         return "TWO_STAGE_TRANSFER"
     if kind not in CORRECTABLE_TYPES:
@@ -184,12 +186,10 @@ def _replacement(value):
 # Authorization --------------------------------------------------------------------------------
 
 
-def _require(actor, org_id, location_ids, backdated):
-    """LCR-1, LCR-3: adjust, and backdate beyond window when backdated, at every location."""
+def _require(actor, org_id, location_ids):
+    """LCR-1: adjust at every location; LCR-3's override is checked when the correction is applied."""
     for location_id in sorted(location_ids):
         if not ledger._decide(actor, org_id, "adjust", location_id):
-            raise CommandDenied(actor)
-        if backdated and not ledger._decide(actor, org_id, "backdate_beyond_window", location_id):
             raise CommandDenied(actor)
 
 
@@ -302,7 +302,7 @@ def _post_reversal(receipt, current, org_id, correction_id, original, chosen, wh
                 raise CommandRefused("STOCK_HELD")
         if instant < recorded:
             try:
-                ledger._never_negative(movement, instant)
+                ledger._never_negative(movement, instant, recorded, correction_id)
             except CommandRefused as error:
                 if error.reason_code == "INSUFFICIENT_STOCK":
                     raise CommandRefused("WOULD_GO_NEGATIVE") from None
@@ -398,8 +398,7 @@ def correct_transaction(
                 locations.add(str(line.counterpart_location_id))
         if wanted is not None:
             locations |= _replacement_locations(wanted["lines"])
-        backdated = original.effective_at < timezone.now()
-        _require(actor, org_id, locations, backdated)
+        _require(actor, org_id, locations)
         restorations, unrestorations, not_restored, not_unrestored = _hold_plans(chosen)
         disposed = []
         post_replacement = None
@@ -428,9 +427,25 @@ def correct_transaction(
             "not_restored": not_restored,
             "not_unrestored": not_unrestored,
             "reason": why,
+            # LCR-3 (#597): set by apply, at the correction's recorded instant.
+            "window_hours": 0,
+            "beyond_window": False,
         }
 
         def apply(receipt, current):
+            # LCR-1, LED-2: the correction is effective at the corrected instant, which must not
+            # be after its own recorded instant. A clock that went back can record it earlier;
+            # it is refused here, before any replacement, reversal or hold is written.
+            if original.effective_at > receipt.recorded_at:
+                raise CommandRefused("EFFECTIVE_AT_IN_FUTURE")
+            # LCR-3 (#597): the revision in force at the recorded instant decides, judged only
+            # then (see ledger.prepare_posting).
+            window = backdating.window_hours(org_id, receipt.recorded_at)
+            beyond_window = backdating.beyond(original.effective_at, receipt.recorded_at, window)
+            values["window_hours"] = window
+            values["beyond_window"] = beyond_window
+            if beyond_window:
+                ledger.require_beyond_window(current, org_id, locations)
             replace_first = (
                 post_replacement is not None and original.transaction_type in INCOMING_TYPES
             )

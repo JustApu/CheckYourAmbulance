@@ -37,10 +37,10 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
-from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory import (
     allocation,
+    backdating_entry,
     discrepancies,
     ledger,
     restocking,
@@ -62,6 +62,7 @@ from cya.inventory.models import (
     UnitConversion,
 )
 from cya.routing.modules import INVENTORY, require_module
+from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
 logger = logging.getLogger(__name__)
 EMPTY_ROWS = 5
@@ -88,6 +89,7 @@ FILTERS = {"drafts": "DRAFT", "posted": "POSTED", "discarded": "DISCARDED"}
 WHOLE = re.compile(r"^-?[0-9]{1,12}$")
 INVALID_REQUEST = "The request was not valid. Reload the page and try again."
 REFUSALS = {
+    **backdating_entry.REFUSALS,
     "WITHDRAWAL_NOT_FOUND": "That withdrawal was not found.",
     "WITHDRAWAL_NOT_DRAFT": "This withdrawal is no longer a draft.",
     "STALE_REVISION": "Someone changed this withdrawal. Review the latest details and try again.",
@@ -126,7 +128,10 @@ REFUSALS = {
     "LOCATION_QUARANTINED": "Stock in quarantine is not withdrawn.",
     "STOCK_GROUP_NOT_FOUND": "A stock group is no longer at that location. Choose another group.",
     "DUPLICATE_STOCK_GROUP": "A stock group is named twice. Combine its quantities.",
-    "INSUFFICIENT_STOCK": "A stock group holds less than the quantity confirmed from it.",
+    "INSUFFICIENT_STOCK": (
+        "A stock group holds less than the quantity confirmed from it, now or, for a backdated "
+        "posting, at some time since."
+    ),
     "SELECTION_EXCEEDS_REQUEST": "A line's groups add up to more than the quantity taken.",
     "SELECTION_REQUIRED": "Confirm the stock groups taken: usable stock is there.",
     "SELECTION_SHORT": (
@@ -227,7 +232,7 @@ def withdrawal_list(request):
         if shown not in FILTERS:
             shown = "drafts"
         rows, more = withdrawals.visible_withdrawals(user, FILTERS[shown])
-        rows = [_label(row) for row in rows]
+        rows = backdating_entry.mark_backdated([_label(row) for row in rows])
         creators = {
             str(found.pk): found.display_name
             for found in User.objects.filter(
@@ -320,9 +325,7 @@ def _choices(user, access, lines=(), row=None):
                 str(found.pk),
                 found.display_name if found.active else f"{found.display_name} (inactive)",
             )
-            for found in Vehicle.objects.filter(organization_id=org_id).order_by(
-                "display_name", "id"
-            )
+            for found in vehicle_rows(org_id).order_by("display_name", "id")
             if found.active or str(found.pk) == current_vehicle
         ]
     return {
@@ -446,7 +449,7 @@ def _whole(value):
     return int(value) if WHOLE.match(value) else value
 
 
-def _suggested_picks(user, line):
+def _suggested_picks(user, line, as_of=None):
     """The suggestion for a line, in base units as the service computes them; none on error.
 
     An error is left to the service, which refuses the line with its reason.
@@ -478,6 +481,7 @@ def _suggested_picks(user, line):
             variant_id=line["variant_id"],
             location_id=line["location_id"],
             quantity=base,
+            effective_at=as_of,
         )
     except (CommandRefused, CommandDenied, TypeError, ValueError):
         return []
@@ -486,11 +490,11 @@ def _suggested_picks(user, line):
     ]
 
 
-def _line_values(user, rows):
+def _line_values(user, rows, as_of=None):
     """The filled rows as command lines; a row with no item and no quantity is skipped.
 
     A row whose groups were chosen for what it still says keeps them (a zero quantity removes
-    one); otherwise its groups are the suggestion for it now (MOV-2).
+    one); otherwise its groups are the suggestion for it now, or as of ``as_of`` (MOV-2, LCR-3).
     """
     lines = []
     for row in rows:
@@ -517,7 +521,7 @@ def _line_values(user, rows):
                 )
             line["picks"] = picks
         else:
-            line["picks"] = _suggested_picks(user, line)
+            line["picks"] = _suggested_picks(user, line, as_of)
         lines.append(line)
     return lines
 
@@ -549,8 +553,9 @@ def _group_text(lot, expiry):
     return f"Lot {lot or 'none'}, expires {expiry.isoformat() if expiry else 'unknown'}"
 
 
-def _decorate(user, access, rows, base_units):
-    """Each row's groups described, and the other usable groups it may take from (MOV-2).
+def _decorate(user, access, rows, base_units, as_of=None):
+    """Each row's groups described, and the other usable groups it may take from (MOV-2), as of
+    ``as_of`` when the draft is chosen for an earlier posting (LCR-3).
 
     Only groups at a location where the user may view stock are described (IAZ-5).
     """
@@ -584,6 +589,7 @@ def _decorate(user, access, rows, base_units):
                 variant_id=variant_id or None,
                 location_id=row["location"],
                 quantity=allocation.MAX_QUANTITY,
+                effective_at=as_of,
             )
         except (CommandRefused, CommandDenied, TypeError, ValueError):
             continue
@@ -599,11 +605,11 @@ def _decorate(user, access, rows, base_units):
     return rows
 
 
-def _editor(user, access, header, rows, lines=(), row=None):
+def _editor(user, access, header, rows, lines=(), row=None, as_of=None):
     choices = _choices(user, access, lines, row)
     return {
         "header": header,
-        "rows": _decorate(user, access, rows, choices["base_units"]),
+        "rows": _decorate(user, access, rows, choices["base_units"], as_of),
         "row_count": len(rows),
         **choices,
     }
@@ -757,9 +763,13 @@ def withdrawal_new(request):
         elif error is None:
             try:
                 context = _context(user, _operation_id(request))
-                lines = _line_values(user, rows)
+                as_of = backdating_entry.as_of(request.POST)
+                lines = _line_values(user, rows, as_of)
                 values = _header_command(header, offered)
-            except (CommandRefused, ValueError):
+            except CommandRefused as refusal:
+                error = backdating_entry.refusal_message(refusal, INVALID_REQUEST)
+                status = 400
+            except ValueError:
                 error, status = INVALID_REQUEST, 400
             except (DatabaseError, AuthorizationUnavailable):
                 return _unavailable(request, "inventory/withdrawal.html")
@@ -767,21 +777,26 @@ def withdrawal_new(request):
                 error, refused, result = _run(
                     request,
                     user,
-                    lambda: withdrawals.create_withdrawal(header=values, lines=lines, **context),
+                    lambda: withdrawals.create_withdrawal(
+                        header=values, lines=lines, as_of=as_of, **context
+                    ),
                     REFUSALS,
                 )
                 if refused == 403:
                     return _forbidden(request)
                 if error is None:
                     target = reverse("inventory-withdrawal", args=[result.body["withdrawal_id"]])
-                    return HttpResponseRedirect(target + "?saved=1")
+                    query = backdating_entry.as_of_query(request.POST)
+                    return HttpResponseRedirect(f"{target}?saved=1{query}")
                 status = refused
     else:
         header = {"destination": "AMBULANCE"}
         rows = _blank_rows([], EMPTY_ROWS)
+    fields = request.POST if request.method == "POST" else request.GET
     try:
-        editor = _editor(user, access, header, rows)
+        editor = _editor(user, access, header, rows, as_of=backdating_entry.shown_as_of(fields))
         may_manage = _may_manage_destinations(user)
+        entry = backdating_entry.context(user, fields)
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("withdrawal form unavailable")
         return _unavailable(request, "inventory/withdrawal.html")
@@ -797,6 +812,7 @@ def withdrawal_new(request):
             "message": message,
             "may_manage_destinations": may_manage,
             **editor,
+            **entry,
         },
         status=status,
     )
@@ -895,7 +911,7 @@ def _history(access, row):
     locations = found(StorageLocation, "location")
     balances = found(StockBalance, "balance")
     customs = found(InventoryDestination, "custom")
-    vehicles = found(Vehicle, "vehicle")
+    vehicles = {str(hit.pk): hit for hit in vehicle_rows(org_id).filter(pk__in=ids["vehicle"])}
     shown = []
     for event in events:
         values = event.snapshot
@@ -970,13 +986,22 @@ def _command(request, user, row, offered, action):
         header = _header_command(
             _header_form(request.POST), offered or row.deficiency_id is not None
         )
-        values = _line_values(user, _posted_rows(request.POST))
+        as_of = backdating_entry.as_of(request.POST)
+        values = _line_values(user, _posted_rows(request.POST), as_of)
         return lambda: withdrawals.update_withdrawal(
-            withdrawal_id=str(row.pk), revision=revision, header=header, lines=values, **context
+            withdrawal_id=str(row.pk),
+            revision=revision,
+            header=header,
+            lines=values,
+            as_of=as_of,
+            **context,
         )
     if action == "post":
         return lambda: withdrawals.post_withdrawal(
-            withdrawal_id=str(row.pk), revision=revision, **context
+            withdrawal_id=str(row.pk),
+            revision=revision,
+            **backdating_entry.entered(request.POST),
+            **context,
         )
     if action == "discard":
         return lambda: withdrawals.discard_withdrawal(
@@ -1026,18 +1051,31 @@ def withdrawal_detail(request, withdrawal_id):
         else:
             try:
                 command = _command(request, user, row, offered, action)
-            except (CommandRefused, ValueError):
+            except CommandRefused as refusal:
+                error = backdating_entry.refusal_message(refusal, INVALID_REQUEST)
+                status = 400
+                if action == "save" and error != INVALID_REQUEST:
+                    # Keep what was entered, with the refused effective date and time.
+                    try:
+                        rows = _posted_rows(request.POST)
+                        header = _header_form(request.POST)
+                    except CommandRefused:
+                        rows = header = None
+            except ValueError:
                 error, status = INVALID_REQUEST, 400
             except (DatabaseError, AuthorizationUnavailable):
                 return _unavailable(request, "inventory/withdrawal.html")
             else:
                 error, refused, _result = _run(request, user, command, REFUSALS)
-                if refused == 403:
+                if refused == 403 and action == "post" and backdating_entry.backdated(request.POST):
+                    error = backdating_entry.DENIED
+                elif refused == 403:
                     return _forbidden(request)
                 if error is None:
                     done = {"post": "posted", "discard": "discarded"}
                     target = reverse("inventory-withdrawal", args=[row.pk])
-                    return HttpResponseRedirect(f"{target}?saved={done.get(action, '1')}")
+                    query = backdating_entry.as_of_query(request.POST) if action == "save" else ""
+                    return HttpResponseRedirect(f"{target}?saved={done.get(action, '1')}{query}")
                 status = refused
                 if action == "save":
                     # Keep what was entered so it can be corrected.
@@ -1078,8 +1116,13 @@ def withdrawal_detail(request, withdrawal_id):
                     plan = restocking.link_plan(user, row.deficiency)
                     seeds = plan.seeds if plan is not None else []
                 rows = _blank_rows([*seeds, *_saved_rows(lines)], EMPTY_ROWS)
-            context.update(_editor(user, access, header or _header_of(row), rows, lines, row))
+            fields = request.POST if request.method == "POST" else request.GET
+            as_of = backdating_entry.shown_as_of(fields)
+            context.update(
+                _editor(user, access, header or _header_of(row), rows, lines, row, as_of)
+            )
             context["may_manage_destinations"] = _may_manage_destinations(user)
+            context.update(backdating_entry.context(user, fields))
             # A linked draft keeps its problem's ambulance (INT-3).
             context["destination_fixed"] = row.deficiency_id is not None
         context["history"] = _history(access, row)
