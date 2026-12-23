@@ -1,0 +1,50 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if unavailable %}
+<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Your notifications could not be loaded. Reload the page to try again.</p></div></div>
+{% else %}
+{% if saved %}{% include "shell/save_state.html" with state="saved" %}<p role="status">{{ saved }}</p>{% endif %}
+{% if errors %}<div class="banner banner-error" role="alert" id="notification-errors"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div></div>{% endif %}
+<h2 id="recent-heading">Recent notifications</h2>
+{% if recent.items %}
+<ul aria-labelledby="recent-heading">
+  {% for item in recent.items %}
+  <li><a href="{{ item.deep_link }}">{{ item.label }}</a>, {{ item.recorded_at|station_time }}{% if not item.read %} <strong>(unread)</strong>{% endif %}{% if item.mandatory %} (required by your agency){% endif %}</li>
+  {% endfor %}
+</ul>
+{% if recent.truncated %}<p>Only the newest {{ recent.items|length }} are shown.</p>{% endif %}
+{% else %}
+<p>You have no notifications.</p>
+{% endif %}
+<h2 id="settings-heading">What you are sent</h2>
+<p>Switch off what you do not want. Your agency may require some notifications; those stay on. An inventory email can come right away or be collected into one summary email a day (at 07:00) or a week (Mondays at 07:00); notifications in the app always arrive right away.</p>
+{% for row in rows %}
+<form method="post" action="{% url 'my-notifications' %}" class="admin-form" aria-label="{{ row.label }}, {{ row.channel_name }}">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="event_type" value="{{ row.event_type }}">
+  <input type="hidden" name="channel" value="{{ row.channel }}">
+  <fieldset>
+    <legend>{{ row.label }}: {{ row.channel_name }}</legend>
+    {% if row.mandatory %}
+    <p>Required by your agency.</p>
+    <input type="hidden" name="enabled" value="on">
+    {% else %}
+    <p><input id="enabled-{{ row.key }}" name="enabled" type="checkbox"{% if row.enabled %} checked{% endif %}>
+    <label for="enabled-{{ row.key }}">Send me this</label></p>
+    {% endif %}
+    {% if row.digestible %}
+    <p><label for="frequency-{{ row.key }}">How often</label><br>
+    <select id="frequency-{{ row.key }}" name="frequency">
+      {% for value, name in frequencies %}<option value="{{ value }}"{% if value == row.frequency %} selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select></p>
+    {% endif %}
+  </fieldset>
+  <p><button type="submit" class="button">Save</button></p>
+</form>
+{% empty %}
+<p>Your agency has no notifications you can choose.</p>
+{% endfor %}
+{% endif %}
+{% endblock %}

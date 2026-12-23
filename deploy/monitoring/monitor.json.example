@@ -20,6 +20,7 @@
     "cya-notify-overdue.service",
     "cya-notify-check-due.service",
     "cya-notify-expiration-warnings.service",
+    "cya-notify-inventory-digests.service",
     "cya-kit-audits.service",
     "cya-routing-audit.service",
     "cya-troubleshooting.service",

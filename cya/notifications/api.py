@@ -8,6 +8,10 @@ GET  /api/v1/notification-policy            mandatory event/channel pairs (admin
 POST /api/v1/notification-policy            set a pair mandatory or optional (administrator)
 GET  /api/v1/notification-recipients        each event's default and effective recipients (administrator)
 POST /api/v1/notification-recipients        turn one recipient kind on or off for an event (administrator)
+GET  /api/v1/notification-recipient-targets the roles, custom roles and users named as recipients of
+                                            each inventory event, inert ones included (administrator)
+POST /api/v1/notification-recipient-targets name, or stop naming, one recipient of an event
+                                            (administrator; IRP-1, issue #602)
 GET  /api/v1/notification-failures          email intents that failed and are not yet sent
                                             (administrator; safe error codes only)
 
@@ -37,17 +41,19 @@ from cya.notifications.rules import NotificationError
 logger = logging.getLogger(__name__)
 
 PREF_FIELDS = frozenset({"operation_id", "event_type", "channel", "enabled"})
+PREF_OPTIONAL = frozenset({"frequency"})  # IRP-1 (issue #602): inventory email digests
 POLICY_FIELDS = frozenset({"operation_id", "event_type", "channel", "mandatory"})
 RECIPIENT_FIELDS = frozenset({"operation_id", "event_type", "recipient", "enabled"})
 READ_FIELDS = frozenset({"operation_id"})
+TARGET_FIELDS = frozenset({"operation_id", "event_type", "kind", "reference", "enabled"})
 
 
-def _post(request, label, command, fields, **fixed):
+def _post(request, label, command, fields, optional=frozenset(), **fixed):
     """One notification POST; NotificationError is reported through the deficiency error shape."""
 
     def call(user, correlation_id):
         try:
-            body = _json_body(request, fields)
+            body = _json_body(request, fields, optional)
             operation_id = operation(body["operation_id"])
             ids = {}
             for name, value in fixed.items():
@@ -104,7 +110,7 @@ def notifications(request):
         return _reply(400, "MALFORMED_REQUEST", correlation_id, [("$", "INVALID_FIELDS")])
     try:
         page = inbox.inbox(user, limit=int(limit), unread_only=unread == "1")
-        unread_total = inbox.unread_count(user)
+        unread_total, unread_capped = inbox.unread_summary(user)
     except ValueError:
         return _reply(400, "MALFORMED_REQUEST", correlation_id, [("limit", "INVALID")])
     except DatabaseError:
@@ -112,7 +118,13 @@ def notifications(request):
     for item in page["items"]:
         item["recorded_at"] = _stamp(item["recorded_at"])
     return JsonResponse(
-        {"status": "OK", "correlation_id": correlation_id, "unread_count": unread_total, **page}
+        {
+            "status": "OK",
+            "correlation_id": correlation_id,
+            "unread_count": unread_total,
+            "unread_count_capped": unread_capped,
+            **page,
+        }
     )
 
 
@@ -128,7 +140,13 @@ def reads(request, notification_id):
 @require_http_methods(["GET", "POST"])
 def preferences(request):
     if request.method == "POST":
-        return _post(request, "notification preference", commands.set_preference, PREF_FIELDS)
+        return _post(
+            request,
+            "notification preference",
+            commands.set_preference,
+            PREF_FIELDS,
+            PREF_OPTIONAL,
+        )
     user, refusal, correlation_id = reader(request, frozenset())
     if refusal is not None:
         return refusal
@@ -168,6 +186,27 @@ def recipient_rules(request):
         found = recipients.configuration(user.organization_id)
     except DatabaseError:
         return _unavailable("notification recipients", correlation_id)
+    return JsonResponse({"status": "OK", "correlation_id": correlation_id, "events": found})
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+def recipient_targets(request):
+    """Named recipients of inventory events (IRP-1, issue #602), next to recipient_rules."""
+    if request.method == "POST":
+        return _post(
+            request,
+            "notification recipient targets",
+            commands.set_recipient_target,
+            TARGET_FIELDS,
+        )
+    user, refusal, correlation_id = _administrator(request)
+    if refusal is not None:
+        return refusal
+    try:
+        found = recipients.target_configuration(user.organization_id)
+    except DatabaseError:
+        return _unavailable("notification recipient targets", correlation_id)
     return JsonResponse({"status": "OK", "correlation_id": correlation_id, "events": found})
 
 

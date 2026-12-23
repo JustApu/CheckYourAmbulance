@@ -8,6 +8,7 @@ from cya.inventory.disposition_reasons import (
 )
 from cya.inventory.grants import removes_last_active_root_access_manager
 from cya.inventory.models import INVENTORY_GRANT_PERMISSIONS, InventoryGrant
+from cya.inventory.notices import still_visible
 from cya.inventory.receipt_types import (
     ensure_default_receipt_types as _ensure_default_receipt_types,
 )
@@ -38,6 +39,7 @@ __all__ = (
     "ensure_default_disposition_reasons",
     "ensure_default_receipt_types",
     "inventory_access_grant_definition",
+    "still_visible",
     "INVENTORY_GRANT_PERMISSIONS",
     "InventoryGrant",
     "inventory_grants",

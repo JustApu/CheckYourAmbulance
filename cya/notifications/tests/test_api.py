@@ -11,7 +11,7 @@ from cya.core.models import AuditEvent, CommandReceipt
 from cya.notifications import delivery, recipients
 from cya.notifications.models import NotificationPolicy, NotificationPref, NotificationRead
 from cya.notifications.tests.support import NotificationCase
-from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.notifications import StubSender, transient
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
@@ -217,10 +217,13 @@ class PreferenceAndPolicyEndpointTests(NotificationHttpCase):
         admin, _, admin_token = self.as_role("ADMINISTRATOR", "notify-admin")
         self.assertEqual(self.policy(True, admin, admin_token).status_code, 200)
         with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
+            # Only Inventory is on: its own events are listed and no Ambulance checks event is.
             preferences = self.client.get("/api/v1/notification-preferences").json()["preferences"]
-            self.assertEqual(preferences, [])
-            self.assertEqual(admin.get("/api/v1/notification-policy").json()["policy"], [])
-            self.assertEqual(admin.get("/api/v1/notification-recipients").json()["events"], [])
+            policy = admin.get("/api/v1/notification-policy").json()["policy"]
+            listing = admin.get("/api/v1/notification-recipients").json()["events"]
+            for rows in (preferences, policy, listing):
+                self.assertTrue(all(row["event_type"].startswith("inventory.") for row in rows))
+            self.assertTrue(listing)
             self.assertEqual(self.pref(True).status_code, 404)
             self.assertEqual(self.policy(False, admin, admin_token).status_code, 404)
         self.assertEqual(NotificationPref.objects.count(), 1)
@@ -288,7 +291,8 @@ class RecipientRuleEndpointTests(NotificationHttpCase):
         self.assertEqual(self.client.get(self.URL).status_code, 403)
         self.assertEqual(self.change(self.client, self.token).status_code, 403)
         admin, _, token = self.as_role("ADMINISTRATOR", "notify-admin")
-        listing = admin.get(self.URL).json()
+        with test_agency_modules({VEHICLE_CHECKS, INVENTORY}, agency_id=str(self.org.pk)):
+            listing = admin.get(self.URL).json()
         defaults = recipients.defaults()
         self.assertEqual([e["event_type"] for e in listing["events"]], sorted(defaults))
         assigned = self.event(listing, "deficiency.assigned")
