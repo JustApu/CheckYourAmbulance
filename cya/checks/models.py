@@ -422,3 +422,4 @@ class DeterminationCheck(Evidence):
 
     def __str__(self):
         return f"DeterminationCheck {self.determination_id}/{self.check_record_id}"
+# Throwaway measurement line for issue #725; this change is never merged.
