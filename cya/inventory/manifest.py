@@ -2,6 +2,7 @@ MANIFEST = {
     "key": "inventory",
     "paths": (
         "cya/inventory/",
+        "cya/inventory/testing.py",
         "cya/testing/assignments.py",
         "cya/testing/counts.py",
         "cya/testing/dispositions.py",
