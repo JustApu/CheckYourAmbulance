@@ -5363,3 +5363,4 @@ class SavedFilter(models.Model):
 
 # A descriptive alias used by report callers; the table and history are SavedFilter's.
 SavedReport = SavedFilter
+# Throwaway measurement line for issue #725; this change is never merged.
