@@ -12,7 +12,7 @@ Registries expose plain data for routes, view-as access, actions, notification e
 apps and jobs, combined-module marks, audit target models and table classifications, test
 truncation order, URL configurations, organization seeders, route fixtures, schema links, role
 guards, role bootstrap hooks, navigation access, after-command hooks, home panels, troubleshooting
-sections, live-update authorizers, notification recipients, and zone changes. Values that need
+sections, live-update authorizers, notification recipients, notification visibility hooks (which let core ask an event's owner whether a held digest row is still visible to its recipient), and zone changes. Values that need
 application imports use dotted paths and are resolved only when the integration runs. Duplicate
 keys or marks fail collection instead of silently overriding another module.
 

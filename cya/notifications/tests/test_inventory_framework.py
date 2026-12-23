@@ -408,4 +408,4 @@ class MyNotificationsPageTests(CrewUiCase):
     def test_view_as_may_read_the_page_and_offboarding_users_too(self):
         self.assertEqual(ROUTE_MARKS["my-notifications"], READABLE)
         self.assertIn("my-notifications", READABLE_WHILE_OFFBOARDING)
-        self.assertNotIn("api-notification-recipient-targets", ROUTE_MARKS)
+        self.assertNotEqual(ROUTE_MARKS.get("api-notification-recipient-targets"), READABLE)

@@ -42,6 +42,19 @@ class DefaultsTests(NotificationCase):
             # SPEC 18.0.0 KAUD-9 (issue #608).
             "seal_audit.selected": ["VEHICLE_CREW", "SUPERVISORS"],
             "seal_audit.fulfilled": ["SUPERVISORS"],
+            # SPEC IRP-1, NOT-6 (issue #602): the inventory and accountable-property events.
+            "inventory.discrepancy_opened": ["LOCATION_PERMISSION"],
+            "inventory.discrepancy_assigned": ["LOCATION_PERMISSION"],
+            "inventory.count_opened": ["LOCATION_PERMISSION"],
+            "inventory.count_awaiting_review": ["LOCATION_PERMISSION"],
+            "inventory.hold_placed": ["LOCATION_PERMISSION"],
+            "inventory.hold_released": ["LOCATION_PERMISSION"],
+            "inventory.transfer_dispatched": ["LOCATION_PERMISSION"],
+            "inventory.transfer_received_short": ["LOCATION_PERMISSION"],
+            "inventory.asset_assigned": ["LOCATION_PERMISSION"],
+            "inventory.assignment_returned": ["LOCATION_PERMISSION"],
+            "inventory.incident_reported": ["LOCATION_PERMISSION"],
+            "inventory.incident_resolved": ["LOCATION_PERMISSION"],
         }
         self.assertEqual({event: list(d) for event, (_a, d) in defaults.items()}, expected)
         for available, _default in defaults.values():
