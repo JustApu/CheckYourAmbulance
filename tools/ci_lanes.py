@@ -1,30 +1,37 @@
 #!/usr/bin/env python3
-"""Route a pull request's changed files to CI lanes (issue #19).
+"""Route a pull request's changed files to CI lanes (issues #19, #692 and #725).
 
 Reads changed paths (both the new and the previous name of a rename) one per line on standard
 input and decides, in one pass:
 
 - run-django: whether the Django/MariaDB job runs at all;
-- django-mode: "full" (lint, checks, the whole offline suite and the helper tests) or "focused"
-  (lint, checks and only the test labels covering the changed server-rendered templates, or the
-  inventory lane's labels when every path is in the inventory module; issue #692);
+- django-mode: "full" (lint, checks, the whole offline suite and the helper tests), "focused"
+  (lint, checks and only the selected labels: the focused suites of changed server-rendered
+  templates, or the module lanes of issue #725 - each lane's tests, its core contract tests and
+  the labels its declared dependencies add) or "none" (no Django job);
 - django-labels: the manage.py test labels for that job;
-- django-exclude-tags: the test tag a full run or the inventory lane leaves out
-  ("migration_rollback"), or nothing;
+- django-exclude-tags: the test tag a full run or a lane leaves out ("migration_rollback"), or
+  nothing;
 - django-shard-count and django-shards: how many parallel jobs per MariaDB version split the
   suite, and the JSON list of their 1-based shard numbers;
+- django-lanes: the module lanes selected, by key (empty for a full or focused run);
 - run-client-scripts: whether the Node client-script harnesses run;
 - run-browser-smoke: whether the deterministic cross-viewport browser smoke runs.
 
-It fails closed: a failed or empty file query, an unclassified path, a workflow change or a
-template without focused coverage runs the full Django suite and both UI jobs. Documentation-only
-paths need neither (the workflow's top-level path filter usually skips those PRs before any job
-starts). Every value printed is one of the constants below, never text taken from a path.
+Lanes come from the module manifests (cya/<key>/manifest.py) and the ownership literals in
+tools/module_ownership.py, read with ast and never imported or executed; a new module gets a lane
+by adding a manifest and no change here. The classifier fails closed: a failed or empty file
+query, a truncated list, an invalid module contract, an unclassified path, a path with a core,
+shared, tooling or full owner, a changed manifest, a workflow change or a template without focused
+coverage runs the full Django suite and both UI jobs. Documentation-only paths need neither (the
+workflow's top-level path filter usually skips those PRs before any job starts). Every value
+printed is one of the constants below or a manifest value that passed validation (a test label
+that names an existing package or module, a lane key), never text taken from a path.
 
 Issue #158: a full run on a pull request leaves out the slow tests tagged migration_rollback
 unless the PR changes one of their inputs (MIGRATION_PATH, MIGRATION_IMPORTS,
-MIGRATION_TEST_INPUTS, MIGRATION_TOOLING) or the routing fails closed. Every other event, including
-the nightly schedule, runs them.
+MIGRATION_TEST_INPUTS, a manifest's migration_test_inputs, MIGRATION_TOOLING) or the routing fails
+closed. Every other event, including the nightly schedule, runs them.
 
 Usage: tools/ci_lanes.py [--all | --query-failed] [--github-output FILE] < paths
 
@@ -38,16 +45,53 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .module_contract import load_manifest
-    from .module_ownership import CONTRACT_TESTS
+    from .module_contract import (
+        KEY_PATTERN,
+        ManifestError,
+        label_exists,
+        owner_for_path,
+        validate_manifests,
+    )
+    from .module_ownership import (
+        CONTRACT_TESTS,
+        CORE_CONSUMES,
+        CORE_PATHS,
+        FULL_PATHS,
+        MODULE_APP_ROOTS,
+        MODULE_INSTALL_APPS,
+        NEUTRAL_PATHS,
+        SHARED_PATHS,
+        TOOLING_PATHS,
+    )
 else:  # Executed directly as ``python tools/ci_lanes.py`` in GitHub Actions.
-    from module_contract import load_manifest
-    from module_ownership import CONTRACT_TESTS
+    from module_contract import (
+        KEY_PATTERN,
+        ManifestError,
+        label_exists,
+        owner_for_path,
+        validate_manifests,
+    )
+    from module_ownership import (
+        CONTRACT_TESTS,
+        CORE_CONSUMES,
+        CORE_PATHS,
+        FULL_PATHS,
+        MODULE_APP_ROOTS,
+        MODULE_INSTALL_APPS,
+        NEUTRAL_PATHS,
+        SHARED_PATHS,
+        TOOLING_PATHS,
+    )
 
+ROOT = Path(__file__).resolve().parents[1]
 FULL_LABELS = ("cya",)
 # Full runs split the suite across this many jobs per MariaDB version, by a stable hash of the
-# test class (cya/testing/sharding.py; issue #158 item 4, option 3). Focused runs use one job.
+# test class (cya/testing/sharding.py; issue #158 item 4, option 3). Focused runs use one job; a
+# lane uses the largest shard count its modules declare (at most this many).
 DJANGO_SHARDS = 4  # 3 until 2026-12-17, when a full shard reached the 30-minute job cap
+
+# Names an owner may not take as a module key: they are the non-module owners of a path.
+RESERVED_OWNERS = frozenset({"core", "shared", "tooling", "neutral", "full"})
 
 # Issue #158 item 4, option 2. Test classes that reverse or reapply migrations carry this tag
 # (tools/migration_test_tags.py checks that none is missing it).
@@ -55,6 +99,8 @@ MIGRATION_TAG = "migration_rollback"
 # Any file in a migrations package under cya/, whatever the app's package name (any valid Python
 # identifier, digits included) or nesting depth.
 MIGRATION_PATH = re.compile(r"^cya/(?:[A-Za-z_][A-Za-z0-9_]*/)+migrations/.+")
+# The app directory of a migration path, to find the modules whose migrations depend on it.
+MIGRATION_APP = re.compile(r"^cya/([A-Za-z_][A-Za-z0-9_]*)/(?:[A-Za-z_][A-Za-z0-9_]*/)*migrations/")
 # Application modules that a migration imports, so that changing them changes what a migration
 # does. tools/tests/test_ci_lanes.py fails if a migration imports a module not listed here.
 MIGRATION_IMPORTS = frozenset(
@@ -68,22 +114,11 @@ MIGRATION_IMPORTS = frozenset(
 )
 # Test modules with tagged classes, and the test-support modules they import (directly or through
 # each other) from a tests package. tools/tests/test_ci_lanes.py fails if this list misses one.
+# Each module manifest lists its own migration_test_inputs; Contract unions them with this set.
 MIGRATION_TEST_INPUTS = frozenset(
     {
         # The audit schema lifecycle tests drop and recreate guards on a disposable schema.
         "cya/tests/test_audit_integrity_db.py",
-        # Issue #617: inventory 0054 migrates a populated database, on the property test fixtures.
-        "cya/inventory/tests/test_property_condition_migration.py",
-        "cya/inventory/tests/test_property.py",
-        "cya/inventory/tests/test_catalog.py",
-        "cya/checklists/tests/support.py",
-        # Issue #605: import 0069 forward/reverse checks reuse the inventory test fixtures.
-        "cya/inventory/tests/test_import_migration.py",
-        "cya/inventory/tests/test_imports.py",
-        "cya/inventory/tests/test_lots.py",
-        "cya/inventory/tests/test_ledger.py",
-        "cya/inventory/tests/test_units.py",
-        "cya/inventory/tests/test_allocation.py",
     }
 )
 # What decides which tests run and how the test database is built: the shared test package and
@@ -97,61 +132,21 @@ MIGRATION_TOOLING = re.compile(
 # the returned list may be a prefix that misses a server path, so routing fails closed.
 FILE_LIST_LIMIT = 3000
 
-# Issue #692: the inventory lane. A pull request whose every path is in the inventory module
-# (code, tests, templates, static files, migrations) or neutral, such as docs/inventory-*.md, runs
-# all inventory tests and the core contract tests that collect inventory's registrations
-# (cya/inventory/registry.py) instead of the full suite. Its UI paths follow the UI rules below
-# with these labels as the app's focused set. The contract tests include the tagged audit
-# lifecycle tests, so the lane leaves them out unless a migration input changed. Pushes to main
-# and the nightly run still run the full suite.
-INVENTORY_PATH = re.compile(r"^cya/inventory/.+")
-INVENTORY_SERVER_PATH = re.compile(r"^cya/inventory/.+\.py$")
-_INVENTORY_MANIFEST = load_manifest(
-    Path(__file__).resolve().parents[1] / "cya/inventory/manifest.py",
-    root=Path(__file__).resolve().parents[1],
-    module_keys=("inventory",),
-)
-INVENTORY_LABELS = tuple(
-    dict.fromkeys(
-        (
-            *_INVENTORY_MANIFEST["tests"],
-            *_INVENTORY_MANIFEST["host_checks"]["serial"],
-            *_INVENTORY_MANIFEST["core_tests"],
-            *CONTRACT_TESTS,
-        )
-    )
-)
-# Server documents an inventory pull request may change and stay in the lane: nearly every
-# inventory feature adds a table and its catalogue row. Their reader tests are in the lane's
-# labels; any other server document still runs the full suite.
-INVENTORY_DOCUMENTS = frozenset({"docs/data-model-contracts.md"})
-
 # Server-rendered template or client-asset paths: cya/<app>/templates/** or cya/<app>/static/**.
 UI_PATH = re.compile(r"^cya/([a-z_]+)/(?:templates|static)/.+")
 # The offline Node harnesses that execute the client scripts.
 HARNESS_PATH = re.compile(r"^cya/[a-z_]+/tests/[a-z_]+_harness\.js$")
 
-# The focused offline suites covering each app's server-rendered HTML, including apps whose
-# templates include inspections templates, cross-app page tests, and the shared shell suite.
-# An app missing here has no focused coverage, so its changed UI paths run the full suite.
-UI_TESTS = {
-    "attention": ("cya.attention", "cya.tests.test_background_refresh"),
+# The core parts of the UI maps. A module's manifest adds its own (ui.focused, ui.harnesses,
+# ui.browser_scripts, ui.browser_css); Contract merges them. An app with no focused suite has none
+# of its own: a module-owned page then uses the module's lane labels, any other page runs the full
+# suite.
+CORE_UI_TESTS = {
     "authorization": (
         "cya.authorization",
         "cya.tests.test_role_administration_http",
         "cya.tests.test_role_transition_integration",
     ),
-    "inspections": (
-        "cya.inspections",
-        "cya.attention",
-        "cya.operations",
-        "cya.seals",
-        "cya.shell",  # Home includes inspection.css (issue #194)
-        "cya.tests.test_background_refresh",
-        "cya.tests.test_home",
-    ),
-    "operations": ("cya.operations", "cya.tests.test_background_refresh"),
-    "seals": ("cya.seals", "cya.inspections", "cya.attention", "cya.tests.test_background_refresh"),
     "shell": ("cya.tests.test_shell", "cya.tests.test_home"),
 }
 
@@ -175,28 +170,10 @@ SHELL_FOCUSED_TEMPLATES = frozenset(
 )
 
 # Only CSS files loaded directly by the browser fixture may bypass database checks.
-BROWSER_CSS = frozenset(
-    {
-        "cya/shell/templates/shell/shell.css",
-        "cya/inspections/templates/inspections/inspection.css",
-        "cya/attention/templates/attention/readiness.css",
-        "cya/inspections/templates/inspections/vehicle_print.css",
-    }
-)
+CORE_BROWSER_CSS = frozenset({"cya/shell/templates/shell/shell.css"})
 
-# Every context-bearing client script has an offline Node harness that reads its source.
-SCRIPT_HARNESSES = {
-    "cya/attention/templates/attention/readiness.js": "cya/attention/tests/readiness_script_harness.js",
-    "cya/deficiencies/templates/deficiencies/configuration.js": "cya/deficiencies/tests/configuration_harness.js",
-    "cya/inspections/templates/inspections/checklist.js": "cya/inspections/tests/workflow_script_harness.js",
-    "cya/inspections/templates/inspections/workflows.js": "cya/inspections/tests/workflow_script_harness.js",
-    "cya/inspections/templates/inspections/vehicle.js": "cya/inspections/tests/vehicle_script_harness.js",
-    "cya/inspections/templates/inspections/photos.js": "cya/inspections/tests/photos_script_harness.js",
-    "cya/inspections/templates/inspections/paper_entry.js": (
-        "cya/inspections/tests/paper_entry_script_harness.js"
-    ),
-    "cya/operations/templates/operations/status.js": "cya/operations/tests/status_script_harness.js",
-    "cya/seals/templates/seals/vehicle.js": "cya/seals/tests/vehicle_script_harness.js",
+# Core client scripts with an offline Node harness that reads their source.
+CORE_SCRIPT_HARNESSES = {
     # Routing has no focused UI suite, so a change here runs the full suite as well (#438).
     "cya/routing/templates/routing/console_copy.js": "cya/routing/tests/console_copy_harness.js",
     "cya/routing/templates/routing/troubleshoot_scope.js": (
@@ -204,8 +181,8 @@ SCRIPT_HARNESSES = {
     ),
 }
 
-# These scripts are read and executed in Chromium rather than a mock-DOM harness.
-BROWSER_SCRIPTS = frozenset(
+# These core scripts are read and executed in Chromium rather than a mock-DOM harness.
+CORE_BROWSER_SCRIPTS = frozenset(
     {
         "cya/authorization/templates/authorization/roles.js",
         "cya/shell/templates/shell/shell.js",
@@ -228,6 +205,7 @@ NEUTRAL_PATH = re.compile(r"^(?:docs/.*|.*\.md|\.gitignore|\.gitattributes)$")
 # reads the contracts document; cya/tests/test_asgi_server.py parses the runbook's launch command;
 # cya/tests/test_email_first_signin.py reads the cookie table in the privacy commitments.
 # tools/tests/test_ci_lanes.py fails if a test starts reading another document not listed here.
+# A module's manifest `documents` names the ones its lane may keep in the lane.
 SERVER_DOCUMENTS = frozenset(
     {"docs/data-model-contracts.md", "docs/deployment-runbook.md", "docs/privacy-commitments.md"}
 )
@@ -238,90 +216,284 @@ SERVER_PATH = re.compile(
 # Issue templates, their configuration and issue forms (issue #574): repository metadata that no
 # job reads, so the whole .github/ISSUE_TEMPLATE/ tree is neutral.
 TEMPLATE_METADATA_PATH = re.compile(r"^\.github/ISSUE_TEMPLATE/.+$")
+# A module manifest, whoever owns it: it decides its own lane, so a PR cannot shrink its own lane.
+MANIFEST_PATH = re.compile(r"^cya/[A-Za-z_][A-Za-z0-9_]*/manifest\.py$")
 # Workflow and CI configuration: run both lanes so the changed jobs are exercised.
 WORKFLOW_PATH = re.compile(r"^\.github/.+")
 
 
-def is_migration_input(path):
+class Contract:
+    """The module manifests and path owners, loaded once per classification."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        manifests = validate_manifests(
+            sorted((self.root / "cya").glob("*/manifest.py")),
+            root=self.root,
+            max_shards=DJANGO_SHARDS,
+        )
+        if not manifests:
+            raise ManifestError("no module manifest was found")
+        for manifest in manifests:
+            if manifest["key"] in RESERVED_OWNERS:
+                raise ManifestError(f"module key {manifest['key']!r} is a reserved owner name")
+            if not KEY_PATTERN.fullmatch(manifest["key"]):
+                raise ManifestError(f"module key {manifest['key']!r} is malformed")
+        self.modules = {manifest["key"]: manifest for manifest in manifests}
+        self.owners = {
+            "core": CORE_PATHS,
+            "shared": SHARED_PATHS,
+            "tooling": TOOLING_PATHS,
+            "neutral": NEUTRAL_PATHS,
+            "full": FULL_PATHS,
+        }
+        self.owners.update({key: manifest["paths"] for key, manifest in self.modules.items()})
+        self.ui_tests = dict(CORE_UI_TESTS)
+        self.script_harnesses = dict(CORE_SCRIPT_HARNESSES)
+        self.browser_scripts = set(CORE_BROWSER_SCRIPTS)
+        self.browser_css = set(CORE_BROWSER_CSS)
+        for manifest in manifests:
+            ui = manifest["ui"]
+            for app in ui["focused"]:
+                if app in self.ui_tests:
+                    raise ManifestError(f"ui.focused app {app!r} is declared twice")
+            self.ui_tests.update(ui["focused"])
+            self.script_harnesses.update(ui["harnesses"])
+            self.browser_scripts.update(ui["browser_scripts"])
+            self.browser_css.update(ui["browser_css"])
+        self.migration_inputs = MIGRATION_TEST_INPUTS.union(
+            *(manifest["migration_test_inputs"] for manifest in manifests)
+        )
+
+    def owner(self, path):
+        """The owner of a path: a module key, a reserved owner name or None."""
+        return owner_for_path(path, self.owners)
+
+    def lane_labels(self, key):
+        """A module lane's labels: its tests, host-check labels, core tests and contract tests."""
+        manifest = self.modules[key]
+        return tuple(
+            dict.fromkeys(
+                (
+                    *manifest["tests"],
+                    *manifest["host_checks"]["serial"],
+                    *manifest["core_tests"],
+                    *manifest["integration_tests"],
+                    *CONTRACT_TESTS,
+                )
+            )
+        )
+
+    def documents(self, key):
+        return frozenset(self.modules[key]["documents"])
+
+    def consumed_labels(self, path):
+        """The labels a consumer declares for a changed path of a provider module."""
+        labels = []
+        owner = self.owner(path)
+        # A user's integration tests import the provider's code, so only Python paths add them.
+        if owner in self.modules and path.endswith(".py"):
+            for key, manifest in self.modules.items():
+                if key != owner:
+                    labels.extend(manifest["uses"].get(owner, ()))
+        if owner != "core" and path.endswith(".py"):
+            for entry in CORE_CONSUMES:
+                if _prefix_match(path, entry["path"]):
+                    labels.extend(entry["tests"])
+        return tuple(labels)
+
+    def migration_labels(self, key):
+        """The module's own migration tests, from its manifest's migration_test_inputs."""
+        labels = []
+        for path in self.modules[key]["migration_test_inputs"]:
+            parts = path.removesuffix(".py").split("/")
+            if path.endswith(".py") and parts[-1].startswith("test_") and "tests" in parts[:-1]:
+                labels.append(".".join(parts))
+        return tuple(labels)
+
+    def dependent_modules(self, key, app_label):
+        """The other modules whose migrations depend on the changed migration's app.
+
+        The dependency is per app: a migration in an app of this module that no other module's
+        migration closure includes selects nothing.
+        """
+        if app_label not in MODULE_APP_ROOTS.get(key, ()):
+            return ()
+        return tuple(
+            other
+            for other in self.modules
+            if other != key and app_label in MODULE_INSTALL_APPS.get(other, ())
+        )
+
+
+def _prefix_match(path, pattern):
+    return path.startswith(pattern) if pattern.endswith("/") else path == pattern
+
+
+def load_contract(root=None):
+    """The module contract for a checkout, or the error that makes it invalid."""
+    try:
+        return Contract(root or ROOT), None
+    except (ManifestError, OSError, SyntaxError, UnicodeDecodeError, ValueError) as error:
+        return None, error
+
+
+def lane_labels(key, root=None):
+    contract, error = load_contract(root)
+    if error is not None:
+        raise error
+    return contract.lane_labels(key)
+
+
+def valid_label(label, root=None):
+    """Whether a test label is well formed and names an existing package or module."""
+    return isinstance(label, str) and label_exists(Path(root or ROOT), label)
+
+
+def is_migration_input(path, contract=None):
     """Whether a change to path can change what the migration_rollback tests do or find."""
+    inputs = contract.migration_inputs if contract is not None else MIGRATION_TEST_INPUTS
     return bool(
         MIGRATION_PATH.match(path)
         or path in MIGRATION_IMPORTS
-        or path in MIGRATION_TEST_INPUTS
+        or path in inputs
         or MIGRATION_TOOLING.match(path)
     )
 
 
-def is_inventory_only(paths):
-    """Whether every path is in the inventory module, an inventory document or neutral, and at
-    least one is in the module."""
+def _neutral(path):
+    return bool(NEUTRAL_PATH.match(path) or TEMPLATE_METADATA_PATH.match(path))
 
-    def neutral(path):
+
+def _lane_only(paths, contract):
+    """The module keys of a pull request whose every path is in a module, or is documentation
+    that the touched modules allow, and none otherwise (the empty tuple)."""
+    keys = []
+    for path in paths:
+        owner = contract.owner(path)
+        if owner in contract.modules and owner != "full":
+            keys.append(owner)
+    touched = tuple(dict.fromkeys(keys))
+    if not touched:
+        return ()
+    allowed = frozenset().union(*(contract.documents(key) for key in touched))
+    for path in paths:
+        if contract.owner(path) in contract.modules:
+            continue
         if path in SERVER_DOCUMENTS:
-            return path in INVENTORY_DOCUMENTS
-        return bool(NEUTRAL_PATH.match(path) or TEMPLATE_METADATA_PATH.match(path))
+            if path in allowed:
+                continue
+            return ()
+        if not _neutral(path):
+            return ()
+    return touched
 
-    return any(INVENTORY_PATH.match(path) for path in paths) and all(
-        INVENTORY_PATH.match(path) or neutral(path) for path in paths
-    )
+
+def parse_count(value):
+    """The changed-file count as an int, or None for anything but a whole number.
+
+    A bool, a float (1.5 would otherwise truncate to 1), None and text that is not plain digits
+    are all refused.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        try:
+            return int(value.strip())
+        except ValueError:  # more digits than the interpreter converts
+            return None
+    return None
 
 
-def classify(paths, query_failed=False, changed_files=None):
+def classify(paths, query_failed=False, changed_files=None, root=None):
     """Return the lane decision for an iterable of changed paths.
 
-    changed_files is the PR's total changed-file count from the event; at or above the API's
-    list limit, or when it is missing or malformed, the list may be incomplete.
+    changed_files is the PR's total changed-file count from the event and is required: at or above
+    the API's list limit, or when it is missing or malformed, the list may be incomplete and the
+    decision fails closed.
     """
     paths = [p.strip() for p in paths if p.strip()]
-    if changed_files is not None:
-        try:
-            count = int(changed_files)
-        except (TypeError, ValueError):
-            count = None
-        if count is None or count < 0 or count >= FILE_LIST_LIMIT:
-            return _decision(
-                full=True,
-                client=True,
-                browser=True,
-                reason=f"the PR's changed-file count ({changed_files!r}) may exceed the "
-                f"{FILE_LIST_LIMIT}-file list limit or is unknown; running both lanes",
-            )
+    count = parse_count(changed_files)
+    if count is None or count < 0 or count >= FILE_LIST_LIMIT:
+        return _decision(
+            full=True,
+            client=True,
+            browser=True,
+            reason=f"the PR's changed-file count ({changed_files!r}) is missing, may reach the "
+            f"{FILE_LIST_LIMIT}-file list limit or is unknown; running all lanes",
+        )
     if query_failed or not paths:
         reason = "the changed-file query failed" if query_failed else "no changed files"
         return _decision(
             full=True, client=True, browser=True, reason=f"{reason}; running all lanes"
         )
+    contract, error = load_contract(root)
+    if error is not None:
+        return _decision(
+            full=True,
+            client=True,
+            browser=True,
+            reason=f"module contract invalid ({type(error).__name__}); running all lanes",
+        )
+    try:
+        decision = _classify(paths, contract)
+    except ManifestError as error:
+        return _decision(
+            full=True,
+            client=True,
+            browser=True,
+            reason=f"module ownership invalid ({type(error).__name__}); running all lanes",
+        )
+    return _validated(decision, contract)
 
+
+def _classify(paths, contract):
     full = client = browser = migrations = False
     labels = []
+    lanes = []
     reasons = []
-    inventory_only = is_inventory_only(paths)
+    touched = _lane_only(paths, contract)
     for path in sorted(set(paths)):
-        if is_migration_input(path):
+        owner = contract.owner(path)
+        if is_migration_input(path, contract):
             migrations = True
             reasons.append(f"{path}: migration test input; {MIGRATION_TAG} tests run")
-        if path in SERVER_DOCUMENTS and inventory_only:
-            # Only an inventory document passes is_inventory_only; its readers are in the lane.
-            labels.extend(INVENTORY_LABELS)
-            reasons.append(f"{path}: read by a server test in the inventory lane; inventory lane")
+            app = MIGRATION_APP.match(path)
+            if touched and owner in contract.modules and app:
+                for other in contract.dependent_modules(owner, f"cya_{app.group(1)}"):
+                    labels.extend(contract.migration_labels(other))
+                    reasons.append(f"{path}: a migration the {other} module's apps depend on")
+        if path in SERVER_DOCUMENTS and touched and path in contract.documents(touched[0]):
+            # Only a document every touched module allows passes _lane_only; its readers are
+            # in the lane labels of the modules that allow it.
+            for key in touched:
+                if path in contract.documents(key):
+                    lanes.append(key)
+                    labels.extend(contract.lane_labels(key))
+            reasons.append(f"{path}: read by a server test in the module lane")
         elif path in SERVER_DOCUMENTS:
             full = True
             reasons.append(f"{path}: read by a server test")
-        elif NEUTRAL_PATH.match(path) or TEMPLATE_METADATA_PATH.match(path):
+        elif _neutral(path):
             continue
+        elif MANIFEST_PATH.match(path):
+            full = True
+            reasons.append(f"{path}: a module manifest decides its own lane; full suite")
         elif HARNESS_PATH.match(path):
             client = True
             reasons.append(f"{path}: client-script harness")
         elif match := UI_PATH.match(path):
-            if inventory_only:
-                # Every path is in the inventory module, so this one is too.
-                app_labels = INVENTORY_LABELS
-            else:
-                app_labels = UI_TESTS.get(match.group(1))
-            if path in BROWSER_CSS:
+            app_labels = contract.ui_tests.get(match.group(1))
+            if app_labels is None and touched and owner in contract.modules:
+                # A module page with no focused suite of its own uses the module's lane.
+                lanes.append(owner)
+                app_labels = contract.lane_labels(owner)
+            if path in contract.browser_css:
                 browser = True
                 reasons.append(f"{path}: CSS; browser smoke")
-            elif path in SCRIPT_HARNESSES:
+            elif path in contract.script_harnesses:
                 client = True
                 if app_labels is None:
                     full = True
@@ -329,7 +501,7 @@ def classify(paths, query_failed=False, changed_files=None):
                 else:
                     labels.extend(app_labels)
                     reasons.append(f"{path}: tested client script; focused tests and harness")
-            elif path in BROWSER_SCRIPTS:
+            elif path in contract.browser_scripts:
                 browser = True
                 if app_labels is None:
                     full = True
@@ -342,7 +514,7 @@ def classify(paths, query_failed=False, changed_files=None):
                 browser = True
                 reasons.append(f"{path}: shared shell template; full suite and browser smoke")
             elif path in SHELL_FOCUSED_TEMPLATES:
-                labels.extend(UI_TESTS["shell"])
+                labels.extend(contract.ui_tests["shell"])
                 browser = True
                 reasons.append(f"{path}: shell leaf template; focused tests and browser smoke")
             elif path.endswith(".html") and app_labels is not None and match.group(1) != "shell":
@@ -359,15 +531,21 @@ def classify(paths, query_failed=False, changed_files=None):
         elif WORKFLOW_PATH.match(path):
             full = client = browser = migrations = True
             reasons.append(f"{path}: CI configuration; all lanes")
-        elif inventory_only and INVENTORY_SERVER_PATH.match(path):
-            labels.extend(INVENTORY_LABELS)
-            reasons.append(f"{path}: inventory module only; inventory lane")
+        elif touched and owner in contract.modules and path.endswith(".py"):
+            lanes.append(owner)
+            labels.extend(contract.lane_labels(owner))
+            reasons.append(f"{path}: {owner} module only; {owner} lane")
         elif SERVER_PATH.match(path):
             full = True
             reasons.append(f"{path}: server")
         else:
             full = client = browser = migrations = True
             reasons.append(f"{path}: unclassified; all lanes")
+        if touched and not full:
+            extra = contract.consumed_labels(path)
+            if extra:
+                labels.extend(extra)
+                reasons.append(f"{path}: consumed elsewhere; the consumers' declared tests run")
 
     if full:
         if not migrations:
@@ -379,16 +557,20 @@ def classify(paths, query_failed=False, changed_files=None):
             migrations=migrations,
             reason="; ".join(reasons),
         )
-    if labels and inventory_only:
-        # The inventory lane: its contract labels reach the tagged tests (see INVENTORY_LABELS).
+    selected = tuple(dict.fromkeys(lane for lane in lanes if lane in contract.modules))
+    if labels and touched and selected:
+        # A module lane: its labels reach the tagged tests (see Contract.lane_labels).
         if not migrations:
             reasons.append(f"no migration test input changed; {MIGRATION_TAG} tests excluded")
+        shards = max((contract.modules[key]["shards"] for key in selected), default=1)
         return _decision(
             labels=tuple(dict.fromkeys(labels)),
+            lanes=selected,
+            shards=shards,
             client=client,
             browser=browser,
             migrations=migrations,
-            reason="; ".join(reasons),
+            reason=f"lanes {', '.join(selected) or 'none'}: " + "; ".join(reasons),
         )
     if labels:
         unique = tuple(dict.fromkeys(labels))
@@ -398,9 +580,38 @@ def classify(paths, query_failed=False, changed_files=None):
     )
 
 
-def _decision(full=False, client=False, browser=False, labels=(), migrations=True, reason=""):
-    """A lane decision. migrations=False leaves the tagged tests out of a full run or the
-    inventory lane; the UI focused runs reach no tagged test and always pass the default.
+def _validated(decision, contract):
+    """Fail closed when a decision carries a label or lane key that is not a validated value."""
+    labels = decision["django-labels"]
+    bad = [
+        label
+        for label in labels
+        if label not in FULL_LABELS and not valid_label(label, contract.root)
+    ]
+    bad += [key for key in decision["django-lanes"] if not KEY_PATTERN.fullmatch(key)]
+    count = decision["django-shard-count"]
+    if bad or not 1 <= count <= DJANGO_SHARDS:
+        return _decision(
+            full=True,
+            client=True,
+            browser=True,
+            reason="a selected label, lane or shard count failed validation; running all lanes",
+        )
+    return decision
+
+
+def _decision(
+    full=False,
+    client=False,
+    browser=False,
+    labels=(),
+    migrations=True,
+    reason="",
+    lanes=(),
+    shards=1,
+):
+    """A lane decision. migrations=False leaves the tagged tests out of a full run or a module
+    lane; the UI focused runs reach no tagged test and always pass the default.
 
     Fail-closed callers rely on the default: every full decision runs the migration tests unless
     the path loop found no migration input.
@@ -412,18 +623,20 @@ def _decision(full=False, client=False, browser=False, labels=(), migrations=Tru
             "django-labels": FULL_LABELS,
             "django-exclude-tags": () if migrations else (MIGRATION_TAG,),
             "django-shard-count": DJANGO_SHARDS,
+            "django-lanes": (),
             "run-client-scripts": client,
             "run-browser-smoke": browser,
             "reason": reason,
         }
-    # Only the inventory lane's labels include a tagged module (tools/tests/test_ci_lanes.py
-    # checks this), and a focused run is short enough for one job.
+    # Only a module lane's labels include a tagged module (tools/tests/test_ci_lanes.py checks
+    # that no focused UI label does), and a lane uses the shard count its modules declare.
     return {
         "run-django": bool(labels),
         "django-mode": "focused" if labels else "none",
         "django-labels": tuple(labels),
         "django-exclude-tags": () if migrations or not labels else (MIGRATION_TAG,),
-        "django-shard-count": 1,
+        "django-shard-count": shards if lanes else 1,
+        "django-lanes": tuple(lanes),
         "run-client-scripts": client,
         "run-browser-smoke": browser,
         "reason": reason,
@@ -439,9 +652,27 @@ def output_lines(decision):
         f"django-exclude-tags={' '.join(decision['django-exclude-tags'])}",
         f"django-shard-count={count}",
         f"django-shards=[{','.join(str(index) for index in range(1, count + 1))}]",
+        f"django-lanes={' '.join(decision['django-lanes'])}",
         f"run-client-scripts={'true' if decision['run-client-scripts'] else 'false'}",
         f"run-browser-smoke={'true' if decision['run-browser-smoke'] else 'false'}",
     ]
+
+
+def summary_markdown(decision):
+    """The lane decision as Markdown for the job's step summary: validated values only."""
+    lanes = " ".join(decision["django-lanes"]) or "none"
+    labels = " ".join(decision["django-labels"]) or "none"
+    return (
+        "### CI lane decision\n\n"
+        f"- Django job: {'yes' if decision['run-django'] else 'no'} ({decision['django-mode']})\n"
+        f"- Module lanes: {lanes}\n"
+        f"- Test labels: `{labels}`\n"
+        f"- Shards: {decision['django-shard-count']}\n"
+        f"- Excluded tags: {' '.join(decision['django-exclude-tags']) or 'none'}\n"
+        f"- Client scripts: {'yes' if decision['run-client-scripts'] else 'no'}; "
+        f"browser smoke: {'yes' if decision['run-browser-smoke'] else 'no'}\n\n"
+        "The reason line lists the paths that decided it; it is in the job log.\n"
+    )
 
 
 def main(argv=None):
@@ -454,6 +685,7 @@ def main(argv=None):
     parser.add_argument("--query-failed", action="store_true")
     parser.add_argument("--changed-files", help="the PR's total changed-file count")
     parser.add_argument("--github-output")
+    parser.add_argument("--summary", help="append the decision as Markdown (the step summary)")
     args = parser.parse_args(argv)
     if args.all:
         decision = _decision(
@@ -470,6 +702,9 @@ def main(argv=None):
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
+    if args.summary:
+        with open(args.summary, "a", encoding="utf-8") as handle:
+            handle.write(summary_markdown(decision))
     return 0
 
 

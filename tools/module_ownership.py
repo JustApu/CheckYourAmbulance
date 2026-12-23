@@ -3,6 +3,7 @@
 CORE_PATHS = ("cya/", "cya/testing/truncation.py")
 SHARED_PATHS = (
     "cya/deficiencies/photo_store.py",
+    "cya/deficiencies/stored_file_models.py",
     "cya/deficiencies/photo_archive.py",
     "cya/deficiencies/photo_processing.py",
     "cya/deficiencies/photo_lifecycle.py",
@@ -47,18 +48,9 @@ FULL_PATHS = (
     "tools/tests/",
 )
 
-# Core-to-Inventory dependencies are routed through the registry. These entries drive test-lane
-# expansion when a module path used by core changes.
+# Core dependencies on paths outside a module manifest's integration_tests. These entries drive
+# test-lane expansion when a path used by core changes.
 CORE_CONSUMES = (
-    {
-        "path": "cya/inventory/",
-        "tests": (
-            "cya.authorization.test_custom_role_module",
-            "cya.authorization.test_custom_roles",
-            "cya.routing.test_module_console",
-            "cya.tests.test_shell",
-        ),
-    },
     {
         "path": "cya/testing/bindings.py",
         "tests": ("cya.tests.test_scenarios",),
@@ -69,6 +61,21 @@ CORE_CONSUMES = (
         "tests": ("cya.tests.test_home",),
     },
 )
+
+# Full-suite support paths that a module's code or tests use, by module key. A change to one of
+# them runs the full suite, so these entries only excuse the dependency in the edge check.
+MODULE_FULL_USES = {
+    "inventory": ("tools/module_ownership.py",),
+    "vehicle_checks": (
+        "cya/testing/agency.py",
+        "cya/testing/fixtures.py",
+        "cya/testing/network.py",
+        "cya/testing/notifications.py",
+        "cya/testing/role_http.py",
+        "cya/testing/scenarios.py",
+        "cya/testing/stubs.py",
+    ),
+}
 
 # Schema links from the shared stored-file code: its models name the photo and incident-file owner
 # rows as model strings. Imports are not excused; they use the module facades.
@@ -94,26 +101,16 @@ FULL_CONSUMES = (
     "cya/testing/resolution.py",
 )
 
-# Runtime imports that still bypass a module's registry or facade (issue #724). Each group is
-# removed by one child issue, and the last leaves the tuple empty. Only remove entries: a new
-# import must use the registry or the facade, and an entry that no longer excuses anything fails
-# tools/tests/test_module_ownership.py.
-TRANSITIONAL_EXCEPTIONS = (
-    # Issue #737: Stored-file models and the shared stored-file code
-    {"source": "cya/inventory/incident_file_lifecycle.py", "target": "cya/deficiencies/models.py"},
-    {"source": "cya/inventory/incident_file_purge.py", "target": "cya/deficiencies/models.py"},
-    {"source": "cya/inventory/incident_file_views.py", "target": "cya/deficiencies/models.py"},
-    {"source": "cya/inventory/incident_files.py", "target": "cya/deficiencies/models.py"},
-    {"source": "cya/deficiencies/photo_lifecycle.py", "target": "cya/deficiencies/"},
-    {"source": "cya/deficiencies/photo_lifecycle.py", "target": "cya/inventory/"},
-    {"source": "cya/deficiencies/photo_purge.py", "target": "cya/deficiencies/"},
-    {"source": "cya/deficiencies/photo_purge.py", "target": "cya/inventory/"},
-)
+# Runtime imports excused from the registry-or-facade rule (issue #724). The list ended empty and
+# must stay empty: a new import has to use the registry or the facade. Never add an entry;
+# tools/tests/test_module_ownership.py asserts the tuple is empty.
+TRANSITIONAL_EXCEPTIONS = ()
 
 CONTRACT_TESTS = (
     "cya.tests.test_audit_integrity_db",
     "cya.tests.test_audit_schema",
     "cya.tests.test_cross_organization_isolation",
+    "cya.tests.test_module_installation_contract",
     "cya.tests.test_shell",
     "cya.routing.tests",
     "cya.routing.test_modules",

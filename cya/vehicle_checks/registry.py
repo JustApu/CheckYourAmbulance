@@ -615,7 +615,35 @@ ROUTE_FIXTURES = ()
 # Schema links ---------------------------------------------------------------------------------
 
 # Schema links for the module.
-SCHEMA_LINKS = MappingProxyType({})
+SCHEMA_LINKS = (
+    {"from": "inventory", "target": "cya_checklists", "spec": "SPEC 10.13 accountable property"},
+    {"from": "inventory", "target": "cya_deficiencies", "spec": "SPEC 8 deficiency lifecycle"},
+    {
+        "from": "inventory",
+        "target": "cya_checklists.item",
+        "spec": "SPEC 10.13 accountable property",
+    },
+    {
+        "from": "inventory",
+        "target": "cya_checklists.vehicle",
+        "spec": "SPEC 10.13 accountable property",
+    },
+    {
+        "from": "inventory",
+        "target": "cya_deficiencies.deficiency",
+        "spec": "SPEC 8 deficiency lifecycle",
+    },
+    {
+        "from": "inventory",
+        "target": "cya_deficiencies.storedfile",
+        "spec": "SPEC 10.13 accountable property",
+    },
+    {
+        "from": "shared",
+        "target": "cya_deficiencies.deficiencyphoto",
+        "spec": "SPEC 8 deficiency lifecycle",
+    },
+)
 
 # Role guards ----------------------------------------------------------------------------------
 
