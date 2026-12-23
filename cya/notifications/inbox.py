@@ -95,8 +95,9 @@ def unread_summary(user):
     possibly more); a caller must show it as "N or more", never as exact.
     """
     read = NotificationRead.objects.filter(outbox=OuterRef("pk"))
-    found, capped = _visible(_own(user).filter(~Exists(read)), user, MAX_SCAN + 1)
-    return len(found), capped
+    found, capped = _visible(_own(user).filter(~Exists(read)), user, MAX_SCAN)
+    # Reaching the bound is itself the signal: at least this many, possibly more.
+    return len(found), capped or len(found) >= MAX_SCAN
 
 
 def unread_count(user):

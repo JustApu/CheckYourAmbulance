@@ -68,12 +68,14 @@ class InboxTests(NotificationCase):
             with self.subTest(bad), self.assertRaises(ValueError):
                 inbox.inbox(self.crew, limit=bad)
 
-    def test_an_unread_count_past_the_scan_bound_says_it_is_a_lower_bound(self):
-        for _ in range(3):
+    def test_an_unread_count_at_or_past_the_scan_bound_says_it_is_a_lower_bound(self):
+        for _ in range(4):
             self.emit(user_ids=[str(self.crew.pk)])
-        self.assertEqual(inbox.unread_summary(self.crew), (3, False))
-        with mock.patch.object(inbox, "MAX_SCAN", 2):
-            self.assertEqual(inbox.unread_summary(self.crew), (2, True))
+        self.assertEqual(inbox.unread_summary(self.crew), (4, False))
+        for bound, expected in ((5, (4, False)), (4, (4, True)), (3, (3, True)), (2, (2, True))):
+            with self.subTest(bound=bound), mock.patch.object(inbox, "MAX_SCAN", bound):
+                self.assertEqual(inbox.unread_summary(self.crew), expected)
+                self.assertEqual(inbox.unread_count(self.crew), expected[0])
 
     def test_read_marks_are_append_only(self):
         self.emit(user_ids=[str(self.crew.pk)])
