@@ -5,6 +5,7 @@ users an Administrator named, but only those who pass the event's own read check
 never the actor, with the deep link of the first audience they belong to.
 """
 
+from contextlib import contextmanager
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
@@ -35,6 +36,18 @@ from cya.notifications.rules import NotificationError
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.notifications import StubSender
 
+
+@contextmanager
+def inventory_on(org):
+    """Inventory on for the runner agency (grant and request checks read the current agency) and
+    for the organization the notice code looks events up by."""
+    with (
+        test_agency_modules({INVENTORY}),
+        test_agency_modules({INVENTORY}, agency_id=str(org.pk)),
+    ):
+        yield
+
+
 DISCREPANCY = "inventory.discrepancy_opened"
 
 
@@ -56,7 +69,7 @@ class NoticeMixin:
         return {user_id: row.deep_link for user_id, row in self.notices(event).items()}
 
     def target(self, event, kind, reference, enabled=True, actor=None):
-        with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
+        with inventory_on(self.org):
             return notification_commands.set_recipient_target(
                 event_type=event,
                 kind=kind,
@@ -66,7 +79,7 @@ class NoticeMixin:
             ).body
 
     def preference(self, user, event, channel="EMAIL", enabled=True, frequency=None):
-        with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
+        with inventory_on(self.org):
             return notification_commands.set_preference(
                 event_type=event,
                 channel=channel,
@@ -76,7 +89,7 @@ class NoticeMixin:
             ).body
 
     def mandatory(self, event, channel="EMAIL"):
-        with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
+        with inventory_on(self.org):
             notification_commands.set_policy(
                 event_type=event, channel=channel, mandatory=True, **self.context(self.admin)
             )
@@ -87,7 +100,7 @@ class NoticeMixin:
         return user
 
     def set_effect(self, permission, location_id, effect, role="SUPERVISOR"):
-        with test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)):
+        with inventory_on(self.org):
             set_inventory_grant(
                 built_in_role=role,
                 permission=permission,
@@ -393,7 +406,7 @@ class AssignmentNoticeTests(NoticeMixin, AssignmentCase):
 
     def test_assigning_and_returning_tell_property_holders_and_the_named_assignee(self):
         self.target("inventory.asset_assigned", "USER", self.crew.pk)
-        assignment_id = self.assign(assignee_id=self.own_recipient(self.crew))
+        assignment_id = self.assign(assignee_id=self.own_recipient(self.crew), kind="INDEFINITE")
         self.assertEqual(
             self.links("inventory.asset_assigned"),
             {
@@ -415,7 +428,7 @@ class AssignmentNoticeTests(NoticeMixin, AssignmentCase):
     def test_property_elsewhere_is_not_enough(self):
         self.set_effect("property", self.station, "NONE")
         self.allow("property", self.other_station)
-        self.assign()
+        self.assign(kind="INDEFINITE")
         self.assertNotIn(str(self.supervisor.pk), self.notices("inventory.asset_assigned"))
 
 
