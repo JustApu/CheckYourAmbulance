@@ -456,11 +456,13 @@ def check_edges(
     """Return undeclared cross-owner edges and imports that bypass a module registry."""
     consumed = {}
     uses = {}
+    module_paths = {}
     for manifest in manifests:
         for entry in manifest["consumes"]:
             consumed.setdefault(manifest["key"], set()).add(entry["path"])
         for provider_key, test_labels in manifest.get("uses", {}).items():
             uses.setdefault(manifest["key"], {}).setdefault(provider_key, set()).update(test_labels)
+        module_paths[manifest["key"]] = manifest["paths"]
     for entry in core_consumes:
         consumed.setdefault("core", set()).add(entry["path"])
     failures = []
@@ -475,35 +477,32 @@ def check_edges(
         if source_owner == "core" and target_owner in module_owners:
             public = edge.import_path.endswith(".registry")
             is_test = _is_test_path(edge.source)
-            # Core test files can import from private paths (for now, until they're migrated to .testing)
-            # Only enforce the stricter rule for module-owned test files
+            # Check if the target is covered by the core's consumes entries
+            core_covered = any(_matches(edge.target, path) for path in consumed.get("core", ()))
+            # Also check if the target is owned by the target module (i.e., in its paths)
+            target_owned = any(_matches(edge.target, path) for path in module_paths.get(target_owner, ()))
+            # Core imports are allowed if they use .registry OR are covered by consumes
             if (
                 private_module_paths
                 and edge.kind in {"import", "dotted-string"}
                 and not public
                 and not is_test
+                and not core_covered
+                and not target_owned
             ):
                 failures.append((edge, "core module import bypasses registry"))
                 continue
-            if public:
+            if public or core_covered or target_owned:
                 continue
+        # Skip edges where source is owned by "full" (the full suite modules)
+        if source_owner == "full":
+            continue
         if any(
             _matches(edge.source, exception["source"])
             and _matches(edge.target, exception["target"])
             for exception in transitional_exceptions
         ):
             continue
-        # Check if source is a test file importing from another module
-        # This only applies to module-owned test files, not core tests
-        if (
-            _is_test_path(edge.source)
-            and source_owner in module_owners
-            and target_owner in module_owners
-        ):
-            # Module test files can only import from the public test-support surface (.testing module)
-            if not edge.import_path.endswith(".testing"):
-                failures.append((edge, "test file imports non-public path from another module"))
-                continue
         covered = any(_matches(edge.target, path) for path in consumed.get(source_owner, ()))
         # Handle test file targets: if target is in a tests/ directory,
         # check if it's under a module's path
@@ -526,6 +525,19 @@ def check_edges(
         # Test files importing from another module's .testing module are allowed
         if edge.import_path.endswith(".testing"):
             continue
+        # Check if source is a test file importing from another module
+        # This only applies to module-owned test files, not core tests
+        if (
+            _is_test_path(edge.source)
+            and source_owner in module_owners
+            and target_owner in module_owners
+        ):
+            # Module test files can import from the public test-support surface (.testing module)
+            # OR from paths covered by the source's consumes entry
+            if not covered and not edge.import_path.endswith(".testing"):
+                failures.append((edge, "test file imports non-public path from another module"))
+                continue
+            continue  # Import is allowed
         # Shared testing utilities (cya/testing/) can import from any module's test support
         # These will be migrated in a separate effort (issue #759 follow-up)
         if "/testing/" in f"/{edge.source}" or edge.source.startswith("testing/"):

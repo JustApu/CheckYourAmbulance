@@ -2,10 +2,9 @@ MANIFEST = {
     "key": "vehicle_checks",
     "paths": (
         "cya/vehicle_checks/",
-        "cya/testing/inspections.py",
-        "cya/testing/obligations.py",
-        "cya/testing/resolution.py",
-        "cya/testing/bindings.py",
+        "cya/deficiencies/",
+        "cya/inspections/",
+        "cya/operations/",
     ),
     "tests": ("cya.vehicle_checks",),
     "core_tests": (
@@ -23,9 +22,18 @@ MANIFEST = {
     },
     "migration_test_inputs": (),
     "consumes": (
-        {"path": "cya/deficiencies/", "tests": ("cya.vehicle_checks",)},
-        {"path": "cya/inspections/", "tests": ("cya.vehicle_checks",)},
-        {"path": "cya/operations/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/attention/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/conditions/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/checklists/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/checks/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/inventory/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/kits/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/obligations/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/odometer/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/paper/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/schedules/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/seals/", "tests": ("cya.vehicle_checks",)},
+        {"path": "cya/testing/", "tests": ("cya.vehicle_checks",)},
     ),
     "host_checks": {
         "serial": (

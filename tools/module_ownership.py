@@ -38,17 +38,8 @@ FULL_PATHS = (
     "requirements/",
     "spike/",
     "cya/testing/",
-    "cya/attention/",
-    "cya/checklists/",
-    "cya/checks/",
     "cya/conditions/",
-    "cya/deficiencies/",
-    "cya/inspections/",
-    "cya/kits/",
-    "cya/obligations/",
     "cya/odometer/",
-    "cya/operations/",
-    "cya/paper/",
     "cya/schedules/",
     "cya/seals/",
     "cya/inventory/manifest.py",
@@ -60,6 +51,9 @@ FULL_PATHS = (
 
 # Core-to-Inventory dependencies are routed through the registry. These entries drive test-lane
 # expansion when a module path used by core changes.
+# Note: Inventory now owns modules like kits, attention, etc. Core imports into these modules
+# are covered by the inventory manifest's consumes entries for core (via the edge scanner's
+# target_covered check).
 CORE_CONSUMES = (
     {
         "path": "cya/inventory/",
