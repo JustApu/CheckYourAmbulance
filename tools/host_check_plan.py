@@ -118,7 +118,7 @@ def plan(paths, *, release=False, query_failed=False, changed_files=None, root=N
         )
     dependents = []
     for path in migrations:
-        for other in contract.dependent_modules(owners[path]):
+        for other in contract.dependent_modules(owners[path], _app_label(path)):
             labels = contract.migration_labels(other)
             if labels and other not in dependents:
                 dependents.append(other)

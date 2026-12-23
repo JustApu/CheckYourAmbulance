@@ -103,6 +103,13 @@ class ModulePlanTests(unittest.TestCase):
             self.assertIn(label, step["command"])
         self.assertNotIn("cya.inventory ", step["command"] + " ")
         self.assertNotIn("cya.vehicle_checks", step["command"])
+        # A migration of an app Inventory does not depend on selects no Inventory step.
+        attention = make_plan("cya/attention/migrations/0099_example.py")
+        self.assertEqual(attention["modules"], ("vehicle_checks",))
+        self.assertFalse(
+            [s["id"] for s in attention["steps"] if s["id"].startswith("dependent-migrations-")]
+        )
+        self.assertIn("round-trip-cya_attention", [s["id"] for s in attention["steps"]])
         # The reverse needs nothing of Ambulance checks, and a non-migration change neither.
         ids = [s["id"] for s in make_plan("cya/inventory/migrations/0099_example.py")["steps"]]
         self.assertFalse([i for i in ids if i.startswith("dependent-migrations-")])

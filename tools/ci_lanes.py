@@ -311,13 +311,18 @@ class Contract:
                 labels.append(".".join(parts))
         return tuple(labels)
 
-    def dependent_modules(self, key):
-        """The other modules whose migrations depend on this module's apps."""
-        roots = set(MODULE_APP_ROOTS.get(key, ()))
+    def dependent_modules(self, key, app_label):
+        """The other modules whose migrations depend on the changed migration's app.
+
+        The dependency is per app: a migration in an app of this module that no other module's
+        migration closure includes selects nothing.
+        """
+        if app_label not in MODULE_APP_ROOTS.get(key, ()):
+            return ()
         return tuple(
             other
             for other in self.modules
-            if other != key and roots & set(MODULE_INSTALL_APPS.get(other, ()))
+            if other != key and app_label in MODULE_INSTALL_APPS.get(other, ())
         )
 
 
@@ -457,7 +462,7 @@ def _classify(paths, contract):
             reasons.append(f"{path}: migration test input; {MIGRATION_TAG} tests run")
             app = MIGRATION_APP.match(path)
             if touched and owner in contract.modules and app:
-                for other in contract.dependent_modules(owner):
+                for other in contract.dependent_modules(owner, f"cya_{app.group(1)}"):
                     labels.extend(contract.migration_labels(other))
                     reasons.append(f"{path}: a migration the {other} module's apps depend on")
         if path in SERVER_DOCUMENTS and touched and path in contract.documents(touched[0]):

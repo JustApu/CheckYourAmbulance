@@ -714,6 +714,13 @@ class MigrationRoutingTests(unittest.TestCase):
         self.assertTrue(migration <= set(decision["django-labels"]))
         self.assertNotIn("cya.inventory", decision["django-labels"])
         self.assertEqual(decision["django-exclude-tags"], ())
+        # An Ambulance-checks app Inventory's migrations do not depend on selects nothing extra.
+        unrelated = classify(["cya/attention/migrations/0099_example.py"])
+        self.assertFalse(migration & set(unrelated["django-labels"]))
+        self.assertEqual(unrelated["django-lanes"], ("vehicle_checks",))
+        self.assertEqual(CONTRACT.dependent_modules("vehicle_checks", "cya_attention"), ())
+        self.assertEqual(CONTRACT.dependent_modules("vehicle_checks", "cya_checks"), ("inventory",))
+        self.assertEqual(CONTRACT.dependent_modules("vehicle_checks", "cya_inventory"), ())
         # The reverse: an Inventory migration needs no Ambulance checks lane.
         reverse = classify(["cya/inventory/migrations/0099_example.py"])
         self.assertEqual(reverse["django-lanes"], ("inventory",))
