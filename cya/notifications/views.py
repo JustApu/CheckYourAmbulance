@@ -18,9 +18,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
+from cya.core import admin_pages
+from cya.core.admin_pages import UNAVAILABLE, context_ids
 from cya.core.audit_commands import CommandDenied, OperationConflict
-from cya.kits import admin_pages
-from cya.kits.views import UNAVAILABLE, _context_ids
 from cya.notifications import commands, inbox, recipients
 from cya.notifications.models import CHANNELS, FREQUENCIES, NotificationPolicy, NotificationPref
 from cya.notifications.rules import NotificationError
@@ -131,7 +131,7 @@ def my_notifications(request):
             channel=channel,
             enabled=request.POST.get("enabled") == "on",
             frequency=frequency,
-            **{**_context_ids(user), "operation_id": operation_id},
+            **{**context_ids(user), "operation_id": operation_id},
         )
     except NotificationError as error:
         status = error.status if error.status in (400, 404, 409) else 400

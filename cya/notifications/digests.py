@@ -31,6 +31,7 @@ from django.utils import timezone
 from cya.accounts.models import User
 from cya.notifications import delivery, recipients, senders
 from cya.notifications.models import NotificationOutbox, NotificationPolicy, NotificationPref
+from cya.routing.registries import merged_set, registered_hooks
 
 logger = logging.getLogger(__name__)
 SUBJECT = "Check Your Ambulance: your inventory notification summary"
@@ -68,9 +69,9 @@ def _drop_code(row, user, off, mandatory_now):
     optional = not row.mandatory and row.event_type not in mandatory_now
     if optional and row.event_type in off:
         return "PREFERENCE_DISABLED"
-    from cya.inventory.notices import still_visible
-
-    if not still_visible(row, user):
+    owner = merged_set("NOTIFICATION_EVENTS").get(row.event_type)
+    visible = registered_hooks("NOTIFICATION_VISIBILITY").get(owner)
+    if visible is None or not visible(row, user):
         return "NOT_VISIBLE"
     return None
 

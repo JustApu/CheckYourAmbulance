@@ -604,6 +604,9 @@ ROLE_BOOTSTRAP = {
 }
 NAVIGATION_ACCESS = "cya.inventory.facade.effective_access"
 APPS = frozenset({"cya.inventory"})
+# SPEC IRP-1, NOT-6, IAZ-5 (issue #602): core asks the owner of an event whether a held row is still
+# visible to its recipient before a digest includes it.
+NOTIFICATION_VISIBILITY = MappingProxyType({"inventory": "cya.inventory.facade.still_visible"})
 # SPEC IRP-1, NOT-6 (issue #602): an inventory digest is sent only while the agency has Inventory
 # (INVM-5); its held emails wait meanwhile.
 JOBS = frozenset({"send_inventory_digests"})

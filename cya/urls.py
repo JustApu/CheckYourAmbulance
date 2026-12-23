@@ -8,6 +8,7 @@ from cya.authorization import views as authorization
 from cya.contact import views as contact_views
 from cya.notifications import api as notifications_api
 from cya.notifications import expiry_views, relay_views
+from cya.notifications import views as notification_views
 from cya.routing import registries, tickets_views, troubleshoot_agency
 from cya.shell import brand_views
 from cya.shell import views as shell
@@ -49,6 +50,7 @@ urlpatterns = [
     # SPEC 12.1.0 TEN-16 (issue #425): the website's contact handler posts each message here.
     path("intake/contact/", tickets_views.contact_intake, name="contact-intake"),
     path("contact/", contact_views.contact, name="contact"),
+    path("notifications/", notification_views.my_notifications, name="my-notifications"),
     path("api/v1/notifications", notifications_api.notifications, name="api-notifications"),
     path(
         "api/v1/notifications/<str:notification_id>/reads",
@@ -65,6 +67,11 @@ urlpatterns = [
         "api/v1/notification-recipients",
         notifications_api.recipient_rules,
         name="api-notification-recipients",
+    ),
+    path(
+        "api/v1/notification-recipient-targets",
+        notifications_api.recipient_targets,
+        name="api-notification-recipient-targets",
     ),
     path(
         "api/v1/notification-failures", notifications_api.failures, name="api-notification-failures"
