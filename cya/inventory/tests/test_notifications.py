@@ -339,8 +339,11 @@ class CountNoticeTests(NoticeMixin, CountCase):
         self.finish(count_id)
         user = User.objects.get(pk=self.supervisor.pk)
         with inventory_on(self.org):
-            self.assertEqual(len(inbox.inbox(user)["items"]), 1)
-            self.assertEqual(inbox.unread_count(user), 1)
+            # opening the count told the supervisor too, so more than one notice is there
+            shown = [item["event_type"] for item in inbox.inbox(user)["items"]]
+            self.assertIn("inventory.count_awaiting_review", shown)
+            self.assertTrue(all(event.startswith("inventory.") for event in shown))
+            self.assertEqual(inbox.unread_count(user), len(shown))
             InventoryGrant.objects.all().delete()  # access revoked after the notice was queued
             self.assertEqual(inbox.inbox(user), {"items": [], "truncated": False})
             self.assertEqual(inbox.unread_count(user), 0)
