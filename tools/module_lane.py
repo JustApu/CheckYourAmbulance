@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Print the manage.py test labels of one module lane (issue #725).
 
-The lane's labels come from its manifest (cya/<key>/manifest.py) through the same loader that
-tools/ci_lanes.py uses, so a local run covers exactly what CI runs for a change that touches only
-that module. ``core`` prints the core lane, the test packages core owns.
+The labels are the module's full local lane: what cya/<key>/manifest.py declares (through the
+same loader tools/ci_lanes.py uses) plus the tests other modules declare in ``uses`` for it. CI
+runs a subset for some UI or documentation-only changes (a focused suite, or no Django job), so
+this is the set to run before handing off a change to the module. ``core`` prints the core lane,
+the test packages core owns.
 
 Usage:
     local/venv/bin/python manage.py test $(python3 tools/module_lane.py --labels inventory) \\
@@ -33,8 +35,7 @@ def labels_for(key, root=None):
     if key == "core":
         labels = CORE_LANE
     elif key in contract.modules:
-        # Exactly what CI runs for a change inside the module: its lane, plus the tests every
-        # other module declares in ``uses`` for it.
+        # The module's lane plus the tests every other module declares in ``uses`` for it.
         labels = list(contract.lane_labels(key))
         for other, manifest in contract.modules.items():
             if other != key:
