@@ -198,6 +198,31 @@ the shard count the classifier selects (more than one for Ambulance checks). Pus
 manual dispatch, the nightly schedule and the full-mode steps (the `tests/` helper step and the
 authorization policy step) are unchanged.
 
+### Measurement PRs
+
+Two throwaway PRs, approved by the owner on issue #725, measured the lanes under real GitHub
+events. Each is based on the issue #725 branch at head `8b0122aa`, so its diff is one comment line
+in a model file, and each was closed unmerged. Neither ran the full suite.
+
+| PR | Change | Run | Lane decision | Django jobs | Tests |
+|---|---|---|---|---|---|
+| 760 | `cya/checks/models.py` (Ambulance checks only) | 51249191429 | `vehicle_checks` lane; focused; `migration_rollback` excluded | 4 shards, 15 to 17 minutes each | 941, 833, 709 and 1,081 (3,564 in all); no Inventory label |
+| 761 | `cya/inventory/models.py` (Inventory only) | 51252224085 | `inventory` lane; focused; `migration_rollback` excluded | 1 shard, 27 minutes | 1,278; no Ambulance-checks label |
+
+Both runs: `stack-neutral` passed in under a minute with `run-client-scripts=false` and
+`run-browser-smoke=false`, so the `client-scripts` and `browser-smoke` jobs and `handoff-guard`
+were skipped. The full suite on the same base ran 5,886 tests (host, 1,681 seconds), so the lane
+runs executed about 61 percent and 22 percent of the tests. The step summary of each run lists
+the lane, the labels and the shard count.
+
+Findings from the first PR, kept because they affect how to open such a PR:
+
+- The first run (51246239025) stopped at the lint step. The comment line was at module level
+  directly after a method, which `ruff format` rewrites; indenting it inside the method fixed it.
+  Run 51246239025 was on the superseded head and finished on its own; the token could not cancel it.
+- Pushing to a PR that was already marked ready failed `handoff-guard` (run 51247719455). Return
+  the PR to draft before pushing, post the owner check for the exact head, then mark it ready.
+
 ### Module-scoped host checks
 
 `tools/host_check_plan.py` is advisory: it prints a checklist from the same path list and runs
