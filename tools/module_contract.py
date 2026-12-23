@@ -344,10 +344,36 @@ def _called_name(node):
     return node.attr if isinstance(node, ast.Attribute) else None
 
 
+_RESOLVER_MODULE = "cya.routing.registries"
+
+
+def _reaches_resolver(node):
+    """True for a node that brings in or calls the registry resolver (``resolve``, which imports
+    and returns the module a dotted path names): a name imported from the registries module,
+    the registries module imported under any name, or a ``registries.resolve(...)`` call."""
+    if isinstance(node, ast.ImportFrom):
+        names = {alias.name for alias in node.names}
+        return (
+            (node.module == _RESOLVER_MODULE or (node.level and node.module == "registries"))
+            and "resolve" in names
+        ) or (node.module == "cya.routing" and "registries" in names)
+    if isinstance(node, ast.Import):
+        return any(alias.name == _RESOLVER_MODULE for alias in node.names)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        return (
+            node.func.attr == "resolve"
+            and isinstance(node.func.value, ast.Name)
+            and (node.func.value.id == "registries")
+        )
+    return False
+
+
 def _loader_names(nodes):
     """The names a file calls to load a module: the loaders, and any alias it gives them by
     ``from x import import_module as load`` or ``load = importlib.import_module``."""
     names = set(_LOADERS)
+    if any(_reaches_resolver(node) for node in nodes):
+        names.add("resolve")
     relevant = [node for node in nodes if isinstance(node, (ast.ImportFrom, ast.Assign))]
     grown = True
     while grown:

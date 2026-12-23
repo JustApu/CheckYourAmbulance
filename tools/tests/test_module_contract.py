@@ -505,6 +505,40 @@ class EdgeScannerTests(unittest.TestCase):
                         self.module_failures(source, path=path, registry=self.REGISTRY), ()
                     )
 
+    def test_the_registry_resolver_is_a_loader_under_every_name(self):
+        # resolve() imports and returns the module a dotted path names, so a private path given
+        # to it is a private import, however the file names the resolver.
+        for source in (
+            "from cya.routing import registries\nregistries.resolve('cya.vehicle_checks.stock')\n",
+            "from cya.routing.registries import resolve\nresolve('cya.vehicle_checks.stock')\n",
+            "from cya.routing.registries import resolve as load\nload('cya.vehicle_checks.stock')\n",
+            "from cya.routing import registries as reg\nreg.resolve('cya.vehicle_checks.stock')\n",
+            "import cya.routing.registries as reg\nreg.resolve('cya.vehicle_checks.stock')\n",
+            "import cya.routing.registries\ncya.routing.registries.resolve('cya.vehicle_checks.stock')\n",
+            "from cya.routing.registries import resolve\nresolve('.stock' + name, 'cya.vehicle_checks')\n",
+        ):
+            self.assert_refused_everywhere(source)
+        # a module returned by the resolver is judged like one returned by import_module
+        self.assert_refused_everywhere(
+            "from cya.routing import registries\n"
+            "registries.resolve('cya.vehicle_checks.registry').stock\n",
+            registry=self.REGISTRY,
+        )
+        self.assert_refused_everywhere(
+            "from cya.routing.registries import resolve as load\n"
+            "m = load('cya.vehicle_checks.registry')\nm.stock\n",
+            registry=self.REGISTRY,
+        )
+
+    def test_the_resolver_may_load_a_public_face(self):
+        for source in (
+            "from cya.routing.registries import resolve as load\nload('cya.vehicle_checks.facade')\n",
+            "from cya.routing import registries\nregistries.resolve('cya.vehicle_checks.registry')\n",
+        ):
+            for path, _reason in self.SOURCES[1:]:
+                with self.subTest(path=path, source=source):
+                    self.assertEqual(self.module_failures(source, path=path), ())
+
     def test_the_public_faces_stay_open_through_every_loader_form(self):
         for source in (
             "__import__('cya.vehicle_checks.facade')\n",
