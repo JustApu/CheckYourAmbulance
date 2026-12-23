@@ -26,7 +26,7 @@ optional installation.
 Each module manifest is a literal `MANIFEST` dictionary at `cya/<key>/manifest.py`. The static
 loader in `tools/module_contract.py` parses it with Python's AST and `ast.literal_eval`; it does
 not execute module code. It validates paths, tests, documents, UI routes, migration inputs, host
-checks, and declared consumes relationships. `tools/module_ownership.py` is also literal metadata:
+checks, and the declared `uses` providers and `integration_tests`. `tools/module_ownership.py` is also literal metadata:
 it assigns repository paths to core, shared, tooling, neutral, full-suite, and module owners and
 records permitted core and full-suite consumers.
 
@@ -36,13 +36,28 @@ strings, migration dependencies, and template includes/extends. The rules for a 
 - Core imports only `cya.<key>.registry`. Everything else it needs from a module is a hook that
   the registry names and `cya.routing.registries` resolves.
 - A module, or the shared stored-file code, imports another module only through
-  `cya.<key>.facade` or `cya.<key>.registry`. A `consumes` entry does not excuse a private import.
+  `cya.<key>.facade` or `cya.<key>.registry`. A `uses` declaration does not excuse a private import.
+  Test modules are the exception: a test of one module may import another module's code (and its
+  test support) when the first module declares `uses` for it.
 - A registered hook points into its own module's facade.
 
-Schema links (model strings and migration dependencies), template includes and test imports need a
-declaration instead: the module's `consumes`, the core, shared, full-suite or tooling consumers in
-`tools/module_ownership.py`, or, for a core test, its label in the `core_tests` of the module it
-imports.
+Every other dependency needs a declaration, and a module-to-module dependency needs two:
+
+- A module that reaches another module names it in `uses`, a mapping from the provider's key to the
+  test labels that run when the provider's Python code changes. The labels belong to the module that
+  declares them (the manifest validator refuses a label outside its `tests` or `integration_tests`)
+  and may be empty. They name the consumer's own tests that import the provider, never whole apps
+  of the other module, so a change in one module runs none of the other's tests unless it declares
+  them. The `uses` of Inventory and Ambulance checks for each other are empty today.
+- A model string, `apps.get_model` call or migration dependency that crosses owners must also be
+  listed in the provider registry's `SCHEMA_LINKS`, a literal tuple of `{"from", "target", "spec"}`
+  entries: `from` is the linking module or `shared`, `target` is the lower-case model string or
+  app label, and `spec` names the SPEC feature that needs the link. The loader reads it with the
+  AST, and a test fails for an entry that no scanned edge uses.
+- A core test that imports module code is listed in that module's `integration_tests`; CI runs it
+  in the module's lane. `core_tests` only adds core labels to a lane and never excuses an import.
+- Template includes and imports of full-suite or tooling files use the consumers in
+  `tools/module_ownership.py` (`MODULE_FULL_USES` for a module's use of full-suite support files).
 
 `TRANSITIONAL_EXCEPTIONS` in `tools/module_ownership.py` is empty, and a test asserts it: no runtime
 import is excused ([issue #724](https://github.com/JustApu/CheckYourAmbulance/issues/724) removed the
@@ -52,11 +67,18 @@ without Django, and module app labels agree with the migration graph.
 
 ## Test routing
 
-Module manifests are the source for focused module test labels, core integration tests, serial
-host checks, UI harnesses, and migration test inputs. `tools/ci_lanes.py` consumes the Inventory
-manifest to derive `INVENTORY_LABELS`, and tests assert the derived labels match the configured
-Inventory lane. The lane selects tests only: all module apps remain installed in every agency's
-Django project and migrations continue to run through the shared graph.
+Module manifests are the source for module test labels, core integration tests, serial host
+checks, focused UI suites, client-script harnesses, browser-smoke scripts and styles, and
+migration test inputs. `tools/ci_lanes.py` reads every `cya/*/manifest.py` and builds each module's
+lane (tests, serial host checks, core tests, integration tests and the contract tests). A module
+needs no classifier change to get a lane, and tests build a synthetic module to prove it. A pull
+request that touches one module runs only that module's lane; several modules run the union; a
+provider's change adds only the labels its users declare in `uses`. Core, shared, tooling,
+full-suite and unowned paths, a changed manifest and an invalid contract run the full suite. See
+[CI routing](ci-routing.md#issue-725-module-lanes). `tools/module_lane.py --labels <key|core>`
+prints a lane's labels for a local run, and `tools/host_check_plan.py` prints the advisory
+module-scoped host checks. The lane selects tests only: all module apps remain installed in every
+agency's Django project and migrations continue to run through the shared graph.
 
 When adding a module, register its key in the catalogue and provide its literal manifest and
 registry. Keep ownership declarations and consumers explicit, add focused boundary and routing

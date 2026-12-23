@@ -561,7 +561,24 @@ ORGANIZATION_SEEDERS = (
     "cya.inventory.facade.ensure_default_conditions",
 )
 ROUTE_FIXTURES = "cya.inventory.tests.route_fixtures"
-SCHEMA_LINKS = ()
+SCHEMA_LINKS = (
+    # Ambulance checks owns the vehicle, item and deficiency rows that Inventory points at.
+    {
+        "from": "vehicle_checks",
+        "target": "cya_inventory",
+        "spec": "SPEC 10.13 accountable property",
+    },
+    {
+        "from": "vehicle_checks",
+        "target": "cya_inventory.propertyincidentfile",
+        "spec": "SPEC 10.13 accountable property",
+    },
+    {
+        "from": "shared",
+        "target": "cya_inventory.propertyincidentfile",
+        "spec": "SPEC 10.13 accountable property",
+    },
+)
 ROLE_GUARDS = {
     "removes_last_active_root_access_manager": "cya.inventory.facade.removes_last_active_root_access_manager",
     "current_role_ids": "cya.inventory.facade.current_role_ids",

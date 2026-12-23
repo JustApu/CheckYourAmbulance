@@ -8,8 +8,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
-LABEL_PATTERN = re.compile(r"^(?:cya|tests)(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
+LABEL_PATTERN = re.compile(r"^(?:cya|tests)(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
 KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+APP_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 MANIFEST_FIELDS = frozenset(
     {
         "key",
@@ -20,7 +21,8 @@ MANIFEST_FIELDS = frozenset(
         "documents",
         "ui",
         "migration_test_inputs",
-        "consumes",
+        "uses",
+        "integration_tests",
         "host_checks",
         "notes",
     }
@@ -98,7 +100,8 @@ def _unsafe_relative_path(relative: str) -> bool:
     )
 
 
-def _label_exists(root: Path, label: str) -> bool:
+def label_exists(root: Path, label: str) -> bool:
+    """Whether a label is well formed and names an existing package or module file."""
     if not LABEL_PATTERN.fullmatch(label):
         return False
     relative = Path(*label.split("."))
@@ -124,7 +127,15 @@ def load_manifest(path, *, root=None, module_keys=(), max_shards=4):
     if module_keys and key not in module_keys:
         raise ManifestError(f"manifest key {key!r} is not in the module catalogue")
 
-    for field in ("paths", "tests", "core_tests", "documents", "migration_test_inputs", "notes"):
+    for field in (
+        "paths",
+        "tests",
+        "core_tests",
+        "integration_tests",
+        "documents",
+        "migration_test_inputs",
+        "notes",
+    ):
         _expect_tuple_strings(manifest[field], field)
     if not manifest["paths"]:
         raise ManifestError("manifest field 'paths' must not be empty")
@@ -140,9 +151,9 @@ def load_manifest(path, *, root=None, module_keys=(), max_shards=4):
             if not _path_exists(root, relative):
                 raise ManifestError(f"manifest field {field!r} names a missing path: {relative!r}")
 
-    labels = (*manifest["tests"], *manifest["core_tests"])
+    labels = (*manifest["tests"], *manifest["core_tests"], *manifest["integration_tests"])
     for label in labels:
-        if not _label_exists(root, label):
+        if not label_exists(root, label):
             raise ManifestError(f"manifest has malformed or missing test label: {label!r}")
     for label in manifest["tests"]:
         label_path = label.replace(".", "/")
@@ -155,50 +166,65 @@ def load_manifest(path, *, root=None, module_keys=(), max_shards=4):
     ui = manifest["ui"]
     if not isinstance(ui, dict) or ui.keys() != UI_FIELDS:
         raise ManifestError("manifest field 'ui' has unknown or missing keys")
-    _expect_tuple_strings(ui["focused"], "ui.focused")
     _expect_tuple_strings(ui["browser_scripts"], "ui.browser_scripts")
     _expect_tuple_strings(ui["browser_css"], "ui.browser_css")
-    if not isinstance(ui["harnesses"], dict) or any(
-        not isinstance(key, str) or not isinstance(value, str)
-        for key, value in ui["harnesses"].items()
-    ):
-        raise ManifestError("manifest field 'ui.harnesses' must map strings to strings")
-    for label in (*ui["focused"], *ui["harnesses"].values()):
-        if not _label_exists(root, label):
-            raise ManifestError(f"manifest has malformed or missing UI test label: {label!r}")
+    for field in ("focused", "harnesses"):
+        if not isinstance(ui[field], dict) or any(not isinstance(key, str) for key in ui[field]):
+            raise ManifestError(f"manifest field 'ui.{field}' must be a mapping with string keys")
+    for app, labels in ui["focused"].items():
+        if not APP_PATTERN.fullmatch(app) or not any(
+            f"cya/{app}/".startswith(owned) or owned == f"cya/{app}/" for owned in manifest["paths"]
+        ):
+            raise ManifestError(f"ui.focused names an app outside the module's paths: {app!r}")
+        _expect_tuple_strings(labels, f"ui.focused[{app!r}]")
+        if not labels:
+            raise ManifestError(f"ui.focused[{app!r}] must name at least one test")
+        for label in labels:
+            if not label_exists(root, label):
+                raise ManifestError(f"manifest has malformed or missing UI test label: {label!r}")
+    for script, harness in ui["harnesses"].items():
+        if not isinstance(harness, str):
+            raise ManifestError("manifest field 'ui.harnesses' must map script paths to paths")
+        for relative in (script, harness):
+            if (
+                _unsafe_relative_path(relative)
+                or not relative.endswith(".js")
+                or not _path_exists(root, relative)
+                or not any(relative.startswith(owned) for owned in manifest["paths"])
+            ):
+                raise ManifestError(f"ui.harnesses names a bad or foreign path: {relative!r}")
+    for field in ("browser_scripts", "browser_css"):
+        for relative in ui[field]:
+            if (
+                _unsafe_relative_path(relative)
+                or not _path_exists(root, relative)
+                or not any(relative.startswith(owned) for owned in manifest["paths"])
+            ):
+                raise ManifestError(f"ui.{field} names a bad or foreign path: {relative!r}")
 
     host_checks = manifest["host_checks"]
     if not isinstance(host_checks, dict) or host_checks.keys() != HOST_FIELDS:
         raise ManifestError("manifest field 'host_checks' has unknown or missing keys")
     _expect_tuple_strings(host_checks["serial"], "host_checks.serial")
     for label in host_checks["serial"]:
-        if not _label_exists(root, label):
+        if not label_exists(root, label):
             raise ManifestError(f"manifest has malformed or missing host check label: {label!r}")
-    consumes = manifest["consumes"]
-    if not isinstance(consumes, tuple):
-        raise ManifestError("manifest field 'consumes' must be a tuple")
-    for entry in consumes:
-        if not isinstance(entry, dict) or entry.keys() != {"path", "tests"}:
-            raise ManifestError("each consumes entry must contain only 'path' and 'tests'")
-        if (
-            not isinstance(entry["path"], str)
-            or _unsafe_relative_path(entry["path"])
-            or not _path_exists(root, entry["path"])
-        ):
-            raise ManifestError(f"consumes entry names a missing path: {entry.get('path')!r}")
-        if any(
-            entry["path"].startswith(owned) or owned.startswith(entry["path"])
-            for owned in manifest["paths"]
-        ):
-            raise ManifestError(f"consumes entry points into its own module: {entry['path']!r}")
-        _expect_tuple_strings(entry["tests"], "consumes.tests")
-        if not entry["tests"]:
-            raise ManifestError("consumes entry must name at least one test")
-        for label in entry["tests"]:
-            if not _label_exists(root, label):
-                raise ManifestError(
-                    f"consumes entry has malformed or missing test label: {label!r}"
-                )
+    uses = manifest["uses"]
+    if not isinstance(uses, dict):
+        raise ManifestError("manifest field 'uses' must map provider module keys to test labels")
+    for provider, labels in uses.items():
+        if not isinstance(provider, str) or not KEY_PATTERN.fullmatch(provider):
+            raise ManifestError(f"uses names a malformed provider key: {provider!r}")
+        if provider == key:
+            raise ManifestError("a module cannot declare that it uses itself")
+        if module_keys and provider not in module_keys:
+            raise ManifestError(f"uses names a provider outside the module catalogue: {provider!r}")
+        _expect_tuple_strings(labels, f"uses[{provider!r}]")
+        for label in labels:
+            if not label_exists(root, label):
+                raise ManifestError(f"uses has a malformed or missing test label: {label!r}")
+            if not _label_covers((*manifest["tests"], *manifest["integration_tests"]), label):
+                raise ManifestError(f"uses label {label!r} is not a test of this module")
     return manifest
 
 
@@ -212,6 +238,10 @@ def validate_manifests(paths, *, root=None, module_keys=(), max_shards=4):
     keys = [manifest["key"] for manifest in manifests]
     if len(keys) != len(set(keys)):
         raise ManifestError("module manifest keys must be unique")
+    for manifest in manifests:
+        unknown = set(manifest["uses"]) - set(keys)
+        if unknown:
+            raise ManifestError(f"uses names a module without a manifest: {sorted(unknown)}")
     owners = [(manifest["key"], path) for manifest in manifests for path in manifest["paths"]]
     for index, (key, path) in enumerate(owners):
         for other_key, other_path in owners[index + 1 :]:
@@ -462,7 +492,7 @@ def _bypassed_face(edge, source_owner, target_owner, module_owners):
     """The reason a runtime import into a module is refused, or None when it is allowed.
 
     Core reaches a module only through its registry; another module and the shared stored-file
-    code reach it only through its facade or registry. ``consumes`` cannot excuse these imports.
+    code reach it only through its facade or registry. A ``uses`` declaration cannot excuse these imports.
     """
     if (
         target_owner not in module_owners
@@ -483,27 +513,135 @@ def _matches_exception(edge, exception):
     return _matches(edge.source, exception["source"]) and _matches(edge.target, exception["target"])
 
 
+SCHEMA_KINDS = frozenset({"model-string", "migration", "get-model"})
+SCHEMA_LINK_FIELDS = frozenset({"from", "target", "spec"})
+
+
+def load_schema_links(root, module_keys):
+    """Read each module registry's literal SCHEMA_LINKS without importing the registry.
+
+    Returns {provider key: ({"from", "target", "spec"}, ...)}. An entry names the owner that links
+    to the provider (a module key or "shared"), the lower-case model string ("cya_app.model") or
+    app label ("cya_app") it links to, and the SPEC feature that needs the link.
+    """
+    root = Path(root)
+    links = {}
+    for key in module_keys:
+        path = root / "cya" / key / "registry.py"
+        if not path.is_file():
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        value = ()
+        assignments = 0
+        for node in ast.walk(tree):
+            # Any other way to bind the name could make the runtime value differ from the literal.
+            if isinstance(node, (ast.AnnAssign, ast.AugAssign)) and (
+                isinstance(node.target, ast.Name) and node.target.id == "SCHEMA_LINKS"
+            ):
+                raise ManifestError(f"{key} SCHEMA_LINKS must be one plain assignment")
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and any(
+                (alias.asname or alias.name.split(".")[0]) == "SCHEMA_LINKS" for alias in node.names
+            ):
+                raise ManifestError(f"{key} SCHEMA_LINKS must be one plain assignment")
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)) and (
+                node.name == "SCHEMA_LINKS"
+            ):
+                raise ManifestError(f"{key} SCHEMA_LINKS must be one plain assignment")
+            if isinstance(node, ast.NamedExpr) and node.target.id == "SCHEMA_LINKS":
+                raise ManifestError(f"{key} SCHEMA_LINKS must be one plain assignment")
+            if isinstance(node, ast.Assign) and node not in tree.body:
+                if any(isinstance(t, ast.Name) and t.id == "SCHEMA_LINKS" for t in node.targets):
+                    raise ManifestError(f"{key} SCHEMA_LINKS must be assigned at the top level")
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "SCHEMA_LINKS" for t in node.targets
+            ):
+                assignments += 1
+                if assignments > 1:
+                    raise ManifestError(f"{key} assigns SCHEMA_LINKS more than once")
+                try:
+                    value = ast.literal_eval(node.value)
+                except ValueError as error:
+                    raise ManifestError(f"{key} SCHEMA_LINKS must be a literal tuple") from error
+        if not isinstance(value, tuple):
+            raise ManifestError(f"{key} SCHEMA_LINKS must be a tuple")
+        for entry in value:
+            if (
+                not isinstance(entry, dict)
+                or entry.keys() != SCHEMA_LINK_FIELDS
+                or any(not isinstance(item, str) or not item for item in entry.values())
+                or entry["target"] != entry["target"].lower()
+                or not entry["spec"].startswith("SPEC ")
+            ):
+                raise ManifestError(f"{key} SCHEMA_LINKS has a malformed entry: {entry!r}")
+        rows = [tuple(sorted(entry.items())) for entry in value]
+        if len(set(rows)) != len(rows):
+            raise ManifestError(f"{key} SCHEMA_LINKS repeats an entry")
+        links[key] = value
+    return links
+
+
+def _linked(edge, source_owner, target_owner, schema_links):
+    return any(
+        entry["from"] == source_owner and entry["target"] == edge.import_path.lower()
+        for entry in schema_links.get(target_owner, ())
+    )
+
+
+def stale_schema_links(edges, owners, schema_links):
+    """Schema-link entries that no scanned edge uses."""
+    used = set()
+    for edge in edges:
+        if edge.kind not in SCHEMA_KINDS:
+            continue
+        source_owner = owner_for_path(edge.source, owners)
+        target_owner = owner_for_path(edge.target, owners)
+        if (
+            source_owner
+            and target_owner
+            and _linked(edge, source_owner, target_owner, schema_links)
+        ):
+            used.add((target_owner, source_owner, edge.import_path.lower()))
+    return tuple(
+        (provider, entry)
+        for provider, entries in schema_links.items()
+        for entry in entries
+        if (provider, entry["from"], entry["target"]) not in used
+    )
+
+
 def check_edges(
     edges,
     owners,
     manifests,
     *,
     core_consumes=(),
+    module_full_uses=None,
     full_consumes=(),
     tooling_consumes=(),
     shared_consumes=(),
+    schema_links=None,
     transitional_exceptions=(),
     private_module_paths=True,
 ):
-    """Return undeclared cross-owner edges and imports that bypass a module's public faces."""
-    consumed = {
-        manifest["key"]: {entry["path"] for entry in manifest["consumes"]} for manifest in manifests
-    }
+    """Return undeclared cross-owner edges and imports that bypass a module's public faces.
+
+    A module reaches another module only when its manifest declares ``uses`` for that provider, an
+    import names the provider's facade or registry, and a model string or migration dependency
+    appears in the provider registry's SCHEMA_LINKS. A core test imports module code only when
+    the manifest lists the test in ``integration_tests``.
+    """
+    module_full_uses = module_full_uses or {}
+    schema_links = schema_links or {}
+    consumed = {key: set(paths) for key, paths in module_full_uses.items()}
+    providers = {manifest["key"]: set(manifest["uses"]) for manifest in manifests}
     consumed["core"] = {entry["path"] for entry in core_consumes}
     consumed["full"] = set(full_consumes)
     consumed["tooling"] = set(tooling_consumes)
     consumed["shared"] = set(shared_consumes)
-    core_tests = {manifest["key"]: set(manifest.get("core_tests", ())) for manifest in manifests}
+    integration = {
+        manifest["key"]: set(manifest.get("integration_tests", ())) for manifest in manifests
+    }
     module_owners = {manifest["key"] for manifest in manifests}
     failures = []
     for edge in edges:
@@ -519,18 +657,29 @@ def check_edges(
         if private_module_paths:
             reason = _bypassed_face(edge, source_owner, target_owner, module_owners)
         if reason is None:
+            declared = target_owner in providers.get(source_owner, ())
             public = edge.kind in {"import", "dotted-string"} and _is_public_module_import(
                 edge, target_owner, ("facade", "registry")
             )
-            covered = (
-                public
-                or any(_matches(edge.target, path) for path in consumed.get(source_owner, ()))
-                or (
-                    source_owner == "core"
-                    and _is_test_path(edge.source)
-                    and _label_covers(core_tests.get(target_owner, ()), _test_label(edge.source))
+            if edge.kind in SCHEMA_KINDS and target_owner in module_owners:
+                covered = _linked(edge, source_owner, target_owner, schema_links) and (
+                    declared or source_owner not in module_owners
                 )
-            )
+            elif source_owner in module_owners and target_owner in module_owners:
+                covered = declared and (public or _is_test_path(edge.source))
+            else:
+                covered = (
+                    (public and source_owner not in {"core"} | module_owners)
+                    or (public and source_owner == "core" and not _is_test_path(edge.source))
+                    or any(_matches(edge.target, path) for path in consumed.get(source_owner, ()))
+                    or (
+                        source_owner == "core"
+                        and _is_test_path(edge.source)
+                        and _label_covers(
+                            integration.get(target_owner, ()), _test_label(edge.source)
+                        )
+                    )
+                )
             if not covered:
                 reason = "cross-owner dependency is not declared"
         if reason is not None and not any(

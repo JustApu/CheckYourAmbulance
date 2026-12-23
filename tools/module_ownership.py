@@ -48,18 +48,9 @@ FULL_PATHS = (
     "tools/tests/",
 )
 
-# Core-to-Inventory dependencies are routed through the registry. These entries drive test-lane
-# expansion when a module path used by core changes.
+# Core dependencies on paths outside a module manifest's integration_tests. These entries drive
+# test-lane expansion when a path used by core changes.
 CORE_CONSUMES = (
-    {
-        "path": "cya/inventory/",
-        "tests": (
-            "cya.authorization.test_custom_role_module",
-            "cya.authorization.test_custom_roles",
-            "cya.routing.test_module_console",
-            "cya.tests.test_shell",
-        ),
-    },
     {
         "path": "cya/testing/bindings.py",
         "tests": ("cya.tests.test_scenarios",),
@@ -70,6 +61,21 @@ CORE_CONSUMES = (
         "tests": ("cya.tests.test_home",),
     },
 )
+
+# Full-suite support paths that a module's code or tests use, by module key. A change to one of
+# them runs the full suite, so these entries only excuse the dependency in the edge check.
+MODULE_FULL_USES = {
+    "inventory": ("tools/module_ownership.py",),
+    "vehicle_checks": (
+        "cya/testing/agency.py",
+        "cya/testing/fixtures.py",
+        "cya/testing/network.py",
+        "cya/testing/notifications.py",
+        "cya/testing/role_http.py",
+        "cya/testing/scenarios.py",
+        "cya/testing/stubs.py",
+    ),
+}
 
 # Schema links from the shared stored-file code: its models name the photo and incident-file owner
 # rows as model strings. Imports are not excused; they use the module facades.
@@ -104,6 +110,7 @@ CONTRACT_TESTS = (
     "cya.tests.test_audit_integrity_db",
     "cya.tests.test_audit_schema",
     "cya.tests.test_cross_organization_isolation",
+    "cya.tests.test_module_installation_contract",
     "cya.tests.test_shell",
     "cya.routing.tests",
     "cya.routing.test_modules",

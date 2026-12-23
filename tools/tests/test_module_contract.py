@@ -7,10 +7,13 @@ from cya.routing.registries import resolve
 from tools.module_contract import (
     ManifestError,
     check_edges,
+    label_exists,
     load_manifest,
+    load_schema_links,
     owner_for_path,
     scan_edges,
     stale_exceptions,
+    stale_schema_links,
     validate_manifests,
 )
 
@@ -28,11 +31,12 @@ def base_manifest(**overrides):
         "paths": ("cya/inventory/",),
         "tests": ("cya.inventory",),
         "core_tests": (),
+        "integration_tests": (),
         "shards": 1,
         "documents": (),
-        "ui": {"focused": (), "harnesses": {}, "browser_scripts": (), "browser_css": ()},
+        "ui": {"focused": {}, "harnesses": {}, "browser_scripts": (), "browser_css": ()},
         "migration_test_inputs": (),
-        "consumes": (),
+        "uses": {},
         "host_checks": {"serial": ()},
         "notes": (),
     }
@@ -42,6 +46,10 @@ def base_manifest(**overrides):
 
 def manifest_source(manifest):
     return "MANIFEST = " + repr(manifest) + "\n"
+
+
+# Built at run time so the repository-wide edge scan does not read these fixtures as links.
+CHECKLISTS = "cya_" + "checklists"
 
 
 class ManifestLoaderTests(unittest.TestCase):
@@ -57,7 +65,7 @@ class ManifestLoaderTests(unittest.TestCase):
 
     def load(self, manifest):
         path = write(self.root, "cya/inventory/manifest.py", manifest)
-        return load_manifest(path, root=self.root, module_keys=("inventory",), max_shards=4)
+        return load_manifest(path, root=self.root, module_keys=("inventory", "other"), max_shards=4)
 
     def test_loads_literal_manifest_without_execution(self):
         self.assertEqual(self.load(manifest_source(base_manifest()))["key"], "inventory")
@@ -115,13 +123,19 @@ class ManifestLoaderTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ManifestError):
                 self.load(manifest_source(value))
 
-    def test_rejects_bad_ui_host_and_consumes_shapes(self):
+    def test_rejects_bad_ui_host_uses_and_integration_shapes(self):
         cases = (
-            base_manifest(ui={"focused": (), "harnesses": {}}),
+            base_manifest(ui={"focused": {}, "harnesses": {}}),
             base_manifest(host_checks={"wrong": ()}),
             base_manifest(host_checks={"serial": ("cya.missing.test",)}),
-            base_manifest(consumes=({"path": "cya/inventory/", "tests": ("cya.inventory",)},)),
-            base_manifest(consumes=({"path": "docs/catalog.md", "tests": ()},)),
+            base_manifest(uses=()),
+            base_manifest(uses={"inventory": ()}),  # a module cannot use itself
+            base_manifest(uses={"Bad-Key": ()}),
+            base_manifest(uses={"other": ("cya.missing.test",)}),
+            base_manifest(uses={"other": "cya.inventory"}),
+            base_manifest(uses={"other": ("cya.accounts",)}),  # a label the module does not own
+            base_manifest(integration_tests=("cya.missing.test",)),
+            base_manifest(integration_tests=("cya.inventory.", "cya.inventory..x")),
         )
         for value in cases:
             with self.subTest(value=value), self.assertRaises(ManifestError):
@@ -139,6 +153,46 @@ class ManifestLoaderTests(unittest.TestCase):
         self.assertEqual(owner_for_path("cya/inventory/models.py", owners), "inventory")
         with self.assertRaises(ManifestError):
             owner_for_path("cya/inventory/models.py", {**owners, "full": ("cya/inventory/",)})
+
+    def test_a_uses_declaration_names_labels_the_module_owns(self):
+        write(self.root, "cya/other/__init__.py")
+        value = base_manifest(uses={"other": ("cya.inventory.test_inventory",)})
+        manifest = self.load(manifest_source(value))
+        self.assertEqual(manifest["uses"], {"other": ("cya.inventory.test_inventory",)})
+        self.assertEqual(
+            self.load(manifest_source(base_manifest(uses={"other": ()})))["uses"], {"other": ()}
+        )
+
+    def test_a_provider_without_a_manifest_is_refused(self):
+        first = write(
+            self.root,
+            "cya/inventory/manifest.py",
+            manifest_source(base_manifest(uses={"other": ()})),
+        )
+        with self.assertRaises(ManifestError):
+            validate_manifests((first,), root=self.root, module_keys=("inventory", "other"))
+
+    def test_the_label_rule_accepts_bare_roots_and_rejects_malformed_values(self):
+        write(self.root, "tests/__init__.py")
+        for label in ("tests", "cya.inventory", "cya.inventory.test_inventory"):
+            with self.subTest(label=label):
+                self.assertTrue(label_exists(self.root, label))
+        for label in (
+            "",
+            ".cya",
+            "cya.",
+            "cya..inventory",
+            "cya inventory",
+            "cya.inventory;ls",
+            "cya.inventory$(id)",
+            "/cya/inventory",
+            "C:/cya",
+            "cya/inventory",
+            "other.inventory",
+            "cya.missing",
+        ):
+            with self.subTest(label=label):
+                self.assertFalse(label_exists(self.root, label))
 
 
 class EdgeScannerTests(unittest.TestCase):
@@ -166,15 +220,14 @@ class EdgeScannerTests(unittest.TestCase):
 
     def check(self, *, consumed=True):
         edges = scan_edges(self.root, self.owners)
-        manifests = [
-            {
-                "key": "inventory",
-                "consumes": ({"path": "cya/checklists/", "tests": ("cya.inventory",)},)
-                if consumed
-                else (),
-            }
-        ]
-        return check_edges(edges, self.owners, manifests, private_module_paths=True)
+        manifests = [{"key": "inventory", "uses": {}, "integration_tests": ()}]
+        return check_edges(
+            edges,
+            self.owners,
+            manifests,
+            module_full_uses={"inventory": ("cya/checklists/",)} if consumed else None,
+            private_module_paths=True,
+        )
 
     def failures(self, source, *, consumed=True, path="cya/inventory/source.py"):
         write(self.root, path, source)
@@ -183,7 +236,7 @@ class EdgeScannerTests(unittest.TestCase):
     def core_failures(self, source):
         write(self.root, "cya/core/use.py", source)
         edges = scan_edges(self.root, self.owners)
-        manifests = [{"key": "inventory", "consumes": ()}]
+        manifests = [{"key": "inventory", "uses": {}, "integration_tests": ()}]
         return check_edges(edges, self.owners, manifests, private_module_paths=True)
 
     def assert_accepted_and_rejected(self, source, kind):
@@ -220,7 +273,16 @@ class EdgeScannerTests(unittest.TestCase):
                     failures,
                 )
 
-    def module_failures(self, source, *, path, exceptions=(), core_tests=(), shared=()):
+    def module_failures(
+        self,
+        source,
+        *,
+        path,
+        exceptions=(),
+        integration_tests=(),
+        uses=True,
+        links=None,
+    ):
         """Edges with checklists' app owned by a second module and photo code shared."""
         if not (self.root / "cya/vehicle_checks/__init__.py").exists():
             write(self.root, "cya/vehicle_checks/__init__.py")
@@ -236,10 +298,10 @@ class EdgeScannerTests(unittest.TestCase):
         manifests = [
             {
                 "key": "inventory",
-                "core_tests": (),
-                "consumes": ({"path": "cya/checklists/", "tests": ("cya.inventory",)},),
+                "uses": {"vehicle_checks": ()} if uses else {},
+                "integration_tests": (),
             },
-            {"key": "vehicle_checks", "core_tests": core_tests, "consumes": ()},
+            {"key": "vehicle_checks", "uses": {}, "integration_tests": integration_tests},
         ]
         edges = scan_edges(self.root, owners)
         (self.root / path).unlink()  # each call judges only its own source file
@@ -247,7 +309,7 @@ class EdgeScannerTests(unittest.TestCase):
             edges,
             owners,
             manifests,
-            shared_consumes=shared,
+            schema_links=links,
             transitional_exceptions=exceptions,
         )
 
@@ -304,24 +366,123 @@ class EdgeScannerTests(unittest.TestCase):
                     (),
                 )
 
-    def test_a_module_test_and_a_schema_link_need_only_a_consumes_entry(self):
-        for path, source in (
-            ("cya/inventory/tests/test_x.py", "from cya.checklists.models import Vehicle\n"),
-            ("cya/inventory/source.py", 'MODEL = "cya_checklists.Vehicle"\n'),
-        ):
-            with self.subTest(path=path):
-                self.assertEqual(self.module_failures(source, path=path), ())
+    LINKS = {
+        "vehicle_checks": (
+            {"from": "inventory", "target": f"{CHECKLISTS}.vehicle", "spec": "SPEC 10.13 x"},
+            {"from": "inventory", "target": CHECKLISTS, "spec": "SPEC 10.13 x"},
+            {"from": "shared", "target": f"{CHECKLISTS}.vehicle", "spec": "SPEC 10.13 x"},
+        )
+    }
 
-    def test_a_shared_schema_link_needs_a_shared_consumer_which_excuses_no_import(self):
+    def test_a_module_test_needs_the_uses_declaration(self):
+        # Documented rule (docs/modules.md): a test import needs a declaration, not a facade.
+        path, source = (
+            "cya/inventory/tests/test_x.py",
+            "from cya.checklists.models import Vehicle\n",
+        )
+        self.assertEqual(self.module_failures(source, path=path), ())
+        self.assertTrue(self.module_failures(source, path=path, uses=False))
+        # Outside tests a uses declaration never excuses a private import.
+        failures = self.module_failures(source, path="cya/inventory/source.py")
+        self.assertEqual({reason for _edge, reason in failures}, {"module import bypasses facade"})
+
+    def test_a_public_import_between_modules_needs_the_uses_declaration(self):
+        source = "from cya.vehicle_checks.facade import vehicle\n"
+        self.assertEqual(self.module_failures(source, path="cya/inventory/source.py"), ())
+        failures = self.module_failures(source, path="cya/inventory/source.py", uses=False)
+        self.assertEqual(
+            {reason for _edge, reason in failures}, {"cross-owner dependency is not declared"}
+        )
+        # Shared code needs no module manifest declaration for a facade import.
+        self.assertEqual(
+            self.module_failures(source, path="cya/deficiencies/photo_purge.py", uses=False), ()
+        )
+
+    def test_a_schema_link_needs_the_uses_declaration_and_a_registry_entry(self):
+        cases = (
+            ("cya/inventory/source.py", 'MODEL = "cya_checklists.Vehicle"\n'),
+            (
+                "cya/inventory/source.py",
+                "def load(apps):\n    return apps.get_model('cya_checklists', 'Vehicle')\n",
+            ),
+            (
+                "cya/inventory/migrations/0001_initial.py",
+                "dependencies = [('cya_checklists', '0001_initial')]\n",
+            ),
+        )
+        for path, source in cases:
+            with self.subTest(path=path, source=source):
+                self.assertEqual(self.module_failures(source, path=path, links=self.LINKS), ())
+                # Mutations: no registry entry, then no uses declaration.
+                self.assertTrue(self.module_failures(source, path=path))
+                self.assertTrue(self.module_failures(source, path=path, links={}))
+                self.assertTrue(
+                    self.module_failures(source, path=path, links=self.LINKS, uses=False)
+                )
+
+    def test_a_schema_link_entry_names_its_direction(self):
+        wrong = {
+            "vehicle_checks": (
+                {"from": "shared", "target": f"{CHECKLISTS}.vehicle", "spec": "SPEC 10.13 x"},
+            )
+        }
+        source = 'MODEL = "cya_checklists.Vehicle"\n'
+        self.assertTrue(self.module_failures(source, path="cya/inventory/source.py", links=wrong))
+
+    def test_unused_schema_link_entries_are_reported_as_stale(self):
+        write(self.root, "cya/vehicle_checks/__init__.py")
+        write(self.root, "cya/inventory/source.py", 'MODEL = "cya_checklists.Vehicle"\n')
+        owners = {
+            "core": ("cya/",),
+            "inventory": ("cya/inventory/",),
+            "vehicle_checks": ("cya/vehicle_checks/", "cya/checklists/"),
+        }
+        edges = scan_edges(self.root, owners)
+        stale = {"from": "inventory", "target": f"{CHECKLISTS}.item", "spec": "SPEC 10.13 x"}
+        links = {"vehicle_checks": (*self.LINKS["vehicle_checks"][:1], stale)}
+        self.assertEqual(stale_schema_links(edges, owners, links), (("vehicle_checks", stale),))
+
+    def test_registry_schema_links_are_read_without_importing_and_validated(self):
+        write(self.root, "cya/vehicle_checks/registry.py", "SCHEMA_LINKS = ()\n")
+        self.assertEqual(
+            load_schema_links(self.root, ["vehicle_checks", "other"]), {"vehicle_checks": ()}
+        )
+        entry = '{"from": "inventory", "target": "cya_x.y", "spec": "SPEC 1 z"}'
+        write(self.root, "cya/vehicle_checks/registry.py", f"SCHEMA_LINKS = ({entry},)\n")
+        self.assertEqual(len(load_schema_links(self.root, ["vehicle_checks"])["vehicle_checks"]), 1)
+        for bad in (
+            "SCHEMA_LINKS = {}\n",
+            "SCHEMA_LINKS = open('x')\n",
+            "SCHEMA_LINKS = ({'from': 'a'},)\n",
+            'SCHEMA_LINKS = ({"from": "a", "target": "Cya_X.Y", "spec": "SPEC 1 z"},)\n',
+            'SCHEMA_LINKS = ({"from": "a", "target": "cya_x.y", "spec": "no spec"},)\n',
+            # A repeated assignment (the last would win) and a repeated row are refused.
+            f"SCHEMA_LINKS = ({entry},)\nSCHEMA_LINKS = ()\n",
+            f"SCHEMA_LINKS = ()\nSCHEMA_LINKS = ({entry},)\n",
+            f"SCHEMA_LINKS = ({entry}, {entry})\n",
+            # Any other way of binding the name could make the runtime value differ.
+            f"SCHEMA_LINKS: tuple = ({entry},)\n",
+            f"SCHEMA_LINKS = ()\nSCHEMA_LINKS += ({entry},)\n",
+            f"SCHEMA_LINKS = ({entry},)\nSCHEMA_LINKS: tuple = ()\n",
+            f"if True:\n    SCHEMA_LINKS = ({entry},)\n",
+            f"SCHEMA_LINKS = ({entry},)\nfrom x import y as SCHEMA_LINKS\n",
+            f"SCHEMA_LINKS = ({entry},)\ndef SCHEMA_LINKS():\n    pass\n",
+            f"SCHEMA_LINKS = ({entry},)\n(SCHEMA_LINKS := ())\n",
+        ):
+            with self.subTest(bad=bad):
+                write(self.root, "cya/vehicle_checks/registry.py", bad)
+                with self.assertRaises(ManifestError):
+                    load_schema_links(self.root, ["vehicle_checks"])
+
+    def test_a_shared_schema_link_needs_a_registry_entry_which_excuses_no_import(self):
         path = "cya/deficiencies/photo_purge.py"
         link = 'MODEL = "cya_checklists.Vehicle"\n'
-        shared = ("cya/checklists/",)
         self.assertTrue(self.module_failures(link, path=path))
-        self.assertEqual(self.module_failures(link, path=path, shared=shared), ())
+        self.assertEqual(self.module_failures(link, path=path, links=self.LINKS), ())
         private = "from cya.checklists.models import Vehicle\n"
-        self.assertTrue(self.module_failures(private, path=path, shared=shared))
+        self.assertTrue(self.module_failures(private, path=path, links=self.LINKS))
 
-    def test_a_core_test_must_be_named_by_the_module_it_imports(self):
+    def test_a_core_test_must_be_an_integration_test_of_the_module_it_imports(self):
         source = "from cya.checklists.models import Vehicle\n"
         for path, labels in (
             ("cya/shell/tests.py", ("cya.shell.tests",)),
@@ -330,7 +491,10 @@ class EdgeScannerTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertTrue(self.module_failures(source, path=path))
-                self.assertEqual(self.module_failures(source, path=path, core_tests=labels), ())
+                self.assertEqual(
+                    self.module_failures(source, path=path, integration_tests=labels), ()
+                )
+                # core_tests only select labels; they never authorize the import.
 
     def test_transitional_exceptions_excuse_only_their_edge_and_are_reported_when_stale(self):
         used = {"source": "cya/shell/use.py", "target": "cya/checklists/"}
@@ -347,7 +511,7 @@ class EdgeScannerTests(unittest.TestCase):
         source = "from cya.inventory.models import InventoryGrant\n"
         write(self.root, "cya/checklists/full_scenario.py", source)
         edges = scan_edges(self.root, self.owners)
-        manifests = [{"key": "inventory", "consumes": ()}]
+        manifests = [{"key": "inventory", "uses": {}, "integration_tests": ()}]
 
         failures = check_edges(edges, self.owners, manifests, private_module_paths=True)
         self.assertTrue(
