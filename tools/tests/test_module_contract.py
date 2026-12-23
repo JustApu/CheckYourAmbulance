@@ -516,6 +516,13 @@ class EdgeScannerTests(unittest.TestCase):
             "import cya.routing.registries as reg\nreg.resolve('cya.vehicle_checks.stock')\n",
             "import cya.routing.registries\ncya.routing.registries.resolve('cya.vehicle_checks.stock')\n",
             "from cya.routing.registries import resolve\nresolve('.stock' + name, 'cya.vehicle_checks')\n",
+            "from cya.routing.registries import *\nresolve('cya.vehicle_checks.stock')\n",
+            "from ..routing.registries import resolve as load\nload('cya.vehicle_checks.stock')\n",
+            "from ..routing.registries import *\nresolve('cya.vehicle_checks.stock')\n",
+            "from ..routing import registries\nregistries.resolve('cya.vehicle_checks.stock')\n",
+            "from ..routing import registries as reg\nreg.resolve('cya.vehicle_checks.stock')\n",
+            "from cya.routing import *\nregistries.resolve('cya.vehicle_checks.stock')\n",
+            "from cya import routing\nrouting.registries.resolve('cya.vehicle_checks.stock')\n",
         ):
             self.assert_refused_everywhere(source)
         # a module returned by the resolver is judged like one returned by import_module
@@ -529,6 +536,14 @@ class EdgeScannerTests(unittest.TestCase):
             "m = load('cya.vehicle_checks.registry')\nm.stock\n",
             registry=self.REGISTRY,
         )
+        for source in (
+            "from ..routing.registries import resolve as load\n"
+            "load('cya.vehicle_checks.registry').stock\n",
+            "from cya.routing.registries import *\nresolve('cya.vehicle_checks.registry').stock\n",
+            "from ..routing.registries import *\n"
+            "m = resolve('cya.vehicle_checks.registry')\nm.stock\n",
+        ):
+            self.assert_refused_everywhere(source, registry=self.REGISTRY)
 
     def test_the_resolver_may_load_a_public_face(self):
         for source in (

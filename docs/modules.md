@@ -45,7 +45,7 @@ The scanner reads these forms of a runtime import, each judged by the same rules
 test files, refused with the same reasons):
 
 - `import` and `from ... import`, relative or absolute;
-- a call to `import_module`, `import_string`, `__import__` or the registry resolver (`registries.resolve`, or `resolve` imported from `cya.routing.registries` under any name), with the module
+- a call to `import_module`, `import_string`, `__import__` or the registry resolver (`registries.resolve`, or `resolve` imported from `cya.routing.registries`, by `import *` or by a relative import, under any name), with the module
   name as the first argument or as the `name=` or `dotted_path=` keyword, and a relative name
   resolved against a literal `package` argument; literal `*(...)`, `*[...]`, `*{...}` and
   `**{...}` expansions of the

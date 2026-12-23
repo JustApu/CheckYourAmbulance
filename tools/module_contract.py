@@ -347,32 +347,49 @@ def _called_name(node):
 _RESOLVER_MODULE = "cya.routing.registries"
 
 
-def _reaches_resolver(node):
+def _absolute_module(node, package):
+    """The dotted module a ``from ... import`` names, with a relative form resolved against the
+    package of the file that holds it (``cya.inventory`` for ``cya/inventory/source.py``)."""
+    if not node.level:
+        return node.module
+    parts = package.split(".") if package else []
+    if node.level - 1 > len(parts):
+        return None
+    base = parts[: len(parts) - (node.level - 1)]
+    if node.module:
+        base = base + node.module.split(".")
+    return ".".join(base) or None
+
+
+def _reaches_resolver(node, package=""):
     """True for a node that brings in or calls the registry resolver (``resolve``, which imports
-    and returns the module a dotted path names): a name imported from the registries module,
-    the registries module imported under any name, or a ``registries.resolve(...)`` call."""
+    and returns the module a dotted path names): a name, or ``*``, imported from the registries
+    module (absolute or relative), the registries module imported under any name, or a
+    ``registries.resolve(...)`` call."""
     if isinstance(node, ast.ImportFrom):
         names = {alias.name for alias in node.names}
-        return (
-            (node.module == _RESOLVER_MODULE or (node.level and node.module == "registries"))
-            and "resolve" in names
-        ) or (node.module == "cya.routing" and "registries" in names)
+        module = _absolute_module(node, package)
+        if module == _RESOLVER_MODULE:
+            return bool(names & {"resolve", "*"})
+        if module == "cya.routing":
+            return bool(names & {"registries", "*"})
+        return False
     if isinstance(node, ast.Import):
         return any(alias.name == _RESOLVER_MODULE for alias in node.names)
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-        return (
-            node.func.attr == "resolve"
-            and isinstance(node.func.value, ast.Name)
-            and (node.func.value.id == "registries")
+        receiver = node.func.value
+        return node.func.attr == "resolve" and (
+            (isinstance(receiver, ast.Name) and receiver.id == "registries")
+            or (isinstance(receiver, ast.Attribute) and receiver.attr == "registries")
         )
     return False
 
 
-def _loader_names(nodes):
+def _loader_names(nodes, package=""):
     """The names a file calls to load a module: the loaders, and any alias it gives them by
     ``from x import import_module as load`` or ``load = importlib.import_module``."""
     names = set(_LOADERS)
-    if any(_reaches_resolver(node) for node in nodes):
+    if any(_reaches_resolver(node, package) for node in nodes):
         names.add("resolve")
     relevant = [node for node in nodes if isinstance(node, (ast.ImportFrom, ast.Assign))]
     grown = True
@@ -668,7 +685,8 @@ def scan_edges(root, owners):
         except (OSError, SyntaxError, UnicodeError) as exc:
             raise ManifestError(f"cannot scan {source}: {exc}") from exc
         all_nodes = list(ast.walk(tree))
-        loader_names = _loader_names(all_nodes)
+        package = ".".join(source.split("/")[:-1])
+        loader_names = _loader_names(all_nodes, package)
         assigns = [node for node in all_nodes if isinstance(node, ast.Assign)]
         # "(r := import_module(...))" binds r as "r = import_module(...)" does.
         assigns += [
