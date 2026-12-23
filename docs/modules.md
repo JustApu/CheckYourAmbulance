@@ -46,7 +46,7 @@ Every other dependency needs a declaration, and a module-to-module dependency ne
   declares them (the manifest validator refuses a label outside its `tests` or `integration_tests`)
   and may be empty. They name the consumer's own tests that import the provider, never whole apps
   of the other module, so a change in one module runs none of the other's tests unless it declares
-  them. Inventory's `uses` of Ambulance checks is empty.
+  them. The `uses` of Inventory and Ambulance checks for each other are empty today.
 - A model string, `apps.get_model` call or migration dependency that crosses owners must also be
   listed in the provider registry's `SCHEMA_LINKS`, a literal tuple of `{"from", "target", "spec"}`
   entries: `from` is the linking module or `shared`, `target` is the lower-case model string or

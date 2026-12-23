@@ -99,13 +99,7 @@ MANIFEST = {
     "migration_test_inputs": (),
     # Runtime imports use Inventory's facade. A change to Inventory runs only the Ambulance checks
     # test modules that import Inventory code (the scanner finds exactly these), not whole apps.
-    "uses": {
-        "inventory": (
-            "cya.deficiencies.tests.test_photo_retention_command",
-            "cya.deficiencies.tests.test_stored_file_models",
-            "cya.inspections.tests.test_deficiency_restocking",
-        )
-    },
+    "uses": {"inventory": ()},
     # Every core test module that imports Ambulance checks code (tools/tests/test_module_ownership.py).
     "integration_tests": (
         "cya.authorization.test_custom_role_module",

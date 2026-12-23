@@ -30,9 +30,7 @@ CONTRACT, CONTRACT_ERROR = ci_lanes.load_contract()
 INVENTORY_LABELS = ci_lanes.lane_labels("inventory")
 INVENTORY_DOCUMENTS = frozenset(CONTRACT.modules["inventory"]["documents"])
 # An Inventory change also runs the Ambulance checks tests that import Inventory code.
-INVENTORY_RUN_LABELS = tuple(
-    dict.fromkeys((*INVENTORY_LABELS, *CONTRACT.modules["vehicle_checks"]["uses"]["inventory"]))
-)
+INVENTORY_RUN_LABELS = INVENTORY_LABELS
 
 
 def classify(paths, **kwargs):
@@ -1300,11 +1298,27 @@ class RepositoryLaneTests(unittest.TestCase):
         self.assertIn("cya.checks", decision["django-labels"])
         self.assertEqual(decision["django-shard-count"], 4)
 
-    def test_a_provider_change_adds_only_the_labels_the_user_declares(self):
-        decision = classify(["cya/inventory/receiving.py"])
-        extra = set(decision["django-labels"]) - set(INVENTORY_LABELS)
-        self.assertEqual(extra, set(CONTRACT.modules["vehicle_checks"]["uses"]["inventory"]))
+    def test_neither_module_runs_a_test_of_the_other_module_s_apps(self):
+        def covered(label, key):
+            apps = {
+                "cya." + path.split("/")[1]
+                for path in CONTRACT.modules[key]["paths"]
+                if path.startswith("cya/")
+            }
+            return [a for a in apps if label == a or label.startswith(a + ".")]
+
+        inventory = classify(["cya/inventory/receiving.py"])["django-labels"]
+        checks = classify(["cya/checks/models.py"])["django-labels"]
+        self.assertEqual(inventory, INVENTORY_LABELS)
+        self.assertFalse([name for name in inventory if covered(name, "vehicle_checks")])
+        self.assertFalse([name for name in checks if covered(name, "inventory")])
         self.assertEqual(CONTRACT.modules["inventory"]["uses"]["vehicle_checks"], ())
+        self.assertEqual(CONTRACT.modules["vehicle_checks"]["uses"]["inventory"], ())
+        for decision in (
+            classify(["cya/inventory/receiving.py"]),
+            classify(["cya/checks/models.py"]),
+        ):
+            self.assertEqual(decision["django-mode"], "focused")
 
     def test_every_output_label_is_a_validated_identifier(self):
         for paths in (

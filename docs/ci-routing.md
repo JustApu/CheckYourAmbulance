@@ -172,8 +172,9 @@ classifier needs no change. The rules, in order:
    `DJANGO_SHARDS`).
 4. A changed Python path of a provider adds the labels each other module declares for it in
    `uses`, and nothing else of that module. An Ambulance-checks-only change runs no Inventory test,
-   and an Inventory-only change runs only the three Ambulance-checks test modules that import
-   Inventory code.
+   and an Inventory-only change runs no Ambulance-checks test. Each module's `uses` entry for the
+   other is empty today, so the tests that import across the two run on `main` and nightly and
+   with a core change.
 5. UI paths follow the earlier rules using the merged maps: a module's `ui.focused` (by app),
    `ui.harnesses`, `ui.browser_scripts` and `ui.browser_css`, and the core maps that remain in
    `tools/ci_lanes.py`. A module page with no focused suite of its own uses the module's lane

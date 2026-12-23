@@ -52,12 +52,9 @@ class ModulePlanTests(unittest.TestCase):
         self.assertEqual(result["modules"], ("inventory",))
         text = commands(result)
         self.assertIn("cya.inventory", text)
-        # Ambulance checks declares that it uses Inventory: only its three declared test
-        # modules are listed, never one of its apps.
-        declared = CONTRACT.modules["vehicle_checks"]["uses"]["inventory"]
-        uses = next(step for step in result["steps"] if step["id"] == "uses-vehicle_checks")
-        for label in declared:
-            self.assertIn(label, uses["command"])
+        # Ambulance checks declares no test label for Inventory changes, so no step names it.
+        self.assertEqual(CONTRACT.modules["vehicle_checks"]["uses"]["inventory"], ())
+        self.assertNotIn("uses-vehicle_checks", [step["id"] for step in result["steps"]])
         self.assertNotIn("cya.vehicle_checks.tests", text)
         self.assertNotIn("cya.checks ", text + " ")
 
