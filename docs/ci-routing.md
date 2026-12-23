@@ -215,6 +215,15 @@ were skipped. The full suite on the same base ran 5,886 tests (host, 1,681 secon
 runs executed about 61 percent and 22 percent of the tests. The step summary of each run lists
 the lane, the labels and the shard count.
 
+Job IDs (GitHub Actions job numbers):
+
+- PR 760, run 51249191429: `stack-neutral` 158304142507; Django shards 1/4 158304428708, 2/4
+  158304428676, 3/4 158304428623, 4/4 158304428625; `handoff-guard` 158304145018, `client-scripts`
+  158304431637 and `browser-smoke` 158304430910 skipped.
+- PR 761, run 51252224085: `stack-neutral` 158314099702; Django shard 1/1 158314314232;
+  `handoff-guard` 158314101567, `browser-smoke` 158314316966 and `client-scripts` 158314317903
+  skipped.
+
 Findings from the first PR, kept because they affect how to open such a PR:
 
 - The first run (51246239025) stopped at the lint step. The comment line was at module level
