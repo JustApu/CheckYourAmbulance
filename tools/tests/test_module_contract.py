@@ -460,6 +460,14 @@ class EdgeScannerTests(unittest.TestCase):
             f"SCHEMA_LINKS = ({entry},)\nSCHEMA_LINKS = ()\n",
             f"SCHEMA_LINKS = ()\nSCHEMA_LINKS = ({entry},)\n",
             f"SCHEMA_LINKS = ({entry}, {entry})\n",
+            # Any other way of binding the name could make the runtime value differ.
+            f"SCHEMA_LINKS: tuple = ({entry},)\n",
+            f"SCHEMA_LINKS = ()\nSCHEMA_LINKS += ({entry},)\n",
+            f"SCHEMA_LINKS = ({entry},)\nSCHEMA_LINKS: tuple = ()\n",
+            f"if True:\n    SCHEMA_LINKS = ({entry},)\n",
+            f"SCHEMA_LINKS = ({entry},)\nfrom x import y as SCHEMA_LINKS\n",
+            f"SCHEMA_LINKS = ({entry},)\ndef SCHEMA_LINKS():\n    pass\n",
+            f"SCHEMA_LINKS = ({entry},)\n(SCHEMA_LINKS := ())\n",
         ):
             with self.subTest(bad=bad):
                 write(self.root, "cya/vehicle_checks/registry.py", bad)

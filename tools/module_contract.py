@@ -533,6 +533,25 @@ def load_schema_links(root, module_keys):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         value = ()
         assignments = 0
+        for node in ast.walk(tree):
+            # Any other way to bind the name could make the runtime value differ from the literal.
+            if isinstance(node, (ast.AnnAssign, ast.AugAssign)) and (
+                isinstance(node.target, ast.Name) and node.target.id == "SCHEMA_LINKS"
+            ):
+                raise ManifestError(f"{key} SCHEMA_LINKS must be one plain assignment")
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and any(
+                (alias.asname or alias.name.split(".")[0]) == "SCHEMA_LINKS" for alias in node.names
+            ):
+                raise ManifestError(f"{key} SCHEMA_LINKS must be one plain assignment")
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)) and (
+                node.name == "SCHEMA_LINKS"
+            ):
+                raise ManifestError(f"{key} SCHEMA_LINKS must be one plain assignment")
+            if isinstance(node, ast.NamedExpr) and node.target.id == "SCHEMA_LINKS":
+                raise ManifestError(f"{key} SCHEMA_LINKS must be one plain assignment")
+            if isinstance(node, ast.Assign) and node not in tree.body:
+                if any(isinstance(t, ast.Name) and t.id == "SCHEMA_LINKS" for t in node.targets):
+                    raise ManifestError(f"{key} SCHEMA_LINKS must be assigned at the top level")
         for node in tree.body:
             if isinstance(node, ast.Assign) and any(
                 isinstance(t, ast.Name) and t.id == "SCHEMA_LINKS" for t in node.targets
