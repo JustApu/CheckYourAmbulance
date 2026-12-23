@@ -117,6 +117,9 @@ class SwitchRecordTests(TestCase):
         live["deficiency_category"].discard("active")
         live["deficiency_category"].discard("vehicle_related")
         live["seal_event"].discard("audit_selection_id")
+        # Notifications 0003 (#602) adds the digest frequency and the digest due time.
+        live["notification_pref"].discard("frequency")
+        live["notification_outbox"].discard("digest_due_at")
         with mock.patch.object(migration_reset, "_live_columns", return_value=live):
             self.assertIsNone(switch_record(connection))
         self.assertEqual(recorded(), RESET_PAIRS - RULES_PAIRS)
