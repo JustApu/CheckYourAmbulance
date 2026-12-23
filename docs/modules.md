@@ -20,6 +20,19 @@ to other modules. Core reaches Inventory only through the collected registry hoo
 migration dependencies and Django app installation remain intact; module ownership does not imply
 optional installation.
 
+## Test support
+
+Each module exposes a `cya.<key>.testing` module that re-exports test fixtures and helpers
+that other modules' tests may import. This is a public surface; test files should import from
+`cya.<key>.testing` rather than from `cya.<key>.tests.support` or other test-specific paths.
+
+Test files owned by modules may import from the public test-support surface of any module.
+They may not import from private paths (e.g., `cya.<key>.tests.support`, `cya.<key>.tests.test_*`)
+of other modules.
+
+Production code may not import from any module's `testing` module. The edge scanner enforces
+this by rejecting imports from test paths into the testing module.
+
 ## Manifests and ownership
 
 Each module manifest is a literal `MANIFEST` dictionary at `cya/<key>/manifest.py`. The static

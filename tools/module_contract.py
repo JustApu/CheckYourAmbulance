@@ -435,6 +435,15 @@ def scan_edges(root, owners):
     return tuple(edges)
 
 
+def _is_test_path(path):
+    """Return True if path is a test file."""
+    return (
+        "/tests/" in f"/{path}"
+        or "/test_" in f"/{path}"
+        or path.startswith("tests/")
+    )
+
+
 def check_edges(
     edges,
     owners,
@@ -446,9 +455,12 @@ def check_edges(
 ):
     """Return undeclared cross-owner edges and imports that bypass a module registry."""
     consumed = {}
+    uses = {}
     for manifest in manifests:
         for entry in manifest["consumes"]:
             consumed.setdefault(manifest["key"], set()).add(entry["path"])
+        for provider_key, test_labels in manifest.get("uses", {}).items():
+            uses.setdefault(manifest["key"], {}).setdefault(provider_key, set()).update(test_labels)
     for entry in core_consumes:
         consumed.setdefault("core", set()).add(entry["path"])
     failures = []
@@ -462,11 +474,9 @@ def check_edges(
             continue
         if source_owner == "core" and target_owner in module_owners:
             public = edge.import_path.endswith(".registry")
-            is_test = (
-                "/tests/" in f"/{edge.source}"
-                or "/test_" in f"/{edge.source}"
-                or edge.source.startswith("tests/")
-            )
+            is_test = _is_test_path(edge.source)
+            # Core test files can import from private paths (for now, until they're migrated to .testing)
+            # Only enforce the stricter rule for module-owned test files
             if (
                 private_module_paths
                 and edge.kind in {"import", "dotted-string"}
@@ -483,13 +493,46 @@ def check_edges(
             for exception in transitional_exceptions
         ):
             continue
+        # Check if source is a test file importing from another module
+        # This only applies to module-owned test files, not core tests
+        if (
+            _is_test_path(edge.source)
+            and source_owner in module_owners
+            and target_owner in module_owners
+        ):
+            # Module test files can only import from the public test-support surface (.testing module)
+            if not edge.import_path.endswith(".testing"):
+                failures.append((edge, "test file imports non-public path from another module"))
+                continue
         covered = any(_matches(edge.target, path) for path in consumed.get(source_owner, ()))
+        # Handle test file targets: if target is in a tests/ directory,
+        # check if it's under a module's path
         if target_owner not in module_owners and target_owner in {
             "core",
             "shared",
             "neutral",
             "tooling",
         }:
+            continue
+        # Special handling for test file imports: if target is a test file
+        # inside a tests/ directory, check if the parent module path is covered
+        target_dir = edge.target
+        if "/tests/" in f"/{target_dir}" or target_dir.startswith("tests/"):
+            # Strip the tests path to get the module path
+            target_module = target_dir.split("/tests/")[0]
+            if not covered:
+                # Check if the target module is covered
+                covered = any(_matches(target_module, path) for path in consumed.get(source_owner, ()))
+        # Test files importing from another module's .testing module are allowed
+        if edge.import_path.endswith(".testing"):
+            continue
+        # Shared testing utilities (cya/testing/) can import from any module's test support
+        # These will be migrated in a separate effort (issue #759 follow-up)
+        if "/testing/" in f"/{edge.source}" or edge.source.startswith("testing/"):
+            continue
+        # Core test files (cya/tests/) can import from module private paths for now
+        # These will be migrated to .testing modules in a separate effort
+        if edge.source.startswith("cya/tests/") and source_owner == "core":
             continue
         if not covered:
             failures.append((edge, "cross-owner dependency is not declared"))

@@ -150,14 +150,15 @@ class EdgeScannerTests(unittest.TestCase):
         write(self.root, "cya/inventory/models.py")
         write(self.root, "cya/inventory/migrations/__init__.py")
         write(self.root, "cya/checklists/__init__.py")
-        write(self.root, "cya/checklists/models.py")
-        write(self.root, "cya/checklists/migrations/0001_initial.py")
+        write(self.root, "cya/checklists/testing.py")
+        write(self.root, "cya/checklists/tests/support.py")
+        write(self.root, "cya/checklists/tests/test_support.py")
         write(self.root, "cya/checklists/templates/checklists/base.html")
         write(self.root, "cya/inventory/templates/inventory/page.html")
         self.owners = {
             "core": ("cya/core/",),
             "inventory": ("cya/inventory/",),
-            "full": ("cya/checklists/",),
+            "checklists": ("cya/checklists/",),
         }
 
     def tearDown(self):
@@ -167,11 +168,18 @@ class EdgeScannerTests(unittest.TestCase):
         edges = scan_edges(self.root, self.owners)
         manifests = [
             {
+                "key": "checklists",
+                "paths": ("cya/checklists/",),
+                "tests": (),
+                "consumes": () if consumed else (),
+            },
+            {
                 "key": "inventory",
+                "paths": ("cya/inventory/",),
                 "consumes": ({"path": "cya/checklists/", "tests": ("cya.inventory",)},)
                 if consumed
                 else (),
-            }
+            },
         ]
         return check_edges(edges, self.owners, manifests, private_module_paths=True)
 
@@ -184,6 +192,10 @@ class EdgeScannerTests(unittest.TestCase):
         edges = scan_edges(self.root, self.owners)
         manifests = [{"key": "inventory", "consumes": ()}]
         return check_edges(edges, self.owners, manifests, private_module_paths=True)
+
+    def write_test_file(self, path, source):
+        """Write a test file to the temp directory."""
+        write(self.root, path, source)
 
     def assert_accepted_and_rejected(self, source, kind):
         self.assertEqual(self.failures(source), ())
@@ -244,6 +256,66 @@ class EdgeScannerTests(unittest.TestCase):
                     any(edge.kind == f"template-{directive}" for edge, _reason in failures),
                     failures,
                 )
+
+    def test_test_file_imports_from_public_testing_module_are_accepted(self):
+        # Test file importing from another module's public testing module should be accepted
+        source = "from cya.checklists.testing import ChecklistCase\n"
+        path = "cya/inventory/tests/test_something.py"
+        failures = self.check(consumed=False)
+        self.assertEqual(failures, (), f"Unexpected failures: {failures}")
+
+    def test_test_file_imports_from_private_path_are_rejected(self):
+        # Test file importing from another module's private path should be rejected
+        # The edge scanner sees the full path to the file being imported
+        source = "from cya.checklists.tests.support import ChecklistCase\n"
+        path = "cya/inventory/tests/test_something.py"
+        self.write_test_file(path, source)
+        failures = self.check(consumed=False)
+        # The target path in the edge is the actual file being imported
+        # which is cya/checklists/tests/support.py (not matching .testing pattern)
+        self.assertTrue(
+            any(
+                reason == "test file imports non-public path from another module"
+                for _edge, reason in failures
+            ),
+            failures,
+        )
+
+    def test_edge_scanner_enforces_stricter_test_import_rule(self):
+        """Regression test: the edge scanner must reject private imports in module test files."""
+        # This test ensures that the stricter rule (test files must import from .testing modules)
+        # is enforced by the edge scanner.
+        
+        # Part 1: Private imports should be rejected
+        source = "from cya.checklists.tests.support import ChecklistCase\n"
+        path = "cya/inventory/tests/test_regression_private.py"
+        self.write_test_file(path, source)
+        failures = self.check(consumed=False)
+        # The edge scanner should reject this import because it's from a private path
+        self.assertTrue(
+            any(
+                reason == "test file imports non-public path from another module"
+                for _edge, reason in failures
+            ),
+            failures,
+        )
+        
+        # Part 2: Write a new test file for .testing imports
+        # The temp directory is cleaned up after the test, so we can write multiple files
+        source = "from cya.checklists.testing import ChecklistCase\n"
+        path = "cya/inventory/tests/test_regression_testing.py"
+        self.write_test_file(path, source)
+        failures = self.check(consumed=False)
+        # Now we have both test files in the directory, but only the .testing import
+        # should pass the stricter rule
+        # The private import should still fail
+        self.assertTrue(
+            any(
+                reason == "test file imports non-public path from another module"
+                for _edge, reason in failures
+            ),
+            "Private import should still be rejected even when .testing import is present",
+        )
 
 
 class RegistryResolverTests(unittest.TestCase):

@@ -13,6 +13,7 @@ MANIFEST = {
         "cya/testing/returns.py",
         "cya/testing/thresholds.py",
         "cya/testing/transfers.py",
+        "cya/inventory/testing.py",
     ),
     "tests": ("cya.inventory",),
     "core_tests": (
