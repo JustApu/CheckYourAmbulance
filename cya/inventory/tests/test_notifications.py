@@ -22,7 +22,6 @@ from cya.inventory.models import (
     InventoryCount,
     InventoryCountEvent,
     InventoryDiscrepancyEvent,
-    InventoryGrant,
     InventoryTransferShortfall,
     PropertyAssignmentEvent,
     PropertyIncidentEvent,
@@ -344,7 +343,9 @@ class CountNoticeTests(NoticeMixin, CountCase):
             self.assertIn("inventory.count_awaiting_review", shown)
             self.assertTrue(all(event.startswith("inventory.") for event in shown))
             self.assertEqual(inbox.unread_count(user), len(shown))
-            InventoryGrant.objects.all().delete()  # access revoked after the notice was queued
+            # access revoked after the notice was queued (grants are append-only: a new revision)
+            self.set_effect("manage_stock", self.shelf, "NONE")
+            self.set_effect("view_stock", self.shelf, "NONE")
             self.assertEqual(inbox.inbox(user), {"items": [], "truncated": False})
             self.assertEqual(inbox.unread_count(user), 0)
         self.assertTrue(self.notices("inventory.count_awaiting_review"))  # the row is kept
