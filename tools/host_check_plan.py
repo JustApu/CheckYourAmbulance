@@ -33,6 +33,7 @@ else:  # Executed directly as ``python tools/host_check_plan.py``.
 
 MANAGE = "local/venv/bin/python manage.py"
 FULL_REFERENCE = "docs/deployment-runbook.md"
+INSTALL_GRAPH_TEST = "cya.tests.test_module_installation_contract"
 REGISTRY_PATH = re.compile(r"^cya/[A-Za-z_][A-Za-z0-9_]*/registry\.py$")
 
 
@@ -130,6 +131,15 @@ def plan(paths, *, release=False, query_failed=False, changed_files=None, root=N
                         f"{MANAGE} test {' '.join(labels)} --noinput",
                     )
                 )
+    if migrations:
+        steps.append(
+            _step(
+                "install-graph-contract",
+                "The module install sets still match the live migration graph (a changed "
+                "migration can change which apps another module depends on).",
+                f"{MANAGE} test {INSTALL_GRAPH_TEST} --noinput",
+            )
+        )
     if migrations or registries:
         steps.append(
             _step(

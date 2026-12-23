@@ -206,7 +206,7 @@ nothing, and no CI job calls it. For changes inside one or more modules it lists
 a changed migration (schema digests compared before and after), `verify_audit_schema` and
 `verify_audit_runtime` when a registry or a migration changed, and a serial run of each touched
 module's `host_checks.serial` labels (its lane labels when it declares none). Another module
-appears only for the test labels it declares in `uses` for a changed provider. It prints the
+appears only for the test labels it declares in `uses` for a changed provider. Any changed migration also lists `cya.tests.test_module_installation_contract` (in `CONTRACT_TESTS`, so every CI module lane runs it): it checks the module install sets the dependent-migration routing relies on against the live migration graph. It prints the
 full host validation for core, shared, tooling, full-suite and unowned paths, `deploy/**`,
 `requirements/**`, settings, a changed manifest, an invalid contract, a missing or possibly
 incomplete list, and `--release`, and nothing for documentation only. A changed migration that another module's apps

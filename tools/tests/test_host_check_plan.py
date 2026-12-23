@@ -326,6 +326,18 @@ class ModuleLaneTests(unittest.TestCase):
         self.assertEqual(module_lane.labels_for("vehicle_checks"), AMBULANCE_LABELS)
         self.assertEqual(module_lane.labels_for("core"), tuple(CORE_LANE))
 
+    def test_the_migration_graph_contract_is_in_every_lane_and_a_host_step_for_a_migration(self):
+        label = "cya.tests.test_module_installation_contract"
+        self.assertIn(label, AMBULANCE_LABELS)
+        self.assertIn(label, INVENTORY_LABELS)
+        # A host plan names it as its own step whenever a migration changed, whatever the
+        # module's explicit serial labels are.
+        for path in ("cya/checks/migrations/0099_example.py", "cya/inventory/migrations/0099_x.py"):
+            steps = {s["id"]: s for s in make_plan(path)["steps"]}
+            self.assertIn(label, steps["install-graph-contract"]["command"])
+        ids = [s["id"] for s in make_plan(AMBULANCE_PATH)["steps"]]
+        self.assertNotIn("install-graph-contract", ids)
+
     def test_a_module_lane_holds_no_other_modules_tests(self):
         self.assertNotIn("cya.inventory", AMBULANCE_LABELS)
         self.assertNotIn("cya.checks", INVENTORY_LABELS)

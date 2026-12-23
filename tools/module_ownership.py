@@ -110,6 +110,7 @@ CONTRACT_TESTS = (
     "cya.tests.test_audit_integrity_db",
     "cya.tests.test_audit_schema",
     "cya.tests.test_cross_organization_isolation",
+    "cya.tests.test_module_installation_contract",
     "cya.tests.test_shell",
     "cya.routing.tests",
     "cya.routing.test_modules",

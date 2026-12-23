@@ -1334,6 +1334,20 @@ class RepositoryLaneTests(unittest.TestCase):
         self.assertIn("cya.checks", decision["django-labels"])
         self.assertEqual(decision["django-shard-count"], 4)
 
+    def test_the_migration_graph_contract_runs_in_every_lane(self):
+        label = "cya.tests.test_module_installation_contract"
+        self.assertIn(label, ci_lanes.CONTRACT_TESTS)
+        for paths in (
+            ["cya/checks/migrations/0099_example.py"],
+            ["cya/attention/migrations/0099_example.py"],
+            ["cya/inventory/migrations/0099_example.py"],
+            ["cya/checks/models.py"],
+        ):
+            with self.subTest(paths=paths):
+                self.assertIn(label, classify(paths)["django-labels"])
+        for key in CONTRACT.modules:
+            self.assertIn(label, ci_lanes.lane_labels(key))
+
     def test_neither_module_runs_a_test_of_the_other_module_s_apps(self):
         def covered(label, key):
             apps = {
