@@ -8,6 +8,6 @@ For production code, use cya.inventory.facade for public APIs and cya.inventory.
 for module discovery. The testing module is only for test code.
 """
 
-from cya.inventory.tests.test_restocking import BOTH_MODULES, GLOVES, GOWNS, LATER, RestockingCase
+from cya.inventory.tests.test_restocking import RestockingCase
 
-__all__ = ("BOTH_MODULES", "GLOVES", "GOWNS", "LATER", "RestockingCase")
+__all__ = ("RestockingCase",)
