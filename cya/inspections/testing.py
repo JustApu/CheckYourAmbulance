@@ -8,9 +8,9 @@ For production code, use cya.inspections.facade for public APIs and cya.inspecti
 for module discovery. The testing module is only for test code.
 """
 
+from cya.inspections.tests.test_activity import HOUR, ActivityCase
 from cya.inspections.tests.test_crew_ui import CrewUiCase, PageTests
 from cya.inspections.tests.test_paper_entry_ui import PaperUiCase
-from cya.inspections.tests.test_activity import HOUR, ActivityCase
 from cya.inspections.tests.test_session_deadline import DeadlineCase
 
 __all__ = (
