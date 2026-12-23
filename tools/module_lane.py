@@ -33,7 +33,13 @@ def labels_for(key, root=None):
     if key == "core":
         labels = CORE_LANE
     elif key in contract.modules:
-        labels = contract.lane_labels(key)
+        # Exactly what CI runs for a change inside the module: its lane, plus the tests every
+        # other module declares in ``uses`` for it.
+        labels = list(contract.lane_labels(key))
+        for other, manifest in contract.modules.items():
+            if other != key:
+                labels.extend(manifest["uses"].get(key, ()))
+        labels = tuple(dict.fromkeys(labels))
     else:
         raise KeyError(key)
     for label in labels:

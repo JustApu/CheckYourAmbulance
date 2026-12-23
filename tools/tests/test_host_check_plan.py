@@ -261,6 +261,17 @@ class SyntheticModuleTests(unittest.TestCase):
         self.assertIn("cya.gadgets.tests", step["command"])
         self.assertIn("tests.test_contract_manifest", step["command"])
 
+    def test_the_local_lane_matches_what_ci_runs_for_a_provider_change(self):
+        self.manifest(
+            "widgets", uses={"gadgets": ("cya.widgets.tests",)}, host_checks={"serial": ()}
+        )
+        ci = ci_lanes.classify(["cya/gadgets/models.py"], changed_files=1, root=self.root)
+        self.assertIn("cya.widgets.tests", ci["django-labels"])
+        self.assertEqual(module_lane.labels_for("gadgets", self.root), ci["django-labels"])
+        # A module nobody declares a use for keeps just its own lane.
+        own = ci_lanes.classify(["cya/widgets/models.py"], changed_files=1, root=self.root)
+        self.assertEqual(module_lane.labels_for("widgets", self.root), own["django-labels"])
+
     def test_only_a_declared_use_adds_another_module(self):
         self.manifest(
             "widgets", uses={"gadgets": ("cya.widgets.tests",)}, host_checks={"serial": ()}
