@@ -1,3 +1,4 @@
+import ast
 import sys
 import tempfile
 import unittest
@@ -6,6 +7,7 @@ from pathlib import Path
 from cya.routing.registries import resolve
 from tools.module_contract import (
     ManifestError,
+    _call_variants,
     check_edges,
     label_exists,
     load_manifest,
@@ -200,7 +202,7 @@ class EdgeScannerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         write(self.root, "cya/inventory/__init__.py")
-        write(self.root, "cya/inventory/registry.py")
+        write(self.root, "cya/inventory/registry.py", "ROUTES = ()\n")
         write(self.root, "cya/inventory/facade.py")
         write(self.root, "cya/inventory/models.py")
         write(self.root, "cya/inventory/migrations/__init__.py")
@@ -282,12 +284,14 @@ class EdgeScannerTests(unittest.TestCase):
         integration_tests=(),
         uses=True,
         links=None,
+        registry="",
     ):
         """Edges with checklists' app owned by a second module and photo code shared."""
         if not (self.root / "cya/vehicle_checks/__init__.py").exists():
             write(self.root, "cya/vehicle_checks/__init__.py")
         write(self.root, "cya/vehicle_checks/facade.py")
-        write(self.root, "cya/vehicle_checks/registry.py")
+        write(self.root, "cya/vehicle_checks/registry.py", registry)
+        write(self.root, "cya/vehicle_checks/stock.py")
         write(self.root, path, source)
         owners = {
             "core": ("cya/",),
@@ -365,6 +369,335 @@ class EdgeScannerTests(unittest.TestCase):
                     self.module_failures("from cya.vehicle_checks import registry\n", path=path),
                     (),
                 )
+
+    SOURCES = (
+        ("cya/shell/use.py", "core module import bypasses registry"),
+        ("cya/inventory/source.py", "module import bypasses facade"),
+        ("cya/deficiencies/photo_purge.py", "module import bypasses facade"),
+    )
+    REGISTRY = "from cya.vehicle_checks import stock\nHOOKS = ()\n\n\ndef hook():\n    return 1\n"
+
+    def assert_refused_everywhere(self, source, *, registry=""):
+        for path, reason in self.SOURCES:
+            with self.subTest(path=path, source=source):
+                failures = self.module_failures(source, path=path, registry=registry)
+                self.assertEqual({found for _edge, found in failures}, {reason})
+
+    def test_indirect_imports_of_private_code_are_refused(self):
+        # Issue #751: the seven forms that used to pass, each judged for core, a module and the
+        # shared stored-file code. cya/vehicle_checks/stock.py is private.
+        for source in (
+            "__import__('cya.vehicle_checks.stock')\n",
+            "from importlib import import_module\nimport_module('.stock', 'cya.vehicle_checks')\n",
+            "from importlib import import_module\nimport_module('.stock', package='cya.vehicle_checks')\n",
+            "from importlib import import_module\nimport_module(name='cya.vehicle_checks.stock')\n",
+            "from django.utils.module_loading import import_string\n"
+            "import_string(dotted_path='cya.vehicle_checks.stock.x')\n",
+            "from importlib import import_module as im\nim('cya.vehicle_checks.stock')\n",
+            "from importlib import import_module as im\nload = im\nload('cya.vehicle_checks.stock')\n",
+            "import importlib\nload = importlib.import_module\nload('cya.vehicle_checks.stock')\n",
+            "from importlib import import_module\nimport_module('cya.vehicle_checks.' + 'stock')\n",
+            "from importlib import import_module\nimport_module(f'cya.vehicle_checks.stock')\n",
+            "from importlib import import_module\nimport_module('cya.vehicle_checks.' + name)\n",
+            "from importlib import import_module\nimport_module(f'cya.vehicle_checks.{name}')\n",
+            "from importlib import import_module\nimport_module(**{'name': 'cya.vehicle_checks.stock'})\n",
+            "from importlib import import_module\nimport_module(*('cya.vehicle_checks.stock',))\n",
+            "from importlib import import_module\nimport_module(*['.stock'], **{'package': 'cya.vehicle_checks'})\n",
+            "from importlib import import_module\nimport_module(*args, 'cya.vehicle_checks.stock')\n",
+            "from importlib import import_module\nimport_module(*args, name='cya.vehicle_checks.stock')\n",
+            "from importlib import import_module\nimport_module(*{'cya.vehicle_checks.stock'})\n",
+            "from importlib import import_module\nimport_module(*{'cya.vehicle_checks.stock': None})\n",
+            "from importlib import import_module\nimport_module(**{**{'name': 'cya.vehicle_checks.stock'}})\n",
+            "from importlib import import_module\nimport_module(**{'name': 'cya.vehicle_checks.facade', **{'name': 'cya.vehicle_checks.stock'}})\n",
+            "from importlib import import_module\nimport_module(*{'cya.vehicle_checks.facade', 'cya.vehicle_checks.stock'})\n",
+            "from importlib import import_module\nimport_module(*{'cya.vehicle_checks.stock', 'cya.vehicle_checks.facade'})\n",
+            "from importlib import import_module\nimport_module(*(*{'cya.vehicle_checks.facade', 'cya.vehicle_checks.stock'},))\n",
+            "from importlib import import_module\nimport_module(*[*{'cya.vehicle_checks.stock', 'cya.vehicle_checks.facade'}])\n",
+            "from importlib import import_module\nimport_module(*{'cya.vehicle_checks.' + 'stock': 1, **more})\n",
+            "from importlib import import_module\nimport_module(*('cya.vehicle_checks.stock', *args))\n",
+            "from importlib import import_module\nimport_module(*(*args, 'cya.vehicle_checks.stock'))\n",
+            "from importlib import import_module\nimport_module(**{'na' + 'me': 'cya.vehicle_checks.stock'})\n",
+            "from importlib import import_module\nimport_module(**{**opts, 'name': 'cya.vehicle_checks.stock'})\n",
+            "from django.utils.module_loading import import_string\nimport_string(**{'dotted_path': 'cya.vehicle_checks.stock.x'})\n",
+            "r = __import__('cya.vehicle_checks.registry', *args)\nr.stock.x\n",
+            "from importlib import import_module\nimport_module('cya.' + 'vehicle_checks.stock')\n",
+        ):
+            self.assert_refused_everywhere(source)
+
+    def test_an_attribute_through_the_package_reaches_the_module(self):
+        for source in (
+            "import cya.vehicle_checks.registry\ncya.vehicle_checks.stock.x\n",
+            "import cya.vehicle_checks.registry\ncya.vehicle_checks.stock.x.y()\n",
+            "import cya.vehicle_checks.registry\ncya.vehicle_checks.registry.stock.x\n",
+            "import cya.vehicle_checks.registry as r\nr.stock.x\n",
+            "from cya.vehicle_checks import registry as r\nr.stock.x\n",
+            "from .. import vehicle_checks as vc\nvc.stock.x\n",
+            "from ..vehicle_checks import registry as r\nr.stock.x\n",
+            "from cya.vehicle_checks import registry\nregistry.stock.x\n",
+            "from cya import vehicle_checks as vc\nvc.stock.x\n",
+            "import cya.vehicle_checks as vc\nvc.stock.x\n",
+            "import cya.vehicle_checks.registry as r\nregistry = r\nregistry.stock.x\n",
+            "import cya.vehicle_checks\nchecks = cya.vehicle_checks\nchecks.stock.x\n",
+            "import cya.vehicle_checks as vc\na = vc\nb = a\nb.stock.x\n",
+            "from importlib import import_module\nimport_module('cya.vehicle_checks.registry').stock.x\n",
+            "r = __import__('cya.vehicle_checks.registry', fromlist=['x']).stock.x\n",
+            "from importlib import import_module\nm = import_module('cya.vehicle_checks.registry').stock\nm.x\n",
+            "from importlib import import_module\nimport_module(*{'cya.vehicle_checks.facade', 'cya.vehicle_checks.registry'}).stock.x\n",
+            "from importlib import import_module\nm = import_module(*{'cya.vehicle_checks.registry', 'cya.vehicle_checks.facade'})\nm.stock.x\n",
+            "import cya.vehicle_checks.registry\ncya.vehicle_checks.stock\n",
+            "import cya.vehicle_checks.registry as r\nr.stock\n",
+            "from importlib import import_module\nm = import_module(*{'cya.vehicle_checks.facade', 'cya.vehicle_checks.registry'})\nm.stock\n",
+            "from importlib import import_module\nregistry = import_module('cya.vehicle_checks.registry')\nregistry.stock.x\n",
+            "from importlib import import_module as im\nm = im(name='cya.vehicle_checks')\nm.stock.x\n",
+            "r = __import__('cya.vehicle_checks.registry')\nr.vehicle_checks.stock.x\n",
+            "r = __import__('cya.vehicle_checks.registry', fromlist=['x'])\nr.stock.x\n",
+            "r = __import__('cya.vehicle_checks.registry', None, None, ['x'])\nr.stock.x\n",
+            "from importlib import import_module\n(r := import_module('cya.vehicle_checks.registry')).stock.x\n",
+            "(r := __import__('cya.vehicle_checks.registry', fromlist=['x'])).stock.x\n",
+            "from importlib import import_module\n((r := import_module('cya.vehicle_checks.registry'))).stock.x\n",
+            "import cya.vehicle_checks.registry as r\n(q := r).stock.x\n",
+            "from importlib import import_module\n(r := import_module('cya.vehicle_checks.registry'))\nr.stock.x\n",
+            "from importlib import import_module\nprint((r := import_module('cya.vehicle_checks.registry')), r.stock.x)\n",
+            "from importlib import import_module\nif (r := import_module('cya.vehicle_checks.registry')):\n    r.stock.x\n",
+            "from importlib import import_module\nwhile (r := import_module('cya.vehicle_checks.registry')):\n    r.stock.x\n",
+        ):
+            self.assert_refused_everywhere(source, registry=self.REGISTRY)
+        for source in (
+            "import cya.vehicle_checks.registry\ncya.vehicle_checks.registry.HOOKS\n",
+            "import cya.vehicle_checks.facade\ncya.vehicle_checks.facade.f()\n",
+            "import cya.vehicle_checks.registry as r\nr.HOOKS\n",
+            "import cya.vehicle_checks.registry as r\nregistry = r\nregistry.HOOKS\n",
+            "from importlib import import_module\nregistry = import_module('cya.vehicle_checks.registry')\nregistry.HOOKS\n",
+            "r = __import__('cya.vehicle_checks.registry')\nr.stock.x\n",
+            "from importlib import import_module\nimport_module('cya.vehicle_checks.registry').HOOKS\n",
+            "from importlib import import_module\nimport_module('cya.vehicle_checks.registry').hook()\n",
+            "from cya.vehicle_checks import registry as r\nr.hook()\n",
+            "from ..vehicle_checks import registry as r\nr.HOOKS\n",
+        ):
+            for path, _reason in self.SOURCES[1:]:
+                with self.subTest(path=path, source=source):
+                    self.assertEqual(
+                        self.module_failures(source, path=path, registry=self.REGISTRY), ()
+                    )
+
+    def test_a_registry_name_is_public_only_when_the_registry_defines_it(self):
+        self.assert_refused_everywhere(
+            "from cya.vehicle_checks.registry import stock\n", registry=self.REGISTRY
+        )
+        self.assert_refused_everywhere(
+            "from cya.vehicle_checks.registry import HOOKS, stock\n", registry=self.REGISTRY
+        )
+        self.assert_refused_everywhere(
+            "from cya.vehicle_checks.registry import missing\n", registry=self.REGISTRY
+        )
+        self.assert_refused_everywhere(
+            "from cya.vehicle_checks.registry import *\n", registry=self.REGISTRY
+        )
+        for source in (
+            "from cya.vehicle_checks.registry import HOOKS\n",
+            "from cya.vehicle_checks.registry import HOOKS, hook\n",
+            "from cya.vehicle_checks.registry import hook as run\n",
+            "from cya.vehicle_checks import registry\n",
+        ):
+            for path, _reason in self.SOURCES[1:]:
+                with self.subTest(path=path, source=source):
+                    self.assertEqual(
+                        self.module_failures(source, path=path, registry=self.REGISTRY), ()
+                    )
+
+    def test_the_registry_resolver_is_a_loader_under_every_name(self):
+        # resolve() imports and returns the module a dotted path names, so a private path given
+        # to it is a private import, however the file names the resolver.
+        for source in (
+            "from cya.routing import registries\nregistries.resolve('cya.vehicle_checks.stock')\n",
+            "from cya.routing.registries import resolve\nresolve('cya.vehicle_checks.stock')\n",
+            "from cya.routing.registries import resolve as load\nload('cya.vehicle_checks.stock')\n",
+            "from cya.routing import registries as reg\nreg.resolve('cya.vehicle_checks.stock')\n",
+            "import cya.routing.registries as reg\nreg.resolve('cya.vehicle_checks.stock')\n",
+            "import cya.routing.registries\ncya.routing.registries.resolve('cya.vehicle_checks.stock')\n",
+            "from cya.routing.registries import resolve\nresolve('.stock' + name, 'cya.vehicle_checks')\n",
+            "from cya.routing.registries import *\nresolve('cya.vehicle_checks.stock')\n",
+            "from ..routing.registries import resolve as load\nload('cya.vehicle_checks.stock')\n",
+            "from ..routing.registries import *\nresolve('cya.vehicle_checks.stock')\n",
+            "from ..routing import registries\nregistries.resolve('cya.vehicle_checks.stock')\n",
+            "from ..routing import registries as reg\nreg.resolve('cya.vehicle_checks.stock')\n",
+            "from cya.routing import *\nregistries.resolve('cya.vehicle_checks.stock')\n",
+            "from cya import routing\nrouting.registries.resolve('cya.vehicle_checks.stock')\n",
+        ):
+            self.assert_refused_everywhere(source)
+        # a module returned by the resolver is judged like one returned by import_module
+        self.assert_refused_everywhere(
+            "from cya.routing import registries\n"
+            "registries.resolve('cya.vehicle_checks.registry').stock\n",
+            registry=self.REGISTRY,
+        )
+        self.assert_refused_everywhere(
+            "from cya.routing.registries import resolve as load\n"
+            "m = load('cya.vehicle_checks.registry')\nm.stock\n",
+            registry=self.REGISTRY,
+        )
+        for source in (
+            "from ..routing.registries import resolve as load\n"
+            "load('cya.vehicle_checks.registry').stock\n",
+            "from cya.routing.registries import *\nresolve('cya.vehicle_checks.registry').stock\n",
+            "from ..routing.registries import *\n"
+            "m = resolve('cya.vehicle_checks.registry')\nm.stock\n",
+        ):
+            self.assert_refused_everywhere(source, registry=self.REGISTRY)
+
+    def test_the_resolver_may_load_a_public_face(self):
+        for source in (
+            "from cya.routing.registries import resolve as load\nload('cya.vehicle_checks.facade')\n",
+            "from cya.routing import registries\nregistries.resolve('cya.vehicle_checks.registry')\n",
+        ):
+            for path, _reason in self.SOURCES[1:]:
+                with self.subTest(path=path, source=source):
+                    self.assertEqual(self.module_failures(source, path=path), ())
+
+    def test_the_public_faces_stay_open_through_every_loader_form(self):
+        for source in (
+            "__import__('cya.vehicle_checks.facade')\n",
+            "from importlib import import_module\nimport_module('.facade', 'cya.vehicle_checks')\n",
+            "from importlib import import_module as im\nim(name='cya.vehicle_checks.registry')\n",
+            "from importlib import import_module\n"
+            "import_module('cya.vehicle_checks.' + 'facade')\n",
+        ):
+            for path, _reason in self.SOURCES[1:]:
+                with self.subTest(path=path, source=source):
+                    self.assertEqual(self.module_failures(source, path=path), ())
+
+    def test_a_name_bound_twice_to_different_modules_ends_the_scan_and_is_refused(self):
+        for source in (
+            "from importlib import import_module\n"
+            "m = import_module('cya.vehicle_checks.registry')\n"
+            "m = import_module('cya.vehicle_checks.facade')\n"
+            "m.stock.x\n",
+            "import cya.vehicle_checks.registry as a\n"
+            "import cya.vehicle_checks.facade as b\n"
+            "a = b\nb = a\na.stock.x\n",
+            "import cya.vehicle_checks.registry as a\nb = a\na = b\nb = a\nb.stock.x\n",
+        ):
+            self.assert_refused_everywhere(source)
+
+    def test_a_mapping_that_is_not_written_out_may_replace_the_name_before_it(self):
+        for source in (
+            "from importlib import import_module\n"
+            "import_module(**{'name': 'cya.vehicle_checks.facade', **opts})\n",
+            "from importlib import import_module\n"
+            "import_module(**{'name': 'cya.vehicle_checks.facade', **{'x': 1}, **opts})\n",
+        ):
+            self.assert_refused_everywhere(source)
+        for source in (
+            "from importlib import import_module\n"
+            "import_module(**{**opts, 'name': 'cya.vehicle_checks.facade'})\n",
+        ):
+            for path, _reason in self.SOURCES[1:]:
+                with self.subTest(path=path, source=source):
+                    self.assertEqual(self.module_failures(source, path=path), ())
+
+    def test_a_name_bound_to_modules_of_different_packages_is_refused(self):
+        write(self.root, "cya/__init__.py")
+        write(self.root, "cya/inventory/registry.py")
+        for source in (
+            "from importlib import import_module\n"
+            "m = import_module('cya.inventory.registry')\n"
+            "m = import_module('cya.vehicle_checks.registry')\n"
+            "m.stock.x\n",
+            "import cya.inventory.registry as m\n"
+            "import cya.vehicle_checks.registry as n\n"
+            "m = n\nm.stock.x\n",
+        ):
+            for path, _reason in self.SOURCES:
+                with self.subTest(path=path, source=source):
+                    failures = self.module_failures(source, path=path)
+                    self.assertEqual(
+                        {found for _edge, found in failures},
+                        {"dynamic import under cya/ cannot be checked"},
+                    )
+
+    def test_a_dynamic_name_that_starts_at_cya_may_reach_any_module(self):
+        write(self.root, "cya/__init__.py")
+        for source in (
+            "from importlib import import_module\nimport_module('cya.' + name)\n",
+            "from importlib import import_module\nimport_module(f'cya.{name}')\n",
+            "from importlib import import_module\nimport_module('cya.' + name + '.x')\n",
+        ):
+            for path, _reason in self.SOURCES:
+                with self.subTest(path=path, source=source):
+                    failures = self.module_failures(source, path=path)
+                    self.assertEqual(
+                        {found for _edge, found in failures},
+                        {"dynamic import under cya/ cannot be checked"},
+                    )
+        with self.subTest(kind="test file"):
+            self.assertEqual(
+                self.module_failures(
+                    "from importlib import import_module\nimport_module('cya.' + name)\n",
+                    path="cya/inventory/tests/test_x.py",
+                ),
+                (),
+            )
+
+    def test_an_incomplete_relative_name_keeps_its_known_prefix(self):
+        # A relative name with a run-time tail still resolves against a literal package up to
+        # the part that is written out: ".stock" + suffix can be the private module itself.
+        for source in (
+            "from importlib import import_module\nimport_module('.stock' + suffix, package='cya.vehicle_checks')\n",
+            "from importlib import import_module\nimport_module('.stock' + suffix, 'cya.vehicle_checks')\n",
+            "from importlib import import_module\nimport_module(name='.stock' + suffix, package='cya.vehicle_checks')\n",
+        ):
+            for path, reason in self.SOURCES:
+                with self.subTest(path=path, source=source):
+                    failures = self.module_failures(source, path=path)
+                    self.assertEqual({found for _edge, found in failures}, {reason})
+
+    def test_every_order_and_pairing_of_a_set_of_five_is_judged(self):
+        # '.stock' first and the package second is one of the 120 orders of this set.
+        source = (
+            "from importlib import import_module\n"
+            "import_module(*{'.stock', 'a', 'b', 'c', 'cya.vehicle_checks'})\n"
+        )
+        for path, reason in self.SOURCES:
+            with self.subTest(path=path):
+                failures = self.module_failures(source, path=path)
+                self.assertEqual({found for _edge, found in failures}, {reason})
+
+    def test_an_expansion_that_is_too_large_to_judge_fails_closed(self):
+        write(self.root, "cya/__init__.py")
+        stars = ", ".join("*{'a', 'b'}" for _ in range(30))
+        six_items = "*{'a', 'b', 'c', 'd', 'e', 'f'}"
+        for call in (stars, six_items):
+            source = f"from importlib import import_module\nimport_module({call})\n"
+            tree = ast.parse(source)
+            node = next(item for item in ast.walk(tree) if isinstance(item, ast.Call))
+            self.assertIsNone(_call_variants(node))
+            for path, _reason in self.SOURCES:
+                failures = self.module_failures(source, path=path)
+                self.assertEqual(
+                    {found for _edge, found in failures},
+                    {"dynamic import under cya/ cannot be checked"},
+                )
+
+    def test_a_small_set_is_still_expanded_exactly(self):
+        node = ast.parse("f(*{'a', 'b', 'c'}, *{'d', 'e'})").body[0].value
+        self.assertEqual(len(_call_variants(node)), 12)
+        self.assertEqual(len(_call_variants(ast.parse("f(*{'a'})").body[0].value)), 1)
+
+    def test_a_name_known_only_at_run_time_is_the_documented_limit(self):
+        # docs/modules.md: a module name that no literal reaches cannot be checked statically.
+        for source in (
+            "from importlib import import_module\nimport_module(name)\n",
+            "from importlib import import_module\nimport_module(*args)\n",
+            "from importlib import import_module\nimport_module(**kwargs)\n",
+            "from importlib import import_module\nimport_module(**{name: 'cya.vehicle_checks.stock'})\n",
+            "from importlib import import_module\nimport_module(settings.LOADER)\n",
+            "from importlib import import_module\nimport_module(name + '.stock')\n",
+            "from importlib import import_module\nimport_module('.stock', package)\n",
+            "from importlib import import_module\nimport_module('.stock')\n",
+        ):
+            for path, _reason in self.SOURCES[1:]:
+                with self.subTest(path=path, source=source):
+                    self.assertEqual(self.module_failures(source, path=path), ())
 
     LINKS = {
         "vehicle_checks": (

@@ -41,6 +41,54 @@ strings, migration dependencies, and template includes/extends. The rules for a 
   test support) when the first module declares `uses` for it.
 - A registered hook points into its own module's facade.
 
+The scanner reads these forms of a runtime import, each judged by the same rules (and, outside
+test files, refused with the same reasons):
+
+- `import` and `from ... import`, relative or absolute;
+- a call to `import_module`, `import_string`, `__import__` or the registry resolver (`registries.resolve`, or `resolve` imported from `cya.routing.registries`, by `import *` or by a relative import, under any name), with the module
+  name as the first argument or as the `name=` or `dotted_path=` keyword, and a relative name
+  resolved against a literal `package` argument; literal `*(...)`, `*[...]`, `*{...}` and
+  `**{...}` expansions of the
+  arguments are read through (a later key wins, as at run time; a multi-item set has no order, so
+  every item is tried as the first argument, and a name or attribute chain taken from such a call
+  is read from the common package of the possible modules, so private names are refused. A set of
+  more than five items, or a call whose set orders multiply past 256, is not expanded one order at
+  a time: it is refused like a name that starts at `cya.`, and the work stays bounded);
+- the same call under another name: `from importlib import import_module as load`, or
+  `load = importlib.import_module`;
+- a name built from literals (`"cya.inventory." + "stock"`, an f-string without a placeholder).
+  A literal prefix followed by a run-time part (`"cya.inventory." + name`, or a relative `".stock" + name` with a literal `package`) is read as far as it
+  goes, and what it can reach is the module's package, which is never a public face, so it is
+  refused. A prefix that is only `"cya."` can reach any module (its package is core's), so it is refused
+  for every source outside tests. A name written as a literal in a `**{...}` mapping that is
+  followed by a mapping update that is not a literal (`**{"name": "cya.x.facade", **opts}`) may
+  have been replaced, so it is read as the package it points into and refused. A name bound to
+  modules of different packages (`m = import_module("cya.a.registry")`, later
+  `m = import_module("cya.b.registry")`) is refused when an attribute is taken from it, as which
+  module it is at run time is unknown;
+- an attribute chain through the package (`cya.inventory.stock.x`, or the bare `cya.inventory.stock`, after `import
+  cya.inventory.registry`): the module it reaches is the import;
+- a name taken from a registry (`from cya.<key>.registry import NAME`, or `cya.<key>.registry.NAME`)
+  counts as the registry's public hook only when the registry itself defines `NAME` at its top
+  level. A name the registry merely imports is the module's private code and is refused, and so is
+  a star import from a registry (it would bring those names in). A name bound by `import ... as`
+  or `from ... import ... as`, assigned from such a name (`checks = cya.x`) or returned by a loader
+  call with a literal name (`r = import_module("cya.x.registry")`, or the call itself followed by
+  `.stock.x`), stands for its
+  module in an attribute chain; a module passed through a container, argument or return value is
+  not followed. Registries
+  do not re-export.
+
+Known limits. The scanner reads source, it does not run it. A module name that no literal reaches
+is not checked: `import_module(name)`, a name read from a setting or a variable, `getattr` on a
+module, `exec`, and a dotted string that is only configuration (for example `CSRF_FAILURE_VIEW` in
+settings). The settings-driven loaders in `cya/` (`import_string(path)` on a configured path) are
+accepted on purpose; a new loader of that kind needs a reviewer to confirm that its path names a
+public face. A relative name without a literal `package`, an expansion that is not a literal
+(`import_module(*args)`, `**kwargs`; a literal that follows one is read as if the expansion were
+empty), and a loader passed around as a value
+(`handlers = [import_module]`), are likewise not followed.
+
 Every other dependency needs a declaration, and a module-to-module dependency needs two:
 
 - A module that reaches another module names it in `uses`, a mapping from the provider's key to the
