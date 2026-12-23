@@ -32,7 +32,7 @@ from cya.view_as.routes import READABLE, READABLE_WHILE_OFFBOARDING, ROUTE_MARKS
 
 HOLD = "inventory.hold_placed"
 VEHICLE = "vehicle.status_changed"
-VISIBLE = "cya.inventory.notices.still_visible"
+VISIBLE = "cya.inventory.facade.still_visible"
 
 
 class DigestDueTests(SimpleTestCase):

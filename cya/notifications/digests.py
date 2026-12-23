@@ -9,7 +9,7 @@ rows that are due and not yet resolved, and looks at each again:
 - GAVE_UP ``PREFERENCE_DISABLED`` when the recipient has since switched that optional email off
   (never for a pair that was, or now is, mandatory);
 - GAVE_UP ``NOT_VISIBLE`` when the recipient may no longer see the event (IAZ-5): its
-  visibility check runs again from the row's source (cya.inventory.notices.still_visible).
+  visibility check runs again through the event owner's registered hook (Inventory: its facade).
 
 The rest go out as **one email**: a fixed subject, how many of each event there are, and a link
 to the recipient's notifications page; never payload text (NOT-4). Each row it covers gets a
