@@ -7,11 +7,15 @@ never the actor, with the deep link of the first audience they belong to.
 
 from contextlib import contextmanager
 from datetime import timedelta
+from unittest import mock
 from zoneinfo import ZoneInfo
+
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from cya.accounts.models import Organization, User
 from cya.inventory import assignment as assignments
-from cya.inventory import counts, discrepancies, holds
+from cya.inventory import counts, discrepancies, holds, notices
 from cya.inventory import recipients as inventory_recipients
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import (
@@ -314,6 +318,19 @@ class CountNoticeTests(NoticeMixin, CountCase):
         self.assertEqual(str(row.recipient_user_id), str(self.supervisor.pk))
         self.assertEqual(row.payload["difference_count"], 1)
         self.assertEqual(row.payload["count_id"], differing)
+
+    def test_the_difference_check_reads_the_ledger_once_not_once_per_line(self):
+        count_id = self.open()["count_id"]
+        self.record(count_id, [self.identity(3)])
+        row = InventoryCount.objects.get(pk=count_id)
+        with (
+            mock.patch(
+                "cya.inventory.ledger.balance_at", side_effect=AssertionError("one read per line")
+            ),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            self.assertEqual(notices.count_differences(row), 1)
+        self.assertEqual(len(queries), 1)
 
     def test_a_differing_spot_count_awaits_review(self):
         body = self.invoke(counts.spot_count, line=self.identity(3)).body

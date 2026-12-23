@@ -301,20 +301,32 @@ def count_differences(row):
     main has no reconciliation yet: #599 (PR #707) adds the review state that will refine when a
     count awaits review. Until then a finished count awaits review when this is above zero. A
     line's expected quantity is its stock group's ledger balance when it was counted (LED-3),
-    or zero for stock that had no group; the number is never shown, only counted.
+    or zero for stock that had no group; the number is never shown, only counted. The expected
+    quantities come from one query that sums each line's group up to the line's own instant, so a
+    count of any size costs the same number of reads (MAX_COUNT_LINES is 10,000).
     """
+    from django.db.models import BigIntegerField, OuterRef, Subquery, Sum
+    from django.db.models.functions import Coalesce
+
     from cya.inventory import counts, ledger
     from cya.inventory.models import InventoryCountLine
 
-    lines = counts.current_lines(
-        list(InventoryCountLine.objects.filter(count=row).select_related("balance"))
+    expected = Subquery(
+        ledger.posted_lines()
+        .filter(balance=OuterRef("balance"), effective_at__lte=OuterRef("counted_at"))
+        .order_by()
+        .values("balance")
+        .annotate(total=Sum("base_quantity"))
+        .values("total")[:1]
     )
-    differing = 0
-    for line in lines:
-        expected = 0 if line.balance is None else ledger.balance_at(line.balance, line.counted_at)
-        if line.counted_quantity != expected:
-            differing += 1
-    return differing
+    lines = counts.current_lines(
+        list(
+            InventoryCountLine.objects.filter(count=row).annotate(
+                expected_at_count=Coalesce(expected, 0, output_field=BigIntegerField())
+            )
+        )
+    )
+    return sum(1 for line in lines if line.counted_quantity != line.expected_at_count)
 
 
 def hold(receipt, hold_rows, history, *, event):
