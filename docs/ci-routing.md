@@ -212,8 +212,8 @@ in a model file, and each was closed unmerged. Neither ran the full suite.
 Both runs: `stack-neutral` passed in under a minute with `run-client-scripts=false` and
 `run-browser-smoke=false`, so the `client-scripts` and `browser-smoke` jobs and `handoff-guard`
 were skipped. The full suite on the same base ran 5,886 tests (host, 1,681 seconds), so the lane
-runs executed about 61 percent and 22 percent of the tests. The step summary of each run lists
-the lane, the labels and the shard count.
+runs executed about 61 percent and 22 percent of the tests.
+The exact routing fields of each run are recorded below with the job IDs.
 
 Job IDs (GitHub Actions job numbers):
 
@@ -223,6 +223,38 @@ Job IDs (GitHub Actions job numbers):
 - PR 761, run 51252224085: `stack-neutral` 158314099702; Django shard 1/1 158314314232;
   `handoff-guard` 158314101567, `browser-smoke` 158314316966 and `client-scripts` 158314317903
   skipped.
+
+Routing fields printed by each `stack-neutral` job ("Check changed files and choose lanes"):
+
+PR 760 (job 158304142507):
+
+```
+Lane decision: lanes vehicle_checks: cya/checks/models.py: vehicle_checks module only; vehicle_checks lane; no migration test input changed; migration_rollback tests excluded
+run-django=true
+django-mode=focused
+django-labels=cya.attention cya.checklists cya.checks cya.conditions cya.deficiencies cya.inspections cya.kits cya.obligations cya.odometer cya.operations cya.paper cya.schedules cya.seals cya.vehicle_checks.tests cya.tests.test_audit_integrity_db cya.tests.test_audit_schema cya.tests.test_cross_organization_isolation cya.tests.test_shell cya.routing.tests cya.routing.test_modules cya.view_as.test_routes cya.authorization.test_custom_role_module cya.authorization.test_custom_roles cya.live_updates.test_groups cya.live_updates.tests cya.notifications.tests cya.routing.test_module_console cya.routing.test_troubleshoot_scope cya.routing.test_troubleshoot_sections cya.routing.test_zone_changes cya.tests.test_asgi_server cya.tests.test_background_refresh cya.tests.test_core_helper_moves cya.tests.test_cross_organization_jobs cya.tests.test_cross_organization_paper cya.tests.test_home cya.tests.test_https_settings cya.tests.test_load_prepare cya.tests.test_ordered_ids cya.tests.test_rehearsal_history cya.tests.test_scenarios cya.tests.test_signin_rate_limit cya.view_as.test_live cya.view_as.tests cya.tests.test_module_installation_contract tests.test_contract_manifest tests.test_audit_enforcement tests.test_audit_grants
+django-exclude-tags=migration_rollback
+django-shard-count=4
+django-shards=[1,2,3,4]
+django-lanes=vehicle_checks
+run-client-scripts=false
+run-browser-smoke=false
+```
+
+PR 761 (job 158314099702):
+
+```
+Lane decision: lanes inventory: cya/inventory/models.py: inventory module only; inventory lane; no migration test input changed; migration_rollback tests excluded
+run-django=true
+django-mode=focused
+django-labels=cya.inventory cya.tests.test_audit_integrity_db cya.tests.test_audit_schema cya.tests.test_cross_organization_isolation cya.tests.test_shell cya.routing.tests cya.routing.test_modules cya.view_as.test_routes cya.authorization.test_custom_role_module cya.authorization.test_custom_roles cya.routing.test_module_console cya.tests.test_module_installation_contract tests.test_contract_manifest tests.test_audit_enforcement tests.test_audit_grants
+django-exclude-tags=migration_rollback
+django-shard-count=1
+django-shards=[1]
+django-lanes=inventory
+run-client-scripts=false
+run-browser-smoke=false
+```
 
 Findings from the first PR, kept because they affect how to open such a PR:
 
