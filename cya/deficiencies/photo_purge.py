@@ -25,11 +25,11 @@ from cya.deficiencies.photo_purge_spool import (
     remove_record,
     write_record,
 )
-from cya.deficiencies.stored_file_models import PhotoPurgeOutbox
 from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import Agency, RoutingPhotoPurge
 from cya.routing.modules import CORE
+from cya.stored_files.models import PhotoPurgeOutbox
 from cya.vehicle_checks.facade import PhotoPurgeDelivery
 from tools.command_identity import worker_operation_id
 
@@ -488,8 +488,8 @@ def _apply_restore_purge_page(organization_id, limit):
     from cya.core.audit_commands import Actor, Plan, run_command
     from cya.deficiencies.photo_lifecycle import _remove_purged_server_copy
     from cya.deficiencies.photo_store import PhotoStoreError, delete_file
-    from cya.deficiencies.stored_file_models import StoredFile, StoredFileEvent
     from cya.routing.schema import FENCE_MANUAL, fence_holder
+    from cya.stored_files.models import StoredFile, StoredFileEvent
     from cya.vehicle_checks.facade import DeficiencyLock, DeficiencyPhoto, DeficiencyPhotoEvent
 
     maintenance, holder = fence_holder(organization_id)
@@ -861,7 +861,7 @@ def _apply_restore_purge_page(organization_id, limit):
                     )
                     holder["outbox"] = PhotoPurgeOutbox.objects.create(
                         organization_id=organization_id,
-                        photo=photo,
+                        photo_id=photo.pk,
                         stored_file=stored_file,
                         operation_id=replay_operation_id,
                         request_actor_id=payload["request_actor_id"],

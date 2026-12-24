@@ -392,7 +392,7 @@ def purge_photo(
             PhotoPurgeOutbox.objects.create(
                 id=outbox_id,
                 organization_id=organization_id,
-                photo=photo,
+                photo_id=photo.pk,
                 stored_file=stored_file,
                 operation_id=operation_id,
                 request_actor_id=current.user.pk,

@@ -2,8 +2,8 @@
 issue #617).
 
 Every agency starts with Good, Fair, Damaged and Unserviceable (``ensure_default_conditions``;
-provisioning and ``create_organization`` call it, and migration ``0054_property_conditions_incidents``
-seeds the agencies that existed before). A seeded row carries its ``seed_key`` so seeding is
+provisioning and ``create_organization`` call it; agencies older than these values were seeded by a
+migration that issue #720 folded away). A seeded row carries its ``seed_key`` so seeding is
 idempotent and never overwrites a rename.
 
 Inventory settings at the agency root adds, renames, reorders, deactivates and reactivates

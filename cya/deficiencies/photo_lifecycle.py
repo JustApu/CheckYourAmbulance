@@ -37,9 +37,9 @@ from cya.deficiencies.photo_purge_spool import (
     replace_record,
 )
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
-from cya.deficiencies.stored_file_models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 from cya.deficiencies.stored_file_owners import lock_registered_owner
 from cya.routing.modules import CORE
+from cya.stored_files.models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 from cya.vehicle_checks.facade import (
     ACTIVE_STATUSES,
     CLOSED_ADMINISTRATOR,

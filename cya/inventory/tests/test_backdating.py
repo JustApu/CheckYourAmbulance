@@ -2,7 +2,6 @@
 AC-51(2); issue #597)."""
 
 import datetime
-import importlib
 import io
 from types import SimpleNamespace
 from unittest import mock
@@ -219,14 +218,6 @@ class BackdatingWindowTests(BackdatingCase):
             ),
             "BACKDATING_REASON_REQUIRED",
         )
-
-    def test_reverse_guard_refuses_while_a_window_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0068_backdating_window_rules")
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_window_rows(live_apps, editor)
-        self.set_window(24)
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_window_rows(live_apps, editor)
 
 
 def clock_at(instant):

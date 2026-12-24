@@ -1,7 +1,6 @@
 """Inspection item to catalog item mappings and the both-modules gate (SPEC 10.16 INT-1, INT-2,
 §3.3 row "Map an inspection item to equivalent catalog items", §3.3a; issue #610)."""
 
-import importlib
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from uuid import uuid4
@@ -154,7 +153,9 @@ class MapCommandTests(ItemCatalogMapCase):
         unmapped = self.unmap(expected_revision=1)
         again = self.map(expected_revision=2)
         rows = list(
-            InspectionItemCatalogMap.objects.filter(inspection_item=self.masks).order_by("revision")
+            InspectionItemCatalogMap.objects.filter(inspection_item_id=self.masks.pk).order_by(
+                "revision"
+            )
         )
         self.assertEqual(
             [(row.revision, row.effect) for row in rows],
@@ -561,13 +562,3 @@ class MapDatabaseTests(ItemCatalogMapCase):
                 ):
                     self.map()
         self.assertFalse(InspectionItemCatalogMap.objects.exists())
-
-    def test_the_rules_migration_refuses_to_reverse_while_mappings_exist(self):
-        rules = importlib.import_module("cya.inventory.migrations.0047_item_catalog_map_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_map_rows(live_apps, editor)
-        self.map()
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_map_rows(live_apps, editor)

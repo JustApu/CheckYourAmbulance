@@ -2,7 +2,6 @@
 10.5 IAZ-2, IAZ-5, DSC-1, AC-52 (6); issue #616)."""
 
 import datetime
-import importlib
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from uuid import uuid4
@@ -41,7 +40,6 @@ from cya.inventory.tests.test_property_incidents import IncidentCase
 from cya.inventory.tests.test_property_quantities import QuantityCase
 from cya.routing.modules import INVENTORY, test_agency_modules
 
-RULES = "cya.inventory.migrations.0066_property_audit_rules"
 SECOND = {"asset_tag": "A-101", "serial_number": "SN-101", "barcode": "BC-101"}
 
 
@@ -608,16 +606,6 @@ class AuditDatabaseTests(AuditCase):
         self.assertEqual(
             InventoryDiscrepancyEvent.objects.filter(discrepancy=discrepancy).count(), 1
         )
-
-    def test_the_reverse_guard_refuses_while_audits_exist(self):
-        from django.apps import apps as live_apps
-
-        rules = importlib.import_module(RULES)
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_audits(live_apps, editor)
-        self.open()
-        with self.assertRaisesRegex(RuntimeError, "property audits"):
-            rules.refuse_reverse_with_audits(live_apps, editor)
 
 
 class QuantityAuditTests(QuantityCase):

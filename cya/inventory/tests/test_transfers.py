@@ -1,7 +1,6 @@
 """Immediate transfers between locations (SPEC 10.8 MOV-2, MOV-3, MOV-7, LED-4, LED-5; issue #591)."""
 
 import datetime
-import importlib
 import re
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -731,18 +730,6 @@ class TransferDatabaseTests(TransferCase):
         self.assertEqual((self.balance(self.shelf), self.balance(self.cabinet)), (4, None))
         self.submit(draft)
         self.assertEqual((self.balance(self.shelf), self.balance(self.cabinet)), (2, 2))
-
-
-class TransferReverseGuardTests(TransferCase):
-    def test_the_rules_migration_refuses_to_reverse_while_transfer_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0038_transfer_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_transfer_rows(live_apps, editor)
-        self.tdraft([])
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_transfer_rows(live_apps, editor)
 
 
 class TransferPageTests(TransferCase):

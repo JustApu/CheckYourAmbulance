@@ -924,36 +924,29 @@ MariaDB DDL can leave partial changes on failure. Stop on a nonzero exit and
 inspect the migration record and schema; do not fake completion, blindly reverse
 or repeatedly restart. Rehearse the recovery on a copy first.
 
-**Migrations reset (issue #501).** The migrations were reset to fresh initial migrations in
-[issue #501](https://github.com/JustApu/CheckYourAmbulance/issues/501) (owner decision,
-2026-12-08), before the first production agency database. Each app has an initial migration and
-a `database_rules` migration, 37 in all (`cya_checks` has two initial migrations). The rules
-migration recreates what the models cannot express: organization-pair keys and foreign keys,
-CHECK constraints, triggers in their firing order, and the routing database's default
-contact-ticket retention periods. A new database built from them has the same schema as one
-migrated to the end of the old chain of 199 migrations: the PR for #501 compared every table,
-column, index, foreign key, CHECK constraint and trigger (with its order and SQL mode) on MariaDB
-10.11, and found only the two differences below; CI and the test host build it on 11.8. Building a fresh agency database took
-161 to 163 s instead of 210 to 219 s (two runs each on a local disk, MariaDB 10.11, measured for
-#501). The notes
-on individual old migrations (their build times and rehearsals) are in the history before #501.
+**Migrations reset (issues #501 and #720).** [Issue #501](https://github.com/JustApu/CheckYourAmbulance/issues/501)
+(owner decision, 2026-12-08) replaced every app's migrations with an initial migration and a
+`database_rules` migration, which recreates what the models cannot express: organization-pair keys
+and foreign keys, CHECK constraints, triggers in their firing order, and the routing database's
+default contact-ticket retention periods. [Issue #720](https://github.com/JustApu/CheckYourAmbulance/issues/720)
+did the same again for `cya_inventory` and `cya_deficiencies`: their 82 migrations became 7, in
+those two apps and the new `cya_stored_files` and `cya_module_links` ([modules](modules.md#shared-records-and-links-between-modules)).
+A new database built from them has the same tables, columns, indexes, keys, CHECK constraints and
+triggers (text, order and SQL mode) as one migrated to the end of the old chain. The notes on
+individual old migrations are in the history before each issue.
 
-**Moving a database from before the reset.** Every database created before the reset (the
-routing database, each agency database, the synthetic test agency, rehearsal databases, and any
-database restored from a backup taken before the reset) records the old migrations. The reset
-release's `migrate` moves such a record itself: when a database records every one of the 199 old
-migrations, `migrate` replaces those rows of `django_migrations` with the reset migrations, in one
-transaction, prints `replaced the record of the 199 migrations before the reset`, and then has
-nothing to apply. It changes no schema and no data. Before the move, `migrate --plan` prints that
-it would move the record and plans nothing else, and `migrate --check` prints the same and exits 1;
+**Moving a database from before the reset.** Every existing database (the routing database, each
+agency database, the synthetic test agency, and any restored from an earlier backup) records the
+old migrations. The reset release's `migrate` moves such a record itself: when a database records
+exactly the 82 old migrations of the two apps and its whole schema has a fingerprint frozen in
+`cya/routing/migration_reset.py`, `migrate` replaces those rows of `django_migrations` with the 7
+reset migrations, in one transaction, and prints `replaced the record of the 82 migrations before
+the reset`. It changes no schema and no other data. Before the move, `migrate --plan` prints that it
+would move the record and plans nothing else, and `migrate --check` prints the same and exits 1;
 after it, both report nothing to apply. So the usual commands move each database as they reach it:
 
-1. **First, finish the old chain.** With the last release before the reset (main at `723aa1a`;
-   migrations were frozen from then until #501 merged, so a later main commit before it records
-   the same 199), run `migrate --database routing` and `migrate_agencies` as usual, so every
-   database records all 199 migrations. A release older than that lacks the
-   last ones (for example the zone-change and provisioning tables): skip this step and the reset
-   release's `migrate` refuses the database.
+1. **First, finish the old chain.** With the last release before the reset, run
+   `migrate --database routing` and `migrate_agencies` as usual, so every database records all 82.
 2. **Then deploy the reset release** and run, as the schema owner, `migrate --database routing`,
    then `migrate_agencies`. Each agency's `migrate` moves its record, and lowering the fence
    records the reset migrations in its routing row, so the agency is current (TEN-11). Then run
@@ -961,38 +954,37 @@ after it, both report nothing to apply. So the usual commands move each database
    `for_agencies --all-agencies --include-suspended -- verify_audit_schema`, and the runtime
    checks.
 
-A database whose record stops earlier in the old chain, or holds a migration in neither list, is
-refused (`records 150 of the 199 migrations before the reset ...; the first missing is ...`) and
-left unchanged; for an agency, its fence stays on, as for any failed migration. Migrate it to the
-end of the old chain with the last release before the reset, then run the reset release's
-`migrate` again. A backup taken before the reset is restored the same way: restore it, finish
-its old chain if needed, then release it as for any restore, with the reset release:
+Any other old database is refused with its record and schema unchanged; for an agency, its fence
+stays on, as for any failed migration. `migrate_agencies` prints the reason under the agency it
+failed for, and `--plan` and `--check` report it too:
+
+- `records 74 of the 82 migrations before the reset (issue #720); the first missing is ...`:
+  migrate it to the end of the old chain with the last release before the reset, then run the
+  reset release's `migrate` again.
+- `its schema is not the one the reset migrations build`: compare it with a database the last
+  release before the reset built (`manage.py schema_fingerprint --compare`) and find the cause.
+- `records migrations from before the reset of issue #501`: it is never moved two resets at once.
+  Migrate it with the last release before the issue #720 reset first, which moves it over the first
+  reset and to the end of the chain.
+
+A backup taken before the reset is restored the same way: restore it, finish its old chain if
+needed, then release it as for any restore, with the reset release:
 `agency_maintenance --agency <id> --restore-done`, then `for_agencies --agency <id> -- migrate`
 (which moves the record), then `deliver_routing_audit --reconcile-agency <id>`, then
 `agency_maintenance --agency <id> --off`.
 
-**A later reset of some apps** ([issue #720](https://github.com/JustApu/CheckYourAmbulance/issues/720)). `cya/routing/migration_reset.py`
-can also move a record for a reset of `cya_inventory` and `cya_deficiencies`, but that reset is not
-registered yet, so this release's `migrate` does nothing new. Once a release registers it,
-`migrate` moves a database only when it records exactly the old migrations of those apps and its
-whole schema has a fingerprint frozen in that release: a new database's, or that of an agency
-database the issue #501 reset moved (the differences are listed below). Any other old database is refused with
-its record and schema unchanged, for example `records 74 of the 82 migrations before the reset
-(issue #720); the first missing is ...`, and the message names the release to install first.
-`migrate_agencies` prints that message under the agency it failed for, and `--plan` and `--check`
-report it too. A database from before the issue #501 reset is refused, not moved one step.
-
 **The synthetic source database.** `copy_synthetic_database` migrates each copy it makes (step
 5), and its source (`cya`) is never migrated itself, so its record stays where the release that
 last wrote it left it, part way along the old chain. From the reset release on, the copy refuses
-such a source in step 1, before writing anything (`the source records only part of the
-migrations before the reset`). A synthetic test agency copied before the reset is an agency
+such a source in step 1, before writing anything (`the source does not record every migration
+before the reset`). A synthetic test agency copied before the reset is an agency
 database like any other and moves in step 2. To make a new copy after the reset, the source must
 first record the whole old chain; otherwise copy it with the last release before the reset, then
 deploy the reset release.
 
-**Differences from a new database.** A moved database keeps two harmless differences, both left
-by the old chain's workarounds for changing existing tables:
+**Differences from a new database.** An agency database that the issue #501 reset moved keeps two
+harmless differences, both left by the old chain's workarounds for changing existing tables. Its
+fingerprint therefore differs from a newer database's, and the issue #720 move accepts either:
 - `kit_definition.presence_item_id` is nullable, with the CHECK
   `cya_kit_definition_presence_item_set` requiring a value; a new database declares it `NOT NULL`
   and has the same CHECK.

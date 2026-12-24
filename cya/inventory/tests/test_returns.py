@@ -1,6 +1,5 @@
 """Supply returns (SPEC 10.8 MOV-9, 10.7 LED-2, CST-1, LOT-1, LOT-3; issue #593)."""
 
-import importlib
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from uuid import uuid4
@@ -478,18 +477,6 @@ class ReturnDatabaseTests(ReturnCase):
             with self.assertRaises(DatabaseError):
                 self.give_back([self.rline(1, overdrawn)], self.linked(draft))
         self.assertEqual(InventoryReturnLine.objects.count(), 1)
-
-
-class ReturnReverseGuardTests(ReturnCase):
-    def test_the_rules_migration_refuses_to_reverse_while_return_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0036_return_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_return_rows(live_apps, editor)
-        self.give_back([self.rline(1)])
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_return_rows(live_apps, editor)
 
 
 class ReturnPageTests(ReturnCase):

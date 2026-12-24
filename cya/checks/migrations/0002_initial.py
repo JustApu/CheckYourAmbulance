@@ -13,7 +13,7 @@ class Migration(migrations.Migration):
         ("cya_checks", "0001_initial"),
         ("cya_conditions", "0001_initial"),
         ("cya_core", "0001_initial"),
-        ("cya_deficiencies", "0001_initial"),
+        ("cya_deficiencies", "0001_initial_reset"),
     ]
 
     operations = [

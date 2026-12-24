@@ -24,7 +24,6 @@ from cya.accounts.models import Organization
 from cya.authorization.persistence import digest
 from cya.core.audit_commands import Actor, Plan, run_command
 from cya.deficiencies.photo_store import PhotoStoreError
-from cya.deficiencies.stored_file_models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 from cya.inventory.incident_files import PURGE, REMOVE, TARGET
 from cya.inventory.models import (
     PropertyIncident,
@@ -32,6 +31,7 @@ from cya.inventory.models import (
     PropertyIncidentFileEvent,
 )
 from cya.routing.modules import CORE
+from cya.stored_files.models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 from cya.vehicle_checks.facade import PhotoPurgeDelivery
 from tools.command_identity import worker_operation_id
 
@@ -236,7 +236,7 @@ def _record_purge(organization_id, payload, source_operation_id, recorded_at):
             )
             outbox = PhotoPurgeOutbox.objects.create(
                 organization_id=organization_id,
-                incident_file=locked,
+                incident_file_id=locked.pk,
                 stored_file=stored_file,
                 operation_id=operation_id,
                 request_actor_id=payload["request_actor_id"],

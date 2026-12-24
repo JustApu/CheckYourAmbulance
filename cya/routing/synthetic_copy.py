@@ -186,10 +186,10 @@ def source_agency_id(source):
 
 
 def check_source_record(source):
-    """Refuse a source whose migration record the copy's migrate would refuse (issue #501).
+    """Refuse a source whose migration record the copy's migrate would refuse (issue #720).
 
     Step 5 migrates the copy, and since the migrations reset the copy's migrate can only move a
-    record that holds the whole old chain. A source last migrated part way along it would be
+    record that holds the whole old chain. A source last migrated before its end would be
     dumped and loaded only for step 5 to fail, so it is refused here, before anything is written.
     """
     from cya.routing.migration_reset import refusal
@@ -197,7 +197,7 @@ def check_source_record(source):
     applied = set(_rows(f"SELECT app, name FROM {quote_identifier(source)}.`django_migrations`"))
     if refusal("the source", applied):
         raise CopyRefused(
-            "the source records only part of the migrations before the reset (issue #501); "
+            "the source does not record every migration before the reset (issue #720); "
             "copy it with the last release before the reset"
         )
 

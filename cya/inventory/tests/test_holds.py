@@ -1,7 +1,6 @@
 """Stock holds, usability and disposal (SPEC 10.8 MOV-12, issue #595)."""
 
 import datetime
-import importlib
 from unittest import mock
 from uuid import uuid4
 
@@ -607,38 +606,6 @@ class HoldCommandTests(HoldCase):
             self.assertRaisesRegex(DatabaseError, "append-only table"),
         ):
             StockHold.objects.filter(pk=placed["hold_ids"][0]).update(reason="changed")
-
-    def test_the_reverse_drops_every_check_and_trigger_it_creates(self):  # issue #703
-        rules = importlib.import_module("cya.inventory.migrations.0053_stock_hold_rules")
-        hold_sql = [s for s in rules.SQL if s not in rules.AUDIT_SQL]
-        created = [s.split("`")[1] for s in hold_sql if s.startswith("CREATE TRIGGER")]
-        checks = [s.split("`")[3] for s in hold_sql if " CHECK " in s]
-        self.assertEqual(len(created), 6)
-        self.assertEqual(len(checks), 8)
-        drops = [
-            s for s in rules.REVERSE_SQL if s.startswith(("DROP TRIGGER", "ALTER TABLE `stock"))
-        ]
-        for name in created + checks:
-            with self.subTest(name):
-                self.assertTrue(any(f"`{name}`" in s for s in drops))
-        # The audit guard is restored by AUDIT_REVERSE_SQL and never dropped afterwards.
-        audit_triggers = [
-            s.split()[2].strip("`") for s in rules.AUDIT_SQL if s.startswith("CREATE TRIGGER")
-        ]
-        self.assertTrue(audit_triggers)
-        for name in audit_triggers:
-            last = max(index for index, s in enumerate(rules.REVERSE_SQL) if name in s)
-            self.assertTrue(rules.REVERSE_SQL[last].lstrip().startswith("CREATE TRIGGER"))
-
-    def test_reverse_guard_refuses_while_hold_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0053_stock_hold_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_hold_rows(live_apps, editor)
-        self.place(scope="AGENCY")
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_hold_rows(live_apps, editor)
 
 
 class HoldPageTests(HoldCase):

@@ -36,7 +36,6 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
-from cya.deficiencies.stored_file_models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 from cya.inventory import property as assets
 from cya.inventory.incidents import _incident, _run, _subject_home, is_own
 from cya.inventory.models import (
@@ -46,6 +45,7 @@ from cya.inventory.models import (
     PropertyIncidentFile,
     PropertyIncidentFileEvent,
 )
+from cya.stored_files.models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 
 ADD = "PROPERTY_INCIDENT_FILE_ADD"
 REMOVE = "PROPERTY_INCIDENT_FILE_REMOVE"
@@ -379,7 +379,7 @@ def purge_file(*, file_id, reason, **context):
             )
             PhotoPurgeOutbox.objects.create(
                 organization_id=org_id,
-                incident_file=locked,
+                incident_file_id=locked.pk,
                 stored_file=stored_file,
                 operation_id=context["operation_id"],
                 request_actor_id=current.user.pk,

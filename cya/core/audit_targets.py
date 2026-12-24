@@ -1,8 +1,8 @@
 """The audit event target list: the one source of the ``audit_target`` CHECK and the target half of
 the ``cya_audit_attribution_bi`` trigger (issue #767, part 3 of issue #720).
 
-Django-free. ``AUDIT_TARGETS`` lists every audit target type once, in the order inventory 0068
-writes them, with the table it must exist in and the module that owns it (``core``, ``shared`` for
+Django-free. ``AUDIT_TARGETS`` lists every audit target type once, in the order the
+stored guard lists them, with the table it must exist in and the module that owns it (``core``, ``shared`` for
 the stored-file records, or a module key). ``render_check`` and ``render_guard`` return the CHECK
 clause and the trigger statement for a set of modules, so a database that installs only some modules
 never names another module's table. A new audit target is a list entry plus one
@@ -29,7 +29,7 @@ SHARED = "shared"
 VEHICLE_CHECKS = "vehicle_checks"
 INVENTORY = "inventory"
 
-# The order is inventory 0068's, which the byte-for-byte test pins.
+# The order is the stored CHECK's and trigger's: a change here needs a SyncAuditTargetGuard migration.
 AUDIT_TARGETS: tuple[AuditTarget, ...] = (
     AuditTarget("USER", CORE, "`user`", "u"),
     AuditTarget("ORGANIZATION", CORE, None),

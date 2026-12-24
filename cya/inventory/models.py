@@ -2008,9 +2008,7 @@ class PropertyAssignment(models.Model):
     recipient = models.ForeignKey(
         Recipient, null=True, on_delete=models.PROTECT, related_name="property_assignments"
     )
-    vehicle = models.ForeignKey(
-        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
-    )
+    vehicle_id = IdentityIDField(null=True)
     vehicle_text = models.CharField(max_length=MAX_ASSIGNMENT_VEHICLE_TEXT, default="", blank=True)
     location = models.ForeignKey(
         StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
@@ -2052,7 +2050,7 @@ class PropertyAssignment(models.Model):
                     models.Q(
                         assignee_kind="RECIPIENT",
                         recipient__isnull=False,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         vehicle_text="",
                         location__isnull=True,
                         target_asset__isnull=True,
@@ -2060,7 +2058,7 @@ class PropertyAssignment(models.Model):
                     | models.Q(
                         assignee_kind="VEHICLE",
                         recipient__isnull=True,
-                        vehicle__isnull=False,
+                        vehicle_id__isnull=False,
                         vehicle_text="",
                         location__isnull=True,
                         target_asset__isnull=True,
@@ -2068,7 +2066,7 @@ class PropertyAssignment(models.Model):
                     | models.Q(
                         assignee_kind="VEHICLE",
                         recipient__isnull=True,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         vehicle_text__regex=r"\S",
                         location__isnull=True,
                         target_asset__isnull=True,
@@ -2076,7 +2074,7 @@ class PropertyAssignment(models.Model):
                     | models.Q(
                         assignee_kind="LOCATION",
                         recipient__isnull=True,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         vehicle_text="",
                         location__isnull=False,
                         target_asset__isnull=True,
@@ -2084,7 +2082,7 @@ class PropertyAssignment(models.Model):
                     | models.Q(
                         assignee_kind="ASSET",
                         recipient__isnull=True,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         vehicle_text="",
                         location__isnull=True,
                         target_asset__isnull=False,
@@ -2517,7 +2515,7 @@ class PropertyIncidentFile(models.Model):
     organization = organization_fk()
     incident = models.ForeignKey(PropertyIncident, on_delete=models.PROTECT, related_name="files")
     stored_file = models.OneToOneField(
-        "cya_deficiencies.StoredFile", on_delete=models.PROTECT, related_name="+"
+        "cya_stored_files.StoredFile", on_delete=models.PROTECT, related_name="+"
     )
     command = models.ForeignKey(
         "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
@@ -2711,9 +2709,7 @@ class InventoryWithdrawal(models.Model):
     custom_destination = models.ForeignKey(
         InventoryDestination, null=True, on_delete=models.PROTECT, related_name="+"
     )
-    vehicle = models.ForeignKey(
-        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
-    )
+    vehicle_id = IdentityIDField(null=True)
     destination_text = models.CharField(
         max_length=MAX_WITHDRAWAL_DESTINATION_TEXT, default="", blank=True
     )
@@ -2728,9 +2724,7 @@ class InventoryWithdrawal(models.Model):
     # SPEC 10.16 INT-3 (issue #610): the problem a restocking withdrawal was started from, set
     # only when it is created and never changed. It goes to that problem's vehicle. Nothing here
     # changes the problem (INT-4); migration 0042 holds the link, its tenant and its vehicle.
-    deficiency = models.ForeignKey(
-        "cya_deficiencies.Deficiency", null=True, on_delete=models.PROTECT, related_name="+"
-    )
+    deficiency_id = IdentityIDField(null=True)
 
     class Meta:
         db_table = "inventory_withdrawal"
@@ -2749,31 +2743,31 @@ class InventoryWithdrawal(models.Model):
                     models.Q(
                         destination="CUSTOM",
                         custom_destination__isnull=False,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         destination_text="",
                     )
                     | models.Q(
                         destination="AMBULANCE",
                         custom_destination__isnull=True,
-                        vehicle__isnull=False,
+                        vehicle_id__isnull=False,
                         destination_text="",
                     )
                     | models.Q(
                         destination="AMBULANCE",
                         custom_destination__isnull=True,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         destination_text__regex=r"\S",
                     )
                     | models.Q(
                         destination="OTHER",
                         custom_destination__isnull=True,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         destination_text__regex=r"\S",
                     )
                     | models.Q(
                         destination__in=("TRAINING", "STATION", "EVENT", "DONATION"),
                         custom_destination__isnull=True,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         destination_text="",
                     )
                 ),
@@ -2796,8 +2790,8 @@ class InventoryWithdrawal(models.Model):
             # INT-3: a withdrawal linked to a problem goes to an ambulance chosen from the
             # vehicles; the rules migration checks that it is the problem's vehicle.
             models.CheckConstraint(
-                condition=models.Q(deficiency__isnull=True)
-                | models.Q(destination="AMBULANCE", vehicle__isnull=False),
+                condition=models.Q(deficiency_id__isnull=True)
+                | models.Q(destination="AMBULANCE", vehicle_id__isnull=False),
                 name="inv_withdrawal_link_vehicle",
             ),
         ]
@@ -3395,9 +3389,7 @@ class InventoryReturn(models.Model):
     custom_destination = models.ForeignKey(
         InventoryDestination, null=True, on_delete=models.PROTECT, related_name="+"
     )
-    vehicle = models.ForeignKey(
-        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
-    )
+    vehicle_id = IdentityIDField(null=True)
     source_text = models.CharField(max_length=MAX_RETURN_SOURCE_TEXT, default="", blank=True)
     notes = models.TextField(default="", blank=True)
     withdrawal = models.ForeignKey(
@@ -3422,31 +3414,31 @@ class InventoryReturn(models.Model):
                     models.Q(
                         source="CUSTOM",
                         custom_destination__isnull=False,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         source_text="",
                     )
                     | models.Q(
                         source="AMBULANCE",
                         custom_destination__isnull=True,
-                        vehicle__isnull=False,
+                        vehicle_id__isnull=False,
                         source_text="",
                     )
                     | models.Q(
                         source="AMBULANCE",
                         custom_destination__isnull=True,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         source_text__regex=r"\S",
                     )
                     | models.Q(
                         source="OTHER",
                         custom_destination__isnull=True,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         source_text__regex=r"\S",
                     )
                     | models.Q(
                         source__in=("TRAINING", "STATION", "EVENT", "DONATION"),
                         custom_destination__isnull=True,
-                        vehicle__isnull=True,
+                        vehicle_id__isnull=True,
                         source_text="",
                     )
                 ),
@@ -4257,9 +4249,7 @@ class InspectionItemCatalogMap(models.Model):
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
-    inspection_item = models.ForeignKey(
-        "cya_checklists.Item", on_delete=models.PROTECT, related_name="+"
-    )
+    inspection_item_id = IdentityIDField()
     catalog_item = models.ForeignKey(
         CatalogItem, on_delete=models.PROTECT, related_name="inspection_item_maps"
     )
@@ -4285,7 +4275,7 @@ class InspectionItemCatalogMap(models.Model):
             models.UniqueConstraint(
                 fields=[
                     "organization",
-                    "inspection_item",
+                    "inspection_item_id",
                     "catalog_item",
                     "variant_key",
                     "revision",
@@ -4697,9 +4687,7 @@ def _audit_scope_fields():
         "location": models.ForeignKey(
             StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
         ),
-        "vehicle": models.ForeignKey(
-            "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
-        ),
+        "vehicle_id": IdentityIDField(null=True),
         "vehicle_text": models.CharField(
             max_length=MAX_ASSIGNMENT_VEHICLE_TEXT,
             default="",
@@ -4720,7 +4708,7 @@ def _audit_scope_one(prefix):
     narrowings = [
         ~models.Q(category=""),
         models.Q(location__isnull=False),
-        models.Q(vehicle__isnull=False) | ~models.Q(vehicle_text=""),
+        models.Q(vehicle_id__isnull=False) | ~models.Q(vehicle_text=""),
         models.Q(custodian__isnull=False),
         models.Q(responsible__isnull=False),
     ]
@@ -4730,7 +4718,7 @@ def _audit_scope_one(prefix):
     return [
         models.CheckConstraint(condition=allowed, name=f"{prefix}_scope_one"),
         models.CheckConstraint(
-            condition=models.Q(vehicle__isnull=True) | models.Q(vehicle_text=""),
+            condition=models.Q(vehicle_id__isnull=True) | models.Q(vehicle_text=""),
             name=f"{prefix}_scope_vehicle",
         ),
     ]
@@ -4924,9 +4912,7 @@ class PropertyAuditExpected(models.Model):
     responsible = models.ForeignKey(
         Recipient, null=True, on_delete=models.PROTECT, related_name="+"
     )
-    vehicle = models.ForeignKey(
-        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
-    )
+    vehicle_id = IdentityIDField(null=True)
     vehicle_text = models.CharField(
         max_length=MAX_ASSIGNMENT_VEHICLE_TEXT, default="", blank=True, db_collation="utf8mb4_bin"
     )
@@ -5002,9 +4988,7 @@ class PropertyAuditFinding(models.Model):
     found_recipient = models.ForeignKey(
         Recipient, null=True, on_delete=models.PROTECT, related_name="+"
     )
-    found_vehicle = models.ForeignKey(
-        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
-    )
+    found_vehicle_id = IdentityIDField(null=True)
     damaged = models.BooleanField(default=False)
     note = models.TextField(default="", blank=True)
     condition = models.ForeignKey(
@@ -5054,7 +5038,7 @@ class PropertyAuditFinding(models.Model):
                 | models.Q(
                     found_location__isnull=True,
                     found_recipient__isnull=True,
-                    found_vehicle__isnull=True,
+                    found_vehicle_id__isnull=True,
                     damaged=False,
                     condition__isnull=True,
                     replaces__isnull=True,
@@ -5068,7 +5052,7 @@ class PropertyAuditFinding(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(found_recipient__isnull=True)
-                | models.Q(found_vehicle__isnull=True),
+                | models.Q(found_vehicle_id__isnull=True),
                 name="prop_audit_fnd_holder",
             ),
         ]

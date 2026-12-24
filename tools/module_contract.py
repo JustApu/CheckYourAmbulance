@@ -18,6 +18,7 @@ MANIFEST_FIELDS = frozenset(
     {
         "key",
         "paths",
+        "install",
         "tests",
         "core_tests",
         "shards",
@@ -132,6 +133,7 @@ def load_manifest(path, *, root=None, module_keys=(), max_shards=4):
 
     for field in (
         "paths",
+        "install",
         "tests",
         "core_tests",
         "integration_tests",
@@ -142,6 +144,10 @@ def load_manifest(path, *, root=None, module_keys=(), max_shards=4):
         _expect_tuple_strings(manifest[field], field)
     if not manifest["paths"]:
         raise ManifestError("manifest field 'paths' must not be empty")
+    for app in manifest["install"]:
+        package = f"{'/'.join(app.split('.')[:2])}/"
+        if not app.startswith("cya.") or package not in manifest["paths"]:
+            raise ManifestError(f"install names an app outside the module's paths: {app!r}")
     if type(manifest["shards"]) is not int or not 1 <= manifest["shards"] <= max_shards:
         raise ManifestError(f"manifest field 'shards' must be between 1 and {max_shards}")
 
@@ -986,7 +992,7 @@ def load_schema_links(root, module_keys):
     """Read each module registry's literal SCHEMA_LINKS without importing the registry.
 
     Returns {provider key: ({"from", "target", "spec"}, ...)}. An entry names the owner that links
-    to the provider (a module key or "shared"), the lower-case model string ("cya_app.model") or
+    to the provider (a module key, "shared", or "full" for cya/module_links/), the lower-case model string ("cya_app.model") or
     app label ("cya_app") it links to, and the SPEC feature that needs the link.
     """
     root = Path(root)

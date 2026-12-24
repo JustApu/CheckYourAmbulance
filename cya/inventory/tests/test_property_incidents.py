@@ -1,7 +1,6 @@
 """Property condition values and incidents (SPEC 10.13 PROP-12, 10.5 IAZ-2, IAZ-5, OQ-110;
 issue #617 part A)."""
 
-import importlib
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from uuid import uuid4
@@ -41,8 +40,6 @@ from cya.inventory.tests.test_property_quantities import QuantityCase
 from cya.routing.modules import INVENTORY, test_agency_modules
 from cya.testing.assignments import record_assignment
 from cya.testing.property import record_asset
-
-RULES = "cya.inventory.migrations.0055_property_condition_incident_rules"
 
 
 class IncidentCase(PropertyCase):
@@ -460,16 +457,6 @@ class IncidentCommandTests(IncidentCase):
                     reported_by=self.admin,
                     reported_at=row.reported_at,
                 )
-
-    def test_the_reverse_guard_refuses_while_incidents_exist(self):
-        from django.apps import apps as live_apps
-
-        rules = importlib.import_module(RULES)
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_incident_rows(live_apps, editor)
-        self.report()
-        with self.assertRaisesRegex(RuntimeError, "property_incident"):
-            rules.refuse_reverse_with_incident_rows(live_apps, editor)
 
 
 class IncidentTenantTests(IncidentCase):

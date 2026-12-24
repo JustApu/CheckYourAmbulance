@@ -426,17 +426,17 @@ class SyntheticCopyTests(RoutingAuditCleanup, TransactionTestCase):
         with self.assertRaisesRegex(synthetic_copy.CopyRefused, "exactly one organization"):
             synthetic_copy.copy(self.request())
         self.sql(f"DELETE FROM `{self.source}`.`organization` WHERE name = 'Second'")
-        # A source last migrated part way along the chain before the reset (issue #501): its
+        # A source last migrated part way along the chain before the reset (issue #720): its
         # copy's migrate would refuse it, so the copy is refused before anything is written.
         self.sql(
             f"INSERT INTO `{self.source}`.`django_migrations` (app, name, applied) "
-            "VALUES ('cya_routing', '0021_zone_change_notice', NOW())"
+            "VALUES ('cya_inventory', '0068_backdating_window_rules', NOW())"
         )
-        with self.assertRaisesRegex(synthetic_copy.CopyRefused, "part of the migrations"):
+        with self.assertRaisesRegex(synthetic_copy.CopyRefused, "does not record every migration"):
             synthetic_copy.check_ready(self.request())
         self.sql(
             f"DELETE FROM `{self.source}`.`django_migrations` "
-            "WHERE name = '0021_zone_change_notice'"
+            "WHERE name = '0068_backdating_window_rules'"
         )
         self.assert_nothing_left(before, old_grants)
 

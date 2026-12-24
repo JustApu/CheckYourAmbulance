@@ -54,6 +54,10 @@ if "*" in ALLOWED_HOSTS:
         "CYA_ALLOWED_HOSTS must be explicit so WebSocket origins can be checked."
     )
 
+if os.environ.get("CYA_SCOPED_MODULE"):
+    # Every agency database holds every module; cya.testing.scoped_settings is for tests only.
+    raise ImproperlyConfigured("CYA_SCOPED_MODULE is for cya.testing.scoped_settings only.")
+
 INSTALLED_APPS = [
     "channels",
     # Agencies and the routing database; per-agency database selection (SPEC 9.0.0 §17.9, #363).
@@ -77,6 +81,8 @@ INSTALLED_APPS = [
     "cya.notifications",
     "cya.obligations",
     "cya.checks",
+    # The stored-file records the modules share (issue #720).
+    "cya.stored_files",
     "cya.deficiencies",
     "cya.attention",
     "cya.odometer",
@@ -85,6 +91,8 @@ INSTALLED_APPS = [
     "cya.paper",
     "cya.inspections",
     "cya.inventory.apps.InventoryConfig",
+    # The foreign keys and trigger rules between modules (issue #720).
+    "cya.module_links",
     "cya.shell",
     "cya.contact",
 ]

@@ -1,6 +1,5 @@
 """Withdrawals and custom destinations (SPEC 10.8 MOV-2 to MOV-6, LED-5, DSC-1; issue #590)."""
 
-import importlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from unittest import mock
@@ -760,18 +759,6 @@ class WithdrawalDatabaseTests(WithdrawalCase):
             event.save(force_insert=True)
 
 
-class WithdrawalReverseGuardTests(WithdrawalCase):
-    def test_the_rules_migration_refuses_to_reverse_while_withdrawal_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0031_withdrawal_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_withdrawal_rows(live_apps, editor)
-        self.wdraft([])
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_withdrawal_rows(live_apps, editor)
-
-
 class WithdrawalPageTests(WithdrawalCase):
     def call(self, view, user, method="get", data=None, **kwargs):
         factory = RequestFactory()
@@ -1260,19 +1247,6 @@ class LinkedWithdrawalDatabaseTests(LinkedCase):
             (row.deficiency_id, row.vehicle_id, row.revision),
             (deficiency.pk, deficiency.vehicle_id, 1),
         )
-
-    def test_the_rules_migration_refuses_to_reverse_while_a_link_exists(self):
-        rules = importlib.import_module(
-            "cya.inventory.migrations.0049_withdrawal_deficiency_link_rules"
-        )
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_links(live_apps, editor)
-        self.map()
-        self.linked(self.problem())
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_links(live_apps, editor)
 
 
 class LinkedPageTests(LinkedCase):

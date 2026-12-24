@@ -17,16 +17,50 @@ application imports use dotted paths and are resolved only when the integration 
 keys or marks fail collection instead of silently overriding another module.
 
 Inventory's `cya.inventory.facade` exposes grant, access, and role helpers to its registry and
-to other modules. Core reaches Inventory only through the collected registry hooks. Inventory
-migration dependencies and Django app installation remain intact; module ownership does not imply
-optional installation.
+to other modules. Core reaches Inventory only through the collected registry hooks. Every service
+installs every module; module ownership does not imply optional installation.
+
+## Shared records and links between modules
+
+Two apps let each module's tables be built without the other's
+([issue #720](https://github.com/JustApu/CheckYourAmbulance/issues/720)):
+
+- `cya_stored_files` (`cya/stored_files/`, shared) owns the records both modules use:
+  `stored_file`, `stored_file_event` and `photo_purge_outbox`. It depends on core only.
+  `cya.deficiencies.models` still exports the three models.
+- `cya_module_links` (`cya/module_links/`) has no models. It depends on both modules and holds every
+  foreign key from one module's table, or a shared table, to the other module's, and the full text
+  of the four triggers that read another module's table.
+
+A module's model names another module's row by a plain identifier (`vehicle_id`, `deficiency_id`,
+`inspection_item_id`, `photo_id`, `incident_file_id`), never by a relation, so the ORM neither
+follows nor checks it. The command that writes the row checks it, and in the database the
+`cya_module_links` keys do. A new link between modules is a key or trigger in a `cya_module_links`
+migration that depends on both.
+
+A trigger that reads another module's table has two forms, because MariaDB refuses an insert when the
+trigger's condition names a missing table, even if that part of the condition is not needed. The
+owning app installs a narrower form that refuses the cross-module case: a withdrawal linked to a
+problem, and the purge of an incident file. `cya_module_links` replaces it with the full text. Both
+apps are in every service, so every service runs the full text.
+
+`cya.testing.scoped_settings` installs core, `cya_stored_files` and the one module named by
+`CYA_SCOPED_MODULE`, taken from the manifests' `install` lists. It is for tests: it needs
+`CYA_DEBUG=1`, and `cya.settings` refuses to start when the variable is set. In such an install
+Inventory's lookups on `cya.vehicle_checks.facade` find nothing, and a purge of an incident file
+does not work, because `photo_purge_delivery` belongs to Ambulance checks.
+
+Comments, documents and release notes that name a `cya_inventory` or `cya_deficiencies` migration by
+its number, such as `0047_item_catalog_map_rules`, mean the migrations before issue #720 replaced
+them. Their rules are now in each app's `0002_database_rules_reset`, and their text is in the
+repository history before that change.
 
 ## Manifests and ownership
 
 Each module manifest is a literal `MANIFEST` dictionary at `cya/<key>/manifest.py`. The static
 loader in `tools/module_contract.py` parses it with Python's AST and `ast.literal_eval`; it does
 not execute module code. It validates paths, tests, documents, UI routes, migration inputs, host
-checks, and the declared `uses` providers and `integration_tests`. `tools/module_ownership.py` is also literal metadata:
+checks, the module's `INSTALLED_APPS` entries (`install`), and the declared `uses` providers and `integration_tests`. `tools/module_ownership.py` is also literal metadata:
 it assigns repository paths to core, shared, tooling, neutral, full-suite, and module owners and
 records permitted core and full-suite consumers.
 
@@ -99,7 +133,7 @@ Every other dependency needs a declaration, and a module-to-module dependency ne
   them. The `uses` of Inventory and Ambulance checks for each other are empty today.
 - A model string, `apps.get_model` call or migration dependency that crosses owners must also be
   listed in the provider registry's `SCHEMA_LINKS`, a literal tuple of `{"from", "target", "spec"}`
-  entries: `from` is the linking module or `shared`, `target` is the lower-case model string or
+  entries: `from` is the linking module, `shared`, or `full` for `cya/module_links/`, `target` is the lower-case model string or
   app label, and `spec` names the SPEC feature that needs the link. The loader reads it with the
   AST, and a test fails for an entry that no scanned edge uses.
 - A core test that imports module code is listed in that module's `integration_tests`; CI runs it
@@ -119,15 +153,14 @@ without Django, and module app labels agree with the migration graph.
 target type, its table and alias, and its owner: `core`, `shared` (the stored-file records) or a
 module key. `render_check` and `render_guard` return the `audit_event.audit_target` CHECK clause
 and the `cya_audit_attribution_bi` statement for core, shared and a set of modules, so the render
-for one module never names another module's table. The full render equals the text inventory 0068
-wrote, and a test fails when the list and the module registries' `AUDIT_TARGET_MODELS` disagree.
+for one module never names another module's table. A test compares the full render with the stored
+text, and another fails when the list and the module registries' `AUDIT_TARGET_MODELS` disagree.
 
 A new audit target is a list entry plus one `SyncAuditTargetGuard` operation
 (`cya/core/audit_guard_operation.py`) in the migration that creates its table. The operation
 renders for the modules whose tables exist, compares the result with the stored CHECK and trigger
 text, and replaces only what differs; on a database that already matches it runs no DDL. Its
-reverse takes `reverse_modules`. Existing migrations are not rewritten: `_latest` chains stay as
-they are until a later issue moves them.
+reverse takes `reverse_modules`.
 
 ## Test routing
 
