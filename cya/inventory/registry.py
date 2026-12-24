@@ -354,6 +354,7 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "PROPERTY_AUDIT": "cya.inventory.models.PropertyAudit",
         "PROPERTY_AUDIT_SCHEDULE": "cya.inventory.models.PropertyAuditSchedule",
         "INVENTORY_BACKDATING_WINDOW": "cya.inventory.models.InventoryBackdatingWindow",
+        "INVENTORY_ALERT_STATE": "cya.inventory.models.InventoryAlertState",
     }
 )
 
@@ -410,6 +411,7 @@ APPEND_ONLY_TABLES = frozenset(
         "property_audit_resolution",  # issue #616: how a finding was reconciled (PROP-11)
         "property_audit_event",  # issue #616: audit history (PROP-10, AUD-1)
         "property_audit_schedule_event",  # issue #616: schedule history (PROP-10, AUD-1)
+        "inventory_alert_state",  # issue #602 Part B: condition state, immutable once written
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -469,6 +471,7 @@ TEST_TRUNCATE_TABLES = (
     "property_audit_finding",
     "property_audit_expected",
     "property_audit",
+    "inventory_alert_state",
     "property_audit_schedule_event",
     "property_audit_schedule",
     "inspection_item_catalog_map",
@@ -562,6 +565,12 @@ NOTIFICATION_EVENTS = frozenset(
         "inventory.assignment_returned",
         "inventory.incident_reported",
         "inventory.incident_resolved",
+        "inventory.stock_below_minimum",
+        "inventory.stock_above_maximum",
+        "inventory.expiry_warning",
+        "inventory.stock_expired",
+        "inventory.property_audit_due",
+        "inventory.property_audit_overdue",
     }
 )
 COMBINED = {

@@ -4638,6 +4638,68 @@ class StockThresholdEvent(models.Model):
         return f"StockThresholdEvent {self.event_type} #{self.sequence} ({self.pk})"
 
 
+# Inventory alert state (SPEC IRP-1, NOT-6; issue #602 Part B). The last notified state for each
+# condition. A missing row means the condition was not active (or never observed); an active row
+# records when the condition became active and its digest. An hourly job, notify_inventory_conditions,
+# monitors the current state of each condition type and sends a notification only when the state
+# transitions from inactive to active. When the condition clears (inactive) and reactivates, it
+# sends again. The state table keeps track so no duplicate notices are sent for the same active
+# condition.
+ALERT_KINDS = (
+    "STOCK_BELOW_MINIMUM",
+    "STOCK_ABOVE_MAXIMUM",
+    "EXPIRY_WARNING",
+    "STOCK_EXPIRED",
+    "PROPERTY_AUDIT_DUE",
+    "PROPERTY_AUDIT_OVERDUE",
+    "COUNT_REVIEW",
+)
+
+
+class InventoryAlertState(models.Model):
+    """The last notified state for one condition (IRP-1, issue #602 Part B)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    kind = models.CharField(max_length=20)
+    subject_key = models.CharField(max_length=64, db_collation="ascii_bin")
+    state = models.CharField(max_length=10)
+    since = models.DateTimeField()
+    digest = models.CharField(max_length=64, db_collation="ascii_bin", default="", blank=True)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_alert_state"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "kind", "subject_key"], name="inventory_alert_state_key"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=ALERT_KINDS), name="inventory_alert_kind"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(state__in=("ACTIVE", "INACTIVE")), name="inventory_alert_state"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(subject_key__regex=r"^[0-9a-f]{64}$"),
+                name="inventory_alert_subject_key",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(digest__regex=r"^[0-9a-f]{64}$"),
+                name="inventory_alert_digest",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryAlertState {self.kind} {self.subject_key} ({self.pk})"
+
+
 # Accountable property audits (SPEC 10.13 PROP-10, PROP-11, PROP-12, IAZ-2, IAZ-5, issue #616).
 # An audit checks the accountable property recorded under a home location (its subtree; NULL is
 # the whole agency), optionally narrowed by exactly one of a category, a physical location, a
