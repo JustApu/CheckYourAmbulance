@@ -992,8 +992,8 @@ def load_schema_links(root, module_keys):
     """Read each module registry's literal SCHEMA_LINKS without importing the registry.
 
     Returns {provider key: ({"from", "target", "spec"}, ...)}. An entry names the owner that links
-    to the provider (a module key, "shared", or "full" for cya/module_links/), the lower-case model string ("cya_app.model") or
-    app label ("cya_app") it links to, and the SPEC feature that needs the link.
+    to the provider (a module key, "shared", or "full" for cya/module_links/), the lower-case
+    model string ("cya_app.model") or app label ("cya_app") it links to, and the SPEC feature that needs the link.
     """
     root = Path(root)
     links = {}

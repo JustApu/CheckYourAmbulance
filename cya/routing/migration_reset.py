@@ -386,7 +386,7 @@ class SchemaReset(NamedTuple):
 # stored-file tables and the links between the modules in apps of their own.
 INVENTORY_RESET = SchemaReset(
     issue="issue #720",
-    release="the last release before the Inventory and deficiencies reset",
+    release="the last release before the Inventory and deficiencies reset (main at eb944a78)",
     old={
         "cya_deficiencies": (
             "0001_initial",
@@ -484,7 +484,8 @@ INVENTORY_RESET = SchemaReset(
     fingerprints={
         AGENCY: (
             "f67e79b26ef5dd316a9efcd72741b1d524a0c22315e9556d37b7f90e9135bbfa",
-            "c663478ce7cbb322d25cf0135aaefb3949f15edffdce4a914968bae4f829a8ef",  # moved by issue #501's reset
+            # One that issue #501's reset moved.
+            "c663478ce7cbb322d25cf0135aaefb3949f15edffdce4a914968bae4f829a8ef",
         ),
         ROUTING: ("37d20c8f7c00e632b6d9d7911ae2ad047c239c6273b25a11aa18cda1db1a5e17",),
     },

@@ -136,11 +136,7 @@ class ScopedInstallTests(TransactionTestCase):
         # The link needs cya.module_links; alone, the insert trigger refuses it. Without one, the
         # trigger never reads the missing table (error 1146) and refuses the forged receipt.
         self.assert_refused("goes to the vehicle of its problem", self.withdrawal("UUID()"))
-        with self.assertRaises(DatabaseError) as raised, transaction.atomic():
-            with connection.cursor() as cursor:
-                cursor.execute(self.withdrawal("NULL"))
-        self.assertNotIn("doesn't exist", str(raised.exception))
-        self.assertNotIn("goes to the vehicle", str(raised.exception))
+        self.assert_refused("needs its create command", self.withdrawal("NULL"))
 
     def test_ambulance_checks_alone(self):
         self.install("vehicle_checks")
@@ -149,8 +145,9 @@ class ScopedInstallTests(TransactionTestCase):
         )
         outbox = (
             "INSERT INTO photo_purge_outbox (id, organization_id, stored_file_id, incident_file_id, "
-            "command_id, operation_id, reason, recorded_at) "
-            "VALUES (UUID(), UUID(), UUID(), UUID(), UUID(), UUID(), 'Synthetic', NOW())"
+            "command_id, operation_id, request_actor_id, reason, service_identity, job_key, "
+            "recorded_at) VALUES (UUID(), UUID(), UUID(), UUID(), UUID(), UUID(), UUID(), "
+            "'Synthetic', '', '', NOW())"
         )
-        self.assert_refused("purge", outbox)
+        self.assert_refused("photo purge receipt attribution mismatch", outbox)
         self.assertEqual(self.rows("SELECT COUNT(*) FROM photo_purge_outbox"), ((0,),))

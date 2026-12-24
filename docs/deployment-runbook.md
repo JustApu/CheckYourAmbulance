@@ -945,7 +945,7 @@ the reset`. It changes no schema and no other data. Before the move, `migrate --
 would move the record and plans nothing else, and `migrate --check` prints the same and exits 1;
 after it, both report nothing to apply. So the usual commands move each database as they reach it:
 
-1. **First, finish the old chain.** With the last release before the reset, run
+1. **First, finish the old chain.** With the last release before the reset (`main` at `eb944a78`), run
    `migrate --database routing` and `migrate_agencies` as usual, so every database records all 82.
 2. **Then deploy the reset release** and run, as the schema owner, `migrate --database routing`,
    then `migrate_agencies`. Each agency's `migrate` moves its record, and lowering the fence
