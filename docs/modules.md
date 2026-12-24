@@ -113,6 +113,22 @@ last ones). A new private import fails the ownership tests, and the tuple must s
 ownership tests also check that each path has one most-specific owner, module registries import
 without Django, and module app labels agree with the migration graph.
 
+## Audit targets
+
+`cya/core/audit_targets.py` is the one list of audit target types (issue #767). Each entry names the
+target type, its table and alias, and its owner: `core`, `shared` (the stored-file records) or a
+module key. `render_check` and `render_guard` return the `audit_event.audit_target` CHECK clause
+and the `cya_audit_attribution_bi` statement for core, shared and a set of modules, so the render
+for one module never names another module's table. The full render equals the text inventory 0068
+wrote, and a test fails when the list and the module registries' `AUDIT_TARGET_MODELS` disagree.
+
+A new audit target is a list entry plus one `SyncAuditTargetGuard` operation
+(`cya/core/audit_guard_operation.py`) in the migration that creates its table. The operation
+renders for the modules whose tables exist, compares the result with the stored CHECK and trigger
+text, and replaces only what differs; on a database that already matches it runs no DDL. Its
+reverse takes `reverse_modules`. Existing migrations are not rewritten: `_latest` chains stay as
+they are until a later issue moves them.
+
 ## Test routing
 
 Module manifests are the source for module test labels, core integration tests, serial host
