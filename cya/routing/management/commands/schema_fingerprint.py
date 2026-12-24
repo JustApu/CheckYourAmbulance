@@ -20,16 +20,106 @@ from __future__ import annotations
 
 import argparse
 import json
-from typing import TYPE_CHECKING
+from contextlib import contextmanager
 
-from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
+from django.db.utils import ConnectionDoesNotExist, DatabaseError
 
+from cya.routing.context import use_agency
+from cya.routing.models import Agency
 from tools.schema_fingerprint import compare_fingerprints, generate_fingerprint
 
-if TYPE_CHECKING:
-    pass
+INFORMATION_SCHEMA_QUERIES = {
+    "tables": """
+        SELECT TABLE_NAME
+        FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
+        ORDER BY TABLE_NAME
+    """,
+    "columns": """
+        SELECT TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, COLUMN_DEFAULT,
+               IS_NULLABLE, DATA_TYPE, CHARACTER_SET_NAME, COLLATION_NAME,
+               EXTRA, COLUMN_TYPE
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+        ORDER BY TABLE_NAME, ORDINAL_POSITION
+    """,
+    "indexes": """
+        SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, INDEX_TYPE,
+               COLUMN_NAME, SUB_PART, SEQ_IN_INDEX
+        FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE()
+        ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX
+    """,
+    "primary_keys": """
+        SELECT TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION
+        FROM information_schema.KEY_COLUMN_USAGE
+        WHERE TABLE_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'PRIMARY'
+        ORDER BY TABLE_NAME, ORDINAL_POSITION
+    """,
+    "unique_constraints": """
+        SELECT KCU.TABLE_NAME, KCU.CONSTRAINT_NAME, KCU.COLUMN_NAME,
+               KCU.ORDINAL_POSITION
+        FROM information_schema.TABLE_CONSTRAINTS TCONST
+        JOIN information_schema.KEY_COLUMN_USAGE KCU
+          ON TCONST.CONSTRAINT_NAME = KCU.CONSTRAINT_NAME
+         AND TCONST.TABLE_SCHEMA = KCU.TABLE_SCHEMA
+         AND TCONST.TABLE_NAME = KCU.TABLE_NAME
+        WHERE TCONST.TABLE_SCHEMA = DATABASE()
+          AND TCONST.CONSTRAINT_TYPE = 'UNIQUE'
+          AND TCONST.CONSTRAINT_NAME != 'PRIMARY'
+        ORDER BY KCU.TABLE_NAME, KCU.CONSTRAINT_NAME, KCU.ORDINAL_POSITION
+    """,
+    "check_constraints": """
+        SELECT TABLE_NAME, CONSTRAINT_NAME, CHECK_CLAUSE
+        FROM information_schema.CHECK_CONSTRAINTS
+        WHERE CONSTRAINT_SCHEMA = DATABASE()
+        ORDER BY TABLE_NAME, CONSTRAINT_NAME
+    """,
+    "foreign_keys": """
+        SELECT KCU.TABLE_NAME, KCU.CONSTRAINT_NAME, KCU.COLUMN_NAME,
+               KCU.REFERENCED_TABLE_NAME, KCU.REFERENCED_COLUMN_NAME,
+               KCU.ORDINAL_POSITION, RC.UPDATE_RULE, RC.DELETE_RULE,
+               RC.MATCH_OPTION
+        FROM information_schema.KEY_COLUMN_USAGE KCU
+        JOIN information_schema.REFERENTIAL_CONSTRAINTS RC
+          ON RC.CONSTRAINT_SCHEMA = KCU.TABLE_SCHEMA
+         AND RC.TABLE_NAME = KCU.TABLE_NAME
+         AND RC.CONSTRAINT_NAME = KCU.CONSTRAINT_NAME
+        WHERE KCU.TABLE_SCHEMA = DATABASE()
+          AND KCU.REFERENCED_TABLE_NAME IS NOT NULL
+        ORDER BY KCU.TABLE_NAME, KCU.CONSTRAINT_NAME, KCU.ORDINAL_POSITION
+    """,
+    "triggers": """
+        SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE, EVENT_MANIPULATION,
+               ACTION_TIMING, ACTION_ORDER, ACTION_STATEMENT
+        FROM information_schema.TRIGGERS
+        WHERE TRIGGER_SCHEMA = DATABASE()
+        ORDER BY TRIGGER_NAME
+    """,
+}
+
+
+@contextmanager
+def _select_only(connection):
+    def guard(execute, sql, params, many, context):
+        if not sql.lstrip().upper().startswith("SELECT"):
+            raise CommandError("Schema fingerprinting permits only SELECT statements")
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(guard):
+        yield
+
+
+def _collect_rows(cursor) -> dict[str, list[dict]]:
+    rows = {}
+    for name, sql in INFORMATION_SCHEMA_QUERIES.items():
+        cursor.execute(sql)
+        columns = [column[0].lower() for column in cursor.description]
+        rows[name] = [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
+    return rows
 
 
 class Command(BaseCommand):
@@ -44,7 +134,6 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             "--agency",
-            type=int,
             help="Generate fingerprint for an agency database by agency ID",
         )
         parser.add_argument(
@@ -54,13 +143,12 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             "--compare",
-            type=str,
             help="Compare with a previously saved fingerprint file",
         )
         parser.add_argument(
             "--json",
             action="store_true",
-            help="Output only the JSON fingerprint (no hash or comparison)",
+            help="Output only JSON (schema and hash, no text)",
         )
         parser.add_argument(
             "--hash-only",
@@ -76,102 +164,90 @@ class Command(BaseCommand):
         json_only = options.get("json")
         hash_only = options.get("hash_only")
 
-        # Validate options
-        if agency_id is not None and routing:
-            raise CommandError("--agency and --routing cannot be used together")
-        if agency_id is not None and alias != "default":
-            raise CommandError("--agency and an explicit alias cannot be used together")
-        if routing and alias != "default":
-            raise CommandError("--routing and an explicit alias cannot be used together")
+        if agency_id is not None:
+            if routing:
+                raise CommandError("--agency and --routing cannot be used together")
+            if alias != "default":
+                raise CommandError("--agency and an explicit alias cannot be used together")
+            result = self._agency_fingerprint(agency_id)
+        elif routing:
+            if alias != "default":
+                raise CommandError("--routing and an explicit alias cannot be used together")
+            try:
+                connection = connections["routing"]
+            except ConnectionDoesNotExist:
+                raise CommandError("Unknown database alias: routing") from None
+            result = self._fingerprint(connection)
+        else:
+            try:
+                connection = connections[alias]
+            except ConnectionDoesNotExist:
+                raise CommandError(f"Unknown database alias: {alias}") from None
+            result = self._fingerprint(connection)
 
-        # Determine the database to use
-        using = alias
-        if routing:
-            using = "routing"
-        elif agency_id is not None:
-            # Get the agency database alias for the given agency ID
-            using = self._get_agency_database_alias(agency_id)
-
-        # Connect to the database
-        try:
-            connection = connections[using]
-        except KeyError:
-            raise CommandError(f"Unknown database alias: {using}") from None
-
-        # Generate the fingerprint
-        try:
-            with connection.cursor() as cursor:
-                result = generate_fingerprint(cursor)
-        except Exception as exc:
-            raise CommandError(f"Failed to generate fingerprint: {exc}") from exc
-
-        # Output based on flags
         if hash_only:
             self.stdout.write(result["hash"])
         elif json_only:
-            self.stdout.write(json.dumps(result["schema"], sort_keys=True, indent=2))
+            self.stdout.write(json.dumps(result, sort_keys=True, indent=2))
         else:
-            # Print full output
             self.stdout.write(json.dumps(result["schema"], sort_keys=True, indent=2))
             self.stdout.write("")
             self.stdout.write(f"# SHA-256: {result['hash']}")
 
-        # Compare with saved fingerprint if requested
         if compare_file:
-            try:
-                with open(compare_file, encoding="utf-8") as f:
-                    saved = json.load(f)
-            except FileNotFoundError:
-                raise CommandError(f"File not found: {compare_file}") from None
-            except json.JSONDecodeError as exc:
-                raise CommandError(f"Invalid JSON in compare file: {exc}") from exc
+            self._compare(result, compare_file)
 
-            # Ensure saved has the expected structure
-            if not isinstance(saved, dict) or "schema" not in saved or "hash" not in saved:
-                raise CommandError(
-                    "Compare file must be a fingerprint JSON with 'schema' and 'hash' keys"
-                )
+    def _fingerprint(self, connection) -> dict:
+        try:
+            connection.ensure_connection()
+            with _select_only(connection), connection.cursor() as cursor:
+                return generate_fingerprint(_collect_rows(cursor))
+        except CommandError:
+            raise
+        except Exception as error:
+            raise CommandError(f"Failed to generate fingerprint: {error}") from error
 
-            differences = compare_fingerprints(result, saved)
-
-            if differences:
-                self.stdout.write("")
-                self.stdout.write("# Differences:")
-                for diff in differences:
-                    self.stdout.write(f"  - {diff}")
-            else:
-                self.stdout.write("")
-                self.stdout.write("# Fingerprints match.")
-
-    def _get_agency_database_alias(self, agency_id: int) -> str:
-        """Get the database alias for an agency from the routing database.
-
-        This uses the agency's stored configuration to determine which database
-        alias to use.
-        """
-        # Use the routing database to look up the agency
-        routing = connections["routing"]
+    def _agency_fingerprint(self, agency_id: str) -> dict:
+        try:
+            agency = Agency.objects.using("routing").get(pk=agency_id)
+        except (Agency.DoesNotExist, ValidationError, ValueError):
+            raise CommandError(f"Agency with ID {agency_id} not found") from None
+        except DatabaseError as error:
+            raise CommandError("Failed to look up agency database") from error
 
         try:
-            with routing.cursor() as cursor:
-                # Get the agency's database alias from routing_agency
-                cursor.execute(
-                    "SELECT database_alias FROM routing_agency WHERE id = %s",
-                    [agency_id],
-                )
-                row = cursor.fetchone()
+            with use_agency(
+                str(agency.pk),
+                agency.database_name,
+                read_only=True,
+                guard_statements=True,
+            ):
+                return self._fingerprint(connections["default"])
+        except CommandError:
+            raise
+        except Exception as error:
+            raise CommandError("Failed to read agency database") from error
 
-                if row is None:
-                    raise CommandError(f"Agency with ID {agency_id} not found")
+    def _compare(self, result: dict, compare_file: str) -> None:
+        try:
+            with open(compare_file, encoding="utf-8") as handle:
+                saved = json.load(handle)
+        except FileNotFoundError:
+            raise CommandError(f"File not found: {compare_file}") from None
+        except json.JSONDecodeError as error:
+            raise CommandError(f"Invalid JSON in compare file: {error}") from error
 
-                alias = row[0]
+        if not isinstance(saved, dict) or "schema" not in saved or "hash" not in saved:
+            raise CommandError(
+                "Compare file must be a fingerprint JSON with 'schema' and 'hash' keys"
+            )
 
-                # Verify the alias exists in settings
-                if alias not in settings.DATABASES:
-                    raise CommandError(
-                        f"Database alias '{alias}' for agency {agency_id} not found in settings"
-                    )
-
-                return alias
-        except Exception as exc:
-            raise CommandError(f"Failed to lookup agency database: {exc}") from exc
+        differences = compare_fingerprints(result, saved)
+        if differences:
+            self.stdout.write("")
+            self.stdout.write("# Differences:")
+            for difference in differences:
+                self.stdout.write(f"  - {difference}")
+        else:
+            self.stdout.write("")
+            self.stdout.write("# Fingerprints match.")

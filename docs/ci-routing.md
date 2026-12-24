@@ -155,7 +155,8 @@ Generate a fingerprint for the routing database:
 local/venv/bin/python manage.py schema_fingerprint --routing
 ```
 
-Generate a fingerprint for an agency database by agency ID:
+Generate a fingerprint for an agency database by its UUID (the command reads routing
+and opens that agency read-only):
 
 ```sh
 local/venv/bin/python manage.py schema_fingerprint --agency <agency_id>
@@ -167,7 +168,8 @@ Generate a fingerprint and output only the hash:
 local/venv/bin/python manage.py schema_fingerprint --hash-only
 ```
 
-Generate a fingerprint and compare with a previously saved fingerprint file:
+`--json` emits a complete fingerprint object (`schema` and `hash`) suitable for
+`--compare`. Generate one and compare it with a later fingerprint:
 
 ```sh
 # Save a fingerprint
@@ -185,7 +187,7 @@ The fingerprint includes:
 - Primary, unique, check, and foreign key constraints
 - Triggers (table, timing, event, ACTION_ORDER, and whitespace-normalized statement)
 
-The output is sorted JSON with a SHA-256 hash. A compare mode names each difference between two fingerprints.
+The output is sorted JSON with a SHA-256 hash. A compare mode names each difference between two fingerprints. The transformation functions in `tools/schema_fingerprint.py` are pure functions over `information_schema` rows; only the management command reads the database.
 
 ### Acceptance criteria
 
