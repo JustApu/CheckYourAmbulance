@@ -742,6 +742,13 @@ class AssignmentPageTests(AssignmentCase):
             assignment_id=assignment_id,
         )
         self.assertContains(detail, vehicle.display_name)
+        page = self.call(
+            property_detail,
+            self.admin,
+            f"/inventory/property/{self.asset_id}/",
+            asset_id=self.asset_id,
+        )
+        self.assertContains(page, vehicle.display_name)
 
     def test_an_assignment_at_another_home_reads_as_not_found(self):
         assignment_id = self.assign(kind="INDEFINITE")

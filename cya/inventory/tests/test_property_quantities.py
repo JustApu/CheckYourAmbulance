@@ -37,7 +37,7 @@ from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_costs import CostCase
 from cya.inventory.tests.test_ledger import LATER
 from cya.inventory.tests.test_property import ASSET, MONITOR
-from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 
 RADIO = {
     **GLOVES,
@@ -683,6 +683,15 @@ class QuantityPageTests(QuantityCase):
         row = PropertyAssignment.objects.get()
         self.assertEqual(response["Location"], f"/inventory/assignments/{row.pk}/?saved=1")
         self.assertEqual(self.balance(self.shelf), 18)
+
+    def test_property_page_keeps_vehicle_names_on_quantity_assignments(self):
+        vehicle = self.vehicles[0]
+        with test_agency_modules({INVENTORY, VEHICLE_CHECKS}, agency_id=self.org.pk):
+            self.assign_quantity(
+                1, assignee_kind="VEHICLE", assignee_id=str(vehicle.pk)
+            )
+        page = self.call(property_list, self.admin, "/inventory/property/")
+        self.assertContains(page, vehicle.display_name)
 
     def test_cost_is_shown_only_with_financial_view_at_the_source(self):
         assignment_id = self.assign_quantity(15)["assignment_id"]
