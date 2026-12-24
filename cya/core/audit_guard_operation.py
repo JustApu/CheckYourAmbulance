@@ -8,7 +8,7 @@ already matches it runs no DDL. It changes no table, column, index or row.
 
 from __future__ import annotations
 
-from django.db import migrations
+from django.db import migrations, router
 
 from cya.core import audit_targets
 
@@ -117,11 +117,21 @@ class SyncAuditTargetGuard(migrations.operations.base.Operation):
     def state_forwards(self, app_label, state):
         pass
 
+    def _allowed(self, app_label, schema_editor):
+        """Whether the router lets this app's migration run on the connection (TEN-4).
+
+        On the routing database the agency apps are refused, so the operation neither reads its
+        schema nor runs DDL there.
+        """
+        return router.allow_migrate(schema_editor.connection.alias, app_label)
+
     def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        sync(schema_editor, self.modules)
+        if self._allowed(app_label, schema_editor):
+            sync(schema_editor, self.modules)
 
     def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        sync(schema_editor, self.reverse_modules)
+        if self._allowed(app_label, schema_editor):
+            sync(schema_editor, self.reverse_modules)
 
     def describe(self):
         return "Render the audit target CHECK and trigger from cya.core.audit_targets"

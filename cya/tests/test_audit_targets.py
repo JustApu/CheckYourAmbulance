@@ -1,7 +1,7 @@
 """SyncAuditTargetGuard on MariaDB: no DDL when in step, replace when it differs, reverse
 (issue #767)."""
 
-from django.db import connection
+from django.db import connection, connections
 from django.test import TransactionTestCase
 
 from cya.core import audit_targets
@@ -94,3 +94,29 @@ class SyncAuditTargetGuardTests(TransactionTestCase):
         ).deconstruct()
         self.assertEqual((name, args), ("SyncAuditTargetGuard", []))
         self.assertEqual(kwargs, {"modules": ("inventory",), "reverse_modules": FULL})
+
+
+class SyncAuditTargetGuardRoutingTests(TransactionTestCase):
+    """The router refuses agency apps on the routing database (TEN-4): no read, no DDL there."""
+
+    databases = {"default", "routing"}
+
+    def _statements(self, operation, *, backwards=False):
+        statements = []
+
+        def record(execute, sql, params, many, context):
+            statements.append(sql)
+            return execute(sql, params, many, context)
+
+        routing = connections["routing"]
+        with routing.execute_wrapper(record), routing.schema_editor() as editor:
+            run = operation.database_backwards if backwards else operation.database_forwards
+            run("cya_inventory", editor, None, None)
+        return statements
+
+    def test_the_routing_database_runs_no_introspection_and_no_ddl_forwards(self):
+        self.assertEqual(self._statements(SyncAuditTargetGuard(modules=("inventory",))), [])
+
+    def test_the_routing_database_runs_no_introspection_and_no_ddl_backwards(self):
+        operation = SyncAuditTargetGuard(modules=("inventory",), reverse_modules=FULL)
+        self.assertEqual(self._statements(operation, backwards=True), [])
