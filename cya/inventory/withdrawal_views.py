@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 12790)
-Total output lines: 1257
-
 """Withdrawal pages (SPEC 10.8 MOV-2 to MOV-6, 10.7 LED-5, IAZ-1, IAZ-5; issue #590).
 
 The list shows the drafts a user may edit and the posted or discarded withdrawals with a line at
@@ -608,7 +605,80 @@ def _decorate(user, access, rows, base_units, as_of=None):
             )
         except (CommandRefused, CommandDenied, TypeError, ValueError):
             continue
-      …790 tokens truncated…lure).__name__)
+        picked = {pick["balance"] for pick in row["picks"]}
+        row["candidates"] = [
+            (
+                found.balance_id,
+                f"{_group_text(found.lot, found.expiry)}: {found.quantity} {row['base_unit']}",
+            )
+            for found in selection.lines
+            if found.balance_id not in picked
+        ]
+    return rows
+
+
+def _editor(user, access, header, rows, lines=(), row=None, as_of=None):
+    choices = _choices(user, access, lines, row)
+    return {
+        "header": header,
+        "rows": _decorate(user, access, rows, choices["base_units"], as_of),
+        "row_count": len(rows),
+        **choices,
+    }
+
+
+def _scan(user, rows, raw):
+    """Fill a row from a scanned code; returns (rows, message, error)."""
+    try:
+        result = scanning.resolve(user, raw)
+    except scanning.ScanError as error:
+        return rows, None, SCAN_ERRORS.get(error.reason_code, SCAN_ERRORS["INVALID_CODE"])
+    if result is None:
+        return rows, None, "No item or location you may see has that code."
+    if result.kind == "LOCATION":
+        for number, row in enumerate(rows, start=1):
+            if row["target"] and not row["location"]:
+                row["location"] = str(result.location.pk)
+                return rows, f"Row {number}: location set to {result.location.name}.", None
+        return rows, None, "Scan an item first, then its location."
+    item = result.item
+    if item is None:
+        return rows, None, "That code does not name an item."
+    if item.kind != "INVENTORY" or item.tracking_mode != "CONSUMABLE":
+        return rows, None, "Only consumable stock is withdrawn here."
+    if (
+        result.variant is None
+        and CatalogVariant.objects.filter(organization_id=user.organization_id, item=item).exists()
+    ):
+        return rows, None, f"{item.name} has variants. Choose the variant in a row."
+    target = str(item.pk) + (f"/{result.variant.pk}" if result.variant else "")
+    empty = [
+        index
+        for index, found in enumerate(rows)
+        if not (found["target"] or found["quantity"].strip())
+    ]
+    if not empty:
+        rows.append(_blank())
+        empty = [len(rows) - 1]
+    number = empty[0] + 1
+    row = rows[empty[0]]
+    row["target"] = target
+    row["quantity"] = "1"
+    row["unit"] = str(result.unit_conversion.pk) if result.unit_conversion else ""
+    if result.location is not None:
+        row["location"] = str(result.location.pk)
+    name = item.name + (f" — {result.variant.internal_id}" if result.variant else "")
+    return rows, f"Row {number}: {name} added. Check the quantity and location.", None
+
+
+def _linked_new(request, user, link_id):
+    """The new page for a draft linked to a problem (INT-3): it shows what the draft will start
+    with and creates it on request; nothing posts (INT-4)."""
+    try:
+        found = withdrawals.linkable_deficiency(user.organization_id, link_id, user=user)
+        plan = restocking.link_plan(user, found.pk) if found is not None else None
+    except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
+        logger.error("linked withdrawal form unavailable (%s)", type(failure).__name__)
         return _unavailable(request, "inventory/withdrawal.html")
     if plan is None:
         raise Http404

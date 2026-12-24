@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 12287)
-Total output lines: 1213
-
 """Read-only HTML shells for issue 86 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/86); all writes use existing audited JSON endpoints.
 
 Issue 16 (https://github.com/JustApu/CheckYourAmbulance/issues/16) adds the supervisor and
@@ -586,7 +583,39 @@ def _supervisor_controls(user, found, status, roles, context, deadline, assignee
         controls["can_close"] = active
         controls["can_reopen"] = status.status in (CLOSED_ADMINISTRATOR, CLOSED_UNVERIFIABLE)
     # A form is offered when its value is set; an empty choice list still shows its form.
-    controls["shown"] = bo…287 tokens truncated…ment_version if mapped else None
+    controls["shown"] = bool(controls["pending_extensions"]) or any(
+        value is not None and value is not False
+        for key, value in controls.items()
+        if key not in ("pending_extensions", "expanding", "assignees_more", "assignee_search")
+    )
+    return controls
+
+
+def _version_place(version):
+    """The label of an item requirement version's place (SPEC 6.0.0 CHK-11)."""
+    if version is None:
+        return None
+    if version.compartment_id:
+        return version.compartment.label
+    if version.system_id:
+        return version.system.label
+    return "Not placed"
+
+
+def _deficiency_place(found):
+    """The place an item-target deficiency outside a kit concerns, or None (SPEC 6.0.0 8.1)."""
+    if found.item_id is None or found.kit_id:
+        return None
+    version = found.item_requirement_version
+    if version is None:
+        mapped = (
+            DeficiencyRequirementMap.objects.filter(
+                organization_id=found.organization_id, deficiency=found
+            )
+            .select_related("requirement_version__compartment", "requirement_version__system")
+            .first()
+        )
+        version = mapped.requirement_version if mapped else None
     return _version_place(version)
 
 
