@@ -12,7 +12,6 @@ from django.test import RequestFactory
 from cya.accounts.models import Organization, User
 from cya.authorization.persistence import digest
 from cya.authorization.roles import grant_initial_crew
-from cya.checklists.tests.support import ids
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import assignment as assignments
@@ -38,6 +37,7 @@ from cya.inventory.tests.route_fixtures import report_incident
 from cya.inventory.tests.test_property import ASSET, PropertyCase
 from cya.inventory.tests.test_property_quantities import QuantityCase
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.agency_case import ids
 from cya.testing.assignments import record_assignment
 from cya.testing.property import record_asset
 

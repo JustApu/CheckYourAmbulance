@@ -30,6 +30,7 @@ from cya.routing.names import database_name
 from cya.routing.tests import RoutingAuditCleanup
 from cya.shell import navigation
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
+from cya.testing.installed import requires_full_install
 from cya.view_as.context import ViewAsContext
 from cya.view_as.middleware import ViewAsMiddleware
 from cya.view_as.routes import WEBSOCKET_ROUTE_NAMES
@@ -88,6 +89,7 @@ def recurring_jobs():
     return jobs
 
 
+@requires_full_install
 class RequiredModuleMarkTests(SimpleTestCase):
     """SPEC 16.0.0 TEN-7, Required test: no route, action, command or job is left unmarked."""
 
@@ -200,6 +202,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
 
 
 class SelectedAgencyModuleTests(SimpleTestCase):
+    @requires_full_install
     def test_the_test_agency_has_ambulance_checks_by_default(self):
         with use_agency(TEST_AGENCY_ID, TEST_SELECTION.database_name):
             self.assertTrue(modules.module_is_subscribed(modules.VEHICLE_CHECKS))
@@ -230,6 +233,7 @@ class SelectedAgencyModuleTests(SimpleTestCase):
             response = checklist_view(RequestFactory().get("/checklist/"))
         self.assertEqual(response.status_code, 404)
 
+    @requires_full_install
     def test_an_unavailable_module_is_hidden_by_the_server(self):
         @modules.require_module(modules.INVENTORY)
         def inventory_view(request):
@@ -290,6 +294,7 @@ class BothModulesMarkTests(SimpleTestCase):
                 )
 
 
+@requires_full_install
 class RefusalAtEveryLayerTests(SimpleTestCase):
     """An agency without Ambulance checks, whatever the user's roles (TEN-7)."""
 

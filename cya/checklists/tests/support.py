@@ -1,17 +1,10 @@
-"""Shared synthetic fixtures for checklist tests (organization, users, slots, commands)."""
+"""Shared synthetic fixtures for checklist tests (slots, items, checklist commands)."""
 
-import io
 from datetime import timedelta
 from uuid import uuid4
 
-from django.core.management import call_command
-from django.db import connections, transaction
-from django.test import TransactionTestCase
 from django.utils import timezone
 
-from cya.accounts.models import Organization, User
-from cya.authorization.commands import change_role
-from cya.authorization.roles import grant_initial_crew
 from cya.checklists import commands
 from cya.checklists.models import (
     ChecklistTemplate,
@@ -20,46 +13,20 @@ from cya.checklists.models import (
     Vehicle,
     VehicleSystem,
 )
-from cya.testing.truncation import TEST_TRUNCATE_TABLES
+from cya.testing.agency_case import (  # noqa: F401  InventoryAuditCleanup, ids: re-exported
+    AgencyCase,
+    InventoryAuditCleanup,
+    ids,
+)
 
 ALL_OUTCOMES = ["PASSED", "FAILED", "UNABLE_TO_INSPECT"]
 
 
-def ids():
-    """Fresh operation, correlation and attempt ids for one command call."""
-    return {
-        "operation_id": str(uuid4()),
-        "correlation_id": str(uuid4()),
-        "request_attempt_id": str(uuid4()),
-    }
-
-
-class ChecklistCase(TransactionTestCase):
-    """Command tests commit for real (run_command owns the transaction), so flush afterwards."""
-
-    def tearDown(self):
-        call_command("flush", verbosity=0, interactive=False, reset_sequences=True)
-        super().tearDown()
-
-    def make_org(self):
-        """Subclasses that sign in over HTTP supply the one organization sign-in will find."""
-        return Organization.objects.create(name="Sample Agency", station_zone="UTC")
+class ChecklistCase(AgencyCase):
+    """An agency with two vehicles, their places, three items and an empty checklist."""
 
     def setUp(self):
-        self.org = self.make_org()
-        from cya.routing.modules import VEHICLE_CHECKS, test_agency_modules
-
-        self.enterContext(test_agency_modules({VEHICLE_CHECKS}, agency_id=str(self.org.pk)))
-        self.admin = self.make_user("admin")
-        call_command(
-            "bootstrap_administrator",
-            organization=self.org.pk,
-            user=self.admin.pk,
-            stdout=io.StringIO(),
-        )
-        self.crew = self.make_user("crew")
-        self.supervisor = self.make_user("supervisor")
-        self.grant(self.supervisor, "SUPERVISOR")
+        super().setUp()
         self.vehicles = [
             Vehicle.objects.create(organization=self.org, display_name=f"Synthetic {n}")
             for n in ("A", "B")
@@ -72,28 +39,6 @@ class ChecklistCase(TransactionTestCase):
         self.siren = Item.objects.create(organization=self.org, label="Synthetic siren")
         self.template = ChecklistTemplate.objects.create(
             organization=self.org, label="Synthetic checklist"
-        )
-
-    def make_user(self, subject):
-        user = User.objects.create(
-            organization=self.org,
-            idp_issuer="https://accounts.google.com",
-            idp_subject=subject,
-            email=f"{subject}@example.test",
-            display_name=f"User {subject}",
-        )
-        with transaction.atomic():
-            grant_initial_crew(user=user, command_id=str(uuid4()))
-        return user
-
-    def grant(self, user, role):
-        change_role(
-            organization_id=str(self.org.pk),
-            actor_id=str(self.admin.pk),
-            target_id=str(user.pk),
-            role=role,
-            action="GRANT",
-            **ids(),
         )
 
     def make_slot(self, model, key):
@@ -130,13 +75,6 @@ class ChecklistCase(TransactionTestCase):
             self.spec(self.masks, 20, kind="QUANTITY", expected_quantity=6),
             self.spec(self.siren, 30, compartment_id=None, system_id=str(self.system.pk)),
         ]
-
-    def context(self, actor=None):
-        return {
-            "organization_id": str(self.org.pk),
-            "actor_id": str((actor or self.admin).pk),
-            **ids(),
-        }
 
     def draft(self, items=None, actor=None):
         return commands.save_template_draft(
@@ -282,23 +220,3 @@ class ChecklistCase(TransactionTestCase):
         ).body["version_id"]
         self.publish(version_id, effective_at)
         return version_id
-
-
-class InventoryAuditCleanup:
-    """Clear append-only Inventory/role rows before ChecklistCase flushes fixtures."""
-
-    def tearDown(self):
-        with connections["default"].cursor() as cursor:
-            cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
-            try:
-                for table in (
-                    # The inventory module lists its own tables (issue #692).
-                    *TEST_TRUNCATE_TABLES,
-                    "custom_role_assignment",
-                    "custom_role_event",
-                    "custom_role",
-                ):
-                    cursor.execute(f"TRUNCATE TABLE `{table}`")
-            finally:
-                cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
-        super().tearDown()

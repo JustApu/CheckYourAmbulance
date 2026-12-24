@@ -1,5 +1,10 @@
 """Receipt-backed custom Inventory role and membership history tests."""
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("inventory")
+
 from uuid import uuid4
 
 from django.db import DatabaseError
@@ -13,13 +18,13 @@ from cya.authorization.custom_roles import (
 )
 from cya.authorization.models import CustomRole, CustomRoleAssignment, CustomRoleEvent
 from cya.authorization.persistence import current_custom_role_ids
-from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup, ids
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory.facade import set_inventory_grant
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup, ids
 
 
-class CustomRoleCommandTests(InventoryAuditCleanup, ChecklistCase):
+class CustomRoleCommandTests(InventoryAuditCleanup, AgencyCase):
     def setUp(self):
         super().setUp()
         from cya.authorization.inventory_bootstrap import bootstrap_inventory_access

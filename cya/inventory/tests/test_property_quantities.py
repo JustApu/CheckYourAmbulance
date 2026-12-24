@@ -37,6 +37,7 @@ from cya.inventory.tests.test_costs import CostCase
 from cya.inventory.tests.test_ledger import LATER
 from cya.inventory.tests.test_property import ASSET, MONITOR
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+from cya.testing.installed import requires_module
 
 RADIO = {
     **GLOVES,
@@ -673,6 +674,7 @@ class QuantityPageTests(QuantityCase):
         self.assertEqual(response["Location"], f"/inventory/assignments/{row.pk}/?saved=1")
         self.assertEqual(self.balance(self.shelf), 18)
 
+    @requires_module("vehicle_checks")
     def test_property_page_keeps_vehicle_names_on_quantity_assignments(self):
         vehicle = self.vehicles[0]
         with test_agency_modules({INVENTORY, VEHICLE_CHECKS}, agency_id=self.org.pk):

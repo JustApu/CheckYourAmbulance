@@ -322,6 +322,7 @@ class RoutingTests(unittest.TestCase):
                     "django-shard-count",
                     "django-shards",
                     "django-lanes",
+                    "django-scoped",
                     "run-client-scripts",
                     "run-browser-smoke",
                 ),
@@ -334,10 +335,35 @@ class RoutingTests(unittest.TestCase):
                 self.assertIn(value, ("1", str(ci_lanes.DJANGO_SHARDS)))
             elif key == "django-lanes":
                 self.assertTrue(set(value.split()) <= set(CONTRACT.modules), value)
+            elif key == "django-scoped":
+                for job in json.loads(value):
+                    self.assertIn(job["module"], CONTRACT.modules)
             elif key == "django-shards":
                 self.assertRegex(value, r"^\[[1-9][0-9]*(?:,[1-9][0-9]*)*\]$")
             else:
                 self.assertIn(value, ("true", "false", "full", "focused", "none"))
+
+    def test_each_selected_lane_also_runs_its_module_alone(self):
+        def jobs(*paths):
+            return [
+                (job["module"], job["shard"], job["count"])
+                for job in ci_lanes.scoped_jobs(classify(list(paths)))
+            ]
+
+        inventory = [("inventory", 1, 1)]
+        vehicle = [("vehicle_checks", shard, 4) for shard in range(1, 5)]
+        self.assertEqual(jobs("cya/inventory/models.py"), inventory)
+        self.assertEqual(jobs("cya/checks/models.py"), vehicle)
+        self.assertCountEqual(
+            jobs("cya/checks/models.py", "cya/inventory/models.py"), inventory + vehicle
+        )
+        # A full run covers code both modules use, so it runs both alone.
+        for path in ("cya/core/models.py", "cya/stored_files/models.py", "cya/testing/runner.py"):
+            with self.subTest(path=path):
+                self.assertCountEqual(jobs(path), inventory + vehicle)
+        # No Django job, or only a template's focused tests: nothing to repeat.
+        self.assertEqual(jobs("README.md"), [])
+        self.assertEqual(jobs(TEMPLATE), [])
 
     def test_main_writes_github_outputs(self):
         with tempfile.TemporaryDirectory() as directory:

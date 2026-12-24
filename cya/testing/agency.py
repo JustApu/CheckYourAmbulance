@@ -11,7 +11,8 @@ logical name, so it stays inside the test-database grant (for example test_cya_c
 
 from django.db import DEFAULT_DB_ALIAS, connections
 
-from cya.routing import context, names
+from cya.routing import context, modules, names
+from cya.testing.installed import test_modules_default
 
 TEST_AGENCY_ID = "00000000-0000-4000-8000-000000000363"
 TEST_SELECTION = context.Selection(TEST_AGENCY_ID, names.database_name(TEST_AGENCY_ID))
@@ -45,4 +46,5 @@ def install_test_selection():
     context._test_physical_name = _physical
     # Tests connect to every agency test database with the test settings' own account.
     context._test_shared_credentials = True
+    modules._test_modules.set(test_modules_default())
     allow_routing_in_tests()

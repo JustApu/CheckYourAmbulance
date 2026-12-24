@@ -1,5 +1,10 @@
 """Required route-mark and route-behaviour coverage for view-as (SPEC TEN-15, issue #414)."""
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("vehicle_checks")
+
 import asyncio
 import re
 import uuid
@@ -63,6 +68,7 @@ from cya.seals.audit_selection import select_audits
 from cya.seals.models import KitAuditSelection
 from cya.seals.tests.audit_support import append_synthetic_reseal
 from cya.testing.agency import TEST_AGENCY_ID
+from cya.testing.installed import installed
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 from cya.view_as.context import ViewAsContext, from_access
 from cya.view_as.middleware import ViewAsASGIMiddleware, ViewAsMiddleware
@@ -77,10 +83,17 @@ from cya.view_as.routes import (
     route_is_readable,
 )
 
-_inventory_route_fixtures = registered_objects("ROUTE_FIXTURES")[0][1]
-INVENTORY_ROUTE_KWARGS = _inventory_route_fixtures.VIEW_AS_ROUTE_KWARGS
-INVENTORY_ROUTE_QUERY = _inventory_route_fixtures.VIEW_AS_ROUTE_QUERY
-seed_view_as_records = _inventory_route_fixtures.seed_view_as_records
+if installed("inventory"):
+    _inventory_route_fixtures = registered_objects("ROUTE_FIXTURES")[0][1]
+    INVENTORY_ROUTE_KWARGS = _inventory_route_fixtures.VIEW_AS_ROUTE_KWARGS
+    INVENTORY_ROUTE_QUERY = _inventory_route_fixtures.VIEW_AS_ROUTE_QUERY
+    seed_view_as_records = _inventory_route_fixtures.seed_view_as_records
+else:  # Ambulance checks installed alone: there are no Inventory records or routes.
+    INVENTORY_ROUTE_KWARGS = INVENTORY_ROUTE_QUERY = {}
+
+    def seed_view_as_records(*args, **kwargs):
+        return {}
+
 
 UUID = "00000000-0000-4000-8000-000000000001"
 READABLE_URL_ROUTE_NAMES = READABLE_ROUTE_NAMES - WEBSOCKET_ROUTE_NAMES

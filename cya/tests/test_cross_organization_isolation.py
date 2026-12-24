@@ -12,6 +12,11 @@ covered automatically; a route whose parameter this test cannot fill with a real
 explicitly because their identifiers belong to a different security boundary.
 """
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("vehicle_checks")
+
 import hashlib
 import json
 import os
@@ -27,14 +32,10 @@ from django.conf import settings
 from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
-from django.db import transaction
 from django.test import Client, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver
 
 from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY
-from cya.accounts.models import Organization, User
-from cya.authorization.commands import change_role
-from cya.authorization.roles import grant_initial_crew
 from cya.checklists.tests.support import ids
 from cya.inspections.tests.test_crew_ui import CrewUiCase
 from cya.kits.definitions import create_kit_definition
@@ -43,11 +44,24 @@ from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import ServerRelay
 from cya.routing.registries import registered_objects
 from cya.routing.tests import RoutingAuditCleanup
+from cya.testing.agency_case import other_agency
+from cya.testing.installed import installed
 from cya.testing.role_http import real_collaborator_settings
 
-_inventory_route_fixtures = registered_objects("ROUTE_FIXTURES")[0][1]
-ISOLATION_MARKERS = _inventory_route_fixtures.ISOLATION_MARKERS
-InventoryIsolationFixtures = _inventory_route_fixtures.InventoryIsolationFixtures
+if installed("inventory"):
+    _inventory_route_fixtures = registered_objects("ROUTE_FIXTURES")[0][1]
+    ISOLATION_MARKERS = _inventory_route_fixtures.ISOLATION_MARKERS
+    InventoryIsolationFixtures = _inventory_route_fixtures.InventoryIsolationFixtures
+else:  # Ambulance checks installed alone: there are no Inventory objects or routes.
+    ISOLATION_MARKERS = ()
+
+    class InventoryIsolationFixtures:
+        def inventory_objects_of_a(self):
+            return {}
+
+        def inventory_route_objects_of_a(self):
+            return {}
+
 
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
 LITERAL_PARAMETERS = {"fmt", "kind", "name", "action"}
@@ -232,33 +246,6 @@ def write_bodies(assignee_id):
 # within the caller's organization, so another agency's reading (like an unknown one) is refused
 # as FORBIDDEN before any lookup: nothing is disclosed, but the answer is not NOT_FOUND.
 REFUSED_BEFORE_LOOKUP = {"api-reading-corrections": (403, "FORBIDDEN")}
-
-
-def other_agency(name="Synthetic other agency", subject="other-agency-admin"):
-    """A second organization and its one user, who holds every role: (organization, user)."""
-    other = Organization.objects.create(name=name, station_zone="UTC")
-    user = User.objects.create(
-        organization=other,
-        idp_issuer="https://accounts.google.com",
-        idp_subject=subject,
-        email=f"{subject}@example.test",
-        display_name="Other agency admin",
-    )
-    with transaction.atomic():
-        grant_initial_crew(user=user, command_id=str(uuid4()))
-    call_command("bootstrap_administrator", organization=other.pk, user=user.pk, stdout=StringIO())
-    for role in ("SUPERVISOR", "SUPPLY_OFFICER"):
-        change_role(
-            organization_id=str(other.pk),
-            actor_id=str(user.pk),
-            target_id=str(user.pk),
-            role=role,
-            action="GRANT",
-            operation_id=str(uuid4()),
-            correlation_id=str(uuid4()),
-            request_attempt_id=str(uuid4()),
-        )
-    return other, user
 
 
 def signed_in_client(user):

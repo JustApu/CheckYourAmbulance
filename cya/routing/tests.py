@@ -24,7 +24,6 @@ from django.urls import path
 from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY
 from cya.accounts.models import Organization
 from cya.asgi import _application
-from cya.checklists.tests.support import ChecklistCase
 from cya.routing import context, names
 from cya.routing.checks import agency_selection
 from cya.routing.context import (
@@ -39,7 +38,14 @@ from cya.routing.middleware import SESSION_AGENCY_KEY
 from cya.routing.models import MODULE_VEHICLE_CHECKS, Agency
 from cya.routing.router import AgencyRouter, UnclassifiedModel
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
+from cya.testing.agency_case import AgencyCase
+from cya.testing.installed import installed, requires_module
 from cya.testing.truncation import TEST_TRUNCATE_TABLES
+
+if installed("vehicle_checks"):
+    from cya.checklists.tests.support import ChecklistCase
+else:  # WebSocketTwoAgencyTests is skipped; any base lets the module load.
+    ChecklistCase = AgencyCase
 
 OTHER_AGENCY_ID = "00000000-0000-4000-8000-0000000003b2"
 
@@ -660,6 +666,7 @@ class AsgiHttpTwoAgencyTests(OtherAgencyDatabase, TransactionTestCase):
                 self.assertEqual(client.get("/agency-probe/").status_code, 403)
 
 
+@requires_module("vehicle_checks")
 class WebSocketTwoAgencyTests(OtherAgencyDatabase, ChecklistCase):
     """The live socket's callbacks read the session's agency, interleaved across two agencies."""
 

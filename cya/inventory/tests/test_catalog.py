@@ -10,7 +10,6 @@ from django.http import Http404
 from django.test import RequestFactory
 
 from cya.accounts.models import Organization
-from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory import catalog
@@ -20,6 +19,7 @@ from cya.inventory.grants import set_inventory_grant
 from cya.inventory.home_views import home as inventory_home
 from cya.inventory.models import CatalogBarcode, CatalogEvent, CatalogItem, CatalogVariant
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
 
 GLOVES = {
     "internal_id": "GLV-1",
@@ -32,7 +32,7 @@ GLOVES = {
 }
 
 
-class CatalogCase(InventoryAuditCleanup, ChecklistCase):
+class CatalogCase(InventoryAuditCleanup, AgencyCase):
     def setUp(self):
         super().setUp()
         from cya.authorization.inventory_bootstrap import bootstrap_inventory_access

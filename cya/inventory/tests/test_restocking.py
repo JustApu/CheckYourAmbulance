@@ -1,6 +1,11 @@
 """Restocking from a problem: the read-only panel and its suggestion (SPEC 10.16 INT-1, INT-3,
 INT-4, AC-55; LOT-4, MOV-5, CHK-11; issue #610)."""
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("vehicle_checks")
+
 import datetime
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -12,7 +17,6 @@ from django.utils import timezone
 
 from cya.accounts.models import Organization, User
 from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
-from cya.checklists.tests.support import InventoryAuditCleanup
 from cya.core.audit_commands import CommandRefused
 from cya.deficiencies.closure import close_administrator
 from cya.deficiencies.models import Deficiency, DeficiencyEvent, DeficiencyProjection
@@ -31,6 +35,7 @@ from cya.inventory.commands import create_location
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import CatalogItem, CatalogVariant, InventoryWithdrawalLine
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+from cya.testing.agency_case import InventoryAuditCleanup
 
 BOTH_MODULES = frozenset({INVENTORY, VEHICLE_CHECKS})
 LATER = "2030-01-31"

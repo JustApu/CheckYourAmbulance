@@ -4,6 +4,11 @@ The panel's content is covered by cya.inventory.tests.test_restocking; this cove
 problem page shows it.
 """
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("inventory")
+
 from unittest import mock
 
 from django.db import DatabaseError

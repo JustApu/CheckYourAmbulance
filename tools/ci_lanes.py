@@ -15,6 +15,11 @@ input and decides, in one pass:
 - django-shard-count and django-shards: how many parallel jobs per MariaDB version split the
   suite, and the JSON list of their 1-based shard numbers;
 - django-lanes: the module lanes selected, by key (empty for a full or focused run);
+- django-scoped: the jobs that run a module installed alone with core and the shared stored files
+  (cya.testing.scoped_settings; issue #720), as a JSON list of module, shard and shard count: one
+  module's jobs for each selected lane, every module's for a full run, and none otherwise. These
+  repeat the full install's runs until the owner retires them (the reset release on the go-live
+  host);
 - run-client-scripts: whether the Node client-script harnesses run;
 - run-browser-smoke: whether the deterministic cross-viewport browser smoke runs.
 
@@ -40,6 +45,7 @@ suite including the migration tests, and both UI jobs.
 """
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -650,6 +656,24 @@ def _decision(
     }
 
 
+def scoped_jobs(decision, root=None):
+    """The module-alone jobs that go with a decision (issue #720): see django-scoped above.
+
+    An invalid contract yields none: the decision is then the full suite, whose tool tests fail.
+    """
+    contract, error = load_contract(root)
+    if error is not None:
+        return []
+    keys = decision["django-lanes"]
+    if decision["django-mode"] == "full":
+        keys = tuple(contract.modules)
+    return [
+        {"module": key, "shard": shard, "count": contract.modules[key]["shards"]}
+        for key in keys
+        for shard in range(1, contract.modules[key]["shards"] + 1)
+    ]
+
+
 def output_lines(decision):
     count = decision["django-shard-count"]
     return [
@@ -660,6 +684,7 @@ def output_lines(decision):
         f"django-shard-count={count}",
         f"django-shards=[{','.join(str(index) for index in range(1, count + 1))}]",
         f"django-lanes={' '.join(decision['django-lanes'])}",
+        f"django-scoped={json.dumps(scoped_jobs(decision), separators=(',', ':'))}",
         f"run-client-scripts={'true' if decision['run-client-scripts'] else 'false'}",
         f"run-browser-smoke={'true' if decision['run-browser-smoke'] else 'false'}",
     ]

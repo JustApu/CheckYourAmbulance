@@ -10,7 +10,6 @@ from django.test import RequestFactory, TransactionTestCase
 from django.utils import timezone
 
 from cya.accounts.models import Organization
-from cya.checklists.tests.support import ids
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import receipt_types, receiving
@@ -24,7 +23,7 @@ from cya.inventory.receipt_type_views import receipt_type_list
 from cya.inventory.receiving_views import receipt_detail, receipt_list, receipt_new
 from cya.inventory.tests.test_receiving import ReceivingCase
 from cya.routing.modules import INVENTORY, test_agency_modules
-from cya.tests.test_cross_organization_isolation import other_agency
+from cya.testing.agency_case import ids, other_agency
 
 SEEDED = [
     ("PURCHASE", "Purchase", 10, True),

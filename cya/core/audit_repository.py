@@ -9,6 +9,7 @@ import re
 from collections.abc import Mapping
 from datetime import datetime
 
+from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.db import connection
 from django.db.transaction import TransactionManagementError
@@ -212,6 +213,8 @@ def append_audit(
             "USER": User,
             "ORGANIZATION": Organization,
             "COMMAND_RECEIPT": CommandReceipt,
+            # Shared by both modules, so no module's registry may be the only one naming it.
+            "STORED_FILE": apps.get_model("cya_stored_files", "StoredFile"),
         }
         audit_target_models = registries.merged_mapping("AUDIT_TARGET_MODELS")
         if target_type in audit_target_models:

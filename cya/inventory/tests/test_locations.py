@@ -6,7 +6,6 @@ from uuid import uuid4
 from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 
-from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory.commands import (
@@ -19,9 +18,10 @@ from cya.inventory.commands import (
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import StorageLocation, StorageLocationEvent
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
 
 
-class StorageLocationCommandTests(InventoryAuditCleanup, ChecklistCase):
+class StorageLocationCommandTests(InventoryAuditCleanup, AgencyCase):
     def setUp(self):
         super().setUp()
         from cya.authorization.inventory_bootstrap import bootstrap_inventory_access

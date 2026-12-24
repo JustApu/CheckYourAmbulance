@@ -31,6 +31,7 @@ from cya.inventory.tests.test_ledger import LATER, NO_POLICIES
 from cya.inventory.tests.test_withdrawals import WithdrawalCase
 from cya.inventory.withdrawal_views import withdrawal_detail
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+from cya.testing.installed import requires_module
 
 TRAINING = {"source": "TRAINING"}
 OTHER_DATE = "2031-06-30"
@@ -303,6 +304,7 @@ class ReturnCommandTests(ReturnCase):
         self.assertEqual(self.refused_return([self.rline(1)], source), "DESTINATION_INACTIVE")
         self.give_back([self.rline(1, line, pick)], {**source, "withdrawal_id": withdrawal_id})
 
+    @requires_module("vehicle_checks")
     def test_an_inactive_ambulance_is_accepted_only_as_its_withdrawals_own(self):
         vehicle = self.vehicles[0]
         source = {"source": "AMBULANCE", "vehicle_id": str(vehicle.pk)}

@@ -35,6 +35,7 @@ from cya.inventory.models import (
 )
 from cya.inventory.tests.test_corrections import CorrectionCase, CorrectionPageTests
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.installed import requires_module
 
 WHY = "Synthetic paper record entered late"
 # The apps whose records a backdated posting must never create (LCR-4).
@@ -483,6 +484,7 @@ class BackdatedPostingTests(BackdatingCase):
                 self.post("WITHDRAWAL", taken, effective_at=earlier)
                 self.assertEqual(self.balance(self.shelf, lot=lot), 2)
 
+    @requires_module("vehicle_checks")
     def test_backdating_sends_nothing_for_the_past_and_alerts_read_the_present(self):
         """LCR-4, AC-51(2): no record outside the ledger's own; the threshold reads now.
 

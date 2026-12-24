@@ -41,6 +41,13 @@ def panel(name):
     return registered_hooks("HOME_PANELS")[name]
 
 
+def crew_message(request, user):
+    """Vehicle checks' saved and error messages for Home; none in a test install without it
+    (cya.testing.scoped_settings, issue #720)."""
+    read = registered_hooks("HOME_PANELS").get("message_for")
+    return read(request, user) if read else (None, None)
+
+
 def _guarded(name, read):
     try:
         return read()

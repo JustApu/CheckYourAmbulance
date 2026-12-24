@@ -22,12 +22,15 @@ from cya.accounts.middleware import (
 from cya.accounts.models import Organization, User
 from cya.accounts.returns import sign_in_location
 from cya.authorization.tests.stubs import configure_backend
-from cya.operations.crew_views import when as crew_when
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 from cya.shell import navigation
 from cya.shell.context import _station_zone
 from cya.shell.templatetags.station_time import station_strftime
 from cya.shell.zone_rules import page_zone_rules, zone_offsets
+from cya.testing.installed import installed, requires_full_install, requires_module
+
+if installed("vehicle_checks"):
+    from cya.operations.crew_views import when as crew_when
 
 ROLES = {}  # user id -> role names, read by the injected lookup below
 LOOKUP = "cya.tests.test_shell.lookup"
@@ -75,6 +78,7 @@ class StationTimeFilterTests(SimpleTestCase):
             self.assertEqual(self.render(first, "weekday"), "Sun 01:30 EDT")
             self.assertEqual(self.render(datetime(2025, 11, 2, 7, 0, tzinfo=UTC), "time"), "02:00")
 
+    @requires_module("vehicle_checks")
     def test_text_built_in_python_marks_the_repeated_hour(self):
         first = datetime(2025, 11, 2, 5, 30, tzinfo=UTC)
         second = datetime(2025, 11, 2, 6, 30, tzinfo=UTC)
@@ -356,6 +360,7 @@ class ShellTestCase(TestCase):
         return client
 
 
+@requires_full_install
 @override_settings(CYA_ROLE_LOOKUP=LOOKUP)
 class NavigationTests(ShellTestCase):
     def nav(self, response):
@@ -588,6 +593,7 @@ class NavigationTests(ShellTestCase):
         self.assertEqual(client.get("/fleet/").status_code, 404)
 
 
+@requires_full_install
 class RoleLookupFailClosedTests(ShellTestCase):
     def test_unset_lookup_means_no_sections(self):
         with override_settings(CYA_ROLE_LOOKUP=None):
@@ -618,6 +624,7 @@ class RoleLookupFailClosedTests(ShellTestCase):
             self.assertEqual(client.get("/administration/").status_code, 403)
 
 
+@requires_full_install
 @override_settings(CYA_ROLE_LOOKUP=LOOKUP)
 class ShellMarkupTests(ShellTestCase):
     def page(self):
@@ -720,6 +727,7 @@ class ShellMarkupTests(ShellTestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
 
 
+@requires_full_install
 class SortableTableTemplateTests(TestCase):
     """Issue #194: these admin lists are marked for the shell's sort and filter enhancement."""
 
@@ -1025,6 +1033,7 @@ class ZoneRulesTests(SimpleTestCase):
         self.assertEqual(rules["offsets"], [list(pair) for pair in self.offsets()])
 
 
+@requires_full_install
 @override_settings(CYA_ROLE_LOOKUP=LOOKUP)
 class ZoneRulesMarkupTests(ShellTestCase):
     def test_agency_pages_carry_the_rules_before_the_shared_script(self):

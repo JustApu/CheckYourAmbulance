@@ -1,5 +1,7 @@
 """Django test runner that keeps the whole test run offline, in every process."""
 
+import unittest
+
 from django.test.runner import DiscoverRunner, ParallelTestSuite
 from django.test.utils import iter_test_cases
 
@@ -61,7 +63,12 @@ class OfflineTestRunner(DiscoverRunner):
         )
 
     def load_tests_for_label(self, label, discover_kwargs):
-        tests = super().load_tests_for_label(label, discover_kwargs)
+        try:
+            tests = super().load_tests_for_label(label, discover_kwargs)
+        except unittest.SkipTest as skip:
+            # Discovery reports a skipped module; a label that names the module raises instead.
+            self.log(f"Skipped {label}: {skip}")
+            return self.test_suite()
         if self.shard is None or tests is None:
             return tests
         loaded = list(iter_test_cases(tests))

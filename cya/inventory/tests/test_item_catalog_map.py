@@ -1,6 +1,11 @@
 """Inspection item to catalog item mappings and the both-modules gate (SPEC 10.16 INT-1, INT-2,
 §3.3 row "Map an inspection item to equivalent catalog items", §3.3a; issue #610)."""
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("vehicle_checks")
+
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from uuid import uuid4
@@ -11,7 +16,6 @@ from django.test import RequestFactory
 
 from cya.accounts.models import Organization
 from cya.checklists.models import Item
-from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import catalog, item_catalog_map
@@ -19,6 +23,7 @@ from cya.inventory.grants import set_inventory_grant
 from cya.inventory.item_catalog_map_views import item_catalog_map as map_page
 from cya.inventory.models import CatalogItem, CatalogVariant, InspectionItemCatalogMap
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
 
 BOTH_MODULES = {INVENTORY, VEHICLE_CHECKS}
 GLOVES = {
@@ -55,7 +60,7 @@ SERVICE = {
 }
 
 
-class ItemCatalogMapCase(InventoryAuditCleanup, ChecklistCase):
+class ItemCatalogMapCase(InventoryAuditCleanup, AgencyCase):
     def setUp(self):
         super().setUp()
         from cya.authorization.inventory_bootstrap import bootstrap_inventory_access

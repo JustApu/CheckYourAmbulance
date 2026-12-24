@@ -5,6 +5,8 @@ IDs and intent, never client role snapshots. Do not wrap in authorized_request:
 run_command owns the outermost transaction and independent failure audit.
 """
 
+from django.apps import apps
+
 from cya.accounts.models import User
 from cya.authorization.backend import canonical_id, load_state
 from cya.authorization.guard import PermissionDenied, Principal, require_permission
@@ -31,6 +33,12 @@ class TargetInactive(ValueError):
 
 class NoRoleChange(ValueError):
     """The selection equals the current roles, so there is nothing to save."""
+
+
+def _guards_root_access():
+    """Root access is Inventory's (ROLE_GUARDS). False only in a test install without that app
+    (cya.testing.scoped_settings, issue #720); installed but unregistered still fails."""
+    return apps.is_installed("cya.inventory")
 
 
 def _role_codes(state):
@@ -118,9 +126,13 @@ def _execute(
                 )
             after["active"] = intent["active"]
 
-        if target.active and (
-            (change is not None and change.action == "REVOKE")
-            or ("active" in intent and intent["active"] is False)
+        if (
+            _guards_root_access()
+            and target.active
+            and (
+                (change is not None and change.action == "REVOKE")
+                or ("active" in intent and intent["active"] is False)
+            )
         ):
             role_guards = registries.registered_hooks("ROLE_GUARDS")
             removes_last_active_root_access_manager = role_guards[
@@ -261,7 +273,7 @@ def change_roles(
             for change in changes
             if change.action == "REVOKE"
         ]
-        if removed:
+        if removed and _guards_root_access():
             role_guards = registries.registered_hooks("ROLE_GUARDS")
             current_role_ids = role_guards["current_role_ids"]
             removes_last_active_root_access_manager = role_guards[

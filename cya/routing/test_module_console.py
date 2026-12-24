@@ -30,6 +30,7 @@ from cya.routing.schema import code_migrations
 from cya.routing.test_troubleshoot_scope import admin_client, make_admin
 from cya.routing.tests import RoutingAuditCleanup, subscribe_for_test
 from cya.testing.agency import TEST_AGENCY_ID
+from cya.testing.installed import requires_full_install
 
 REASON = "The agency starts using Inventory."
 ALL_AVAILABLE = mock.patch.object(module_changes, "SUBSCRIBABLE_MODULES", frozenset(MODULE_KEYS))
@@ -325,6 +326,7 @@ class ModuleConsoleTests(ModuleChangeCase):
         self.assertNotEqual(Client().get(self.path).status_code, 200)
 
 
+@requires_full_install
 class ResumedModuleJobTests(ModuleChangeCase):
     """OQ-98: after an agency subscribes to a module again, its jobs create, generate and
     escalate nothing for the time the module was off."""

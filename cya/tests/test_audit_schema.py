@@ -10,9 +10,11 @@ from cya.core.audit_schema import (
     inspect_command_receipt_guards,
 )
 from cya.routing import registries
+from cya.testing.installed import requires_full_install
 
 
 class PhysicalAuditManifestTests(TestCase):
+    @requires_full_install
     def test_every_existing_append_only_table_has_both_guards(self):
         with connection.cursor() as cursor:
             self.assertEqual(
@@ -111,6 +113,7 @@ class PhysicalAuditManifestTests(TestCase):
                 | frozenset(registries.merged_set("APPEND_ONLY_TABLES")),
             )
 
+    @requires_full_install
     def test_every_table_with_command_id_has_receipt_insert_guard(self):
         with connection.cursor() as cursor:
             # Enumerate every table with command_id directly from information_schema

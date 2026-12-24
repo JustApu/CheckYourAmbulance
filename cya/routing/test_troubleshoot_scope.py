@@ -22,7 +22,6 @@ from django.utils import timezone
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization, User
-from cya.checklists.models import Vehicle
 from cya.core.models import AuditEvent
 from cya.notifications.models import MailRelay
 from cya.routing import names, offboarding, troubleshoot
@@ -41,6 +40,10 @@ from cya.routing.models import (
 from cya.routing.schema import code_migrations
 from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.agency import TEST_AGENCY_ID
+from cya.testing.installed import installed, requires_module
+
+if installed("vehicle_checks"):
+    from cya.checklists.models import Vehicle
 
 REASON = "Checks are missing for the night shift vehicles."
 PREFIX = "/system-admin/troubleshoot/"
@@ -99,6 +102,7 @@ def make_admin():
     )
 
 
+@requires_module("vehicle_checks")
 class ScopeCase(RoutingAuditCleanup, TransactionTestCase):
     databases = {"default", ROUTING_ALIAS}
 

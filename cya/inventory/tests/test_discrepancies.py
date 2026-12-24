@@ -13,7 +13,6 @@ from django.test import RequestFactory
 from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, Plan, run_command
 from cya.core.models import AuditEvent
-from cya.deficiencies.models import Deficiency
 from cya.inventory import corrections, discrepancies
 from cya.inventory.commands import authorizer
 from cya.inventory.discrepancy_views import discrepancy_detail, discrepancy_list
@@ -25,6 +24,7 @@ from cya.inventory.models import (
 )
 from cya.inventory.tests.test_ledger import LedgerCase
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.installed import requires_module
 
 
 class DiscrepancyCase(LedgerCase):
@@ -322,7 +322,10 @@ class DiscrepancyCommandTests(DiscrepancyCase):
         self.status(discrepancy_id, "INVESTIGATING", actor=self.supervisor)
         self.assertEqual(self.row(discrepancy_id).status, "INVESTIGATING")
 
+    @requires_module("vehicle_checks")
     def test_a_discrepancy_is_not_a_deficiency_and_has_no_deadline(self):
+        from cya.deficiencies.models import Deficiency
+
         before = Deficiency.objects.count()
         discrepancy_id = self.open()
         self.status(discrepancy_id, "INVESTIGATING")

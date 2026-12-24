@@ -258,7 +258,7 @@ def home(request):
         return sign_in_redirect(request)
     from cya.shell import home as home_screen
 
-    crew_saved, crew_error = home_screen.panel("message_for")(request, request.cya_user)
+    crew_saved, crew_error = home_screen.crew_message(request, request.cya_user)
     return render(
         request,
         "shell/home.html",
