@@ -1,4 +1,3 @@
-
 """Restocking from a problem: the read-only panel and its suggestion (SPEC 10.16 INT-1, INT-3,
 INT-4, AC-55; LOT-4, MOV-5, CHK-11; issue #610)."""
 
@@ -543,4 +542,3 @@ class OverlappingMappingTests(RestockingCase):
         self.assertEqual(
             seed["choices"], [(f"{gowns}/{small}", "Synthetic isolation gown — GWN-1-S")]
         )
-
