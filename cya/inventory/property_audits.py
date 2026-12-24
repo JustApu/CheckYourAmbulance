@@ -231,11 +231,7 @@ def narrowing(scope, name):
     if name == "category":
         return bool(get("category"))
     if name == "vehicle":
-        vehicle_id = (
-            scope.get("vehicle_id")
-            if isinstance(scope, dict)
-            else getattr(scope, "vehicle_id")
-        )
+        vehicle_id = scope.get("vehicle_id") if isinstance(scope, dict) else scope.vehicle_id
         return vehicle_id is not None or bool(get("vehicle_text"))
     return get(name) is not None
 
@@ -678,10 +674,7 @@ def _kind(expected, *, damaged, quantity, found_location, found_recipient, found
     if (
         (found_location is not None and found_location.pk != expected.location_id)
         or (found_recipient is not None and found_recipient.pk != expected.custodian_id)
-        or (
-            found_vehicle is not None
-            and str(found_vehicle) != str(expected.vehicle_id)
-        )
+        or (found_vehicle is not None and str(found_vehicle) != str(expected.vehicle_id))
     ):
         return "WRONG_ASSIGNMENT"
     if expected.assignment_id is not None:

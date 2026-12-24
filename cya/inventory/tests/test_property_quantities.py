@@ -687,9 +687,7 @@ class QuantityPageTests(QuantityCase):
     def test_property_page_keeps_vehicle_names_on_quantity_assignments(self):
         vehicle = self.vehicles[0]
         with test_agency_modules({INVENTORY, VEHICLE_CHECKS}, agency_id=self.org.pk):
-            self.assign_quantity(
-                1, assignee_kind="VEHICLE", assignee_id=str(vehicle.pk)
-            )
+            self.assign_quantity(1, assignee_kind="VEHICLE", assignee_id=str(vehicle.pk))
         page = self.call(property_list, self.admin, "/inventory/property/")
         self.assertContains(page, vehicle.display_name)
 

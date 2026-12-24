@@ -1361,6 +1361,4 @@ def quantity_assignments(user, access, *, open_only=True):
     )
     if open_only:
         rows = still_open(rows)
-    return rows.select_related(
-        "item", "variant", "home_location", "recipient", "location"
-    )
+    return rows.select_related("item", "variant", "home_location", "recipient", "location")

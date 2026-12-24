@@ -45,9 +45,7 @@ Target = namedtuple("Target", "item variant")
 StockRow = namedtuple("StockRow", "location lot expiry quantity")
 PanelTarget = namedtuple("PanelTarget", "item variant label base_unit rows total")
 Panel = namedtuple("Panel", "targets suggestion suggestion_text may_start vehicle_id")
-LinkPlan = namedtuple(
-    "LinkPlan", "problem header lines described seeds suggestion suggestion_text"
-)
+LinkPlan = namedtuple("LinkPlan", "problem header lines described seeds suggestion suggestion_text")
 
 
 # The suggestion ---------------------------------------------------------------------------------

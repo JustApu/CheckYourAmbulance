@@ -85,7 +85,7 @@ from cya.inventory.models import (
 from cya.inventory.receiving import Access, _plain, _revision, _run, instant
 from cya.routing.modules import BOTH, VEHICLE_CHECKS, agency_modules, has_module
 from cya.shell import navigation
-from cya.vehicle_checks.facade import problem_contexts, problems, vehicle_contexts, vehicle_labels
+from cya.vehicle_checks.facade import problem_contexts, vehicle_contexts, vehicle_labels
 
 HEADER_FIELDS = frozenset(
     {"destination", "custom_destination_id", "vehicle_id", "destination_text", "notes"}

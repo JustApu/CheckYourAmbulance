@@ -128,9 +128,7 @@ class FacadeQuerysetTests(DeficiencyCase):
             },
         )
         self.assertEqual(
-            facade.inspection_item_contexts(
-                self.org.pk, [self.suction.pk, self.foreign_item.pk]
-            ),
+            facade.inspection_item_contexts(self.org.pk, [self.suction.pk, self.foreign_item.pk]),
             {
                 str(self.suction.pk): facade.InspectionItemContext(
                     self.suction.pk, self.suction.label
