@@ -971,6 +971,17 @@ its old chain if needed, then release it as for any restore, with the reset rele
 (which moves the record), then `deliver_routing_audit --reconcile-agency <id>`, then
 `agency_maintenance --agency <id> --off`.
 
+**A later reset of some apps** ([issue #720](https://github.com/JustApu/CheckYourAmbulance/issues/720)). `cya/routing/migration_reset.py`
+can also move a record for a reset of `cya_inventory` and `cya_deficiencies`, but that reset is not
+registered yet, so this release's `migrate` does nothing new. Once a release registers it,
+`migrate` moves a database only when it records exactly the old migrations of those apps and its
+whole schema has a fingerprint frozen in that release: a new database's, or that of an agency
+database the issue #501 reset moved (the differences are listed below). Any other old database is refused with
+its record and schema unchanged, for example `records 74 of the 82 migrations before the reset
+(issue #720); the first missing is ...`, and the message names the release to install first.
+`migrate_agencies` prints that message under the agency it failed for, and `--plan` and `--check`
+report it too. A database from before the issue #501 reset is refused, not moved one step.
+
 **The synthetic source database.** `copy_synthetic_database` migrates each copy it makes (step
 5), and its source (`cya`) is never migrated itself, so its record stays where the release that
 last wrote it left it, part way along the old chain. From the reset release on, the copy refuses

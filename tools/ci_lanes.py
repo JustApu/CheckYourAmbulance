@@ -119,12 +119,16 @@ MIGRATION_TEST_INPUTS = frozenset(
     {
         # The audit schema lifecycle tests drop and recreate guards on a disposable schema.
         "cya/tests/test_audit_integrity_db.py",
+        # The refusals of a part-applied history before a migration reset (issue #772).
+        "cya/tests/test_later_reset.py",
     }
 )
 # What decides which tests run and how the test database is built: the shared test package and
-# runner, settings and database session checks, dependencies, the tag check and this routing.
+# runner, settings and database session checks, the reset record switch that migrate runs first,
+# dependencies, the tag check and this routing.
 MIGRATION_TOOLING = re.compile(
     r"^(?:cya/testing/.+|cya/settings\.py|cya/core/db\.py|manage\.py|pyproject\.toml"
+    r"|cya/routing/migration_reset\.py|cya/routing/management/commands/migrate\.py"
     r"|requirements/.+|tools/migration_test_tags\.py|tools/ci_lanes\.py"
     r"|tools/tests/test_ci_lanes\.py|tools/tests/test_migration_test_tags\.py)$"
 )

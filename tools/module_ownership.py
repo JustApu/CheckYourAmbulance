@@ -110,6 +110,8 @@ CONTRACT_TESTS = (
     "cya.tests.test_audit_integrity_db",
     "cya.tests.test_audit_schema",
     "cya.tests.test_cross_organization_isolation",
+    # The frozen Inventory and deficiencies chain must match their migrations (issue #772).
+    "cya.tests.test_later_reset",
     "cya.tests.test_module_installation_contract",
     "cya.tests.test_shell",
     "cya.routing.tests",

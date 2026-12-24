@@ -11,7 +11,17 @@ each agency's routing record then lists the reset migrations.
 A database whose record stops earlier in the old chain is refused and left as it is: migrate it
 with the last release before the reset first. Both lists are frozen here; a migration added after
 the reset is never in either, so it is applied normally.
+
+**A later reset** (issue #720) replaces the chains of some apps only, and is described by a
+SchemaReset. Only REGISTERED_RESET takes effect, and it is None until the release that adds the
+reset migrations sets it, so until then migrate behaves as it did for issue #501 alone. Once it is
+registered, a database is moved only when it records exactly the old chain of those apps and its
+whole schema has the frozen fingerprint; anything else is refused before Django plans or runs a
+migration, and refuse_unmoved_record (cya.routing.checks) repeats the check for a direct call to
+Django's own migrate.
 """
+
+from typing import NamedTuple
 
 from django.core.management.base import CommandError
 from django.db import router, transaction
@@ -344,11 +354,147 @@ RESET_PAIRS = _pairs(RESET)
 # Each app's 0001_initial is in both lists; only the rest of the old chain tells it apart.
 OLD_ONLY = OLD_PAIRS - RESET_PAIRS
 
+AGENCY = "agency"
+ROUTING = "routing"
+
+
+class RecordRefused(CommandError):
+    """A registered SchemaReset cannot move this database. The text names no agency data, only the
+    database, its migrations and the release to install, so for_agencies shows it."""
+
+
+class SchemaReset(NamedTuple):
+    """A reset of some apps' migrations after issue #501's.
+
+    `old` and `new` map each app to its migrations in order. They must share no name, so a record
+    always says which chain built the database (the ambiguity initial_only_mismatch settles for
+    issue #501 cannot arise). `fingerprints` lists every accepted schema fingerprint
+    (tools.schema_fingerprint) of a whole agency and a whole routing database at the end of the old
+    chain. The first is what the new migrations must also build. An agency database that issue
+    #501's reset moved keeps two documented differences from a newer one (deployment runbook,
+    "Differences from a new database"), so its exact fingerprint is listed too.
+    """
+
+    issue: str
+    release: str  # the release to install first, as a refusal names it
+    old: dict[str, tuple[str, ...]]
+    new: dict[str, tuple[str, ...]]
+    fingerprints: dict[str, tuple[str, ...]]  # {AGENCY: hashes, ROUTING: hashes}
+
+
+# Issue #720: Inventory and deficiencies start again from fresh migrations, with the shared
+# stored-file tables and the links between the modules in apps of their own. Not registered: the
+# release that adds the new migrations refreshes `old`, sets `fingerprints` and registers it.
+INVENTORY_RESET = SchemaReset(
+    issue="issue #720",
+    release="the last release before the Inventory and deficiencies reset",
+    old={
+        "cya_deficiencies": (
+            "0001_initial",
+            "0002_database_rules",
+            "0003_default_categories",
+            "0004_category_active",
+            "0005_photo_storage",
+            "0006_photo_storage_rules",
+            "0007_photo_identity_checks",
+            "0008_photo_audit_targets",
+            "0009_restore_implied_photo_removal",
+            "0010_vehicle_officer",
+            "0011_stored_file_documents",
+            "0012_incident_file_purge_outbox",
+        ),
+        "cya_inventory": (
+            "0001_initial",
+            "0002_database_rules",
+            "0003_audit_storage_location_target",
+            "0004_inventory_grants",
+            "0005_catalog",
+            "0006_catalog_rules",
+            "0007_suppliers",
+            "0008_supplier_rules",
+            "0009_units",
+            "0010_unit_rules",
+            "0011_recipients",
+            "0012_recipient_rules",
+            "0013_ledger",
+            "0014_ledger_rules",
+            "0015_scan_labels",
+            "0016_scan_label_rules",
+            "0017_costs",
+            "0018_cost_rules",
+            "0019_discrepancies",
+            "0020_discrepancy_rules",
+            "0021_item_expiry_warnings",
+            "0022_receipts",
+            "0023_receipt_rules",
+            "0024_property",
+            "0025_property_rules",
+            "0026_receipt_types",
+            "0027_receipt_type_rules",
+            "0028_receipt_cost_author",
+            "0029_receipt_cost_author_rules",
+            "0030_withdrawals",
+            "0031_withdrawal_rules",
+            "0032_supplier_rules",
+            "0033_counts",
+            "0034_count_rules",
+            "0035_returns",
+            "0036_return_rules",
+            "0037_transfers",
+            "0038_transfer_rules",
+            "0039_dispositions",
+            "0040_disposition_rules",
+            "0041_document_creator_rules",
+            "0042_property_assignments",
+            "0043_property_assignment_rules",
+            "0044_property_quantity_assignments",
+            "0045_property_quantity_rules",
+            "0046_item_catalog_map",
+            "0047_item_catalog_map_rules",
+            "0048_withdrawal_deficiency_link",
+            "0049_withdrawal_deficiency_link_rules",
+            "0050_two_stage_transfers",
+            "0051_two_stage_transfer_rules",
+            "0052_stock_holds",
+            "0053_stock_hold_rules",
+            "0054_property_conditions_incidents",
+            "0055_property_condition_incident_rules",
+            "0056_ledger_corrections",
+            "0057_ledger_correction_rules",
+            "0058_property_incident_files",
+            "0059_property_incident_file_rules",
+            "0060_property_incident_file_purge",
+            "0061_stock_thresholds",
+            "0062_stock_threshold_rules",
+            "0063_count_reconciliation",
+            "0064_count_reconciliation_rules",
+            "0065_property_audits",
+            "0066_property_audit_rules",
+            "0067_backdating_window",
+            "0068_backdating_window_rules",
+            "0069_inventory_imports",
+            "0070_inventory_reports",
+        ),
+    },
+    new={
+        "cya_stored_files": ("0001_initial", "0002_database_rules"),
+        "cya_deficiencies": ("0001_initial_reset", "0002_database_rules_reset"),
+        "cya_inventory": ("0001_initial_reset", "0002_database_rules_reset"),
+        "cya_module_links": ("0001_database_rules",),
+    },
+    fingerprints={},
+)
+
+# The later reset this release performs, or None.
+REGISTERED_RESET = None
+
 
 def refusal(database, applied):
     """Why a database recording these migrations cannot be moved, or None when it can (or has
     nothing to move). `applied` is a set of (app, name) pairs; `database` names it in the text.
     """
+    if REGISTERED_RESET is not None:
+        return _later_refusal(database, applied, REGISTERED_RESET)
     if not applied & OLD_ONLY:
         return None
     missing = sorted(OLD_PAIRS - applied)
@@ -367,6 +513,124 @@ def refusal(database, applied):
             f"{database} records the migrations before the reset (issue #501) and also "
             f"{len(unexpected)} other(s), first {app} {name}; its record was not changed. "
             "Find out how they were recorded before migrating it again."
+        )
+    return None
+
+
+def _later_refusal(database, applied, reset):
+    """refusal() for a registered SchemaReset, from the record alone."""
+    if applied & OLD_ONLY:
+        # Never moved one reset and then refused at the next: its record would have changed.
+        return (
+            f"{database} records migrations from before the reset of issue #501. This release "
+            f"cannot move it; its record was not changed. Migrate it with {reset.release} "
+            f"({reset.issue}) first."
+        )
+    old, new = _pairs(reset.old), _pairs(reset.new)
+    if not applied & old:
+        return None
+    advice = (
+        f"Its record was not changed. Migrate it with {reset.release} first, then run this "
+        "release's migrate again."
+    )
+    # In chain order, so the first one missing is where the database stopped.
+    missing = [
+        (app, name)
+        for app, names in reset.old.items()
+        for name in names
+        if (app, name) not in applied
+    ]
+    if missing:
+        app, name = missing[0]
+        return (
+            f"{database} records {len(applied & old)} of the {len(old)} migrations before the "
+            f"reset ({reset.issue}); the first missing is {app} {name}. {advice}"
+        )
+    apps = set(reset.old) | set(reset.new)
+    unexpected = sorted(pair for pair in applied - old if pair[0] in apps)
+    if unexpected:
+        app, name = unexpected[0]
+        kind = "of the reset migrations" if unexpected[0] in new else "in neither list"
+        return (
+            f"{database} records the migrations before the reset ({reset.issue}) and also "
+            f"{len(unexpected)} {kind}, first {app} {name}; its record was not changed. "
+            "Find out how they were recorded before migrating it again."
+        )
+    return None
+
+
+def _fingerprint_mismatch(connection, reset):
+    """Why the schema of a complete old-chain database cannot be moved, or None. Reads only."""
+    # Loaded here: only a registered reset needs the command's queries.
+    from cya.routing.context import ROUTING_ALIAS
+    from cya.routing.management.commands.schema_fingerprint import connection_fingerprint
+
+    kind = ROUTING if connection.alias == ROUTING_ALIAS else AGENCY
+    accepted = reset.fingerprints[kind]
+    found = connection_fingerprint(connection)["hash"]
+    if found in accepted:
+        return None
+    return (
+        f"{connection.settings_dict['NAME']} records every migration before the reset "
+        f"({reset.issue}), but its schema is not the one the reset migrations build (fingerprint "
+        f"{found}, expected {' or '.join(accepted)} for the {kind} database). "
+        "Its record was not changed. "
+        f"Migrate it with {reset.release} first; if it still differs, compare it with a database "
+        "that release built (manage.py schema_fingerprint --compare)."
+    )
+
+
+def _move_later(connection, recorder, applied, reset, *, dry_run):
+    """Move a complete old-chain record to `reset`; None when there is nothing to move.
+
+    Runs inside switch_record's transaction, on the rows it locked.
+    """
+    database = connection.settings_dict["NAME"]
+    problem = _later_refusal(database, applied, reset)
+    if problem:
+        raise RecordRefused(problem)
+    old, new = _pairs(reset.old), _pairs(reset.new)
+    if not applied & old:
+        return None
+    problem = _fingerprint_mismatch(connection, reset)
+    if problem:
+        raise RecordRefused(problem)
+    if dry_run:
+        return (
+            f"{database} records the {len(old)} migrations before the reset ({reset.issue}); "
+            f"migrate will replace them with the {len(new)} reset migrations and change no schema."
+        )
+    for app, name in sorted(old):
+        recorder.migration_qs.filter(app=app, name=name).delete()
+    for app, name in sorted(new):
+        recorder.record_applied(app, name)
+    return (
+        f"{database}: replaced the record of the {len(old)} migrations before the reset with the "
+        f"{len(new)} reset migrations ({reset.issue}); no schema was changed."
+    )
+
+
+def unmoved_record(connection):
+    """Why Django's own migrate must not run on this database, or None.
+
+    The project's migrate has moved the record before Django sends pre_migrate, so an old-chain
+    record found then came from a direct call to Django's migrate, which would build the reset's
+    tables over the ones that exist.
+    """
+    if REGISTERED_RESET is None:
+        return None
+    recorder = MigrationRecorder(connection)
+    if not recorder.has_table():
+        return None
+    database = connection.settings_dict["NAME"]
+    applied = set(recorder.migration_qs.values_list("app", "name"))
+    problem = _later_refusal(database, applied, REGISTERED_RESET)
+    if problem:
+        return problem
+    if applied & _pairs(REGISTERED_RESET.old):
+        return (
+            f"{database} still records the migrations before the reset ({REGISTERED_RESET.issue}); "
+            "nothing was run. Use the project's migrate command, which moves the record first."
         )
     return None
 
@@ -444,6 +708,10 @@ def switch_record(connection, *, dry_run=False):
     database = connection.settings_dict["NAME"]
     with transaction.atomic(using=connection.alias):
         applied = set(recorder.migration_qs.select_for_update().values_list("app", "name"))
+        if REGISTERED_RESET is not None:
+            done = _move_later(connection, recorder, applied, REGISTERED_RESET, dry_run=dry_run)
+            if done:
+                return done
         if not applied & OLD_ONLY:
             problem = initial_only_mismatch(connection, applied)
             if problem:

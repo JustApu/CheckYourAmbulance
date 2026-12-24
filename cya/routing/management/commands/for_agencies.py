@@ -30,6 +30,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from cya.routing import names
 from cya.routing.context import use_agency
+from cya.routing.migration_reset import RecordRefused
 from cya.routing.models import Agency, AgencyDrop
 from cya.routing.modules import CORE, bind_agency_modules, job_module
 from cya.routing.schema import (
@@ -156,6 +157,9 @@ class Command(BaseCommand):
             except Exception as error:  # reported below; the other agencies still run
                 failures.append((agency_id, type(error).__name__))
                 self.stderr.write(f"agency {agency_id}: {name} failed ({type(error).__name__})")
+                if isinstance(error, RecordRefused):
+                    # It says which release to install first (issue #720).
+                    self.stderr.write(f"agency {agency_id}: {error}")
         if failures:
             listed = ", ".join(f"{agency_id} ({kind})" for agency_id, kind in failures)
             raise CommandError(f"{name} failed for {len(failures)} agency(ies): {listed}")
