@@ -335,7 +335,9 @@ def problem_contexts(organization_id, problem_ids):
             item_id=str(item_id) if item_id else None,
             vehicle_id=str(vehicle_id) if vehicle_id else None,
             summary=summary,
-            vehicle_active=bool(vehicle_id and vehicles.get(str(vehicle_id)) and vehicles[str(vehicle_id)].active),
+            vehicle_active=bool(
+                vehicle_id and vehicles.get(str(vehicle_id)) and vehicles[str(vehicle_id)].active
+            ),
         )
         for pk, item_id, vehicle_id, summary in rows
     }

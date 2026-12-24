@@ -166,7 +166,10 @@ def _scope_form(user, access):
                 organization_id=user.organization_id, state="ACTIVE"
             ).order_by("name", "id")
         ],
-        "vehicles": [(str(found.pk), found.display_name) for found in vehicle_options(user.organization_id)],
+        "vehicles": [
+            (str(found.pk), found.display_name)
+            for found in vehicle_options(user.organization_id)
+        ],
         "recipients": [
             (str(found.pk), found.name)
             for found in Recipient.objects.filter(organization_id=user.organization_id).order_by(
