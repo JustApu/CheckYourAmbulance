@@ -2,22 +2,47 @@
 
 from __future__ import annotations
 
+from functools import wraps
 from typing import NamedTuple
 
-# Re-exported for the shared stored-file code (issue #737), which reaches Ambulance checks only here.
-from cya.deficiencies.models import (  # noqa: F401
-    DeficiencyLock,
-    DeficiencyPhoto,
-    DeficiencyPhotoEvent,
-    DeficiencyProjection,
-    PhotoPurgeDelivery,
-)
+from django.apps import apps
+
 from cya.deficiencies.transitions import (  # noqa: F401
     ACTIVE_STATUSES,
     CLOSED_ADMINISTRATOR,
     CLOSED_UNVERIFIABLE,
     CLOSED_VERIFIED,
 )
+
+# Every service installs Ambulance checks. Only a scoped test install (cya.testing.scoped_settings,
+# issue #720) lacks it; Inventory's lookups below then find nothing.
+INSTALLED = apps.is_installed("cya.deficiencies")
+
+# Re-exported for the shared stored-file code (issue #737), which reaches Ambulance checks only here.
+if INSTALLED:
+    from cya.deficiencies.models import (
+        DeficiencyLock,
+        DeficiencyPhoto,
+        DeficiencyPhotoEvent,
+        DeficiencyProjection,
+        PhotoPurgeDelivery,
+    )
+else:
+    DeficiencyLock = DeficiencyPhoto = DeficiencyPhotoEvent = None
+    DeficiencyProjection = PhotoPurgeDelivery = None
+
+
+def _finds_nothing_uninstalled(empty):
+    """Make a lookup return ``empty()`` in a test install without Ambulance checks."""
+
+    def decorate(lookup):
+        @wraps(lookup)
+        def found(*args, **kwargs):
+            return lookup(*args, **kwargs) if INSTALLED else empty()
+
+        return found
+
+    return decorate
 
 
 def seed_organization(organization_id, now):
@@ -190,6 +215,7 @@ def vehicles(organization_id):
     return Vehicle.objects.filter(organization_id=organization_id)
 
 
+@_finds_nothing_uninstalled(dict)
 def vehicle_labels(organization_id, vehicle_ids):
     """Display names for this agency's requested vehicle IDs, without exposing model relations."""
     from cya.checklists.models import Vehicle
@@ -211,6 +237,7 @@ class VehicleContext(NamedTuple):
     active: bool
 
 
+@_finds_nothing_uninstalled(dict)
 def vehicle_contexts(organization_id, vehicle_ids):
     """Batch display and active state for agency vehicles, without exposing model objects."""
     from cya.checklists.models import Vehicle
@@ -226,6 +253,7 @@ def vehicle_contexts(organization_id, vehicle_ids):
     }
 
 
+@_finds_nothing_uninstalled(list)
 def vehicle_options(organization_id, *, active_only=False, limit=None):
     """Ordered plain ID/label/active choices for Inventory forms."""
     from cya.checklists.models import Vehicle
@@ -249,6 +277,7 @@ def inspection_items(organization_id):
     return Item.objects.filter(organization_id=organization_id)
 
 
+@_finds_nothing_uninstalled(dict)
 def inspection_item_labels(organization_id, item_ids):
     """Names for this agency's requested inspection item IDs, scoped in one batch."""
     from cya.checklists.models import Item
@@ -269,6 +298,7 @@ class InspectionItemContext(NamedTuple):
     label: str
 
 
+@_finds_nothing_uninstalled(dict)
 def inspection_item_contexts(organization_id, item_ids):
     """Batch plain ID/label values for agency inspection items."""
     from cya.checklists.models import Item
@@ -284,6 +314,7 @@ def inspection_item_contexts(organization_id, item_ids):
     }
 
 
+@_finds_nothing_uninstalled(bool)
 def inspection_item_exists(organization_id, item_id):
     """Whether an inspection item ID belongs to the requested agency."""
     from cya.checklists.models import Item
@@ -316,6 +347,7 @@ class QuantityEvidence(NamedTuple):
     observed_quantity: int
 
 
+@_finds_nothing_uninstalled(dict)
 def problem_contexts(organization_id, problem_ids):
     """Batch the problem summary and link IDs Inventory may show; foreign IDs return nothing."""
     from cya.deficiencies.models import Deficiency
@@ -343,6 +375,7 @@ def problem_contexts(organization_id, problem_ids):
     }
 
 
+@_finds_nothing_uninstalled(lambda: None)
 def problem_quantity_evidence(organization_id, problem_id, item_id, vehicle_id):
     """Return plain quantity evidence for a linked problem; Inventory never follows its FKs."""
     from cya.deficiencies.models import DeficiencyEvidence

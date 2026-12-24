@@ -2,7 +2,6 @@
 IAZ-2, IAZ-5; issue #613 part B), and what a recipient has."""
 
 import datetime
-import importlib
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from types import SimpleNamespace
@@ -637,16 +636,6 @@ class QuantityDatabaseTests(QuantityCase):
                     issued=5,
                 )
         self.assertEqual(self.latest(assignment_id), ("ASSIGNED", "INDEFINITE", 15, 0))
-
-    def test_the_rules_migration_refuses_to_reverse_while_quantities_exist(self):
-        rules = importlib.import_module("cya.inventory.migrations.0045_property_quantity_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_quantity_rows(live_apps, editor)
-        self.assign_quantity(1)
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_quantity_rows(live_apps, editor)
 
 
 class QuantityPageTests(QuantityCase):

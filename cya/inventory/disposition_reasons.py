@@ -1,8 +1,8 @@
 """Agency disposition reasons (SPEC 10.8 MOV-11, 10.5 IAZ-2; issue #594).
 
 Every agency starts with Expired, Damaged, Discarded and Returned to supplier
-(``ensure_default_disposition_reasons``; provisioning and ``create_organization`` call it, and
-migration ``0039_dispositions`` seeds the agencies that existed before). A seeded row carries its
+(``ensure_default_disposition_reasons``; provisioning and ``create_organization`` call it; agencies
+older than these reasons were seeded by a migration that issue #720 folded away). A seeded row carries its
 ``seed_key`` so seeding is idempotent and never overwrites a rename. The supplier-return seed is
 the only reason that names a supplier (MOV-11).
 

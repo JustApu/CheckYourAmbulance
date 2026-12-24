@@ -13,12 +13,6 @@ from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
 from cya.checklists.models import PLACE_KINDS, non_blank, organization_fk
-from cya.deficiencies.stored_file_models import (  # noqa: F401  re-exported permanently
-    STORED_FILE_EVENT_TYPES,
-    PhotoPurgeOutbox,
-    StoredFile,
-    StoredFileEvent,
-)
 from cya.deficiencies.transitions import (
     ACTIVE_STATUSES,
     AWAITING_EXTERNAL_DEPENDENCY,
@@ -33,6 +27,12 @@ from cya.deficiencies.transitions import (
     STATUSES,
 )
 from cya.operations.models import MAX_TEXT, Evidence
+from cya.stored_files.models import (  # noqa: F401  re-exported permanently
+    STORED_FILE_EVENT_TYPES,
+    PhotoPurgeOutbox,
+    StoredFile,
+    StoredFileEvent,
+)
 
 # REPORTED opens a deficiency. A Failed to Passed Correct-entry appends REPORTED_IN_ERROR when the
 # COR-4 conditions hold and otherwise CORRECTION_NOTICE (the supervisor-notification intent);

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from tools.module_ownership import CORE_LANE
 
@@ -96,6 +97,14 @@ class ModulePlanTests(unittest.TestCase):
             host_check_plan.plan([AMBULANCE_PATH], changed_files="1")["scope"], "module"
         )
 
+    # Neither module's migrations depend on the other's since issue #720, and Inventory has no
+    # migration test of its own, so the test declares both.
+    @mock.patch.dict(ci_lanes.MODULE_INSTALL_APPS, {"inventory": ("cya_checks",)})
+    @mock.patch.object(
+        ci_lanes.Contract,
+        "migration_labels",
+        lambda _self, key: ("cya.inventory.tests.test_ledger",) if key == "inventory" else (),
+    )
     def test_a_migration_another_module_depends_on_plans_only_its_own_migration_tests(self):
         result = make_plan("cya/checks/migrations/0099_example.py")
         step = next(s for s in result["steps"] if s["id"] == "dependent-migrations-inventory")
@@ -148,7 +157,8 @@ class FullPlanTests(unittest.TestCase):
             "cya/routing/modules.py",
             "cya/shell/views.py",
             "cya/core/models.py",
-            "cya/deficiencies/stored_file_models.py",
+            "cya/stored_files/models.py",
+            "cya/module_links/migrations/0001_database_rules.py",
             "tools/audit_enforcement.py",
             "cya/testing/runner.py",
             "tests/test_audit_grants.py",
@@ -248,6 +258,7 @@ class SyntheticModuleTests(unittest.TestCase):
             "shards": 1,
             "documents": (),
             "ui": {"focused": {}, "harnesses": {}, "browser_scripts": (), "browser_css": ()},
+            "install": (),
             "migration_test_inputs": (),
             "uses": {},
             "host_checks": {"serial": ()},

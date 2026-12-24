@@ -1,7 +1,6 @@
 """Guided ledger corrections (SPEC 10.9 LCR-1 to LCR-4, 10.8 MOV-12, 10.10 DSC-1; issue #596)."""
 
 import datetime
-import importlib
 from unittest import mock
 from uuid import uuid4
 
@@ -416,17 +415,6 @@ class CorrectionDatabaseTests(CorrectionCase):
                 reverses_line=original,
             )
             self.direct_transaction(transaction_id, "RECEIPT", 1, posted)
-
-    def test_reverse_guard_refuses_while_corrections_exist(self):
-        rules = importlib.import_module("cya.inventory.migrations.0057_ledger_correction_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_corrections(live_apps, editor)
-        receipt = self.post("RECEIPT", [self.line(self.shelf, 5)])
-        self.correct(receipt, 1)
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_corrections(live_apps, editor)
 
 
 class CorrectionPageTests(CorrectionCase):

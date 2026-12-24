@@ -47,9 +47,9 @@ from cya.deficiencies.photo_lifecycle import (
 )
 from cya.deficiencies.photo_purge_spool import replace_record
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
-from cya.deficiencies.stored_file_models import StoredFile, StoredFileEvent
 from cya.inventory.models import PropertyIncident, PropertyIncidentFile
 from cya.routing.modules import CORE
+from cya.stored_files.models import StoredFile, StoredFileEvent
 from tools.command_identity import worker_operation_id
 
 logger = logging.getLogger(__name__)

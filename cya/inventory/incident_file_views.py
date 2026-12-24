@@ -46,7 +46,6 @@ from cya.deficiencies.photo_processing import (
     stage_document,
 )
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
-from cya.deficiencies.stored_file_models import StoredFile, StoredFileEvent
 from cya.inventory import incident_files
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.incident_views import (
@@ -59,6 +58,7 @@ from cya.inventory.incident_views import (
 from cya.inventory.models import PropertyIncidentFile
 from cya.routing import context as routing_context
 from cya.routing.modules import INVENTORY, require_module
+from cya.stored_files.models import StoredFile, StoredFileEvent
 
 logger = logging.getLogger(__name__)
 

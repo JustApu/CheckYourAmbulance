@@ -14,6 +14,8 @@ MANIFEST = {
         "cya/testing/thresholds.py",
         "cya/testing/transfers.py",
     ),
+    # The INSTALLED_APPS entries that are this module (cya.testing.scoped_settings).
+    "install": ("cya.inventory.apps.InventoryConfig",),
     "tests": ("cya.inventory",),
     "core_tests": (),
     "shards": 1,
@@ -24,20 +26,9 @@ MANIFEST = {
         "browser_scripts": (),
         "browser_css": (),
     },
-    "migration_test_inputs": (
-        "cya/inventory/tests/test_import_migration.py",
-        "cya/inventory/tests/test_imports.py",
-        "cya/inventory/tests/test_lots.py",
-        "cya/inventory/tests/test_ledger.py",
-        "cya/inventory/tests/test_units.py",
-        "cya/inventory/tests/test_allocation.py",
-        "cya/inventory/tests/test_property_condition_migration.py",
-        "cya/inventory/tests/test_property.py",
-        "cya/inventory/tests/test_catalog.py",
-        "cya/checklists/tests/support.py",
-    ),
-    # Ambulance checks is a provider by schema links only; the contract tests every lane runs cover
-    # them, so a change there adds no Inventory test (issue #725).
+    "migration_test_inputs": (),
+    # Tests build Ambulance checks records; runtime code uses its facade. Only cya.module_links
+    # links the tables, and a change to it runs the full suite (issue #720).
     "uses": {"vehicle_checks": ()},
     # Core tests that import Inventory code through its registry; they run in this lane.
     "integration_tests": (

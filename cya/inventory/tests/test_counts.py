@@ -4,7 +4,6 @@ Expected quantities and count differences (CNT-4) are issue #599; nothing here c
 """
 
 import datetime
-import importlib
 from unittest import mock
 from uuid import uuid4
 
@@ -16,7 +15,7 @@ from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied
 from cya.core.audit_repository import append_receipt
-from cya.core.models import AuditEvent, CommandReceipt
+from cya.core.models import AuditEvent
 from cya.inventory import catalog, counts
 from cya.inventory.commands import (
     create_location,
@@ -1116,19 +1115,6 @@ class ScopeFreezeTests(CountCase):
                 with self.assertRaisesMessage(DatabaseError, message):
                     with transaction.atomic(), connection.cursor() as cursor:
                         cursor.execute(sql, params)
-
-
-class CountReverseGuardTests(CountCase):
-    def test_the_rules_migration_refuses_to_reverse_while_count_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0034_count_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_count_rows(live_apps, editor)
-        self.open()
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_count_rows(live_apps, editor)
-        self.assertTrue(CommandReceipt.objects.filter(command_type="INVENTORY_COUNT_OPEN").exists())
 
 
 class CountPageTests(CountCase):

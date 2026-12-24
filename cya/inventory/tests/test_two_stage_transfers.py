@@ -1,6 +1,5 @@
 """Two-stage transfers (SPEC 10.8 MOV-8, MOV-9; 10.5 IAZ-5; 18.4.1 OQ-108; issue #592)."""
 
-import importlib
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from unittest import mock
@@ -731,19 +730,6 @@ class TwoStageDatabaseTests(TwoStageCase):
             self.direct_line(transaction_id, 1, -1, posted, at=transit)
             self.direct_transaction(transaction_id, "ADJUSTMENT", 1, posted)
         self.assertEqual(self.balance(transit), 4)
-
-
-class TwoStageReverseGuardTests(TwoStageCase):
-    def test_the_rules_migration_refuses_to_reverse_while_two_stage_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0051_two_stage_transfer_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_two_stage_rows(live_apps, editor)
-        # Even a two-stage draft: reversing would leave it a one-step draft.
-        self.tdraft([], self.header(mode="TWO_STAGE"))
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_two_stage_rows(live_apps, editor)
 
 
 class TwoStagePageCase(TwoStageCase):

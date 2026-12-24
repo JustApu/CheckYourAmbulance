@@ -37,6 +37,7 @@ def base_manifest(**overrides):
         "shards": 1,
         "documents": (),
         "ui": {"focused": {}, "harnesses": {}, "browser_scripts": (), "browser_css": ()},
+        "install": (),
         "migration_test_inputs": (),
         "uses": {},
         "host_checks": {"serial": ()},

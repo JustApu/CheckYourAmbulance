@@ -585,7 +585,7 @@ class Migration(migrations.Migration):
         ("cya_checks", "0002_initial"),
         ("cya_conditions", "0001_initial"),
         ("cya_core", "0001_initial"),
-        ("cya_deficiencies", "0001_initial"),
+        ("cya_deficiencies", "0001_initial_reset"),
         ("cya_inspections", "0001_initial"),
         ("cya_kits", "0001_initial"),
         ("cya_obligations", "0001_initial"),

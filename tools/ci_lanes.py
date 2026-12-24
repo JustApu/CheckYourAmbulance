@@ -107,6 +107,8 @@ MIGRATION_IMPORTS = frozenset(
     {
         "cya/accounts/fields.py",
         "cya/checklists/models.py",
+        # The reset migrations render the audit guard for the installed modules (issue #720).
+        "cya/core/audit_guard_operation.py",
         # The Vehicle Officer migrations widen role rules through it (issue #535).
         "cya/core/role_widening.py",
         "cya/obligations/models.py",
@@ -119,8 +121,9 @@ MIGRATION_TEST_INPUTS = frozenset(
     {
         # The audit schema lifecycle tests drop and recreate guards on a disposable schema.
         "cya/tests/test_audit_integrity_db.py",
-        # The refusals of a part-applied history before a migration reset (issue #772).
+        # The migration reset: the record move, its refusals and a fresh install (issue #720).
         "cya/tests/test_later_reset.py",
+        "cya/tests/test_scoped_install.py",
     }
 )
 # What decides which tests run and how the test database is built: the shared test package and

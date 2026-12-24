@@ -2,16 +2,13 @@
 CST-2, MOV-12, IAZ-1, IAZ-5, AC-51 (3); issue #599)."""
 
 import datetime
-import importlib
-from unittest import mock
 from uuid import uuid4
 
-from django.db import connection
 from django.test import RequestFactory
 from django.utils import timezone
 
 from cya.core.audit_commands import CommandDenied
-from cya.core.models import AuditEvent, CommandReceipt
+from cya.core.models import AuditEvent
 from cya.inventory import corrections, costs, counts, holds, reconciliation
 from cya.inventory.commands import create_location
 from cya.inventory.count_views import count_detail, count_list
@@ -496,21 +493,6 @@ class ReconciliationDatabaseTests(ReconciliationCase):
         self.assertRefused(
             "UPDATE ledger_transaction SET count_line_id=%s WHERE id=%s",
             [spot["line_id"], str(source.pk)],
-        )
-
-    def test_the_rules_migration_refuses_to_reverse_while_reconciliation_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0064_count_reconciliation_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        self.stock(10)
-        spot = self.spot(7)
-        rules.refuse_reverse_with_reconciliation(live_apps, editor)
-        self.reconcile(spot["count_id"])
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_reconciliation(live_apps, editor)
-        self.assertTrue(
-            CommandReceipt.objects.filter(command_type="INVENTORY_COUNT_RECONCILE").exists()
         )
 
 

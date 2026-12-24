@@ -1,15 +1,12 @@
 """Agency receipt types (SPEC 10.8 MOV-1, 10.5 IAZ-2, AC-50 item 8; issue #668)."""
 
-import importlib
 from io import StringIO
-from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
 
-from django.apps import apps
 from django.core.management import call_command
 from django.db import DatabaseError, connection, transaction
-from django.test import RequestFactory, SimpleTestCase, TransactionTestCase
+from django.test import RequestFactory, TransactionTestCase
 from django.utils import timezone
 
 from cya.accounts.models import Organization
@@ -34,11 +31,6 @@ SEEDED = [
     ("DONATION", "Donation", 20, True),
     ("OTHER", "Other", 30, True),
 ]
-TYPES_MIGRATION = importlib.import_module("cya.inventory.migrations.0026_receipt_types")
-RULES_MIGRATION = importlib.import_module("cya.inventory.migrations.0027_receipt_type_rules")
-RECEIPT_RULES = importlib.import_module("cya.inventory.migrations.0023_receipt_rules")
-# The audit target list and guard as accountable property (#611) left them.
-PROPERTY_RULES = importlib.import_module("cya.inventory.migrations.0025_property_rules")
 
 
 def seeded(organization_id):
@@ -130,20 +122,6 @@ class ReceiptTypeSeedTests(ReceiptTypeCase):
         self.assertEqual(seeded(other.pk), SEEDED)
         self.assertEqual(seeded(self.org.pk), SEEDED)
 
-    def test_the_migration_seeds_by_key_and_keeps_its_own_copy(self):
-        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
-        self.rename(self.type_ids["DONATION"], "Gift")
-        editor = SimpleNamespace(connection=connection)
-        TYPES_MIGRATION.seed_receipt_types(apps, editor)
-        TYPES_MIGRATION.seed_receipt_types(apps, editor)  # a second run changes nothing
-        self.assertEqual(seeded(other.pk), SEEDED)
-        self.assertEqual(self.type_row(self.type_ids["DONATION"]).name, "Gift")
-        self.assertEqual(ReceiptType.objects.count(), 6)
-        self.assertEqual(
-            [(key, name, order) for key, name, _name_key, order in TYPES_MIGRATION.SEEDS],
-            [(key, name, order) for key, name, order, _active in SEEDED],
-        )
-
 
 class CreateOrganizationReceiptTypeTests(TransactionTestCase):
     def tearDown(self):
@@ -159,67 +137,6 @@ class CreateOrganizationReceiptTypeTests(TransactionTestCase):
             "create_organization", name="Sample Agency", time_zone="UTC", stdout=StringIO()
         )
         self.assertEqual(ReceiptType.objects.count(), 3)
-
-
-class ReceiptTypeMigrationTextTests(SimpleTestCase):
-    """0027 rewrites 0023's receipt triggers for the new column, and 0025_property_rules's audit
-    target list and guard for the new target; reversing restores both exactly."""
-
-    def test_the_rewritten_triggers_read_the_new_column(self):
-        for sql in (
-            RULES_MIGRATION.RECEIPT_INSERT_TRIGGER,
-            RULES_MIGRATION.RECEIPT_UPDATE_TRIGGER,
-            RULES_MIGRATION.RECEIPT_EVENT_TRIGGER,
-        ):
-            with self.subTest(sql=sql[:40]):
-                self.assertIn("receipt_type_id", sql)
-                self.assertNotIn("h.receipt_type,", sql)
-                self.assertNotIn("OLD.receipt_type)", sql)
-                self.assertIn(sql, RULES_MIGRATION.SQL)
-
-    def test_reversing_restores_the_receipt_triggers_of_0023_exactly(self):
-        for name, sql in TYPES_MIGRATION.OLD_TRIGGER_SQL.items():
-            with self.subTest(name=name):
-                self.assertIn(sql, RECEIPT_RULES.SQL)
-
-    def test_the_audit_target_keeps_property_and_adds_receipt_types(self):
-        for name in ("AUDIT_TARGET_CHECK", "CREATE_AUDIT_TARGET_GUARD"):
-            sql = getattr(RULES_MIGRATION, name)
-            with self.subTest(name=name):
-                self.assertEqual(sql.count("'PROPERTY_ASSET'"), 1)
-                self.assertEqual(sql.count("'RECEIPT_TYPE'"), 1)
-                self.assertEqual(sql.count("'INVENTORY_RECEIPT'"), 1)
-        self.assertEqual(
-            RULES_MIGRATION.AUDIT_TARGET_CHECK.replace(",'RECEIPT_TYPE'", ""),
-            PROPERTY_RULES.AUDIT_TARGET_CHECK,
-        )
-        # Reversing puts back 0025_property_rules's list and guard, not 0023's.
-        self.assertIn(PROPERTY_RULES.CREATE_AUDIT_TARGET_GUARD, RULES_MIGRATION.AUDIT_REVERSE_SQL)
-        self.assertIn(
-            f"CHECK ({PROPERTY_RULES.AUDIT_TARGET_CHECK})",
-            "".join(RULES_MIGRATION.AUDIT_REVERSE_SQL),
-        )
-        self.assertNotIn(RECEIPT_RULES.CREATE_AUDIT_TARGET_GUARD, RULES_MIGRATION.AUDIT_REVERSE_SQL)
-
-    def test_the_insert_trigger_admits_exactly_the_seeding_defaults(self):
-        # Seeding (receipt_types) and the frozen copy the 0024 seeding and 0025 trigger use agree.
-        self.assertEqual(
-            [
-                (key, name, receipt_types.name_key(name), order)
-                for key, name, order in receipt_types.DEFAULT_RECEIPT_TYPES
-            ],
-            list(TYPES_MIGRATION.SEEDS),
-        )
-        trigger = RULES_MIGRATION.TYPE_INSERT_TRIGGER
-        self.assertIn(trigger, RULES_MIGRATION.SQL)
-        for key, name, name_key, order in TYPES_MIGRATION.SEEDS:
-            with self.subTest(key=key):
-                self.assertIn(
-                    f"(BINARY NEW.seed_key = BINARY '{key}' AND BINARY NEW.name = BINARY '{name}'"
-                    f" AND BINARY NEW.name_key = BINARY '{name_key}'"
-                    f" AND NEW.sort_order = {order})",
-                    trigger,
-                )
 
 
 class ReceiptTypeCommandTests(ReceiptTypeCase):
@@ -813,62 +730,6 @@ class ReceiptTypeDatabaseTests(ReceiptTypeCase):
             [str(foreign.pk), receipt_id],
         )
         self.assertEqual(str(self.row(receipt_id).receipt_type_id), self.type_ids["DONATION"])
-
-
-class ReceiptTypeReverseGuardTests(ReceiptTypeCase):
-    """Reversing 0027/0026 must not orphan history that names a receipt type by id (#674 review
-    7775279209, 7775334636)."""
-
-    def guard(self):
-        RULES_MIGRATION.refuse_reverse_with_receipt_type_changes(
-            apps, SimpleNamespace(connection=connection)
-        )
-
-    def test_seeded_types_without_receipts_may_reverse(self):
-        self.guard()
-
-    def test_a_receipt_written_since_0026_blocks_the_reverse(self):
-        receipt_id = self.create([self.line(self.shelf, 2)])
-        snapshots = {
-            "events": list(
-                InventoryReceiptEvent.objects.filter(receipt_id=receipt_id).values_list(
-                    "snapshot", flat=True
-                )
-            ),
-            "audit": list(
-                AuditEvent.objects.filter(target_id=receipt_id).values_list(
-                    "prior_snapshot", "new_snapshot"
-                )
-            ),
-        }
-        # The history really does name the type by id.
-        type_id = str(self.row(receipt_id).receipt_type_id)
-        self.assertIn(type_id, str(snapshots["events"]))
-        self.assertIn(type_id, str(snapshots["audit"]))
-        with self.assertRaisesRegex(RuntimeError, "history names a receipt type by id"):
-            self.guard()
-        # The refusal changes nothing.
-        self.assertEqual(
-            list(
-                InventoryReceiptEvent.objects.filter(receipt_id=receipt_id).values_list(
-                    "snapshot", flat=True
-                )
-            ),
-            snapshots["events"],
-        )
-        self.assertEqual(str(self.row(receipt_id).receipt_type_id), type_id)
-
-    def test_each_kind_of_history_is_checked(self):
-        """The guard reads every table and column that can carry a type id."""
-        self.assertEqual(
-            {table for table, _column in RULES_MIGRATION.HISTORY_NAMING_A_TYPE},
-            {"inventory_receipt_event", "audit_event", "command_receipt"},
-        )
-        self.assertRegex(
-            '{"receipt_type": "0123abcd-0000-4000-8000-000000000001"}',
-            RULES_MIGRATION.TYPE_ID_IN_JSON,
-        )
-        self.assertNotRegex('{"receipt_type": "DONATION"}', RULES_MIGRATION.TYPE_ID_IN_JSON)
 
 
 class ReceivingWithReceiptTypesTests(ReceiptTypeCase):

@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 from uuid import uuid4
 
-from django.db import DatabaseError, connection, connections, transaction
+from django.db import DatabaseError, connections, transaction
 from django.test import override_settings
 from django.utils import timezone
 
@@ -50,13 +50,6 @@ from cya.routing.tests import RoutingAuditCleanup
 
 OWNER = "PROPERTY_INCIDENT_FILE"
 RESTORE_SERVICE = "worker.photo_purge_restore"
-MIGRATIONS = (
-    ("cya.inventory.migrations.0060_property_incident_file_purge", "refuse_reverse_with_purges"),
-    (
-        "cya.deficiencies.migrations.0012_incident_file_purge_outbox",
-        "refuse_reverse_with_incident_purges",
-    ),
-)
 
 
 class IncidentFilePurgeCase(RoutingAuditCleanup, IncidentFileCase):
@@ -199,18 +192,6 @@ class IncidentFilePurgeCommandTests(IncidentFilePurgeCase):
             with self.subTest(name), self.assertRaises(DatabaseError), transaction.atomic():
                 write()
         self.assertFalse(PhotoPurgeOutbox.objects.exists())
-
-    def test_the_reverse_guards_refuse_once_a_file_is_purged(self):
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        guards = [getattr(importlib.import_module(name), guard) for name, guard in MIGRATIONS]
-        for guard in guards:
-            guard(live_apps, editor)
-        self.purge(self.removed_file())
-        for guard in guards:
-            with self.subTest(guard=guard.__name__), self.assertRaises(RuntimeError):
-                guard(live_apps, editor)
 
 
 class IncidentFilePurgePageTests(IncidentFilePurgeCase):

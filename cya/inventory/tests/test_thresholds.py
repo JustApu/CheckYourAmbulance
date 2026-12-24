@@ -2,7 +2,6 @@
 issue #600)."""
 
 import datetime
-import importlib
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from uuid import uuid4
@@ -598,16 +597,6 @@ class ThresholdDatabaseTests(ThresholdCase):
             error = error.__cause__ or error.__context__
         self.assertTrue(any("stock_threshold_evt_levels_order" in text for text in chain), chain)
         self.assertFalse(StockThreshold.objects.exists())
-
-    def test_reverse_guard_refuses_while_threshold_history_exists(self):
-        rules = importlib.import_module("cya.inventory.migrations.0062_stock_threshold_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_threshold_rows(live_apps, editor)
-        self.put(scope="AGENCY")
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_threshold_rows(live_apps, editor)
 
 
 class ThresholdPageTests(ThresholdCase):

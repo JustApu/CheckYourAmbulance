@@ -1,22 +1,27 @@
-"""Moving or refusing a database's record for a reset after issue #501's (issue #720, part 5a).
+"""The reset of cya_inventory and cya_deficiencies: moving or refusing a database's record, and
+the schema a new database gets (issue #720).
 
-No reset is registered yet, so these tests register INVENTORY_RESET themselves, with the
-fingerprints of the test databases, which the old chain built.
+The old migrations are gone, so a test that needs an old database rewrites its record. Part 5a
+(PR #773) ran the refusals against databases really migrated part way through the old chain.
 """
 
 import io
 from unittest import mock
 
+from django.apps import apps
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.core.management.commands.migrate import Command as DjangoMigrate
 from django.db import connection, connections
+from django.db.migrations.exceptions import InconsistentMigrationHistory
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.recorder import MigrationRecorder
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings, tag
 from django.test.utils import CaptureQueriesContext
 
-from cya.routing import migration_reset, schema
+from cya.core import audit_targets
+from cya.routing import context, migration_reset, names, schema
+from cya.routing.checks import refuse_unmoved_record
 from cya.routing.context import use_agency
 from cya.routing.management.commands.schema_fingerprint import connection_fingerprint
 from cya.routing.migration_reset import (
@@ -40,11 +45,16 @@ NEW = _pairs(INVENTORY_RESET.new)
 APPS = {app for app, _name in OLD | NEW}
 WRONG = "0" * 64
 OTHER = "f" * 64
+FRESH_AGENCY, MOVED_AGENCY = INVENTORY_RESET.fingerprints[AGENCY]
+(FRESH_ROUTING,) = INVENTORY_RESET.fingerprints[ROUTING]
 
 
 def registered(**fingerprints):
-    """Register INVENTORY_RESET for the length of a with block, accepting these fingerprints beside
-    one that matches nothing."""
+    """Accept these fingerprints, beside one that matches nothing, for the length of a with block.
+
+    The frozen ones describe the schema at the reset; a later migration changes the test
+    databases, so a test of the move gives the fingerprint found.
+    """
     accepted = {
         kind: (WRONG, fingerprints[kind]) if kind in fingerprints else (WRONG,)
         for kind in (AGENCY, ROUTING)
@@ -55,6 +65,13 @@ def registered(**fingerprints):
 
 def fingerprint(on=connection):
     return connection_fingerprint(on)["hash"]
+
+
+def as_old(on):
+    """Rewrite the record as the end of the old chain left it; returns it."""
+    record = recorded(on) - NEW | OLD
+    record_exactly(record, on=on)
+    return record
 
 
 def up_to(*stops):
@@ -79,30 +96,23 @@ MIDPOINTS = {
 
 
 class InventoryResetListTests(SimpleTestCase):
-    def test_the_old_chain_is_the_code_migrations_of_both_apps(self):
-        code = {pair for pair in schema.code_migrations() if pair[0] in INVENTORY_RESET.old}
-        self.assertEqual(
-            OLD,
-            code,
-            "A migration was added to or removed from cya_inventory or cya_deficiencies: update "
-            "INVENTORY_RESET.old in cya/routing/migration_reset.py (issue #720).",
-        )
+    def test_the_reset_is_registered_and_its_migrations_exist(self):
+        self.assertIs(migration_reset.REGISTERED_RESET, INVENTORY_RESET)
+        code = schema.code_migrations()
+        self.assertLessEqual(NEW, code)
+        self.assertFalse(OLD & code)
+        self.assertEqual((len(OLD), len(NEW)), (82, 7))
 
     def test_each_chain_is_listed_in_order(self):
         for chain in (INVENTORY_RESET.old, INVENTORY_RESET.new):
-            for app, names in chain.items():
+            for app, listed in chain.items():
                 with self.subTest(app=app):
-                    self.assertEqual(list(names), sorted(names))
+                    self.assertEqual(list(listed), sorted(listed))
 
     def test_no_migration_name_is_in_two_chains(self):
         # A record must always say which chain built the database.
         self.assertFalse(OLD & NEW)
         self.assertFalse(OLD_ONLY & (OLD | NEW))
-        self.assertFalse(NEW & schema.code_migrations())
-
-    def test_nothing_is_registered_and_the_backstop_then_reads_nothing(self):
-        self.assertIsNone(migration_reset.REGISTERED_RESET)
-        self.assertIsNone(unmoved_record(None))
 
 
 class LaterRefusalTests(SimpleTestCase):
@@ -121,7 +131,7 @@ class LaterRefusalTests(SimpleTestCase):
 
     def test_a_complete_old_chain_is_accepted(self):
         self.assertIsNone(self.refusal(OLD))
-        self.assertIsNone(self.refusal(schema.code_migrations()))
+        self.assertIsNone(self.refusal(schema.code_migrations() - NEW | OLD))
 
     def test_a_partial_chain_names_the_first_missing_migration_and_the_release(self):
         for app, last, missing in (
@@ -144,8 +154,6 @@ class LaterRefusalTests(SimpleTestCase):
         self.assertIn("also 1 in neither", self.refusal(OLD | {("cya_inventory", "0099_x")}))
 
     def test_a_database_from_before_issue_501_is_refused_even_when_complete(self):
-        # On its own, issue #501's switch would move it, and the later reset would then refuse it.
-        self.assertIsNone(refusal("x", set(OLD_PAIRS)))
         for applied in (OLD_PAIRS, set(sorted(OLD_PAIRS)[:50])):
             problem = self.refusal(applied)
             self.assertIn("before the reset of issue #501", problem)
@@ -164,8 +172,7 @@ class LaterSwitchTests(TestCase):
 
     def test_a_matching_database_is_moved_once_with_no_schema_change(self):
         for kind, on in self.both():
-            before, found = recorded(on), fingerprint(on)
-            self.assertLessEqual(OLD, before)
+            before, found = as_old(on), fingerprint(on)
             with registered(**{kind: found}):
                 with CaptureQueriesContext(on) as queries:
                     done = switch_record(on)
@@ -206,7 +213,8 @@ class LaterSwitchTests(TestCase):
             ):
                 with self.subTest(accepted=accepted):
                     reset = INVENTORY_RESET._replace(fingerprints=accepted)
-                    problem = migration_reset._fingerprint_mismatch(on, reset)
+                    with mock.patch.object(migration_reset, "REGISTERED_RESET", reset):
+                        problem = migration_reset._fingerprint_mismatch(on)
                     if matches:
                         self.assertIsNone(problem)
                     else:
@@ -214,7 +222,7 @@ class LaterSwitchTests(TestCase):
 
     def test_a_different_schema_is_refused_unchanged(self):
         for _kind, on in self.both():
-            before = recorded(on)
+            before = as_old(on)
             for dry_run in (False, True):
                 with (
                     registered(),
@@ -225,7 +233,7 @@ class LaterSwitchTests(TestCase):
 
     def test_a_partial_record_is_refused_unchanged_before_its_schema_is_read(self):
         for kind, on in self.both():
-            others = recorded(on) - OLD
+            others = recorded(on) - NEW
             partial = others | up_to(*MIDPOINTS["cya_inventory"])
             record_exactly(partial, on=on)
             with (
@@ -246,7 +254,7 @@ class LaterSwitchTests(TestCase):
 
     def test_a_failure_part_way_through_the_move_changes_nothing(self):
         for kind, on in self.both():
-            before = recorded(on)
+            before = as_old(on)
             real = MigrationRecorder.record_applied
             calls = []
 
@@ -276,11 +284,12 @@ class LaterMigrateCommandTests(TestCase):
     def setUp(self):
         self.routing = connections["routing"]
         self.found = fingerprint(self.routing)
-        self.before = recorded(self.routing)
+        self.moved = recorded(self.routing)
+        self.before = as_old(self.routing)
 
     def migrate(self, command="migrate", **options):
         out = io.StringIO()
-        call_command(command, database="routing", stdout=out, verbosity=0, **options)
+        call_command(command, database="routing", stdout=out, **{"verbosity": 0, **options})
         return out.getvalue()
 
     def stop_at(self, app):
@@ -315,92 +324,228 @@ class LaterMigrateCommandTests(TestCase):
         self.assert_unchanged(self.before)
 
     def test_migrate_moves_the_record_and_then_runs_django(self):
-        with (
-            registered(routing=self.found),
-            mock.patch.object(DjangoMigrate, "handle", return_value=None) as django,
-        ):
+        with registered(routing=self.found):
             self.assertIn("no schema was changed", self.migrate())
-        django.assert_called_once()
-        self.assert_unchanged(self.before - OLD | NEW)
+            self.assertEqual(self.migrate(plan=True, verbosity=1).count("cya_"), 0)
+            self.migrate(check_unapplied=True)  # exits 0: nothing to apply
+        self.assert_unchanged(self.moved)
 
     def test_djangos_own_migrate_is_refused_before_any_operation(self):
-        for app in MIDPOINTS:
-            with self.subTest(app=app):
-                partial = self.stop_at(app)
+        # cya_checks 0002 needs the reset deficiency tables, so Django's own consistency check
+        # rejects every old record, partial or complete, before it plans.
+        for stops in ((), *MIDPOINTS.values()):
+            with self.subTest(stops=stops):
+                record = self.moved - NEW | up_to(*stops)
+                record_exactly(record, on=self.routing)
                 with (
-                    registered(routing=self.found),
                     mock.patch.object(MigrationExecutor, "migrate") as run,
-                    self.assertRaisesRegex(RuntimeError, f"first missing is {app}"),
+                    self.assertRaisesRegex(InconsistentMigrationHistory, "cya_checks.0002_initial"),
                 ):
                     self.migrate(DjangoMigrate())
                 run.assert_not_called()
-                self.assert_unchanged(partial)
+                self.assert_unchanged(record)
 
-    def test_djangos_own_migrate_is_refused_on_a_complete_old_record(self):
-        with (
-            registered(routing=self.found),
-            self.assertRaisesRegex(RuntimeError, "Use the project's migrate command"),
-        ):
-            self.migrate(DjangoMigrate())
-        self.assert_unchanged(self.before)
+    def test_the_backstop_refuses_an_old_record_and_reads_it_once_per_migrate(self):
+        routing_app = apps.get_app_config("cya_routing")
+        with self.assertRaisesRegex(RuntimeError, "Use the project's migrate command"):
+            refuse_unmoved_record(sender=routing_app, using="routing")
+        self.stop_at("cya_inventory")
+        with self.assertRaisesRegex(RuntimeError, "first missing is cya_inventory"):
+            refuse_unmoved_record(sender=routing_app, using="routing")
+        with self.assertNumQueries(0, using="routing"):
+            refuse_unmoved_record(sender=apps.get_app_config("cya_core"), using="routing")
 
-    def test_djangos_own_migrate_still_runs_with_no_reset_registered(self):
+    def test_djangos_own_migrate_runs_on_a_moved_record(self):
+        record_exactly(self.moved, on=self.routing)
         self.migrate(DjangoMigrate())
-        self.assert_unchanged(self.before)
+        self.assert_unchanged(self.moved)
 
 
 @tag("migration_rollback")
 @override_settings(CYA_MIGRATION_DRAIN_SECONDS=0, CYA_LIVE_AUTH_RECHECK_SECONDS=-5)
-class PartAppliedAgencyTests(OtherAgencyDatabase, TransactionTestCase):
-    """An agency database really migrated back part way, so its schema is also behind."""
+class AgencyRecordTests(OtherAgencyDatabase, TransactionTestCase):
+    """migrate_agencies on an agency database that records the old chain, or part of it."""
 
     def setUp(self):
         super().setUp()
         with use_agency(OTHER_AGENCY_ID):
-            self.current = fingerprint()
-            applied = schema.database_migrations()
+            self.moved, self.found = recorded(), fingerprint()
+            self.old = as_old(connection)
+        self.addCleanup(self.restore)
         self.agency = Agency.objects.create(
             id=OTHER_AGENCY_ID,
             name="Agency B synthetic",
             database_name=self.other_name,
-            applied_migrations=applied,
+            applied_migrations=sorted(map(list, self.old)),
         )
 
-    def migrate_back(self, stops):
-        """Reverse to `stops` for this test; the class's clone returns to the latest after it."""
-        executor = MigrationExecutor(connection)
-        latest = executor.loader.graph.leaf_nodes()
-
-        def forward():
-            with use_agency(OTHER_AGENCY_ID):
-                MigrationExecutor(connection).migrate(latest)
-
-        self.addCleanup(forward)
-        executor.migrate(list(stops))
-
-    def assert_refused_unchanged(self, app):
+    def restore(self):
         with use_agency(OTHER_AGENCY_ID):
-            self.migrate_back(MIDPOINTS[app])
-            record, found = recorded(), fingerprint()
-        self.assertNotEqual(found, self.current)
-        self.assertEqual(record & OLD, up_to(*MIDPOINTS[app]))
-        missing = f"the first missing is {app} "
-        err = io.StringIO()
-        with registered(agency=self.current):
-            with self.assertRaisesRegex(CommandError, "RecordRefused"):
-                call_command("migrate_agencies", stdout=io.StringIO(), stderr=err)
-            with use_agency(OTHER_AGENCY_ID), self.assertRaisesRegex(RuntimeError, missing):
-                call_command(DjangoMigrate(), stdout=io.StringIO(), verbosity=0)
-        self.assertIn(missing, err.getvalue())
-        self.assertIn(INVENTORY_RESET.release, err.getvalue())
+            record_exactly(self.moved)
+
+    def assert_agency(self, record):
         with use_agency(OTHER_AGENCY_ID):
             self.assertEqual(recorded(), record)
-            self.assertEqual(fingerprint(), found)
+            self.assertEqual(fingerprint(), self.found)
+
+    def test_a_part_applied_agency_is_refused_unchanged_and_stays_fenced(self):
+        for app, stops in MIDPOINTS.items():
+            with self.subTest(app=app):
+                partial = self.old - OLD | up_to(*stops)
+                with use_agency(OTHER_AGENCY_ID):
+                    record_exactly(partial)
+                missing = f"the first missing is {app} "
+                err = io.StringIO()
+                with registered(agency=self.found):
+                    with self.assertRaisesRegex(CommandError, "RecordRefused"):
+                        call_command("migrate_agencies", stdout=io.StringIO(), stderr=err)
+                    with (
+                        use_agency(OTHER_AGENCY_ID),
+                        self.assertRaises(InconsistentMigrationHistory),
+                    ):
+                        call_command(DjangoMigrate(), stdout=io.StringIO(), verbosity=0)
+                self.assertIn(missing, err.getvalue())
+                self.assertIn(INVENTORY_RESET.release, err.getvalue())
+                self.assert_agency(partial)
+                self.agency.refresh_from_db()
+                self.assertTrue(self.agency.maintenance)  # as after any failed migration
+
+    def test_a_complete_agency_is_moved_and_its_routing_record_is_current(self):
+        with registered(agency=self.found):
+            call_command("migrate_agencies", stdout=io.StringIO(), stderr=io.StringIO())
+        self.assert_agency(self.moved)
         self.agency.refresh_from_db()
-        self.assertTrue(self.agency.maintenance)  # as after any failed migration
+        self.assertFalse(self.agency.maintenance)
+        self.assertFalse(
+            schema.schema_behind(frozenset(map(tuple, self.agency.applied_migrations)))
+        )
 
-    def test_an_agency_part_way_through_inventory_is_refused(self):
-        self.assert_refused_unchanged("cya_inventory")
 
-    def test_an_agency_part_way_through_deficiencies_is_refused(self):
-        self.assert_refused_unchanged("cya_deficiencies")
+# Every app's last migration when the reset was made. A later migration is not added here: these
+# tests build the schema an existing database is moved from.
+AT_RESET = (
+    ("cya_accounts", "0002_database_rules"),
+    ("cya_attention", "0002_database_rules"),
+    ("cya_authorization", "0004_custom_roles"),
+    ("cya_checklists", "0004_vehicle_officer_roles"),
+    ("cya_checks", "0004_vehicle_officer_roles"),
+    ("cya_conditions", "0002_database_rules"),
+    ("cya_core", "0005_inventory_expiry_scope"),
+    ("cya_deficiencies", "0002_database_rules_reset"),
+    ("cya_inspections", "0003_vehicle_officer_roles"),
+    ("cya_inventory", "0002_database_rules_reset"),
+    ("cya_kits", "0004_kit_movement"),
+    ("cya_module_links", "0001_database_rules"),
+    ("cya_notifications", "0003_inventory_notifications"),
+    ("cya_obligations", "0003_vehicle_officer_roles"),
+    ("cya_odometer", "0003_vehicle_officer_roles"),
+    ("cya_operations", "0003_vehicle_officer_roles"),
+    ("cya_paper", "0003_vehicle_officer_roles"),
+    ("cya_routing", "0008_routing_purge_owner"),
+    ("cya_schedules", "0003_vehicle_officer_roles"),
+    ("cya_seals", "0004_kit_audits"),
+    ("cya_stored_files", "0002_database_rules"),
+)
+# The audit targets then; the rules migrations render the guard from today's list.
+TARGETS_AT_RESET = frozenset(
+    {
+        "USER",
+        "ORGANIZATION",
+        "COMMAND_RECEIPT",
+        "DEFICIENCY",
+        "DEFICIENCY_PHOTO",
+        "STORED_FILE",
+        "STORAGE_LOCATION",
+        "CATALOG_ITEM",
+        "SUPPLIER",
+        "RECIPIENT",
+        "LEDGER_TRANSACTION",
+        "SCAN_LABEL",
+        "INVENTORY_DISCREPANCY",
+        "INVENTORY_RECEIPT",
+        "PROPERTY_ASSET",
+        "RECEIPT_TYPE",
+        "INVENTORY_WITHDRAWAL",
+        "INVENTORY_DESTINATION",
+        "INVENTORY_COUNT",
+        "INVENTORY_RETURN",
+        "INVENTORY_TRANSFER",
+        "INVENTORY_DISPOSITION",
+        "INVENTORY_DISPOSITION_REASON",
+        "PROPERTY_ASSIGNMENT",
+        "PROPERTY_RETURN_POLICY",
+        "INSPECTION_ITEM_CATALOG_MAP",
+        "STOCK_HOLD",
+        "PROPERTY_CONDITION",
+        "PROPERTY_INCIDENT",
+        "LEDGER_CORRECTION",
+        "PROPERTY_INCIDENT_FILE",
+        "STOCK_THRESHOLD",
+        "PROPERTY_AUDIT",
+        "PROPERTY_AUDIT_SCHEDULE",
+        "INVENTORY_BACKDATING_WINDOW",
+    }
+)
+DJANGO_KEY = "session_event_actor_user_id_d64d7658_fk_user_id"
+LEFT_BY_501 = (
+    "ALTER TABLE kit_definition MODIFY presence_item_id char(36) "
+    "CHARACTER SET ascii COLLATE ascii_bin NULL",
+    f"ALTER TABLE session_event DROP FOREIGN KEY {DJANGO_KEY}",
+    f"ALTER TABLE session_event RENAME INDEX {DJANGO_KEY} TO cya_session_event_actor_user_fk",
+    "ALTER TABLE session_event ADD CONSTRAINT cya_session_event_actor_user_fk "
+    "FOREIGN KEY (actor_user_id) REFERENCES `user` (id) ON DELETE RESTRICT ON UPDATE RESTRICT",
+)
+
+
+@tag("migration_rollback")
+class FreshInstallTests(TransactionTestCase):
+    """The new migrations build, from nothing, the schema the old chain left (issue #720)."""
+
+    databases = {"default", "routing"}
+
+    def test_a_new_agency_database_has_the_frozen_fingerprint(self):
+        name = names.database_name(OTHER_AGENCY_ID)
+        physical = context._physical(name)
+        with connections["routing"].cursor() as cursor:
+            cursor.execute(f"DROP DATABASE IF EXISTS `{physical}`")
+            cursor.execute(
+                f"CREATE DATABASE `{physical}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            )
+        self.addCleanup(self.drop, physical)
+        with use_agency(OTHER_AGENCY_ID, name):
+            frozen = [t for t in audit_targets.AUDIT_TARGETS if t.target_type in TARGETS_AT_RESET]
+            self.assertEqual(len(frozen), len(TARGETS_AT_RESET))
+            with mock.patch.object(audit_targets, "AUDIT_TARGETS", tuple(frozen)):
+                MigrationExecutor(connection).migrate(list(AT_RESET))
+                self.assertEqual(fingerprint(), FRESH_AGENCY)
+                self.assertLessEqual(NEW, recorded())
+                # Each empty app's rules can be taken out and put back.
+                for pair in (
+                    ("cya_module_links", None),
+                    ("cya_inventory", "0001_initial_reset"),
+                    ("cya_stored_files", "0001_initial"),
+                ):
+                    with self.subTest(reverse=pair):
+                        MigrationExecutor(connection).migrate([pair])
+                        self.assertNotEqual(fingerprint(), FRESH_AGENCY)
+                        MigrationExecutor(connection).migrate(list(AT_RESET))
+                        self.assertEqual(fingerprint(), FRESH_AGENCY)
+                # What issue #501's reset left different (deployment runbook, "Differences from a
+                # new database") gives the other accepted fingerprint, and nothing else does.
+                with connection.cursor() as cursor:
+                    for statement in LEFT_BY_501:
+                        self.assertNotEqual(fingerprint(), MOVED_AGENCY)
+                        cursor.execute(statement)
+                self.assertEqual(fingerprint(), MOVED_AGENCY)
+
+    def test_the_routing_database_has_the_frozen_fingerprint(self):
+        later = {pair for pair in schema.code_migrations() if pair[0] == "cya_routing"}
+        last = dict(AT_RESET)["cya_routing"]
+        if any(name > last for _app, name in later):
+            self.skipTest("a routing migration was added after the reset")
+        self.assertEqual(fingerprint(connections["routing"]), FRESH_ROUTING)
+
+    @staticmethod
+    def drop(physical):
+        with connections["routing"].cursor() as cursor:
+            cursor.execute(f"DROP DATABASE IF EXISTS `{physical}`")

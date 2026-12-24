@@ -301,7 +301,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 event = DeficiencyPhotoEvent.objects.get(
                     photo=photo, event_type=DeficiencyPhotoEvent.PURGE
                 )
-                outbox = PhotoPurgeOutbox.objects.get(photo=photo)
+                outbox = PhotoPurgeOutbox.objects.get(photo_id=photo.pk)
                 self.assertIsNone(event.actor_user_id)
                 self.assertEqual(event.service_identity, "worker.photo_purge_restore")
                 self.assertEqual(event.job_key, outbox.command.job_key)
@@ -361,7 +361,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     admin_client, admin_csrf, photo, operation_id, reason
                 )
                 self.assertEqual(response.status_code, 202, response.content)
-                outbox = PhotoPurgeOutbox.objects.get(photo=photo)
+                outbox = PhotoPurgeOutbox.objects.get(photo_id=photo.pk)
                 event_count = DeficiencyPhotoEvent.objects.filter(photo=photo).count()
                 self._write_restore_record(
                     spool_root,
@@ -378,7 +378,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                 self.assertEqual(
                     DeficiencyPhotoEvent.objects.filter(photo=photo).count(), event_count
                 )
-                self.assertEqual(PhotoPurgeOutbox.objects.filter(photo=photo).count(), 1)
+                self.assertEqual(PhotoPurgeOutbox.objects.filter(photo_id=photo.pk).count(), 1)
                 self.assertTrue(PhotoPurgeDelivery.objects.filter(outbox=outbox).exists())
 
     def test_restore_replay_conflict_is_refused(self):
@@ -401,7 +401,7 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     "Original reason",
                 )
                 self.assertEqual(response.status_code, 202, response.content)
-                outbox = PhotoPurgeOutbox.objects.get(photo=photo)
+                outbox = PhotoPurgeOutbox.objects.get(photo_id=photo.pk)
                 self._write_restore_record(
                     spool_root,
                     photo,
@@ -563,8 +563,10 @@ class DeficiencyPhotoApiTests(RoutingAuditCleanup, DeficiencyCase):
                     ).count(),
                     1,
                 )
-                self.assertEqual(PhotoPurgeOutbox.objects.filter(photo=photo).count(), 1)
-                self.assertEqual(PhotoPurgeDelivery.objects.filter(outbox__photo=photo).count(), 1)
+                self.assertEqual(PhotoPurgeOutbox.objects.filter(photo_id=photo.pk).count(), 1)
+                self.assertEqual(
+                    PhotoPurgeDelivery.objects.filter(outbox__photo_id=photo.pk).count(), 1
+                )
 
     def test_acknowledgment_skips_missing_outbox_and_continues(self):
         from cya.deficiencies.photo_purge import (

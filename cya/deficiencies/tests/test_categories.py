@@ -3,14 +3,10 @@
 Without a category no deficiency can be reported, so no Failed or Unable check could be recorded.
 """
 
-import importlib
 from datetime import timedelta
 from io import StringIO
-from types import SimpleNamespace
 
-from django.apps import apps
 from django.core.management import call_command
-from django.db import connection
 from django.test import TransactionTestCase
 from django.utils import timezone
 
@@ -25,7 +21,6 @@ from cya.deficiencies.commands import assign_deficiency, report_deficiency
 from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent
 from cya.deficiencies.tests.support import DeficiencyCase
 
-MIGRATION = importlib.import_module("cya.deficiencies.migrations.0003_default_categories")
 # (label, supply_related, vehicle_related); Vehicle is vehicle-related from SPEC 15.6.0 (#535).
 EXPECTED = [
     ("Equipment", False, False),
@@ -33,8 +28,6 @@ EXPECTED = [
     ("Vehicle", False, True),
     ("Other", False, False),
 ]
-# Migration 0003 keeps its own copy, frozen before the vehicle_related flag existed.
-MIGRATION_EXPECTED = [(label, supply) for label, supply, _vehicle in EXPECTED]
 
 
 def categories(organization_id):
@@ -47,11 +40,6 @@ def categories(organization_id):
 
 def expected_rows():
     return sorted((label, supply, vehicle, 1) for label, supply, vehicle in EXPECTED)
-
-
-def migration_rows():
-    """What 0003 seeds: its frozen copy, with vehicle_related at the column default."""
-    return sorted((label, supply, False, 1) for label, supply in MIGRATION_EXPECTED)
 
 
 class DefaultCategorySeedTests(TransactionTestCase):
@@ -99,25 +87,6 @@ class DefaultCategorySeedTests(TransactionTestCase):
         self.assertEqual(categories(other.pk), [("Hand-made", False, False, 1)])
         # Seeding one organization never touches another.
         self.assertEqual(categories(organization.pk), expected_rows())
-
-    def test_the_migration_seeds_only_organizations_without_categories(self):
-        empty = self.organization()
-        seeded = self.organization("Seeded Agency")
-        ensure_default_categories(seeded.pk, timezone.now() - timedelta(days=1))
-        before = list(DeficiencyCategory.objects.filter(organization=seeded).values())
-
-        editor = SimpleNamespace(connection=connection)
-        MIGRATION.seed_default_categories(apps, editor)
-        self.assertEqual(categories(empty.pk), migration_rows())
-        self.assertEqual(
-            list(DeficiencyCategory.objects.filter(organization=seeded).values()), before
-        )
-
-        MIGRATION.seed_default_categories(apps, editor)  # a second run changes nothing
-        self.assertEqual(DeficiencyCategory.objects.count(), 8)
-
-    def test_the_migration_keeps_its_own_copy_of_the_defaults(self):
-        self.assertEqual(list(MIGRATION.DEFAULT_CATEGORIES), MIGRATION_EXPECTED)
 
 
 class DefaultCategoryUseTests(DeficiencyCase):

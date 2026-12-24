@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from cya.routing.catalog import MODULE_KEYS
 from tools.module_contract import load_manifest
@@ -384,6 +385,7 @@ EXPECTED_INVENTORY_LABELS = frozenset(
         "cya.tests.test_cross_organization_isolation",
         "cya.tests.test_later_reset",
         "cya.tests.test_module_installation_contract",
+        "cya.tests.test_scoped_install",
         "cya.tests.test_shell",
         "cya.routing.tests",
         "cya.routing.test_modules",
@@ -708,6 +710,14 @@ class MigrationRoutingTests(unittest.TestCase):
         self.assertIsNone(ci_lanes.parse_count(True))
         self.assertEqual(ci_lanes.parse_count(12), 12)
 
+    # Neither module's migrations depend on the other's since issue #720, and Inventory has no
+    # migration test of its own, so the test declares both.
+    @mock.patch.dict(ci_lanes.MODULE_INSTALL_APPS, {"inventory": ("cya_checks",)})
+    @mock.patch.object(
+        ci_lanes.Contract,
+        "migration_labels",
+        lambda _self, key: ("cya.inventory.tests.test_ledger",) if key == "inventory" else (),
+    )
     def test_a_migration_another_module_depends_on_adds_its_declared_migration_tests(self):
         decision = classify(["cya/checks/migrations/0099_example.py"])
         self.assertEqual(decision["django-lanes"], ("vehicle_checks",))
@@ -726,6 +736,22 @@ class MigrationRoutingTests(unittest.TestCase):
         # The reverse: an Inventory migration needs no Ambulance checks lane.
         reverse = classify(["cya/inventory/migrations/0099_example.py"])
         self.assertEqual(reverse["django-lanes"], ("inventory",))
+
+    def test_no_module_migration_selects_the_other_modules_migration_tests(self):
+        for path, other in (
+            ("cya/checks/migrations/0099_example.py", "inventory"),
+            ("cya/inventory/migrations/0099_example.py", "vehicle_checks"),
+        ):
+            with self.subTest(path=path):
+                app = f"cya_{path.split('/')[1]}"
+                owner = classify([path])["django-lanes"][0]
+                self.assertEqual(CONTRACT.dependent_modules(owner, app), ())
+                self.assertNotIn(other, classify([path])["django-lanes"])
+
+    def test_the_links_between_modules_and_the_shared_records_run_the_full_suite(self):
+        for path in ("cya/module_links/migrations/0099_x.py", "cya/stored_files/models.py"):
+            with self.subTest(path=path):
+                self.assertEqual(classify([path])["django-mode"], "full")
 
     def test_paths_that_are_not_in_a_migrations_package_do_not_match(self):
         for path in (
@@ -1084,6 +1110,7 @@ def _widget_manifest(name, **overrides):
         "shards": 1,
         "documents": (),
         "ui": {"focused": {}, "harnesses": {}, "browser_scripts": (), "browser_css": ()},
+        "install": (),
         "migration_test_inputs": (),
         "uses": {},
         "host_checks": {"serial": ()},

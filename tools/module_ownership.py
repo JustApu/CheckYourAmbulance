@@ -3,7 +3,7 @@
 CORE_PATHS = ("cya/", "cya/testing/truncation.py")
 SHARED_PATHS = (
     "cya/deficiencies/photo_store.py",
-    "cya/deficiencies/stored_file_models.py",
+    "cya/stored_files/",
     "cya/deficiencies/photo_archive.py",
     "cya/deficiencies/photo_processing.py",
     "cya/deficiencies/photo_lifecycle.py",
@@ -40,6 +40,8 @@ FULL_PATHS = (
     "requirements/",
     "spike/",
     "cya/testing/",
+    # The foreign keys and trigger rules between the modules (issue #720): both depend on it.
+    "cya/module_links/",
     "cya/inventory/manifest.py",
     "cya/vehicle_checks/manifest.py",
     "tools/ci_lanes.py",
@@ -77,9 +79,9 @@ MODULE_FULL_USES = {
     ),
 }
 
-# Schema links from the shared stored-file code: its models name the photo and incident-file owner
-# rows as model strings. Imports are not excused; they use the module facades.
-SHARED_CONSUMES = ("cya/deficiencies/", "cya/inventory/")
+# The shared stored-file code names no module's tables (issue #720): cya_module_links holds the
+# links to the photo and incident-file owner rows. Its imports use the module facades.
+SHARED_CONSUMES = ()
 
 # Operator tools that build synthetic histories through the Ambulance checks commands. Their own
 # tests (cya.tests.test_load_prepare, cya.tests.test_rehearsal_history) are in that module's
@@ -110,9 +112,11 @@ CONTRACT_TESTS = (
     "cya.tests.test_audit_integrity_db",
     "cya.tests.test_audit_schema",
     "cya.tests.test_cross_organization_isolation",
-    # The frozen Inventory and deficiencies chain must match their migrations (issue #772).
+    # The schema the reset migrations build and the record move onto them (issue #720).
     "cya.tests.test_later_reset",
     "cya.tests.test_module_installation_contract",
+    # Each module installs without the other (issue #720).
+    "cya.tests.test_scoped_install",
     "cya.tests.test_shell",
     "cya.routing.tests",
     "cya.routing.test_modules",
@@ -143,21 +147,12 @@ MODULE_APP_ROOTS = {
 
 # Cross-module app labels in the transitive migration closure of each module's app roots.
 # These are separate from MODULE_APP_ROOTS: the contract test derives the closure from Django's
-# migration graph, so a new cross-module dependency must update this reviewed contract.
+# migration graph, so a new cross-module dependency must update this reviewed contract. Both are
+# empty since issue #720: each module installs with core and cya_stored_files alone, and
+# cya_module_links, which needs both modules, holds the links between them.
 MODULE_INSTALL_APPS = {
-    "inventory": (
-        "cya_checklists",
-        "cya_checks",
-        "cya_conditions",
-        "cya_deficiencies",
-        "cya_inspections",
-        "cya_kits",
-        "cya_obligations",
-        "cya_paper",
-        "cya_schedules",
-        "cya_seals",
-    ),
-    "vehicle_checks": ("cya_inventory",),
+    "inventory": (),
+    "vehicle_checks": (),
 }
 
 CORE_LANE = (

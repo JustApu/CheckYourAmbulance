@@ -1,16 +1,13 @@
 """Administrator category and severity configuration is audited and append-only (issue #526)."""
 
-import importlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Barrier
-from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.apps import apps
-from django.db import close_old_connections, connection
+from django.db import close_old_connections
 from django.test import RequestFactory
 from django.utils import timezone
 
@@ -174,19 +171,6 @@ class DeficiencyConfigurationTests(DeficiencyCase):
             .values_list("active", flat=True)
         )
         self.assertEqual(revisions, [True, False, True])
-
-    def test_category_migration_refuses_reverse_after_retirement(self):
-        migration = importlib.import_module("cya.deficiencies.migrations.0004_category_active")
-        self.category_change(
-            category_id=self.plain.stable_category_id,
-            label=self.plain.label,
-            supply_related=self.plain.supply_related,
-            vehicle_related=self.plain.vehicle_related,
-            active=False,
-        )
-        editor = SimpleNamespace(connection=connection)
-        with self.assertRaisesRegex(RuntimeError, "cannot reverse cya_deficiencies 0004"):
-            migration.refuse_reverse_after_retirement(apps, editor)
 
     def test_configuration_writes_are_administrator_only(self):
         with self.assertRaises(CommandDenied):

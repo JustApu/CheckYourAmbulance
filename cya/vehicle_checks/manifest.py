@@ -20,6 +20,22 @@ MANIFEST = {
         "cya/testing/resolution.py",
         "cya/testing/bindings.py",
     ),
+    # The INSTALLED_APPS entries that are this module (cya.testing.scoped_settings).
+    "install": (
+        "cya.checklists",
+        "cya.schedules",
+        "cya.conditions",
+        "cya.operations",
+        "cya.obligations",
+        "cya.checks",
+        "cya.deficiencies",
+        "cya.attention",
+        "cya.odometer",
+        "cya.kits",
+        "cya.seals",
+        "cya.paper",
+        "cya.inspections",
+    ),
     "tests": (
         "cya.attention",
         "cya.checklists",

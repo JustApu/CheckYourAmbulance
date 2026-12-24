@@ -1,7 +1,6 @@
-"""Django's migrate, which first moves a database's record off the old chain (issue #501).
+"""Django's migrate, which first moves a database's record off an old chain (issue #720).
 
-See cya.routing.migration_reset, which also moves or refuses a record for a later registered reset
-(issue #720). With --plan or --check it only says that it would, and stops
+See cya.routing.migration_reset. With --plan or --check it only says that it would, and stops
 there: Django would otherwise plan against the old record and list the reset migrations as work
 (--check exits 1, since migrate has the record to move). With no agency selected on "default" it
 does nothing, and the pre_migrate check then refuses the run.

@@ -2,9 +2,7 @@
 issue #613 part A: individually tracked assets)."""
 
 import datetime
-import importlib
 from concurrent.futures import ThreadPoolExecutor
-from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
@@ -655,29 +653,6 @@ class AssignmentDatabaseTests(AssignmentCase):
                 )
         self.assertFalse(PropertyAssignment.objects.filter(asset_id=b).exists())
         self.assertIsNotNone(receipt)
-
-    def test_the_rules_migration_refuses_to_reverse_while_assignments_exist(self):
-        rules = importlib.import_module("cya.inventory.migrations.0043_property_assignment_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_assignment_rows(live_apps, editor)
-        self.assign(kind="INDEFINITE")
-        with self.assertRaises(RuntimeError):
-            rules.refuse_reverse_with_assignment_rows(live_apps, editor)
-
-    def test_the_quantity_rules_migration_also_refuses_while_an_asset_assignment_exists(self):
-        """0045 is the first migration a reverse to 0042 unapplies, and MariaDB keeps DDL that
-        ran before a later guard refuses: its guard refuses asset-only assignments too (host M691,
-        2026-12-17)."""
-        rules = importlib.import_module("cya.inventory.migrations.0045_property_quantity_rules")
-        from django.apps import apps as live_apps
-
-        editor = mock.Mock(connection=connection)
-        rules.refuse_reverse_with_quantity_rows(live_apps, editor)
-        self.assign(kind="INDEFINITE")
-        with self.assertRaisesRegex(RuntimeError, "property_assignment holds rows"):
-            rules.refuse_reverse_with_quantity_rows(live_apps, editor)
 
 
 class AssignmentPageTests(AssignmentCase):
