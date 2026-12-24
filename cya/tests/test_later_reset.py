@@ -39,11 +39,17 @@ OLD = _pairs(INVENTORY_RESET.old)
 NEW = _pairs(INVENTORY_RESET.new)
 APPS = {app for app, _name in OLD | NEW}
 WRONG = "0" * 64
+OTHER = "f" * 64
 
 
 def registered(**fingerprints):
-    """Register INVENTORY_RESET with these fingerprints for the length of a with block."""
-    reset = INVENTORY_RESET._replace(fingerprints={AGENCY: WRONG, ROUTING: WRONG, **fingerprints})
+    """Register INVENTORY_RESET for the length of a with block, accepting these fingerprints beside
+    one that matches nothing."""
+    accepted = {
+        kind: (WRONG, fingerprints[kind]) if kind in fingerprints else (WRONG,)
+        for kind in (AGENCY, ROUTING)
+    }
+    reset = INVENTORY_RESET._replace(fingerprints=accepted)
     return mock.patch.object(migration_reset, "REGISTERED_RESET", reset)
 
 
@@ -187,6 +193,24 @@ class LaterSwitchTests(TestCase):
         ):
             connection_fingerprint(closed)
         self.assertEqual(order, ["connect", "guard"])
+
+    def test_any_listed_fingerprint_of_its_own_kind_is_accepted(self):
+        """A database issue #501 moved and a newer one differ, and both are listed."""
+        for kind, on in self.both():
+            other = ROUTING if kind == AGENCY else AGENCY
+            found = fingerprint(on)
+            for accepted, matches in (
+                ({kind: (found, OTHER), other: (WRONG,)}, True),
+                ({kind: (OTHER, found), other: (WRONG,)}, True),
+                ({kind: (WRONG, OTHER), other: (found,)}, False),
+            ):
+                with self.subTest(accepted=accepted):
+                    reset = INVENTORY_RESET._replace(fingerprints=accepted)
+                    problem = migration_reset._fingerprint_mismatch(on, reset)
+                    if matches:
+                        self.assertIsNone(problem)
+                    else:
+                        self.assertIn(f"expected {WRONG} or {OTHER} for the {kind}", problem)
 
     def test_a_different_schema_is_refused_unchanged(self):
         for _kind, on in self.both():

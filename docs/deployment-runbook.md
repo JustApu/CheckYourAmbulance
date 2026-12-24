@@ -975,7 +975,8 @@ its old chain if needed, then release it as for any restore, with the reset rele
 can also move a record for a reset of `cya_inventory` and `cya_deficiencies`, but that reset is not
 registered yet, so this release's `migrate` does nothing new. Once a release registers it,
 `migrate` moves a database only when it records exactly the old migrations of those apps and its
-whole schema has the fingerprint frozen in that release. Any other old database is refused with
+whole schema has a fingerprint frozen in that release: a new database's, or that of an agency
+database the issue #501 reset moved (the differences are listed below). Any other old database is refused with
 its record and schema unchanged, for example `records 74 of the 82 migrations before the reset
 (issue #720); the first missing is ...`, and the message names the release to install first.
 `migrate_agencies` prints that message under the agency it failed for, and `--plan` and `--check`

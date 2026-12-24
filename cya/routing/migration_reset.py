@@ -368,16 +368,18 @@ class SchemaReset(NamedTuple):
 
     `old` and `new` map each app to its migrations in order. They must share no name, so a record
     always says which chain built the database (the ambiguity initial_only_mismatch settles for
-    issue #501 cannot arise). `fingerprints` is the schema fingerprint (tools.schema_fingerprint)
-    of a whole agency and a whole routing database at the end of the old chain, which the new
-    migrations must also build.
+    issue #501 cannot arise). `fingerprints` lists every accepted schema fingerprint
+    (tools.schema_fingerprint) of a whole agency and a whole routing database at the end of the old
+    chain. The first is what the new migrations must also build. An agency database that issue
+    #501's reset moved keeps two documented differences from a newer one (deployment runbook,
+    "Differences from a new database"), so its exact fingerprint is listed too.
     """
 
     issue: str
     release: str  # the release to install first, as a refusal names it
     old: dict[str, tuple[str, ...]]
     new: dict[str, tuple[str, ...]]
-    fingerprints: dict[str, str]  # {AGENCY: hash, ROUTING: hash}
+    fingerprints: dict[str, tuple[str, ...]]  # {AGENCY: hashes, ROUTING: hashes}
 
 
 # Issue #720: Inventory and deficiencies start again from fresh migrations, with the shared
@@ -564,14 +566,15 @@ def _fingerprint_mismatch(connection, reset):
     from cya.routing.management.commands.schema_fingerprint import connection_fingerprint
 
     kind = ROUTING if connection.alias == ROUTING_ALIAS else AGENCY
-    expected = reset.fingerprints[kind]
+    accepted = reset.fingerprints[kind]
     found = connection_fingerprint(connection)["hash"]
-    if found == expected:
+    if found in accepted:
         return None
     return (
         f"{connection.settings_dict['NAME']} records every migration before the reset "
         f"({reset.issue}), but its schema is not the one the reset migrations build (fingerprint "
-        f"{found}, expected {expected} for the {kind} database). Its record was not changed. "
+        f"{found}, expected {' or '.join(accepted)} for the {kind} database). "
+        "Its record was not changed. "
         f"Migrate it with {reset.release} first; if it still differs, compare it with a database "
         "that release built (manage.py schema_fingerprint --compare)."
     )
