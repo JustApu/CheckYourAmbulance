@@ -174,6 +174,20 @@ class LaterSwitchTests(TestCase):
                 self.assertTrue(query["sql"].lstrip().upper().startswith(allowed), query["sql"])
             self.assertEqual(fingerprint(on), found)
 
+    def test_a_closed_connection_is_opened_before_the_select_only_guard(self):
+        order = []
+        closed = mock.MagicMock()
+        closed.ensure_connection.side_effect = lambda: order.append("connect")
+        closed.execute_wrapper.side_effect = lambda guard: order.append("guard") or mock.MagicMock()
+        with (
+            mock.patch(
+                "cya.routing.management.commands.schema_fingerprint._collect_rows", return_value={}
+            ),
+            mock.patch("cya.routing.management.commands.schema_fingerprint.generate_fingerprint"),
+        ):
+            connection_fingerprint(closed)
+        self.assertEqual(order, ["connect", "guard"])
+
     def test_a_different_schema_is_refused_unchanged(self):
         for _kind, on in self.both():
             before = recorded(on)
@@ -277,7 +291,10 @@ class LaterMigrateCommandTests(TestCase):
         self.assert_unchanged(self.before)
 
     def test_migrate_moves_the_record_and_then_runs_django(self):
-        with registered(routing=self.found), mock.patch.object(DjangoMigrate, "handle") as django:
+        with (
+            registered(routing=self.found),
+            mock.patch.object(DjangoMigrate, "handle", return_value=None) as django,
+        ):
             self.assertIn("no schema was changed", self.migrate())
         django.assert_called_once()
         self.assert_unchanged(self.before - OLD | NEW)

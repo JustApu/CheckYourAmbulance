@@ -123,7 +123,9 @@ def _collect_rows(cursor) -> dict[str, list[dict]]:
 
 
 def connection_fingerprint(connection) -> dict:
-    """The fingerprint of an open connection's database, permitting only SELECT statements."""
+    """The fingerprint of a connection's database, permitting only SELECT statements."""
+    # Connected first: opening a connection sends SET statements, which the guard refuses.
+    connection.ensure_connection()
     with _select_only(connection), connection.cursor() as cursor:
         return generate_fingerprint(_collect_rows(cursor))
 
@@ -205,7 +207,6 @@ class Command(BaseCommand):
 
     def _fingerprint(self, connection) -> dict:
         try:
-            connection.ensure_connection()
             return connection_fingerprint(connection)
         except CommandError:
             raise
