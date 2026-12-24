@@ -56,20 +56,24 @@ class RestockingCase(InventoryAuditCleanup, DeficiencyCase):
         super().setUp()
         if self.MASK_UNIT is not None:
             # Checklist validation gives a QUANTITY item no unit (``_quantity_and_unit``), so the
-            # unit is supplied where restocking reads it: the requirement the check was recorded
-            # against (``restocking._content``). The panel and the linked withdrawal both use it.
-            found = restocking._content
+            # unit is supplied where restocking reads the check evidence. The panel and the linked
+            # withdrawal both use it.
+            found = restocking.problem_quantity_evidence
             unit = self.MASK_UNIT
 
-            def with_unit(check):
-                content = found(check)
-                if content is None:
+            def with_unit(organization_id, problem_id, item_id, vehicle_id):
+                evidence = found(organization_id, problem_id, item_id, vehicle_id)
+                if evidence is None:
                     return None
                 return SimpleNamespace(
-                    kind=content.kind, expected_quantity=content.expected_quantity, unit=unit
+                    expected_quantity=evidence.expected_quantity,
+                    observed_quantity=evidence.observed_quantity,
+                    unit=unit,
                 )
 
-            self.enterContext(mock.patch.object(restocking, "_content", with_unit))
+            self.enterContext(
+                mock.patch.object(restocking, "problem_quantity_evidence", with_unit)
+            )
         self.enterContext(test_agency_modules(BOTH_MODULES))
         self.enterContext(test_agency_modules(BOTH_MODULES, agency_id=str(self.org.pk)))
         bootstrap_inventory_access(str(self.org.pk))
@@ -349,16 +353,24 @@ class SuggestionTests(RestockingCase):
         # A count at or above the target suggests nothing: here the target the count is judged
         # against is lowered to the count (2) and then below it.
         counted = self.problem(quantity=2)
-        real = restocking._content
+        real = restocking.problem_quantity_evidence
         for target in (2, 1):
 
-            def lowered(check, target=target):
-                content = real(check)
-                return mock.Mock(kind=content.kind, unit=content.unit, expected_quantity=target)
+            def lowered(organization_id, problem_id, item_id, vehicle_id, target=target):
+                evidence = real(organization_id, problem_id, item_id, vehicle_id)
+                if evidence is None:
+                    return None
+                return SimpleNamespace(
+                    unit=evidence.unit,
+                    expected_quantity=target,
+                    observed_quantity=evidence.observed_quantity,
+                )
 
-            with self.subTest(target=target), mock.patch.object(restocking, "_content", lowered):
-                self.assertIsNone(restocking.suggestion(counted))
-        self.assertEqual(restocking.suggestion(counted).quantity, 4)
+            with self.subTest(target=target), mock.patch.object(
+                restocking, "problem_quantity_evidence", lowered
+            ):
+                self.assertIsNone(restocking.suggestion(counted, self.org.pk))
+        self.assertEqual(restocking.suggestion(counted, self.org.pk).quantity, 4)
         # A count of another item supporting the problem is not its count (CHK-11).
         presence = self.problem(item=self.suction)
         self.failed(
