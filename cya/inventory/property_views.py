@@ -461,11 +461,9 @@ def _assignment_context(user, access, row):
     offered = vehicles_offered(org_id)
     vehicles = []
     if offered and current is None:
-        from cya.vehicle_checks.facade import vehicles as vehicle_rows
+        from cya.vehicle_checks.facade import vehicle_options
 
-        vehicles = list(
-            vehicle_rows(org_id).filter(active=True).order_by("display_name", "id")[:CHOICE_LIMIT]
-        )
+        vehicles = vehicle_options(org_id, active_only=True, limit=CHOICE_LIMIT)
     policy = assignments.policy_for(org_id, row.item)
     if policy is None:
         policy_text = "This item has no default return policy: choose the kind of assignment."
@@ -568,11 +566,9 @@ def _quantity_context(user, access, locations):
     offered = vehicles_offered(org_id)
     vehicles = []
     if offered:
-        from cya.vehicle_checks.facade import vehicles as vehicle_rows
+        from cya.vehicle_checks.facade import vehicle_options
 
-        vehicles = list(
-            vehicle_rows(org_id).filter(active=True).order_by("display_name", "id")[:CHOICE_LIMIT]
-        )
+        vehicles = vehicle_options(org_id, active_only=True, limit=CHOICE_LIMIT)
     return {
         "quantity_assignments": rows,
         "returnable_items": _item_choices(org_id, "RETURNABLE"),

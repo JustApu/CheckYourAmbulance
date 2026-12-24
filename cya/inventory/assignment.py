@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 13955)
+Total output lines: 1366
+
 """Property assignment and default return policies (SPEC 10.13 PROP-5, PROP-6, IAZ-2, 10.7 CST-2,
 CST-5; issue #613: individually tracked assets in part A, returnable quantities in part B).
 
@@ -410,7 +413,7 @@ def _assignee(org_id, kind, assignee_id, vehicle_text, asset):
     never make an asset part of itself."""
     fields = {
         "recipient": None,
-        "vehicle": None,
+        "vehicle_id": None,
         "vehicle_text": "",
         "location": None,
         "target_asset": None,
@@ -421,19 +424,19 @@ def _assignee(org_id, kind, assignee_id, vehicle_text, asset):
         fields["recipient"] = assets._recipient(org_id, assignee_id)
     elif kind == "VEHICLE":
         from cya.inventory.withdrawals import vehicles_offered
-        from cya.vehicle_checks.facade import vehicles as vehicle_rows
+        from cya.vehicle_checks.facade import vehicle_contexts
 
         if vehicles_offered(org_id):
             if vehicle_text:
                 raise CommandRefused("ASSIGNEE_INVALID")
             if assignee_id is None:
                 raise CommandRefused("VEHICLE_REQUIRED")
-            vehicle = vehicle_rows(org_id).filter(pk=assignee_id).first()
+            vehicle = vehicle_contexts(org_id, [assignee_id]).get(str(assignee_id))
             if vehicle is None:
                 raise CommandRefused("VEHICLE_NOT_FOUND")
             if not vehicle.active:
                 raise CommandRefused("VEHICLE_INACTIVE")
-            fields["vehicle"] = vehicle
+            fields["vehicle_id"] = vehicle.pk
         else:
             if assignee_id is not None:
                 raise CommandRefused("VEHICLE_NOT_OFFERED")
@@ -583,188 +586,7 @@ def assign(
 
     def build(actor):
         nonlocal target_id
-        expected_revision = assets._revision(revision)
-        if any(value is not None for value in subject_extras):
-            # An asset is its own subject: no item, quantity or source location besides it.
-            raise CommandRefused("INVALID_SUBJECT")
-        if assignee_kind not in PROPERTY_ASSIGNEE_KINDS:
-            raise CommandRefused("ASSIGNEE_INVALID")
-        target_id = _id(assignee_id, "ASSIGNEE_INVALID")
-        chosen_kind = _kind(kind, required=False)
-        chosen_expected = _date(expected_return_on)
-        text = _vehicle_text(vehicle_text)
-        reason = _reason(override_reason, required=False)
-        check(actor, assets._asset(org_id, asset_id))
-
-        def apply(receipt, current):
-            assets._lock(org_id)
-            row = assets._asset(org_id, asset_id, lock=True)
-            # The lock is taken after authorization; authorize again on the locked row.
-            check(current, row)
-            assets._stale(row, expected_revision)
-            assets._open(row)
-            if open_assignment(org_id, row.pk) is not None:
-                raise CommandRefused("ASSET_ALREADY_ASSIGNED")
-            if row.status == "PERMANENTLY_ISSUED":
-                raise CommandRefused("ASSET_PERMANENTLY_ISSUED")
-            assignee = _assignee(org_id, assignee_kind, target_id, text, row)
-            condition = conditions.chosen_condition(org_id, condition_id)
-            today = assets._today(current, receipt)
-            policy = policy_for(org_id, row.item)
-            terms_kind, terms_expected, overridden = _assignment_terms(
-                policy, chosen_kind, chosen_expected, reason, today, assignee_kind
-            )
-            assignment = PropertyAssignment.objects.create(
-                id=assignment_id,
-                organization_id=org_id,
-                asset=row,
-                home_location_id=row.home_location_id,
-                assignee_kind=assignee_kind,
-                **assignee,
-                kind=terms_kind,
-                expected_return_on=terms_expected,
-                return_policy=policy[0] if policy else None,
-                return_policy_days=policy[1] if policy else None,
-                policy_overridden=overridden,
-                override_reason=reason if overridden else "",
-                prior_status=row.status if terms_kind == "PERMANENT" else None,
-            )
-            history = _event(
-                receipt,
-                current,
-                assignment,
-                "ASSIGNED",
-                kind=terms_kind,
-                expected=terms_expected,
-                overridden=overridden,
-                prior=assignment.prior_status,
-                reason=assignment.override_reason,
-            )
-            recipient = assignee["recipient"]
-            if recipient is not None and row.custodian_id != recipient.pk:
-                row.custodian = recipient
-                assets._save(receipt, current, row, ["custodian"], "CUSTODY_CHANGED")
-            if terms_kind == "PERMANENT":
-                _issue(receipt, current, row, assignment.prior_status)
-            assets.record_condition(receipt, current, row, condition)
-            _notify(receipt, assignment, history, "inventory.asset_assigned")
-
-        return _plan(
-            assignment_id,
-            asset_id,
-            apply,
-            {"assignee_kind": assignee_kind, "kind": chosen_kind, "assigned": True},
-        )
-
-    target_id = None
-    return _run(context, ASSIGN, request, build)
-
-
-def _location_known(org_id, location_id):
-    """Refuse a location that is not the agency's before its grants are read."""
-    if not StorageLocation.objects.filter(organization_id=org_id, pk=location_id).exists():
-        raise CommandRefused("LOCATION_NOT_FOUND")
-
-
-def _shortfall(org_id, item_id, variant_id, location_id, amount):
-    """Why the source cannot give ``amount``: not that much stock there, or not enough of it
-    usable (LOT-4: expired, quarantined or in transit)."""
-    held = (
-        StockBalance.objects.filter(
-            organization_id=org_id, item_id=item_id, variant_id=variant_id, location_id=location_id
-        ).aggregate(total=Sum("quantity"))["total"]
-        or 0
-    )
-    raise CommandRefused("STOCK_NOT_USABLE" if held >= amount else "INSUFFICIENT_STOCK")
-
-
-def _assign_quantity(
-    *,
-    item_id,
-    variant_id,
-    quantity,
-    location_id,
-    revision,
-    assignee_kind,
-    assignee_id,
-    vehicle_text,
-    kind,
-    expected_return_on,
-    override_reason,
-    context,
-):
-    """Assign a returnable quantity (PROP-5, CST-2): take usable stock FIFO at the source and post
-    it out to the new assignment in one PROPERTY_ASSIGN transaction. Needs property at the source
-    location, and at the target asset's home when assigned to an asset (IAZ-2)."""
-    org_id = context["organization_id"]
-    assignment_id = new_id()
-    transaction_id = new_id()
-    request = {
-        "item_id": None if item_id is None else str(item_id),
-        "variant_id": None if variant_id is None else str(variant_id),
-        "quantity": quantity,
-        "location_id": None if location_id is None else str(location_id),
-        "revision": revision,
-        "assignee_kind": assignee_kind,
-        "assignee_id": None if assignee_id is None else str(assignee_id),
-        "vehicle_text": vehicle_text,
-        "kind": kind,
-        "expected_return_on": None if expected_return_on is None else str(expected_return_on),
-        "override_reason": override_reason,
-    }
-    cleaned = {}
-
-    def check(actor):
-        places = [cleaned["source"]]
-        if assignee_kind == "ASSET" and cleaned["target"] is not None:
-            home = (
-                PropertyAsset.objects.filter(organization_id=org_id, pk=cleaned["target"])
-                .values_list("home_location_id", flat=True)
-                .first()
-            )
-            if home is not None:
-                places.append(home)
-        assets._require(actor, "property", *places)
-
-    def build(actor):
-        if revision is not None:
-            # A quantity has no row to version; the agency lock serializes its assignments.
-            raise CommandRefused("INVALID_REVISION")
-        if assignee_kind not in PROPERTY_ASSIGNEE_KINDS:
-            raise CommandRefused("ASSIGNEE_INVALID")
-        cleaned["item"] = _id(item_id, "CATALOG_ITEM_NOT_FOUND")
-        cleaned["variant"] = _id(variant_id, "CATALOG_VARIANT_NOT_FOUND")
-        cleaned["source"] = _id(location_id, "LOCATION_NOT_FOUND")
-        if cleaned["item"] is None:
-            raise CommandRefused("CATALOG_ITEM_NOT_FOUND")
-        if cleaned["source"] is None:
-            raise CommandRefused("LOCATION_NOT_FOUND")
-        amount = _quantity(quantity)
-        cleaned["target"] = _id(assignee_id, "ASSIGNEE_INVALID")
-        chosen_kind = _kind(kind, required=False)
-        chosen_expected = _date(expected_return_on)
-        text = _vehicle_text(vehicle_text)
-        reason = _reason(override_reason, required=False)
-        _location_known(org_id, cleaned["source"])
-        check(actor)
-
-        def apply(receipt, current):
-            assets._lock(org_id)
-            # The lock is taken after authorization; authorize again under it.
-            check(current)
-            # MOV-2, LOT-4: usable stock only, first expiring first, then first received first.
-            # Read under the lock, so a concurrent assignment of the same stock either fits or
-            # leaves this one short (LED-4).
-            selection = allocation.suggest(
-                current.user,
-                operation="PROPERTY_ASSIGN",
-                item_id=cleaned["item"],
-                variant_id=cleaned["variant"],
-                location_id=cleaned["source"],
-                quantity=amount,
-            )
-            if selection.shortfall:
-                _shortfall(org_id, cleaned["item"], cleaned["variant"], cleaned["source"], amount)
+        expected_revision…1955 tokens truncated…  _shortfall(org_id, cleaned["item"], cleaned["variant"], cleaned["source"], amount)
             item = CatalogItem.objects.get(organization_id=org_id, pk=cleaned["item"])
             assignee = _assignee(org_id, assignee_kind, cleaned["target"], text, None)
             today = assets._today(current, receipt)
@@ -1362,5 +1184,5 @@ def quantity_assignments(user, access, *, open_only=True):
     if open_only:
         rows = still_open(rows)
     return rows.select_related(
-        "item", "variant", "home_location", "recipient", "vehicle", "location"
+        "item", "variant", "home_location", "recipient", "location"
     )

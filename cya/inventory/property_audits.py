@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 14046)
+Total output lines: 1474
+
 """Accountable property audits and their reconciliation (SPEC 10.13 PROP-10, PROP-11, PROP-12,
 IAZ-2, IAZ-5, DSC-1; issue #616).
 
@@ -190,7 +193,7 @@ def _scope(org_id, values):
         "home_location": assets._home(org_id, home_id) if home_id else None,
         "category": _text(values.get("category"), MAX_AUDIT_CATEGORY, "INVALID_SCOPE"),
         "location": None,
-        "vehicle": None,
+        "vehicle_id": None,
         "vehicle_text": _text(
             values.get("vehicle_text"), MAX_ASSIGNMENT_VEHICLE_TEXT, "INVALID_SCOPE"
         ),
@@ -206,11 +209,11 @@ def _scope(org_id, values):
             raise CommandRefused("INVALID_SCOPE")
     vehicle_id = _id(values.get("vehicle_id"), "INVALID_SCOPE")
     if vehicle_id:
-        from cya.vehicle_checks.facade import vehicles as vehicle_rows
+        from cya.vehicle_checks.facade import vehicle_contexts
 
-        scope["vehicle"] = vehicle_rows(org_id).filter(pk=vehicle_id).first()
-        if scope["vehicle"] is None:
+        if str(vehicle_id) not in vehicle_contexts(org_id, [vehicle_id]):
             raise CommandRefused("INVALID_SCOPE")
+        scope["vehicle_id"] = vehicle_id
     for field in ("custodian", "responsible"):
         recipient_id = _id(values.get(f"{field}_id"), "INVALID_SCOPE")
         if recipient_id:
@@ -231,12 +234,22 @@ def narrowing(scope, name):
     if name == "category":
         return bool(get("category"))
     if name == "vehicle":
-        return get("vehicle") is not None or bool(get("vehicle_text"))
+        vehicle_id = (
+            scope.get("vehicle_id")
+            if isinstance(scope, dict)
+            else getattr(scope, "vehicle_id")
+        )
+        return vehicle_id is not None or bool(get("vehicle_text"))
     return get(name) is not None
 
 
 def _scope_of(row):
-    return {field: getattr(row, field) for field in (*NARROWINGS, "home_location", "vehicle_text")}
+    return {
+        **{field: getattr(row, field) for field in NARROWINGS if field != "vehicle"},
+        "vehicle_id": row.vehicle_id,
+        "home_location": row.home_location,
+        "vehicle_text": row.vehicle_text,
+    }
 
 
 def scope_values(row):
@@ -348,10 +361,10 @@ def _asset_candidates(org_id, scope, homes, places, limit):
         )
     if scope["location"] is not None:
         rows = rows.filter(location_id__in=places)
-    if scope["vehicle"] is not None or scope["vehicle_text"]:
+    if scope["vehicle_id"] is not None or scope["vehicle_text"]:
         held = still_open(PropertyAssignment.objects.filter(asset=OuterRef("pk")))
-        if scope["vehicle"] is not None:
-            held = held.filter(vehicle_id=scope["vehicle"].pk)
+        if scope["vehicle_id"] is not None:
+            held = held.filter(vehicle_id=scope["vehicle_id"])
         if scope["vehicle_text"]:
             held = held.alias(scope_vehicle=Collate("vehicle_text", "utf8mb4_bin")).filter(
                 scope_vehicle=scope["vehicle_text"]
@@ -393,8 +406,8 @@ def _quantity_candidates(org_id, scope, homes, places, limit):
         )
     if scope["location"] is not None:
         rows = rows.filter(location_id__in=places)
-    if scope["vehicle"] is not None:
-        rows = rows.filter(vehicle_id=scope["vehicle"].pk)
+    if scope["vehicle_id"] is not None:
+        rows = rows.filter(vehicle_id=scope["vehicle_id"])
     if scope["vehicle_text"]:
         rows = rows.alias(scope_vehicle=Collate("vehicle_text", "utf8mb4_bin")).filter(
             scope_vehicle=scope["vehicle_text"]
@@ -412,10 +425,10 @@ def _matches(scope, places, *, asset=None, assignment=None):
         where = asset.location_id if asset is not None else assignment.location_id
         if where is None or str(where) not in places:
             return False
-    if scope["vehicle"] is not None or scope["vehicle_text"]:
+    if scope["vehicle_id"] is not None or scope["vehicle_text"]:
         if assignment is None:
             return False
-        if scope["vehicle"] is not None and assignment.vehicle_id != scope["vehicle"].pk:
+        if scope["vehicle_id"] is not None and assignment.vehicle_id != scope["vehicle_id"]:
             return False
         if scope["vehicle_text"] and assignment.vehicle_text != scope["vehicle_text"]:
             return False
@@ -603,225 +616,7 @@ def _asset_by_code(org_id, code):
         rows = list(PropertyAsset.objects.filter(organization_id=org_id, **{field: code})[:2])
         if len(rows) == 1:
             return rows[0]
-    raise CommandRefused("ASSET_NOT_FOUND")
-
-
-def _quantity(value):
-    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_QUANTITY:
-        raise CommandRefused("INVALID_QUANTITY")
-    return value
-
-
-@dataclasses.dataclass
-class Planned:
-    """One finding checked in ``build``, written in ``apply``."""
-
-    finding_id: str
-    asset: object
-    assignment: object
-    expected: object
-    kind: str
-    quantity: int | None
-    found_location: object
-    found_recipient: object
-    found_vehicle: object
-    damaged: bool
-    note: str
-    condition: object
-    changes_condition: bool
-    replaces: object
-
-
-FINDING_KEYS = frozenset(
-    {
-        "asset_id",
-        "asset_code",
-        "assignment_id",
-        "quantity",
-        "found_location_id",
-        "found_recipient_id",
-        "found_vehicle_id",
-        "damaged",
-        "note",
-        "condition_id",
-        "replaces_finding_id",
-    }
-)
-
-
-def _open_returnable(assignment):
-    """Whether a quantity assignment could be expected: open, returnable, with some outstanding."""
-    if assignment.kind not in RETURNABLE_KINDS:
-        return False
-    if not still_open(PropertyAssignment.objects.filter(pk=assignment.pk)).exists():
-        return False
-    event = latest_event(assignment)
-    outstanding = event.outstanding_quantity if event else assignment.quantity
-    return bool(outstanding) and outstanding > 0
-
-
-def _kind(expected, *, damaged, quantity, found_location, found_recipient, found_vehicle):
-    if expected is None:
-        return "UNEXPECTED"
-    if damaged:
-        return "DAMAGED"
-    if (
-        (found_location is not None and found_location.pk != expected.location_id)
-        or (found_recipient is not None and found_recipient.pk != expected.custodian_id)
-        or (found_vehicle is not None and found_vehicle.pk != expected.vehicle_id)
-    ):
-        return "WRONG_ASSIGNMENT"
-    if expected.assignment_id is not None:
-        if quantity < expected.outstanding_quantity:
-            return "QUANTITY_SHORT"
-        if quantity > expected.outstanding_quantity:
-            return "QUANTITY_OVER"
-    return "FOUND_OK"
-
-
-def _plan_finding(org_id, access, actor, row, entry, expected_by, current, seen):
-    if not isinstance(entry, dict) or set(entry) - FINDING_KEYS:
-        raise CommandRefused("INVALID_FINDING")
-    named = [key for key in ("asset_id", "asset_code", "assignment_id") if entry.get(key)]
-    if len(named) != 1:
-        raise CommandRefused("INVALID_FINDING")
-    asset = assignment = None
-    if named[0] == "asset_id":
-        asset = PropertyAsset.objects.filter(
-            organization_id=org_id, pk=_id(entry["asset_id"], "ASSET_NOT_FOUND")
-        ).first()
-        if asset is None:
-            raise CommandRefused("ASSET_NOT_FOUND")
-    elif named[0] == "asset_code":
-        asset = _asset_by_code(org_id, entry["asset_code"])
-    else:
-        assignment = PropertyAssignment.objects.filter(
-            organization_id=org_id,
-            pk=_id(entry["assignment_id"], "ASSIGNMENT_NOT_FOUND"),
-            asset__isnull=True,
-        ).first()
-        if assignment is None:
-            raise CommandRefused("ASSIGNMENT_NOT_FOUND")
-    subject = asset or assignment
-    if not may_see(access, subject.home_location_id):
-        if asset is not None:
-            raise CommandRefused("ASSET_NOT_VISIBLE")
-        raise CommandDenied(actor)
-    key = ("asset", str(asset.pk)) if asset else ("assignment", str(assignment.pk))
-    expected = expected_by.get(key)
-    if assignment is not None and expected is None and not _open_returnable(assignment):
-        # A quantity not on the list is UNEXPECTED, held to what an audit could expect.
-        raise CommandRefused("ASSIGNMENT_NOT_OPEN")
-    if key in seen:
-        raise CommandRefused("DUPLICATE_FINDING")
-    seen.add(key)
-    replaces = None
-    replaces_id = _id(entry.get("replaces_finding_id"), "FINDING_NOT_FOUND")
-    if replaces_id:
-        replaces = PropertyAuditFinding.objects.filter(audit=row, pk=replaces_id).first()
-        if replaces is None or _key(replaces) != key:
-            raise CommandRefused("FINDING_NOT_FOUND")
-        if current.get(key) is None or current[key].pk != replaces.pk:
-            raise CommandRefused("FINDING_ALREADY_REPLACED")
-    elif key in current:
-        raise CommandRefused("DUPLICATE_FINDING")
-    if assignment is not None:
-        if "quantity" not in entry:
-            raise CommandRefused("INVALID_QUANTITY")
-        quantity = _quantity(entry["quantity"])
-        if entry.get("condition_id") is not None:
-            raise CommandRefused("INVALID_CONDITION")
-    else:
-        if entry.get("quantity") is not None:
-            raise CommandRefused("INVALID_QUANTITY")
-        quantity = None
-    found_location = None
-    location_id = _id(entry.get("found_location_id"), "LOCATION_INVALID")
-    if location_id:
-        found_location = StorageLocation.objects.filter(
-            organization_id=org_id, pk=location_id
-        ).first()
-        if found_location is None:
-            raise CommandRefused("LOCATION_INVALID")
-    found_recipient = None
-    recipient_id = _id(entry.get("found_recipient_id"), "RECIPIENT_NOT_FOUND")
-    if recipient_id:
-        found_recipient = assets._recipient(org_id, recipient_id)
-    found_vehicle = None
-    vehicle_id = _id(entry.get("found_vehicle_id"), "VEHICLE_NOT_FOUND")
-    if vehicle_id:
-        from cya.vehicle_checks.facade import vehicles as vehicle_rows
-
-        found_vehicle = vehicle_rows(org_id).filter(pk=vehicle_id).first()
-        if found_vehicle is None:
-            raise CommandRefused("VEHICLE_NOT_FOUND")
-    if found_recipient is not None and found_vehicle is not None:
-        raise CommandRefused("INVALID_FINDING")
-    damaged = entry.get("damaged", False)
-    if not isinstance(damaged, bool):
-        raise CommandRefused("INVALID_FINDING")
-    note = _text(entry.get("note"), MAX_AUDIT_NOTE, "INVALID_NOTE", multiline=True)
-    condition = conditions.chosen_condition(org_id, entry.get("condition_id"))
-    if condition is not None and asset.status in assets.CLOSED_STATUSES:
-        raise CommandRefused("ASSET_CLOSED")
-    kind = _kind(
-        expected,
-        damaged=damaged,
-        quantity=quantity,
-        found_location=found_location,
-        found_recipient=found_recipient,
-        found_vehicle=found_vehicle,
-    )
-    return Planned(
-        finding_id=new_id(),
-        asset=asset,
-        assignment=assignment,
-        expected=expected,
-        kind=kind,
-        quantity=quantity,
-        found_location=found_location,
-        found_recipient=found_recipient,
-        found_vehicle=found_vehicle,
-        damaged=damaged,
-        note=note,
-        condition=condition,
-        changes_condition=condition is not None and asset.condition_id != condition.pk,
-        replaces=replaces,
-    )
-
-
-def _write_finding(receipt, current, row, number, planned, *, condition_event=None):
-    subject = planned.asset or planned.assignment
-    return PropertyAuditFinding.objects.create(
-        id=planned.finding_id,
-        organization_id=row.organization_id,
-        audit=row,
-        finding_number=number,
-        command=receipt,
-        actor_user=current.user,
-        actor_roles_at_time=list(current.roles),
-        actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
-        recorded_at=receipt.recorded_at,
-        expected=planned.expected,
-        asset=planned.asset,
-        assignment=planned.assignment,
-        home_location_id=subject.home_location_id,
-        kind=planned.kind,
-        counted_quantity=planned.quantity,
-        found_location=planned.found_location,
-        found_recipient=planned.found_recipient,
-        found_vehicle=planned.found_vehicle,
-        damaged=planned.damaged,
-        note=planned.note,
-        condition=planned.condition,
-        condition_event=condition_event,
-        replaces=planned.replaces,
-    )
-
-
-def _next_number(row):
-    last = PropertyAuditFinding.objects.filter(audit=row).order_by("-finding_number").first()
-    return (last.finding_number if last else 0) + 1
+  …2046 tokens truncated…ast else 0) + 1
 
 
 def record_findings(*, audit_id, findings, **context):
@@ -1244,7 +1039,7 @@ def _same_scope(rows, scope):
         home_location=scope["home_location"],
         category=scope["category"],
         location=scope["location"],
-        vehicle=scope["vehicle"],
+        vehicle_id=scope["vehicle_id"],
         vehicle_text=scope["vehicle_text"],
         custodian=scope["custodian"],
         responsible=scope["responsible"],
@@ -1437,7 +1232,6 @@ def visible_findings(access, row):
             "home_location",
             "found_location",
             "found_recipient",
-            "found_vehicle",
             "condition",
         )
         .order_by("finding_number")

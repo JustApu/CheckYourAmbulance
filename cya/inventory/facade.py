@@ -56,11 +56,11 @@ def links_offered(organization_id):
     return withdrawals.links_offered(organization_id)
 
 
-def restocking_panel(user, found):
+def restocking_panel(user, problem_id):
     """The INT-3 restocking panel for a problem, or None when there is nothing to show."""
     from cya.inventory import restocking
 
-    return restocking.panel(user, found)
+    return restocking.panel(user, problem_id)
 
 
 def may_map_items(user):

@@ -43,6 +43,7 @@ from cya.inventory.models import (
 )
 from cya.inventory.property_views import STATUS_LABELS, _forbidden, _homes, _locations, _require
 from cya.routing.modules import INVENTORY, require_module
+from cya.vehicle_checks.facade import vehicle_labels
 
 logger = logging.getLogger(__name__)
 CHOICE_LIMIT = 1000
@@ -167,13 +168,14 @@ def _date(value):
     return value or None
 
 
-def describe(assignment, names=None):
+def describe(assignment, names=None, vehicle_names=None):
     """Readable text for an assignment's assignee."""
     if assignment.assignee_kind == "RECIPIENT":
         return assignment.recipient.name if assignment.recipient else "A person"
     if assignment.assignee_kind == "VEHICLE":
         if assignment.vehicle_id:
-            return assignment.vehicle.display_name
+            vehicle_names = vehicle_names or {}
+            return vehicle_names.get(str(assignment.vehicle_id), "A vehicle")
         return assignment.vehicle_text
     if assignment.assignee_kind == "LOCATION":
         return assignment.location.name if assignment.location else "A storage location"
@@ -291,7 +293,6 @@ def assignment_detail(request, assignment_id):
                 "variant",
                 "home_location",
                 "recipient",
-                "vehicle",
                 "location",
                 "target_asset",
             )
@@ -326,6 +327,7 @@ def assignment_detail(request, assignment_id):
                     reverse("inventory-assignment", args=[row.pk]) + "?saved=1"
                 )
     try:
+        vehicle_names = vehicle_labels(user.organization_id, [row.vehicle_id])
         latest = assignments.latest_event(row)
         events, history = history_page(
             PropertyAssignmentEvent.objects.filter(
@@ -364,7 +366,7 @@ def assignment_detail(request, assignment_id):
             "return_places": return_places,
             "conditions": condition_choices,
             "recipient_page": recipient_page,
-            "assignee": describe(row, names),
+            "assignee": describe(row, names, vehicle_names),
             "assignee_label": ASSIGNEE_LABELS.get(row.assignee_kind, row.assignee_kind),
             "target_visible": target_visible,
             "policy_label": POLICY_LABELS.get(row.return_policy or "NONE"),

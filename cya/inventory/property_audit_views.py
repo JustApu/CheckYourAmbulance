@@ -38,6 +38,7 @@ from cya.inventory.models import (
 )
 from cya.inventory.receiving import Access
 from cya.routing.modules import INVENTORY, require_module
+from cya.vehicle_checks.facade import vehicle_labels, vehicle_options
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +157,6 @@ def _homes(user, access):
 
 
 def _scope_form(user, access):
-    from cya.vehicle_checks.facade import vehicles as vehicle_rows
 
     return {
         "homes": _homes(user, access),
@@ -168,7 +168,7 @@ def _scope_form(user, access):
         ],
         "vehicles": [
             (str(found.pk), found.display_name)
-            for found in vehicle_rows(user.organization_id).order_by("display_name", "id")
+            for found in vehicle_options(user.organization_id)
         ],
         "recipients": [
             (str(found.pk), found.name)
@@ -194,14 +194,18 @@ def _scope_values(request):
     return values
 
 
-def _scope_label(row):
+def _scope_label(row, vehicle_name=None):
     parts = [row.home_location.name if row.home_location_id else "The whole agency"]
     if row.category:
         parts.append(f"category {row.category}")
     if row.location_id:
         parts.append(f"at {row.location.name}")
     if row.vehicle_id:
-        parts.append(f"on {row.vehicle.display_name}")
+        if vehicle_name is None:
+            vehicle_name = vehicle_labels(row.organization_id, [row.vehicle_id]).get(
+                str(row.vehicle_id), ""
+            )
+        parts.append(f"on {vehicle_name}")
     if row.vehicle_text:
         parts.append(f"on {row.vehicle_text}")
     if row.custodian_id:
@@ -211,7 +215,7 @@ def _scope_label(row):
     return ", ".join(parts)
 
 
-_SCOPE_RELATED = ("home_location", "location", "vehicle", "custodian", "responsible")
+_SCOPE_RELATED = ("home_location", "location", "custodian", "responsible")
 
 
 @never_cache
@@ -229,16 +233,18 @@ def audit_list(request):
         if shown not in FILTERS:
             shown = "open"
         rows, more = property_audits.visible_audits(user, FILTERS[shown])
+        labels = vehicle_labels(user.organization_id, [row.vehicle_id for row in rows])
         for row in rows:
             row.status_label = STATUS_LABELS[row.status]
-            row.scope_label = _scope_label(row)
+            row.scope_label = _scope_label(row, labels.get(str(row.vehicle_id), ""))
         due = [
             row
             for row in property_audits.visible_schedules(user)
             if row.state in ("due", "overdue")
         ]
+        labels = vehicle_labels(user.organization_id, [row.vehicle_id for row in due])
         for row in due:
-            row.scope_label = _scope_label(row)
+            row.scope_label = _scope_label(row, labels.get(str(row.vehicle_id), ""))
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("property audit list unavailable (%s)", type(error).__name__)
         return _unavailable(request, "inventory/property_audits.html")
@@ -290,8 +296,9 @@ def audit_new(request):
         schedules = [
             row for row in property_audits.visible_schedules(user) if row.state != "stopped"
         ]
+        labels = vehicle_labels(user.organization_id, [row.vehicle_id for row in schedules])
         for row in schedules:
-            row.scope_label = _scope_label(row)
+            row.scope_label = _scope_label(row, labels.get(str(row.vehicle_id), ""))
         context = {
             "title": "Open a property audit",
             "error": error,
@@ -350,8 +357,9 @@ def schedule_list(request):
                     return HttpResponseRedirect(reverse("inventory-property-audit-schedules"))
                 status = refused
         rows = property_audits.visible_schedules(user)
+        labels = vehicle_labels(user.organization_id, [row.vehicle_id for row in rows])
         for row in rows:
-            row.scope_label = _scope_label(row)
+            row.scope_label = _scope_label(row, labels.get(str(row.vehicle_id), ""))
             row.unit_label = UNIT_LABELS[row.interval_unit]
         context = {
             "title": "Property audit schedules",

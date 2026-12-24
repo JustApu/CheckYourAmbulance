@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 # Re-exported for the shared stored-file code (issue #737), which reaches Ambulance checks only here.
 from cya.deficiencies.models import (  # noqa: F401
     DeficiencyLock,
@@ -188,6 +190,58 @@ def vehicles(organization_id):
     return Vehicle.objects.filter(organization_id=organization_id)
 
 
+def vehicle_labels(organization_id, vehicle_ids):
+    """Display names for this agency's requested vehicle IDs, without exposing model relations."""
+    from cya.checklists.models import Vehicle
+
+    ids = {str(value) for value in vehicle_ids if value}
+    if not ids:
+        return {}
+    return {
+        str(vehicle_id): label
+        for vehicle_id, label in Vehicle.objects.filter(
+            organization_id=organization_id, pk__in=ids
+        ).values_list("pk", "display_name")
+    }
+
+
+class VehicleContext(NamedTuple):
+    pk: object
+    display_name: str
+    active: bool
+
+
+def vehicle_contexts(organization_id, vehicle_ids):
+    """Batch display and active state for agency vehicles, without exposing model objects."""
+    from cya.checklists.models import Vehicle
+
+    ids = {str(value) for value in vehicle_ids if value}
+    if not ids:
+        return {}
+    return {
+        str(pk): VehicleContext(pk, label, active)
+        for pk, label, active in Vehicle.objects.filter(
+            organization_id=organization_id, pk__in=ids
+        ).values_list("pk", "display_name", "active")
+    }
+
+
+def vehicle_options(organization_id, *, active_only=False, limit=None):
+    """Ordered plain ID/label/active choices for Inventory forms."""
+    from cya.checklists.models import Vehicle
+
+    rows = Vehicle.objects.filter(organization_id=organization_id)
+    if active_only:
+        rows = rows.filter(active=True)
+    rows = rows.order_by("display_name", "id")
+    if limit is not None:
+        rows = rows[:limit]
+    return [
+        VehicleContext(pk, label, active)
+        for pk, label, active in rows.values_list("pk", "display_name", "active")
+    ]
+
+
 def inspection_items(organization_id):
     """The organization's inspection items, unevaluated."""
     from cya.checklists.models import Item
@@ -195,11 +249,133 @@ def inspection_items(organization_id):
     return Item.objects.filter(organization_id=organization_id)
 
 
+def inspection_item_labels(organization_id, item_ids):
+    """Names for this agency's requested inspection item IDs, scoped in one batch."""
+    from cya.checklists.models import Item
+
+    ids = {str(value) for value in item_ids if value}
+    if not ids:
+        return {}
+    return {
+        str(item_id): label
+        for item_id, label in Item.objects.filter(
+            organization_id=organization_id, pk__in=ids
+        ).values_list("pk", "label")
+    }
+
+
+class InspectionItemContext(NamedTuple):
+    pk: object
+    label: str
+
+
+def inspection_item_contexts(organization_id, item_ids):
+    """Batch plain ID/label values for agency inspection items."""
+    from cya.checklists.models import Item
+
+    ids = {str(value) for value in item_ids if value}
+    if not ids:
+        return {}
+    return {
+        str(pk): InspectionItemContext(pk, label)
+        for pk, label in Item.objects.filter(
+            organization_id=organization_id, pk__in=ids
+        ).values_list("pk", "label")
+    }
+
+
+def inspection_item_exists(organization_id, item_id):
+    """Whether an inspection item ID belongs to the requested agency."""
+    from cya.checklists.models import Item
+
+    return Item.objects.filter(organization_id=organization_id, pk=item_id).exists()
+
+
 def problems(organization_id):
     """The organization's problems (deficiencies), unevaluated."""
     from cya.deficiencies.models import Deficiency
 
     return Deficiency.objects.filter(organization_id=organization_id)
+
+
+class ProblemContext(NamedTuple):
+    """Small, organization-scoped problem data needed by Inventory integration journeys."""
+
+    pk: str
+    item_id: str | None
+    vehicle_id: str | None
+    summary: str
+    vehicle_active: bool
+
+
+class QuantityEvidence(NamedTuple):
+    """The latest count and target for one linked quantity-check problem, or no evidence."""
+
+    expected_quantity: int
+    unit: str
+    observed_quantity: int
+
+
+def problem_contexts(organization_id, problem_ids):
+    """Batch the problem summary and link IDs Inventory may show; foreign IDs return nothing."""
+    from cya.deficiencies.models import Deficiency
+
+    ids = {str(value) for value in problem_ids if value}
+    if not ids:
+        return {}
+    rows = list(
+        Deficiency.objects.filter(organization_id=organization_id, pk__in=ids).values_list(
+            "pk", "item_id", "vehicle_id", "summary"
+        )
+    )
+    vehicles = vehicle_contexts(organization_id, [vehicle_id for _, _, vehicle_id, _ in rows])
+    return {
+        str(pk): ProblemContext(
+            pk=str(pk),
+            item_id=str(item_id) if item_id else None,
+            vehicle_id=str(vehicle_id) if vehicle_id else None,
+            summary=summary,
+            vehicle_active=bool(
+                vehicle_id
+                and vehicles.get(str(vehicle_id))
+                and vehicles[str(vehicle_id)].active
+            ),
+        )
+        for pk, item_id, vehicle_id, summary in rows
+    }
+
+
+def problem_quantity_evidence(organization_id, problem_id, item_id, vehicle_id):
+    """Return plain quantity evidence for a linked problem; Inventory never follows its FKs."""
+    from cya.deficiencies.models import DeficiencyEvidence
+
+    found = (
+        DeficiencyEvidence.objects.filter(
+            organization_id=organization_id,
+            deficiency_id=problem_id,
+            check_record__item_id=item_id,
+            check_record__vehicle_id=vehicle_id,
+            check_record__quantity__isnull=False,
+        )
+        .select_related(
+            "check_record__item_requirement_version",
+            "check_record__item_def",
+            "check_record__kit_definition_item",
+        )
+        .order_by("-recorded_at", "-id")
+        .first()
+    )
+    if found is None:
+        return None
+    check = found.check_record
+    content = check.item_requirement_version or check.item_def or check.kit_definition_item
+    if content is None or content.kind != "QUANTITY" or content.expected_quantity is None:
+        return None
+    return QuantityEvidence(
+        expected_quantity=content.expected_quantity,
+        unit=(content.unit or "").strip(),
+        observed_quantity=check.quantity,
+    )
 
 
 def problem_evidence(organization_id):

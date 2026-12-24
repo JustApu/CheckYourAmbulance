@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 12790)
+Total output lines: 1257
+
 """Withdrawal pages (SPEC 10.8 MOV-2 to MOV-6, 10.7 LED-5, IAZ-1, IAZ-5; issue #590).
 
 The list shows the drafts a user may edit and the posted or discarded withdrawals with a line at
@@ -62,7 +65,12 @@ from cya.inventory.models import (
     UnitConversion,
 )
 from cya.routing.modules import INVENTORY, require_module
-from cya.vehicle_checks.facade import vehicles as vehicle_rows
+from cya.vehicle_checks.facade import (
+    problem_contexts,
+    vehicle_contexts,
+    vehicle_labels,
+    vehicle_options,
+)
 
 logger = logging.getLogger(__name__)
 EMPTY_ROWS = 5
@@ -195,11 +203,15 @@ def _destination_text(destination, custom_name, vehicle_name, text):
     return DESTINATION_LABELS.get(destination, destination)
 
 
-def _label(row):
+def _label(row, vehicle_name=None):
+    if vehicle_name is None and row.vehicle_id:
+        vehicle_name = vehicle_labels(row.organization_id, [row.vehicle_id]).get(
+            str(row.vehicle_id), ""
+        )
     row.destination_label = _destination_text(
         row.destination,
         row.custom_destination.name if row.custom_destination_id else "",
-        row.vehicle.display_name if row.vehicle_id else "",
+        vehicle_name or "",
         row.destination_text,
     )
     row.status_label = STATUS_LABELS[row.status]
@@ -232,7 +244,10 @@ def withdrawal_list(request):
         if shown not in FILTERS:
             shown = "drafts"
         rows, more = withdrawals.visible_withdrawals(user, FILTERS[shown])
-        rows = backdating_entry.mark_backdated([_label(row) for row in rows])
+        labels = vehicle_labels(user.organization_id, [row.vehicle_id for row in rows])
+        rows = backdating_entry.mark_backdated(
+            [_label(row, labels.get(str(row.vehicle_id), "")) for row in rows]
+        )
         creators = {
             str(found.pk): found.display_name
             for found in User.objects.filter(
@@ -325,7 +340,7 @@ def _choices(user, access, lines=(), row=None):
                 str(found.pk),
                 found.display_name if found.active else f"{found.display_name} (inactive)",
             )
-            for found in vehicle_rows(org_id).order_by("display_name", "id")
+            for found in vehicle_options(org_id)
             if found.active or str(found.pk) == current_vehicle
         ]
     return {
@@ -593,80 +608,7 @@ def _decorate(user, access, rows, base_units, as_of=None):
             )
         except (CommandRefused, CommandDenied, TypeError, ValueError):
             continue
-        picked = {pick["balance"] for pick in row["picks"]}
-        row["candidates"] = [
-            (
-                found.balance_id,
-                f"{_group_text(found.lot, found.expiry)}: {found.quantity} {row['base_unit']}",
-            )
-            for found in selection.lines
-            if found.balance_id not in picked
-        ]
-    return rows
-
-
-def _editor(user, access, header, rows, lines=(), row=None, as_of=None):
-    choices = _choices(user, access, lines, row)
-    return {
-        "header": header,
-        "rows": _decorate(user, access, rows, choices["base_units"], as_of),
-        "row_count": len(rows),
-        **choices,
-    }
-
-
-def _scan(user, rows, raw):
-    """Fill a row from a scanned code; returns (rows, message, error)."""
-    try:
-        result = scanning.resolve(user, raw)
-    except scanning.ScanError as error:
-        return rows, None, SCAN_ERRORS.get(error.reason_code, SCAN_ERRORS["INVALID_CODE"])
-    if result is None:
-        return rows, None, "No item or location you may see has that code."
-    if result.kind == "LOCATION":
-        for number, row in enumerate(rows, start=1):
-            if row["target"] and not row["location"]:
-                row["location"] = str(result.location.pk)
-                return rows, f"Row {number}: location set to {result.location.name}.", None
-        return rows, None, "Scan an item first, then its location."
-    item = result.item
-    if item is None:
-        return rows, None, "That code does not name an item."
-    if item.kind != "INVENTORY" or item.tracking_mode != "CONSUMABLE":
-        return rows, None, "Only consumable stock is withdrawn here."
-    if (
-        result.variant is None
-        and CatalogVariant.objects.filter(organization_id=user.organization_id, item=item).exists()
-    ):
-        return rows, None, f"{item.name} has variants. Choose the variant in a row."
-    target = str(item.pk) + (f"/{result.variant.pk}" if result.variant else "")
-    empty = [
-        index
-        for index, found in enumerate(rows)
-        if not (found["target"] or found["quantity"].strip())
-    ]
-    if not empty:
-        rows.append(_blank())
-        empty = [len(rows) - 1]
-    number = empty[0] + 1
-    row = rows[empty[0]]
-    row["target"] = target
-    row["quantity"] = "1"
-    row["unit"] = str(result.unit_conversion.pk) if result.unit_conversion else ""
-    if result.location is not None:
-        row["location"] = str(result.location.pk)
-    name = item.name + (f" — {result.variant.internal_id}" if result.variant else "")
-    return rows, f"Row {number}: {name} added. Check the quantity and location.", None
-
-
-def _linked_new(request, user, link_id):
-    """The new page for a draft linked to a problem (INT-3): it shows what the draft will start
-    with and creates it on request; nothing posts (INT-4)."""
-    try:
-        found = withdrawals.linkable_deficiency(user.organization_id, link_id, user=user)
-        plan = restocking.link_plan(user, found) if found is not None else None
-    except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
-        logger.error("linked withdrawal form unavailable (%s)", type(failure).__name__)
+      …790 tokens truncated…lure).__name__)
         return _unavailable(request, "inventory/withdrawal.html")
     if plan is None:
         raise Http404
@@ -705,7 +647,9 @@ def _linked_new(request, user, link_id):
             "link": {
                 "deficiency": found,
                 "problem_url": reverse("deficiencies-detail", args=[found.pk]),
-                "vehicle": found.vehicle.display_name,
+                "vehicle": vehicle_labels(user.organization_id, [found.vehicle_id]).get(
+                    str(found.vehicle_id), ""
+                ),
                 "described": plan.described,
                 "seeds": [seed["mapped"] for seed in plan.seeds],
                 "suggestion": plan.suggestion_text,
@@ -829,7 +773,7 @@ def _visible(user, access, withdrawal_id):
         raise Http404 from None
     row = (
         InventoryWithdrawal.objects.filter(organization_id=user.organization_id, pk=withdrawal_id)
-        .select_related("custom_destination", "vehicle", "created_by", "deficiency")
+        .select_related("custom_destination", "created_by")
         .first()
     )
     if row is None:
@@ -842,7 +786,10 @@ def _visible(user, access, withdrawal_id):
     )
     if not withdrawals.may_view(access, row.status, {str(line.location_id) for line in lines}):
         raise Http404
-    return _label(row), lines
+    vehicle_name = vehicle_labels(user.organization_id, [row.vehicle_id]).get(
+        str(row.vehicle_id), ""
+    )
+    return _label(row, vehicle_name), lines
 
 
 def _may_edit(access, row, lines):
@@ -911,7 +858,7 @@ def _history(access, row):
     locations = found(StorageLocation, "location")
     balances = found(StockBalance, "balance")
     customs = found(InventoryDestination, "custom")
-    vehicles = {str(hit.pk): hit for hit in vehicle_rows(org_id).filter(pk__in=ids["vehicle"])}
+    vehicles = vehicle_contexts(org_id, ids["vehicle"])
     shown = []
     for event in events:
         values = event.snapshot
@@ -1104,16 +1051,21 @@ def withdrawal_detail(request, withdrawal_id):
             and withdrawals.links_offered(user.organization_id)
             and withdrawals.may_view_problems(user)
         )
-        if linked:
+        linked_problem = (
+            problem_contexts(user.organization_id, [row.deficiency_id]).get(str(row.deficiency_id))
+            if linked
+            else None
+        )
+        if linked_problem is not None:
             context["linked_problem"] = {
-                "summary": row.deficiency.summary,
+                "summary": linked_problem.summary,
                 "url": reverse("deficiencies-detail", args=[row.deficiency_id]),
             }
         if can_edit:
             if rows is None:
                 seeds = []
-                if linked and not lines:
-                    plan = restocking.link_plan(user, row.deficiency)
+                if linked_problem is not None and not lines:
+                    plan = restocking.link_plan(user, row.deficiency_id)
                     seeds = plan.seeds if plan is not None else []
                 rows = _blank_rows([*seeds, *_saved_rows(lines)], EMPTY_ROWS)
             fields = request.POST if request.method == "POST" else request.GET

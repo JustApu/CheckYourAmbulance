@@ -187,7 +187,7 @@ class RestockingCase(InventoryAuditCleanup, DeficiencyCase):
         )
 
     def panel(self, deficiency, user=None):
-        return restocking.panel(user or self.admin, deficiency)
+        return restocking.panel(user or self.admin, deficiency.pk)
 
     def deactivate(self, item_id, variant_id=None):
         if variant_id is None:
@@ -264,7 +264,7 @@ class PanelTests(RestockingCase):
             [("Synthetic back room", 3), ("Synthetic supply shelf", 1)],
         )
         # The shelf has more stock, but most is held: the line goes to the back room.
-        plan = restocking.link_plan(self.admin, deficiency)
+        plan = restocking.link_plan(self.admin, deficiency.pk)
         (line,) = plan.lines
         self.assertEqual(line["location_id"], self.back_room)
         self.assertEqual(sum(pick["quantity"] for pick in line["picks"]), 2)
@@ -414,7 +414,7 @@ class VisibilityTests(RestockingCase):
         for keys in ({INVENTORY}, {VEHICLE_CHECKS}):
             with self.subTest(modules=keys), self.only(keys):
                 self.assertIsNone(self.panel(deficiency))
-                self.assertIsNone(restocking.link_plan(self.admin, deficiency))
+                self.assertIsNone(restocking.link_plan(self.admin, deficiency.pk))
 
     def test_another_agencys_problem_shows_nothing(self):
         self.map()
@@ -425,8 +425,8 @@ class VisibilityTests(RestockingCase):
             organization=other, email="synthetic.stranger@example.org", display_name="X"
         )
         with test_agency_modules(BOTH_MODULES, agency_id=str(other.pk)):
-            self.assertIsNone(restocking.panel(stranger, deficiency))
-            self.assertIsNone(restocking.link_plan(stranger, deficiency))
+            self.assertIsNone(restocking.panel(stranger, deficiency.pk))
+            self.assertIsNone(restocking.link_plan(stranger, deficiency.pk))
             self.assertIsNone(withdrawals.linkable_deficiency(str(other.pk), str(deficiency.pk)))
         self.assertIsNone(withdrawals.linkable_deficiency(str(self.org.pk), str(uuid4())))
         self.assertIsNotNone(withdrawals.linkable_deficiency(str(self.org.pk), str(deficiency.pk)))
@@ -493,7 +493,7 @@ class OverlappingMappingTests(RestockingCase):
         self.receive(self.shelf, 10, item_id=gowns, variant_id=small)
         self.map(gowns)
         self.map(gowns, variant_id=small)
-        plan = restocking.link_plan(self.admin, self.problem())
+        plan = restocking.link_plan(self.admin, self.problem().pk)
         self.assertEqual(plan.lines, [])
         (seed,) = plan.seeds
         self.assertEqual(seed["target"], "")
@@ -506,7 +506,7 @@ class OverlappingMappingTests(RestockingCase):
         self.map(gowns)
         self.map(gowns, variant_id=small)
         deficiency = self.problem(quantity=2)
-        plan = restocking.link_plan(self.admin, deficiency)
+        plan = restocking.link_plan(self.admin, deficiency.pk)
         self.assertEqual(plan.seeds, [])
         (line,) = plan.lines
         self.assertEqual((line["item_id"], line["variant_id"], line["quantity"]), (gowns, small, 4))
@@ -525,7 +525,7 @@ class OverlappingMappingTests(RestockingCase):
         gowns, (small,) = self.gowns("GWN-1-S")
         self.receive(self.shelf, 10, item_id=gowns, variant_id=small)
         self.map(gowns)
-        plan = restocking.link_plan(self.admin, self.problem())
+        plan = restocking.link_plan(self.admin, self.problem().pk)
         self.assertEqual(plan.lines, [])
         (seed,) = plan.seeds
         self.assertEqual(
