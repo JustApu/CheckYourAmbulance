@@ -122,6 +122,12 @@ def _collect_rows(cursor) -> dict[str, list[dict]]:
     return rows
 
 
+def connection_fingerprint(connection) -> dict:
+    """The fingerprint of an open connection's database, permitting only SELECT statements."""
+    with _select_only(connection), connection.cursor() as cursor:
+        return generate_fingerprint(_collect_rows(cursor))
+
+
 class Command(BaseCommand):
     help = "Generate a read-only, deterministic fingerprint of a database's schema."
 
@@ -200,8 +206,7 @@ class Command(BaseCommand):
     def _fingerprint(self, connection) -> dict:
         try:
             connection.ensure_connection()
-            with _select_only(connection), connection.cursor() as cursor:
-                return generate_fingerprint(_collect_rows(cursor))
+            return connection_fingerprint(connection)
         except CommandError:
             raise
         except Exception as error:

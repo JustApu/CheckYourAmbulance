@@ -3,7 +3,7 @@
 from asgiref.sync import iscoroutinefunction
 from django.conf import settings
 from django.core.checks import Error, register
-from django.db import DEFAULT_DB_ALIAS
+from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.models.signals import pre_migrate
 from django.dispatch import receiver
 from django.utils.module_loading import import_string
@@ -125,3 +125,22 @@ def refuse_unselected_default_migrate(sender, using, **kwargs):
             "migrate on 'default' needs a selected agency: use --database routing for the "
             "routing database, or migrate_agencies for agency databases"
         )
+
+
+@receiver(pre_migrate)
+def refuse_unmoved_record(sender, using, **kwargs):
+    """Refuse a database whose record a registered reset has not moved (issue #720).
+
+    The project's migrate command refuses or moves such a record before Django reads it; this is
+    the backstop for a direct call to Django's own migrate. Django 6.1 sends pre_migrate after it
+    plans and before it runs any operation (management/commands/migrate.py). A record that Django's
+    own consistency check already rejects is refused by that check, earlier still. The signal is
+    sent once per app, so only the routing app's is used.
+    """
+    from cya.routing.migration_reset import unmoved_record
+
+    if sender.label != "cya_routing":
+        return
+    problem = unmoved_record(connections[using])
+    if problem:
+        raise RuntimeError(problem)
