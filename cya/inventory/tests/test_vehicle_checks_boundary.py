@@ -70,3 +70,10 @@ class VehicleChecksRelationBoundaryTests(SimpleTestCase):
                         )
 
         self.assertEqual(findings, [], "Use vehicle/item/problem IDs and vehicle_checks.facade")
+
+    def test_templates_render_plain_vehicle_labels(self):
+        inventory = Path(__file__).resolve().parents[1]
+        template = (inventory / "templates/inventory/property_audit.html").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("finding.found_vehicle.", template)
