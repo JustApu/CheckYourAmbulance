@@ -10,6 +10,11 @@ from cya.testing.network import NetworkGuard, guard_active
 from cya.testing.sharding import parse_shard, select
 
 
+def _is_skipped_module(test):
+    """Whether this is discovery's stand-in for a module that raised SkipTest when imported."""
+    return type(test).__module__ == "unittest.loader" and type(test).__name__ == "ModuleSkipped"
+
+
 def install_worker_guard():
     """Make sure the network guard is active in this process; raise if it cannot be.
 
@@ -66,12 +71,19 @@ class OfflineTestRunner(DiscoverRunner):
         try:
             tests = super().load_tests_for_label(label, discover_kwargs)
         except unittest.SkipTest as skip:
-            # Discovery reports a skipped module; a label that names the module raises instead.
+            # A label that names a skipped module raises; discovery adds a stand-in instead.
             self.log(f"Skipped {label}: {skip}")
             return self.test_suite()
-        if self.shard is None or tests is None:
+        if tests is None:
             return tests
-        loaded = list(iter_test_cases(tests))
+        found = list(iter_test_cases(tests))
+        loaded = [test for test in found if not _is_skipped_module(test)]
+        # The stand-ins' class is made at run time, so a parallel run cannot pickle it (#720).
+        for test in found:
+            if _is_skipped_module(test):
+                self.log(f"Skipped {test.id().removeprefix('unittest.loader.ModuleSkipped.')}")
+        if self.shard is None:
+            return tests if len(loaded) == len(found) else self.test_suite(loaded)
         selected = select(loaded, *self.shard)
         self._loaded += len(loaded)
         self._selected += len(selected)
