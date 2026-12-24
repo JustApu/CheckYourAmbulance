@@ -103,7 +103,34 @@ class RequiredModuleMarkTests(SimpleTestCase):
         from cya.notifications.recipients import defaults
 
         self.assertEqual(set(modules.NOTIFICATION_MODULES), set(defaults()))
-        self.assertEqual(set(modules.NOTIFICATION_MODULES.values()), {modules.VEHICLE_CHECKS})
+        # Each event is owned by the module that produces it: inventory events (SPEC IRP-1,
+        # issue #602) by Inventory, every other event by Ambulance checks.
+        self.assertEqual(
+            dict(modules.NOTIFICATION_MODULES),
+            {
+                event: (
+                    modules.INVENTORY if event.startswith("inventory.") else modules.VEHICLE_CHECKS
+                )
+                for event in defaults()
+            },
+        )
+        self.assertEqual(
+            {event for event in defaults() if event.startswith("inventory.")},
+            {
+                "inventory.discrepancy_opened",
+                "inventory.discrepancy_assigned",
+                "inventory.count_opened",
+                "inventory.count_awaiting_review",
+                "inventory.hold_placed",
+                "inventory.hold_released",
+                "inventory.transfer_dispatched",
+                "inventory.transfer_received_short",
+                "inventory.asset_assigned",
+                "inventory.assignment_returned",
+                "inventory.incident_reported",
+                "inventory.incident_resolved",
+            },
+        )
 
     def test_every_permission_action_has_exactly_one_module_mark(self):
         groups = (
@@ -181,7 +208,9 @@ class SelectedAgencyModuleTests(SimpleTestCase):
 
     def test_inventory_only_subscription_does_not_enable_vehicle_notifications(self):
         with modules.test_agency_modules({modules.INVENTORY}):
-            self.assertEqual(modules.current_notification_events(), frozenset())
+            events = modules.current_notification_events()
+            self.assertTrue(events)
+            self.assertTrue(all(event.startswith("inventory.") for event in events))
             self.assertTrue(navigation.route_available("inventory-home"))
             self.assertFalse(navigation.route_available("inspection"))
 

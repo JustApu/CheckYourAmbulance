@@ -17,6 +17,12 @@ An email that gave up (REJECTED, or out of attempts) stays given up until an adm
 it again (commands.requeue_email, from the Outgoing-mail page): a notification_requeue row reopens
 it after its GAVE_UP attempt, and attempts and the retry delay count again from there. Attempt
 numbers keep rising, so job keys stay unique.
+
+An email held for a daily or weekly digest (digest_due_at set; IRP-1, issue #602) is never sent
+here: send_inventory_digests (cya.notifications.digests) sends it, through _record below. A held
+email it drops because the recipient may no longer see it or switched it off ends GAVE_UP with
+NOT_VISIBLE or PREFERENCE_DISABLED; those are not failures, so they are neither listed as
+failures nor offered to be sent again.
 """
 
 import json
@@ -34,6 +40,7 @@ from cya.authorization.persistence import digest
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
 from cya.notifications import senders
 from cya.notifications.models import (
+    DROP_CODES,
     NotificationDeliveryEvent,
     NotificationOutbox,
     NotificationRequeue,
@@ -125,6 +132,7 @@ def _unresolved(organization_id, page, after=None):
         organization_id=organization_id,
         channel="EMAIL",
         event_type__in=notification_events(organization_id),
+        digest_due_at__isnull=True,
     ).filter(~Exists(final))
     if after is not None:
         rows = rows.filter(Q(recorded_at__gt=after[0]) | Q(recorded_at=after[0], id__gt=after[1]))
@@ -132,7 +140,10 @@ def _unresolved(organization_id, page, after=None):
 
 
 def pending_summary(organization_id):
-    """Return the count and oldest timestamp of unresolved email intents, without sending."""
+    """Return the count and oldest timestamp of unresolved email intents, without sending.
+
+    Emails held for a digest are not counted: this job never sends them.
+    """
     from cya.routing.modules import notification_events
 
     final = _final_events().filter(outbox=OuterRef("pk"))
@@ -141,6 +152,7 @@ def pending_summary(organization_id):
             organization_id=organization_id,
             channel="EMAIL",
             event_type__in=notification_events(organization_id),
+            digest_due_at__isnull=True,
         )
         .filter(~Exists(final))
         .aggregate(count=Count("pk"), oldest=Min("recorded_at"))
@@ -269,9 +281,11 @@ def given_up(organization_id, limit=GIVEN_UP_PAGE):
     reopened = NotificationRequeue.objects.filter(
         outbox=OuterRef("outbox"), after_attempt=OuterRef("attempt_number")
     )
-    open_give_up = NotificationDeliveryEvent.objects.filter(
-        outbox=OuterRef("pk"), outcome="GAVE_UP"
-    ).filter(~Exists(reopened))
+    open_give_up = (
+        NotificationDeliveryEvent.objects.filter(outbox=OuterRef("pk"), outcome="GAVE_UP")
+        .exclude(error_code__in=DROP_CODES)
+        .filter(~Exists(reopened))
+    )
     rows = list(
         NotificationOutbox.objects.filter(
             organization_id=organization_id,
@@ -297,6 +311,7 @@ def given_up_count(organization_id):
             outcome="GAVE_UP",
             outbox__event_type__in=notification_events(organization_id),
         )
+        .exclude(error_code__in=DROP_CODES)
         .filter(~Exists(reopened))
         .count()
     )
@@ -312,13 +327,16 @@ def _unresolved_or_abandoned(organization_id, limit):
 
     sent = NotificationDeliveryEvent.objects.filter(outbox=OuterRef("pk"), outcome="SENT")
     failed = NotificationDeliveryEvent.objects.filter(outbox=OuterRef("pk")).exclude(outcome="SENT")
+    dropped = NotificationDeliveryEvent.objects.filter(
+        outbox=OuterRef("pk"), error_code__in=DROP_CODES
+    )
     outbox = (
         NotificationOutbox.objects.filter(
             organization_id=organization_id,
             channel="EMAIL",
             event_type__in=notification_events(organization_id),
         )
-        .filter(~Exists(sent), Exists(failed))
+        .filter(~Exists(sent), Exists(failed), ~Exists(dropped))
         .order_by("recorded_at", "id")[:limit]
     )
     history = _attempts(list(outbox))

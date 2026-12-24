@@ -336,6 +336,8 @@ class AuditIntegrityTests(TestCase):
             "custom_role",  # issue #579: current custom Inventory role identity
             "notification_policy",
             "notification_recipient_rule",
+            # issue #602: roles, custom roles and users named as recipients of an inventory event
+            "notification_recipient_target",
             "mail_relay",  # issue #8: the organization's outgoing-mail relay (SPEC DEP-13)
             "obligation_projection",
             "kit_definition",  # issue #129: kit types, key immutable

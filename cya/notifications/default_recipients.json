@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Default recipients of each notification event (SPEC 13 NOT-3; owner decisions 2026-10-27 and 2026-11-01, issue #14). An administrator overrides any row with notification_recipient_rule; nothing here is mandatory. 'available' lists the recipient kinds an event can name; 'default' lists those on unless overridden. Crew notices and the VEHICLE_CREW and PERSON kinds: SPEC 4.4.0 ASG-7, owner decisions 2026-11-18 (issue #202).",
+  "description": "Default recipients of each notification event (SPEC 13 NOT-3; owner decisions 2026-10-27 and 2026-11-01, issue #14). An administrator overrides any row with notification_recipient_rule; nothing here is mandatory. 'available' lists the recipient kinds an event can name; 'default' lists those on unless overridden. Crew notices and the VEHICLE_CREW and PERSON kinds: SPEC 4.4.0 ASG-7, owner decisions 2026-11-18 (issue #202). Inventory events (SPEC IRP-1, NOT-6; issue #602): LOCATION_PERMISSION is the users holding the event's permission at its location; 'targets' lets an administrator also name roles, custom roles and users (notification_recipient_target); 'digest' lets a user collect its email into a daily or weekly digest. 'label' is the event's name on the My notifications page and in a digest.",
   "events": {
     "deficiency.assigned": {
       "available": [
@@ -238,6 +238,138 @@
         "SUPERVISORS"
       ],
       "default": []
+    },
+    "inventory.discrepancy_opened": {
+      "label": "Discrepancy opened",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.discrepancy_assigned": {
+      "label": "Discrepancy assigned",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.count_opened": {
+      "label": "Count opened",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.count_awaiting_review": {
+      "label": "Count awaiting review",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.hold_placed": {
+      "label": "Hold placed",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.hold_released": {
+      "label": "Hold released",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.transfer_dispatched": {
+      "label": "Transfer dispatched",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.transfer_received_short": {
+      "label": "Transfer received short",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.asset_assigned": {
+      "label": "Property assigned",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.assignment_returned": {
+      "label": "Property returned",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.incident_reported": {
+      "label": "Property incident reported",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.incident_resolved": {
+      "label": "Property incident resolved",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
     }
   }
 }

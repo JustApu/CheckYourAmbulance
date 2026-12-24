@@ -16,7 +16,20 @@ from cya.core.fields import non_blank, organization_fk
 
 CHANNELS = ("IN_APP", "EMAIL")
 OUTCOMES = ("SENT", "RETRY", "GAVE_UP")
-ERROR_CODES = ("TRANSIENT", "REJECTED", "INVALID_ADDRESS", "UNAVAILABLE", "UNKNOWN")
+# NOT_VISIBLE and PREFERENCE_DISABLED (issue #602, migration 0003) end a held digest email the
+# recipient may no longer see or has since switched off; they are drops, not transport failures.
+ERROR_CODES = (
+    "TRANSIENT",
+    "REJECTED",
+    "INVALID_ADDRESS",
+    "UNAVAILABLE",
+    "UNKNOWN",
+    "NOT_VISIBLE",
+    "PREFERENCE_DISABLED",
+)
+DROP_CODES = ("NOT_VISIBLE", "PREFERENCE_DISABLED")
+# SPEC IRP-1 (issue #602): an email preference may collect an event into a daily or weekly digest.
+FREQUENCIES = ("IMMEDIATE", "DAILY", "WEEKLY")
 EVENT_TYPE_PATTERN = r"^[a-z][a-z0-9_.]{0,63}$"
 TEMPLATE_PATTERN = r"^[a-z][a-z0-9_.]{0,63}$"
 
@@ -41,6 +54,10 @@ class NotificationOutbox(models.Model):
     payload = models.JSONField(default=dict)
     deep_link = models.CharField(max_length=300)
     mandatory = models.BooleanField(default=False)
+    # An EMAIL row held for a daily or weekly digest (IRP-1, issue #602): the instant its digest
+    # is due, from the recipient's preference when the row was written. Immediate delivery skips
+    # it; send_inventory_digests sends it. NULL for every other row.
+    digest_due_at = models.DateTimeField(null=True, default=None)
 
     class Meta:
         db_table = "notification_outbox"
@@ -73,6 +90,11 @@ class NotificationOutbox(models.Model):
                 condition=models.Q(deep_link__regex=r"^/[A-Za-z0-9._~/?=&%-]*$")
                 & ~models.Q(deep_link__startswith="//"),
                 name="notif_outbox_link",
+            ),
+            # Only an email waits for a digest; the in-app inbox is always immediate (IRP-1).
+            models.CheckConstraint(
+                condition=models.Q(digest_due_at__isnull=True) | models.Q(channel="EMAIL"),
+                name="notif_outbox_digest",
             ),
         ]
 
@@ -182,6 +204,9 @@ class NotificationPref(models.Model):
     event_type = models.CharField(max_length=64)
     channel = models.CharField(max_length=10)
     enabled = models.BooleanField()
+    # IRP-1 (issue #602): DAILY or WEEKLY holds this EMAIL pair for a digest; only inventory
+    # events may set it (commands.set_preference). Existing rows keep IMMEDIATE.
+    frequency = models.CharField(max_length=10, default="IMMEDIATE")
 
     class Meta:
         db_table = "notification_pref"
@@ -191,6 +216,11 @@ class NotificationPref(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(channel__in=CHANNELS), name="notif_pref_channel"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(frequency__in=FREQUENCIES)
+                & (models.Q(frequency="IMMEDIATE") | models.Q(channel="EMAIL")),
+                name="notif_pref_frequency",
             ),
             models.CheckConstraint(
                 condition=models.Q(event_type__regex=EVENT_TYPE_PATTERN), name="notif_pref_event"
@@ -244,6 +274,8 @@ RECIPIENT_KINDS = (
     # SPEC 15.4 ASG-7 (issue #202): the vehicle's current crew, and the assigned person.
     "VEHICLE_CREW",
     "PERSON",
+    # SPEC IRP-1 (issue #602): the users holding the event's permission at its location.
+    "LOCATION_PERMISSION",
 )
 
 
@@ -280,6 +312,88 @@ class NotificationRecipientRule(models.Model):
 
     def __str__(self):
         return f"NotificationRecipientRule {self.pk}"
+
+
+TARGET_KINDS = ("ROLE", "CUSTOM_ROLE", "USER")
+TARGET_ROLES = ("CREW", "SUPERVISOR", "SUPPLY_OFFICER", "VEHICLE_OFFICER", "ADMINISTRATOR")
+
+
+class NotificationRecipientTarget(models.Model):
+    """A named recipient of one event: a built-in role, a custom role or a user (IRP-1; #602).
+
+    Set by an Administrator through the audited NOTIFICATION_RECIPIENT_TARGET_SET command; its
+    history is that command's audit events. Removing a target switches ``enabled`` off rather
+    than deleting the row, since the runtime account has no DELETE on mutable tables. A target
+    naming an inactive user or a retired custom role resolves to nobody but stays listed. Each
+    resolved recipient still passes the event's own visibility check before anything is written.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    event_type = models.CharField(max_length=64)
+    kind = models.CharField(max_length=12)
+    built_in_role = models.CharField(max_length=20, null=True, default=None)  # noqa: DJ001
+    custom_role = models.ForeignKey(
+        "cya_authorization.CustomRole",
+        on_delete=models.PROTECT,
+        related_name="+",
+        null=True,
+        default=None,
+    )
+    user = models.ForeignKey(
+        "cya_accounts.User", on_delete=models.PROTECT, related_name="+", null=True, default=None
+    )
+    enabled = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "notification_recipient_target"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "event_type", "built_in_role"],
+                name="notif_target_role_unique",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "event_type", "custom_role"],
+                name="notif_target_custom_unique",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "event_type", "user"], name="notif_target_user_unique"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__regex=EVENT_TYPE_PATTERN),
+                name="notif_target_event",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(enabled__in=[True, False]), name="notif_target_bool"
+            ),
+            # Exactly one reference, the one its kind names.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        kind="ROLE",
+                        built_in_role__in=TARGET_ROLES,
+                        custom_role__isnull=True,
+                        user__isnull=True,
+                    )
+                    | models.Q(
+                        kind="CUSTOM_ROLE",
+                        built_in_role__isnull=True,
+                        custom_role__isnull=False,
+                        user__isnull=True,
+                    )
+                    | models.Q(
+                        kind="USER",
+                        built_in_role__isnull=True,
+                        custom_role__isnull=True,
+                        user__isnull=False,
+                    )
+                ),
+                name="notif_target_reference",
+            ),
+        ]
+
+    def __str__(self):
+        return f"NotificationRecipientTarget {self.pk}"
 
 
 TLS_MODES = ("STARTTLS", "TLS")  # a plaintext relay is refused (SPEC DEP-13)

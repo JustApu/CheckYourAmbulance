@@ -75,18 +75,7 @@ def _may_enter(user):
 
 
 def _scope_visible(access, hold):
-    if hold.target_kind == "QUANTITY":
-        return hold.balance_id is not None and access.may(
-            "view_stock", str(hold.balance.location_id)
-        )
-    if hold.scope == "AGENCY":
-        return any(access.may("view_stock", pk) for pk in access.parents)
-    if hold.location_id is None:
-        return False
-    return any(
-        access.may("view_stock", location_id)
-        for location_id in holds.location_subtree(hold.organization_id, hold.location_id)
-    )
+    return holds.may_view(access, hold)
 
 
 def _visible_states(user, rows):

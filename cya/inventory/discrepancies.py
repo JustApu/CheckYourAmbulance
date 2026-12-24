@@ -88,7 +88,7 @@ def _write_event(receipt, actor, row, event_type, *, note="", correction=None):
     previous = (
         InventoryDiscrepancyEvent.objects.filter(discrepancy=row).order_by("-sequence").first()
     )
-    InventoryDiscrepancyEvent.objects.create(
+    return InventoryDiscrepancyEvent.objects.create(
         organization_id=row.organization_id,
         discrepancy=row,
         command=receipt,
@@ -170,7 +170,11 @@ def open_discrepancy(
         source_audit_finding=source_audit_finding,
         opened_at=receipt.recorded_at,
     )
-    _write_event(receipt, current, row, "OPENED")
+    history = _write_event(receipt, current, row, "OPENED")
+    # IRP-1 (issue #602): in the source command's transaction, like the discrepancy itself.
+    from cya.inventory import notices
+
+    notices.discrepancy(receipt, row, history, event="inventory.discrepancy_opened")
     return row
 
 
@@ -312,7 +316,11 @@ def assign_discrepancy(*, discrepancy_id, revision, assignee_id, **context):
             row.assignee = assignee
             row.revision += 1
             row.save(update_fields=["assignee", "revision"])
-            _write_event(receipt, current, row, "ASSIGNED")
+            history = _write_event(receipt, current, row, "ASSIGNED")
+            if assignee is not None:
+                from cya.inventory import notices
+
+                notices.discrepancy(receipt, row, history, event="inventory.discrepancy_assigned")
 
         return _plan(discrepancy_id, apply, {"assigned": assignee_id is not None})
 

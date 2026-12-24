@@ -109,6 +109,10 @@ the default (`set_recipient_rule`, audited as `NOTIFICATION_RECIPIENT_SET`, perm
 `configure_schedules_thresholds_notifications`). An unknown event is `404`; a kind the event cannot
 name, a non-boolean `enabled` or an unknown field is `400`. A replay returns the stored answer.
 
+Inventory events add named roles, custom roles and users as recipients, a visibility check every
+recipient must pass, and daily or weekly email digests: see
+[inventory notifications](inventory-notifications.md) (issue #602).
+
 ### Overdue deadlines
 
 An overdue deadline has no event, so `manage.py notify_overdue` runs a bounded pass per active
@@ -352,7 +356,7 @@ owner's input before production, not before this mechanism merges.
 `cya.notifications.commands`: `set_policy` (administrator only,
 `configure_schedules_thresholds_notifications`), `set_preference` (own preference, any role holder)
 and `mark_read` (recipient only; another user's item looks absent). Reads are `inbox.inbox`,
-`inbox.unread_count` and `delivery.failures`; each filters by the caller's own user and
+`inbox.unread_summary` (and `inbox.unread_count`, its count alone) and `delivery.failures`; each filters by the caller's own user and
 organization server-side.
 
 ## HTTP endpoints
@@ -364,10 +368,11 @@ it (a replay returns the first result; reuse with different content is `409 OPER
 
 | Route | Who | Meaning |
 |---|---|---|
-| `GET /api/v1/notifications?limit=&unread=1` | any role holder | The caller's own in-app items, newest first (default 50, maximum 200), each with a deep link and read flag, plus `unread_count`. |
+| `GET /api/v1/notifications?limit=&unread=1` | any role holder | The caller's own in-app items, newest first (default 50, maximum 200), each with a deep link and read flag, plus `unread_count` and `unread_count_capped`. Inventory items are re-checked against the reader's current access on every read, over at most the newest 1,000 rows; when `unread_count_capped` is true, `unread_count` is a lower bound and must be shown as N or more. |
 | `POST /api/v1/notifications/{id}/reads` | the recipient | Mark one item read. Another user's or an email item is `404`; repeating returns `ALREADY_READ`. |
-| `GET`/`POST /api/v1/notification-preferences` | any role holder | Own optional switches. Setting a mandatory pair off is `409 MANDATORY_EVENT`. |
+| `GET`/`POST /api/v1/notification-preferences` | any role holder | Own optional switches, each with its `frequency`; an inventory email may take `DAILY` or `WEEKLY` (optional `frequency` field). Setting a mandatory pair off is `409 MANDATORY_EVENT`. |
 | `GET`/`POST /api/v1/notification-policy` | Administrator | List or set mandatory event/channel pairs; audited. |
+| `GET`/`POST /api/v1/notification-recipient-targets` | Administrator | List or set the roles, custom roles and users named for inventory events; audited ([inventory notifications](inventory-notifications.md)). |
 | `GET /api/v1/notification-failures` | Administrator | Email intents that failed and are not yet sent: attempts, last outcome and safe error code only. |
 
 Malformed input (bad event code, channel, boolean or identifier, unknown field) is `400
@@ -375,5 +380,6 @@ MALFORMED_REQUEST` and writes nothing.
 
 ## Not yet built
 
-No inbox or recipient-administration screen: the screens belong to later issues. Mandatory events,
+No recipient-administration screen. The only inbox screen is My notifications (`/notifications/`,
+issue #602), which lists recent items and the user's own switches. Mandatory events,
 escalation timings beyond the single overdue notice and email safety rules wait for OQ-20.

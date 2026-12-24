@@ -547,7 +547,23 @@ TEST_TRUNCATE_TABLES = (
 # Runtime integration hooks. Dotted strings keep this registry importable by stack-neutral tools;
 # core resolves them only at the point where the integration is used.
 ACTIONS = frozenset({"manage_inventory_catalog_orders", "configure_inventory_expiry_warnings"})
-NOTIFICATION_EVENTS = frozenset()
+# SPEC IRP-1, NOT-6 (issue #602): inventory and accountable-property events.
+NOTIFICATION_EVENTS = frozenset(
+    {
+        "inventory.discrepancy_opened",
+        "inventory.discrepancy_assigned",
+        "inventory.count_opened",
+        "inventory.count_awaiting_review",
+        "inventory.hold_placed",
+        "inventory.hold_released",
+        "inventory.transfer_dispatched",
+        "inventory.transfer_received_short",
+        "inventory.asset_assigned",
+        "inventory.assignment_returned",
+        "inventory.incident_reported",
+        "inventory.incident_resolved",
+    }
+)
 COMBINED = {
     "inventory+vehicle_checks": {
         "routes": frozenset({"inspection-item-catalog-map"}),
@@ -588,4 +604,9 @@ ROLE_BOOTSTRAP = {
 }
 NAVIGATION_ACCESS = "cya.inventory.facade.effective_access"
 APPS = frozenset({"cya.inventory"})
-JOBS = frozenset()
+# SPEC IRP-1, NOT-6, IAZ-5 (issue #602): core asks the owner of an event whether a held row is still
+# visible to its recipient before a digest includes it.
+NOTIFICATION_VISIBILITY = MappingProxyType({"inventory": "cya.inventory.facade.still_visible"})
+# SPEC IRP-1, NOT-6 (issue #602): an inventory digest is sent only while the agency has Inventory
+# (INVM-5); its held emails wait meanwhile.
+JOBS = frozenset({"send_inventory_digests"})

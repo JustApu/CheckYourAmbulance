@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import ast
+import copy
 import importlib.util
+import itertools
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
@@ -307,6 +310,342 @@ def _imported_modules(node, source):
     return [(module, alias.name) for alias in node.names]
 
 
+_LOADERS = frozenset({"import_string", "import_module", "__import__"})
+_LOADER_NAME_KEYWORDS = ("name", "dotted_path")
+
+
+def _static_string(node):
+    """``(text, complete)`` for a string expression: the text known before any run-time part, and
+    whether that is the whole string. A literal, a sum of literals and an f-string without a
+    placeholder are complete; ``"a." + name`` is the incomplete text ``"a."``."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value, True
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, left_complete = _static_string(node.left)
+        if left is None or not left_complete:
+            return left, False
+        right, right_complete = _static_string(node.right)
+        if right is None:
+            return left, False
+        return left + right, right_complete
+    if isinstance(node, ast.JoinedStr):
+        text = ""
+        for part in node.values:
+            if not (isinstance(part, ast.Constant) and isinstance(part.value, str)):
+                return text, False
+            text += part.value
+        return text, True
+    return None, False
+
+
+def _called_name(node):
+    if isinstance(node, ast.Name):
+        return node.id
+    return node.attr if isinstance(node, ast.Attribute) else None
+
+
+_RESOLVER_MODULE = "cya.routing.registries"
+
+
+def _absolute_module(node, package):
+    """The dotted module a ``from ... import`` names, with a relative form resolved against the
+    package of the file that holds it (``cya.inventory`` for ``cya/inventory/source.py``)."""
+    if not node.level:
+        return node.module
+    parts = package.split(".") if package else []
+    if node.level - 1 > len(parts):
+        return None
+    base = parts[: len(parts) - (node.level - 1)]
+    if node.module:
+        base = base + node.module.split(".")
+    return ".".join(base) or None
+
+
+def _reaches_resolver(node, package=""):
+    """True for a node that brings in or calls the registry resolver (``resolve``, which imports
+    and returns the module a dotted path names): a name, or ``*``, imported from the registries
+    module (absolute or relative), the registries module imported under any name, or a
+    ``registries.resolve(...)`` call."""
+    if isinstance(node, ast.ImportFrom):
+        names = {alias.name for alias in node.names}
+        module = _absolute_module(node, package)
+        if module == _RESOLVER_MODULE:
+            return bool(names & {"resolve", "*"})
+        if module == "cya.routing":
+            return bool(names & {"registries", "*"})
+        return False
+    if isinstance(node, ast.Import):
+        return any(alias.name == _RESOLVER_MODULE for alias in node.names)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        receiver = node.func.value
+        return node.func.attr == "resolve" and (
+            (isinstance(receiver, ast.Name) and receiver.id == "registries")
+            or (isinstance(receiver, ast.Attribute) and receiver.attr == "registries")
+        )
+    return False
+
+
+def _loader_names(nodes, package=""):
+    """The names a file calls to load a module: the loaders, and any alias it gives them by
+    ``from x import import_module as load`` or ``load = importlib.import_module``."""
+    names = set(_LOADERS)
+    if any(_reaches_resolver(node, package) for node in nodes):
+        names.add("resolve")
+    relevant = [node for node in nodes if isinstance(node, (ast.ImportFrom, ast.Assign))]
+    grown = True
+    while grown:
+        grown = False
+        for node in relevant:
+            if isinstance(node, ast.ImportFrom):
+                pairs = [
+                    (alias.name, alias.asname)
+                    for alias in node.names
+                    if alias.asname and alias.name in names
+                ]
+            elif isinstance(node, ast.Assign) and _called_name(node.value) in names:
+                pairs = [
+                    (None, target.id) for target in node.targets if isinstance(target, ast.Name)
+                ]
+            else:
+                continue
+            for _name, alias in pairs:
+                if alias not in names:
+                    names.add(alias)
+                    grown = True
+    return names
+
+
+def _flatten_arguments(items):
+    """The arguments of a call or of a literal ``*(...)``, with literal expansions (nested ones
+    too) read through. An expansion of anything else is read as empty, so a literal after it is
+    taken for the argument it would be if the expansion carried nothing (fail closed)."""
+    flat = []
+    for item in items:
+        if not isinstance(item, ast.Starred):
+            flat.append(item)
+        elif isinstance(item.value, (ast.Tuple, ast.List, ast.Set)):
+            flat.extend(_flatten_arguments(item.value.elts))
+        elif isinstance(item.value, ast.Dict):
+            # unpacking a dict iterates its keys
+            flat.extend(_flatten_arguments([key for key in item.value.keys if key is not None]))
+    return flat
+
+
+def _dict_pairs(node):
+    """``(name, value)`` pairs of a literal dict in source order, reading a literal ``**{...}``
+    inside it; a later pair for the same name wins at run time, so callers assign in order."""
+    pairs = []
+    for key, value in zip(node.keys, node.values, strict=True):
+        if key is None:
+            if isinstance(value, ast.Dict):
+                pairs.extend(_dict_pairs(value))
+            else:
+                pairs.append((None, value))  # a mapping not written out: it may replace any key
+        else:
+            text, complete = _static_string(key)
+            if text and complete:
+                pairs.append((text, value))
+    return pairs
+
+
+def _call_arguments(call):
+    """``(positional, keywords)`` of a call, reading through ``*(...)`` and ``**{...}`` written
+    as literals; a dict key may be a built string (``"na" + "me"``)."""
+    positional = _flatten_arguments(call.args)
+    keywords = {}
+    for keyword in call.keywords:
+        if keyword.arg:
+            keywords[keyword.arg] = keyword.value
+        elif isinstance(keyword.value, ast.Dict):
+            for name, value in _dict_pairs(keyword.value):
+                if name is None:
+                    # a mapping update that is not a literal may replace what came before it
+                    for earlier, held in list(keywords.items()):
+                        marked = copy.copy(held)
+                        marked.uncertain = True
+                        keywords[earlier] = marked
+                else:
+                    keywords[name] = value
+    return positional, keywords
+
+
+def _multi_item_set_stars(call):
+    """The ``*{...}`` expansions of a multi-item set anywhere in a call's arguments, nested
+    literal expansions included."""
+    return [
+        node
+        for arg in call.args
+        for node in ast.walk(arg)
+        if isinstance(node, ast.Starred)
+        and isinstance(node.value, ast.Set)
+        and len(node.value.elts) > 1
+    ]
+
+
+_MAX_SET_ITEMS = 5
+_MAX_VARIANTS = 256
+
+
+def _call_variants(call):
+    """The call, plus one copy for each order a multi-item ``*{...}`` set can iterate in (a set
+    has no source order), so that every first argument it can supply, and every pairing of
+    arguments, is judged.
+
+    The work is bounded: a set of more than ``_MAX_SET_ITEMS`` items, or more than
+    ``_MAX_VARIANTS`` combinations of orders in one call, returns None. The caller then fails
+    closed (the call may load any module) instead of expanding it.
+    """
+    stars = _multi_item_set_stars(call)
+    if not stars:
+        return [call]
+    combinations = 1
+    for star in stars:
+        items = len(star.value.elts)
+        if items > _MAX_SET_ITEMS:
+            return None
+        combinations *= math.factorial(items)
+        if combinations > _MAX_VARIANTS:
+            return None
+    orders = [list(itertools.permutations(star.value.elts)) for star in stars]
+    variants = []
+    for choice in itertools.product(*orders):
+        copy_call = copy.deepcopy(call)
+        for star, order in zip(_multi_item_set_stars(copy_call), choice, strict=True):
+            star.value = ast.Tuple(elts=[copy.deepcopy(e) for e in order], ctx=ast.Load())
+        variants.append(copy_call)
+    return variants
+
+
+def _loaded_module(call, loader_names):
+    """``(text, complete)`` of the module a loader call names, or ``(None, False)``.
+
+    The first positional argument or the ``name`` / ``dotted_path`` keyword is read; a relative
+    name is resolved against a literal ``package`` argument.
+    """
+    args, keywords = _call_arguments(call)
+    value = args[0] if args else None
+    if value is None:
+        value = next((keywords[name] for name in _LOADER_NAME_KEYWORDS if name in keywords), None)
+    if value is None:
+        return None, False
+    text, complete = _static_string(value)
+    if not text:
+        return None, False
+    if getattr(value, "uncertain", False) and "." in text:
+        # Something later may have replaced this name: trust only the package it points into.
+        text, complete = text.rsplit(".", 1)[0] + ".", False
+    if text.startswith("."):
+        package = args[1] if len(args) > 1 else keywords.get("package")
+        package_text, package_complete = _static_string(package) if package else (None, False)
+        if not package_complete:
+            return None, False
+        try:
+            # An incomplete name keeps its known prefix: ".stock" + suffix is read as far as
+            # ".stock" resolves, and what it can reach is that module's package.
+            return importlib.util.resolve_name(text, package_text), complete
+        except (ImportError, ValueError, TypeError):
+            return None, False
+    return text, complete
+
+
+def _common_package(first, second):
+    """The longest dotted prefix two module names share (``first`` may be None)."""
+    if first is None:
+        return second
+    common = []
+    for left, right in zip(first.split("."), second.split("."), strict=False):
+        if left != right:
+            break
+        common.append(left)
+    return ".".join(common)
+
+
+def _loaded_object(call, loader_names):
+    """The module a loader call returns, for every order of a multi-item set it unpacks. When
+    the orders disagree the result is their common package (``cya.x`` for ``cya.x.facade`` and
+    ``cya.x.registry``), which is never a public face, so any private name taken from it is
+    refused."""
+    if not isinstance(call, ast.Call):
+        return None
+    variants = _call_variants(call)
+    if variants is None:
+        # Too many orders to judge one by one: it may return any module of cya, so only the
+        # top-level package is known, which is never a public face.
+        return "cya" if _called_name(call.func) in loader_names else None
+    found = [
+        dotted for variant in variants if (dotted := _loaded_object_in_order(variant, loader_names))
+    ]
+    if not found:
+        return None
+    common = found[0]
+    for dotted in found[1:]:
+        common = _common_package(common, dotted)
+    return common or None
+
+
+def _loaded_object_in_order(call, loader_names):
+    """The dotted module a loader call returns, or None: ``import_module("cya.x.registry")`` is
+    that module; ``__import__`` without a fromlist returns the top-level package."""
+    if not (isinstance(call, ast.Call) and _called_name(call.func) in loader_names):
+        return None
+    dotted, complete = _loaded_module(call, loader_names)
+    if not (dotted and complete and dotted.startswith("cya.")):
+        return None
+    if _called_name(call.func) == "__import__":
+        args, keywords = _call_arguments(call)
+        fromlist = args[3] if len(args) > 3 else keywords.get("fromlist")
+        if fromlist is None and (
+            any(isinstance(arg, ast.Starred) for arg in call.args)
+            or any(keyword.arg is None for keyword in call.keywords)
+        ):
+            return dotted  # an expansion may carry a fromlist: assume it does
+        empty = fromlist is None or (
+            isinstance(fromlist, (ast.List, ast.Tuple)) and not fromlist.elts
+        )
+        empty = empty or (isinstance(fromlist, ast.Constant) and not fromlist.value)
+        if empty:
+            return dotted.split(".")[0]
+    return dotted
+
+
+def _object_path(node, loader_names):
+    """Dotted path of a name, an attribute chain or a loader call with attributes taken from it
+    (``import_module("cya.x.registry").stock.x``), or None."""
+    parts = []
+    while isinstance(node, (ast.Attribute, ast.NamedExpr)):
+        # "(r := import_module(...)).stock.x": a walrus yields the value it binds.
+        if isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        else:
+            node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    else:
+        loaded = _loaded_object(node, loader_names)
+        if not loaded:
+            return None
+        parts.append(loaded)
+    return ".".join(reversed(parts))
+
+
+def _defined_names(path):
+    """Names a module defines at its top level (assignment, def, class), not names it imports."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except (OSError, SyntaxError, UnicodeError) as exc:
+        raise ManifestError(f"cannot scan {path}: {exc}") from exc
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Assign):
+            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+    return names
+
+
 def _app_path(app_label, root):
     normalized = app_label.removeprefix("cya_").replace("-", "_")
     direct = f"cya/{normalized}/"
@@ -327,6 +666,13 @@ def scan_edges(root, owners):
         "prototype",
         "spike",
     }
+    registry_cache = {}
+
+    def registry_names(registry):
+        if registry not in registry_cache:
+            registry_cache[registry] = _defined_names(root / registry)
+        return registry_cache[registry]
+
     source_paths = sorted(
         path
         for path in root.rglob("*.py")
@@ -338,7 +684,99 @@ def scan_edges(root, owners):
             tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=source)
         except (OSError, SyntaxError, UnicodeError) as exc:
             raise ManifestError(f"cannot scan {source}: {exc}") from exc
-        for node in ast.walk(tree):
+        all_nodes = list(ast.walk(tree))
+        package = ".".join(source.split("/")[:-1])
+        loader_names = _loader_names(all_nodes, package)
+        assigns = [node for node in all_nodes if isinstance(node, ast.Assign)]
+        # "(r := import_module(...))" binds r as "r = import_module(...)" does.
+        assigns += [
+            ast.Assign(targets=[node.target], value=node.value, lineno=node.lineno)
+            for node in all_nodes
+            if isinstance(node, ast.NamedExpr)
+        ]
+        bound_modules = {}
+        ambiguous = set()
+        for node in all_nodes:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname and alias.name.startswith("cya."):
+                        bound_modules[alias.asname] = alias.name
+            elif isinstance(node, ast.ImportFrom):
+                aliases = {alias.name: alias.asname or alias.name for alias in node.names}
+                for module_name, imported in _imported_modules(node, source):
+                    name = f"{module_name}.{imported}"
+                    if module_name.startswith("cya") and _module_path(
+                        name, root, allow_parent=False
+                    ):
+                        bound_modules[aliases[imported]] = name
+        grown = True
+        while grown:
+            # "registry = r" or "checks = cya.vehicle_checks": a plain assignment of a bound
+            # module (or of a dotted cya path) binds the new name to the same module.
+            grown = False
+            for node in assigns:
+                if isinstance(node.value, ast.Call):
+                    # "registry = import_module('cya.x.registry')": the loaded module is bound.
+                    dotted = _loaded_object(node.value, loader_names)
+                    if not dotted:
+                        continue
+                elif isinstance(node.value, (ast.Name, ast.Attribute)) and (
+                    dotted := _object_path(node.value, loader_names)
+                ):
+                    head, _, rest = dotted.partition(".")
+                    if head in bound_modules:
+                        dotted = ".".join(filter(None, (bound_modules[head], rest)))
+                    elif head != "cya":
+                        continue
+                else:
+                    continue
+                for target in node.targets:
+                    if not isinstance(target, ast.Name):
+                        continue
+                    # A name bound twice to different modules keeps their common package, which
+                    # only ever gets shorter, so this loop ends.
+                    merged = _common_package(bound_modules.get(target.id), dotted)
+                    previous = bound_modules.get(target.id)
+                    if merged == "cya" and previous not in (None, dotted):
+                        ambiguous.add(target.id)  # bound to modules of different packages
+                    if bound_modules.get(target.id) != merged:
+                        bound_modules[target.id] = merged
+                        grown = True
+        inner_attributes = {id(node.value) for node in all_nodes if isinstance(node, ast.Attribute)}
+        for node in all_nodes:
+            if isinstance(node, ast.Attribute) and id(node) not in inner_attributes:
+                # "import cya.inventory.registry" then "cya.inventory.stock.x": the attribute
+                # chain reaches the module stock, so it is an import of it.
+                dotted = _object_path(node, loader_names)
+                parts = dotted.split(".") if dotted else []
+                if parts and parts[0] in bound_modules:
+                    # "import cya.x.registry as r" or "from cya.x import registry as r", then
+                    # "r.stock.x": the bound name stands for the module it was bound to.
+                    if parts[0] in ambiguous and len(parts) > 1:
+                        # Bound to modules of different packages: whichever one it is at run
+                        # time is unknown, and so is what its attribute reaches.
+                        target = _module_path("cya", root)
+                        if target:
+                            edges.append(
+                                Edge(source, target, "dotted-string", node.lineno, "cya.<dynamic>")
+                            )
+                        continue
+                    parts = bound_modules[parts[0]].split(".") + parts[1:]
+                if len(parts) > 2 and parts[0] == "cya":
+                    for length in range(len(parts), 2, -1):
+                        name = ".".join(parts[:length])
+                        reached = _module_path(name, root, allow_parent=False)
+                        if reached:
+                            if (
+                                reached.endswith("/registry.py")
+                                and length < len(parts)
+                                and parts[length] not in registry_names(reached)
+                            ):
+                                # "cya.inventory.registry.stock": a name the registry only
+                                # imports is private code, as in "from ... import stock".
+                                name = f"{name}.{parts[length]}"
+                            edges.append(Edge(source, reached, "import", node.lineno, name))
+                            break
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 match = re.fullmatch(
                     r"(cya_[A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)",
@@ -356,7 +794,20 @@ def scan_edges(root, owners):
                         child = _module_path(f"{module_name}.{imported}", root, allow_parent=False)
                     # "from package import submodule" depends on the submodule. Any other name, and
                     # "import package", depends on the package itself.
-                    if target and not child:
+                    if (
+                        target
+                        and not child
+                        and isinstance(node, ast.ImportFrom)
+                        and imported != "__init__"
+                        and target.endswith("/registry.py")
+                        and (imported == "*" or imported not in registry_names(target))
+                    ):
+                        # A name the registry only imports is that module's private code, not a
+                        # public hook: "from cya.inventory.registry import stock".
+                        edges.append(
+                            Edge(source, target, "import", node.lineno, f"{module_name}.{imported}")
+                        )
+                    elif target and not child:
                         edges.append(Edge(source, target, "import", node.lineno, module_name))
                     if child:
                         edges.append(
@@ -379,15 +830,29 @@ def scan_edges(root, owners):
                 and isinstance(node.func.value, ast.Name)
                 and node.func.value.id == "registries"
             )
-            if (
-                function in {"import_string", "import_module"} or is_registry_resolve
-            ) and node.args:
-                value = node.args[0]
-                if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                    target = _module_path(value.value, root)
+            if function in loader_names or is_registry_resolve:
+                variants = _call_variants(node)
+                if variants is None:
+                    # Too many set orders to judge one by one: fail closed, as for a name that
+                    # starts at "cya." and may reach any module.
+                    pairs = [("cya.", False)]
+                else:
+                    pairs = [_loaded_module(variant, loader_names) for variant in variants]
+                for text, complete in pairs:
+                    if not text:
+                        continue
+                    # A name built from literals is read whole; "cya.inventory." + name is read
+                    # as far as it goes, and what it can reach is the package itself.
+                    target = _module_path(text if complete else text.rstrip("."), root)
                     if target:
                         edges.append(
-                            Edge(source, target, "dotted-string", node.lineno, value.value)
+                            Edge(
+                                source,
+                                target,
+                                "dotted-string",
+                                node.lineno,
+                                text if complete else f"{text}<dynamic>",
+                            )
                         )
             if function == "get_model" and len(node.args) >= 2:
                 label, model = node.args[:2]
@@ -645,6 +1110,16 @@ def check_edges(
     module_owners = {manifest["key"] for manifest in manifests}
     failures = []
     for edge in edges:
+        if (
+            edge.kind == "dotted-string"
+            and edge.import_path == "cya.<dynamic>"
+            and not _is_test_path(edge.source)
+        ):
+            # "cya." + name can name any module, and its package is core-owned, so the owner
+            # rules below would let it through: refuse it for every source.
+            if not any(_matches_exception(edge, e) for e in transitional_exceptions):
+                failures.append((edge, "dynamic import under cya/ cannot be checked"))
+            continue
         source_owner = owner_for_path(edge.source, owners)
         target_owner = owner_for_path(edge.target, owners)
         if not source_owner or not target_owner or source_owner == target_owner:

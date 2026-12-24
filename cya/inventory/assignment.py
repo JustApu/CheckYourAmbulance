@@ -629,7 +629,7 @@ def assign(
                 override_reason=reason if overridden else "",
                 prior_status=row.status if terms_kind == "PERMANENT" else None,
             )
-            _event(
+            history = _event(
                 receipt,
                 current,
                 assignment,
@@ -647,6 +647,7 @@ def assign(
             if terms_kind == "PERMANENT":
                 _issue(receipt, current, row, assignment.prior_status)
             assets.record_condition(receipt, current, row, condition)
+            _notify(receipt, assignment, history, "inventory.asset_assigned")
 
         return _plan(
             assignment_id,
@@ -798,7 +799,7 @@ def _assign_quantity(
             )
             post(receipt, current)
             permanent = terms_kind == "PERMANENT"
-            _event(
+            history = _event(
                 receipt,
                 current,
                 assignment,
@@ -812,6 +813,7 @@ def _assign_quantity(
                 outstanding=0 if permanent else amount,
                 issued=amount if permanent else 0,
             )
+            _notify(receipt, assignment, history, "inventory.asset_assigned")
 
         return _plan(
             assignment_id,
@@ -827,6 +829,13 @@ def _assign_quantity(
         )
 
     return _run(context, ASSIGN, request, build)
+
+
+def _notify(receipt, assignment, history, event):
+    """IRP-1 (issue #602): an assignment's notice, in its command's transaction."""
+    from cya.inventory import notices
+
+    notices.assignment(receipt, assignment, history, event=event)
 
 
 def _assignment(org_id, assignment_id, *, lock=False):
@@ -1037,6 +1046,12 @@ def return_assignment(
         }
     if condition_id is not None:
         request["condition_id"] = str(condition_id)
+
+    def change_and_notify(receipt, actor, assignment, latest, asset):
+        change(receipt, actor, assignment, latest, asset)
+        # The RETURNED event just written is the assignment's latest.
+        _notify(receipt, assignment, latest_event(assignment), "inventory.assignment_returned")
+
     return _assignment_change(
         context,
         RETURN,
@@ -1044,7 +1059,7 @@ def return_assignment(
         revision,
         request,
         prepare,
-        change,
+        change_and_notify,
         where=where,
         transaction_id=transaction_id,
     )
