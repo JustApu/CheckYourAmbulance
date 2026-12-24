@@ -73,6 +73,9 @@ class ItemCatalogMapCase(InventoryAuditCleanup, AgencyCase):
             values={"internal_id": "GLV-1-S", "attributes": {"Size": "S"}},
         ).body["variant_id"]
         self.oxygen_masks = self.catalog_item(MASKS)
+        # The inspection items that get mapped.
+        self.masks = Item.objects.create(organization=self.org, label="Synthetic masks")
+        self.suction = Item.objects.create(organization=self.org, label="Synthetic suction")
 
     def invoke(self, command, actor=None, modules=None, **kwargs):
         with test_agency_modules(BOTH_MODULES if modules is None else modules):
