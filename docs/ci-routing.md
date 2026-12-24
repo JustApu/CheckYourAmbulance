@@ -74,6 +74,8 @@ Before the change, from PR runs 43675239946 and 43674589307:
 
 Each process gets its own copy of the test database, about 15 MB each in a local run, on the service's 1 GiB tmpfs. After the change, the test step took 884 s (MariaDB 11.8) and 1073 s (10.11).
 
+On 2026-12-24 a full run of PR #773 filled that tmpfs (MariaDB error 1114, run 51573809900, shard 1). A copy had grown to about 34 MB, and classes that build a second agency database add another per process, so the tmpfs is now 2 GiB.
+
 ### Item 4, options 2 and 3: route the migration tests and shard the suite
 
 The owner deferred options 2 and 3 on 2026-11-16 and asked to revisit them on 2026-11-19. Before this change, on 2026-11-19, full Django jobs took 17 to 19 minutes, of which the test step took 15.5 to 17.5 minutes (PR runs [44581299409](https://github.com/JustApu/CheckYourAmbulance/actions/runs/44581299409), [44574198877](https://github.com/JustApu/CheckYourAmbulance/actions/runs/44574198877) and [44569928424](https://github.com/JustApu/CheckYourAmbulance/actions/runs/44569928424), and push run [44581105734](https://github.com/JustApu/CheckYourAmbulance/actions/runs/44581105734)). Two runs measured the change on 2026-11-19, both green with 3 shards:
