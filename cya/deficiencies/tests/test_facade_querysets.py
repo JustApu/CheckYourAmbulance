@@ -106,3 +106,56 @@ class FacadeQuerysetTests(DeficiencyCase):
         self.assertEqual(len(ordered), 1)
         evidence = facade.problem_evidence(self.org.pk).select_related("check_record").first()
         self.assertIsInstance(evidence.check_record, CheckRecord)
+
+    def test_batch_labels_and_problem_contexts_are_scoped_to_the_requested_organization(self):
+        result = self.failed(item=self.suction)
+        problem = Deficiency.objects.get(pk=result.body["deficiency_ids"][0])
+
+        self.assertEqual(
+            facade.vehicle_labels(self.org.pk, [self.vehicle.pk, self.foreign_vehicle.pk]),
+            {str(self.vehicle.pk): self.vehicle.display_name},
+        )
+        self.assertEqual(
+            facade.inspection_item_labels(self.org.pk, [self.suction.pk, self.foreign_item.pk]),
+            {str(self.suction.pk): self.suction.label},
+        )
+        self.assertEqual(
+            facade.vehicle_contexts(self.org.pk, [self.vehicle.pk, self.foreign_vehicle.pk]),
+            {
+                str(self.vehicle.pk): facade.VehicleContext(
+                    self.vehicle.pk, self.vehicle.display_name, self.vehicle.active
+                )
+            },
+        )
+        self.assertEqual(
+            facade.inspection_item_contexts(self.org.pk, [self.suction.pk, self.foreign_item.pk]),
+            {
+                str(self.suction.pk): facade.InspectionItemContext(
+                    self.suction.pk, self.suction.label
+                )
+            },
+        )
+        self.assertTrue(facade.inspection_item_exists(self.org.pk, self.suction.pk))
+        self.assertFalse(facade.inspection_item_exists(self.org.pk, self.foreign_item.pk))
+        self.assertEqual(
+            [vehicle.pk for vehicle in facade.vehicle_options(self.org.pk)],
+            list(
+                Vehicle.objects.filter(organization=self.org)
+                .order_by("display_name", "id")
+                .values_list("pk", flat=True)
+            ),
+        )
+        context = facade.problem_contexts(self.org.pk, [problem.pk, uuid4()])[str(problem.pk)]
+        self.assertEqual(context.item_id, str(self.suction.pk))
+        self.assertEqual(context.vehicle_id, str(self.vehicle.pk))
+        self.assertEqual(context.summary, problem.summary)
+        self.assertTrue(context.vehicle_active)
+
+        self.assertEqual(facade.vehicle_labels(self.other.pk, [self.vehicle.pk]), {})
+        self.assertEqual(facade.inspection_item_labels(self.other.pk, [self.suction.pk]), {})
+        self.assertEqual(facade.problem_contexts(self.other.pk, [problem.pk]), {})
+        self.assertIsNone(
+            facade.problem_quantity_evidence(
+                self.other.pk, problem.pk, self.suction.pk, self.vehicle.pk
+            )
+        )

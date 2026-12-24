@@ -410,7 +410,7 @@ def _assignee(org_id, kind, assignee_id, vehicle_text, asset):
     never make an asset part of itself."""
     fields = {
         "recipient": None,
-        "vehicle": None,
+        "vehicle_id": None,
         "vehicle_text": "",
         "location": None,
         "target_asset": None,
@@ -421,19 +421,19 @@ def _assignee(org_id, kind, assignee_id, vehicle_text, asset):
         fields["recipient"] = assets._recipient(org_id, assignee_id)
     elif kind == "VEHICLE":
         from cya.inventory.withdrawals import vehicles_offered
-        from cya.vehicle_checks.facade import vehicles as vehicle_rows
+        from cya.vehicle_checks.facade import vehicle_contexts
 
         if vehicles_offered(org_id):
             if vehicle_text:
                 raise CommandRefused("ASSIGNEE_INVALID")
             if assignee_id is None:
                 raise CommandRefused("VEHICLE_REQUIRED")
-            vehicle = vehicle_rows(org_id).filter(pk=assignee_id).first()
+            vehicle = vehicle_contexts(org_id, [assignee_id]).get(str(assignee_id))
             if vehicle is None:
                 raise CommandRefused("VEHICLE_NOT_FOUND")
             if not vehicle.active:
                 raise CommandRefused("VEHICLE_INACTIVE")
-            fields["vehicle"] = vehicle
+            fields["vehicle_id"] = vehicle.pk
         else:
             if assignee_id is not None:
                 raise CommandRefused("VEHICLE_NOT_OFFERED")
@@ -1361,6 +1361,4 @@ def quantity_assignments(user, access, *, open_only=True):
     )
     if open_only:
         rows = still_open(rows)
-    return rows.select_related(
-        "item", "variant", "home_location", "recipient", "vehicle", "location"
-    )
+    return rows.select_related("item", "variant", "home_location", "recipient", "location")

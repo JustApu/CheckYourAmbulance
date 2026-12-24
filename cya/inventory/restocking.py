@@ -38,58 +38,33 @@ from collections import namedtuple
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import allocation, holds, item_catalog_map, stock, units, withdrawals
 from cya.inventory.models import CatalogVariant, StockBalance, StorageLocation
-from cya.vehicle_checks.facade import problem_evidence
+from cya.vehicle_checks.facade import problem_contexts, problem_quantity_evidence
 
 Suggestion = namedtuple("Suggestion", "quantity unit target observed")
 Target = namedtuple("Target", "item variant")
 StockRow = namedtuple("StockRow", "location lot expiry quantity")
 PanelTarget = namedtuple("PanelTarget", "item variant label base_unit rows total")
-Panel = namedtuple("Panel", "targets suggestion suggestion_text may_start vehicle")
-LinkPlan = namedtuple(
-    "LinkPlan", "deficiency header lines described seeds suggestion suggestion_text"
-)
+Panel = namedtuple("Panel", "targets suggestion suggestion_text may_start vehicle_id")
+LinkPlan = namedtuple("LinkPlan", "problem header lines described seeds suggestion suggestion_text")
 
 
 # The suggestion ---------------------------------------------------------------------------------
 
 
-def _content(check):
-    """The requirement a check was recorded against: the item requirement version (CHK-11), else
-    the item definition or kit content entry. A kit presence check has none here."""
-    return check.item_requirement_version or check.item_def or check.kit_definition_item
-
-
-def suggestion(deficiency):
+def suggestion(problem, organization_id):
     """INT-3: the target less the observed count, in the inspection item's unit, or None."""
-    if deficiency.item_id is None:
+    if problem.item_id is None:
         return None
-    evidence = (
-        problem_evidence(deficiency.organization_id)
-        .filter(
-            deficiency_id=deficiency.pk,
-            check_record__item_id=deficiency.item_id,
-            check_record__vehicle_id=deficiency.vehicle_id,
-            check_record__quantity__isnull=False,
-        )
-        .select_related(
-            "check_record__item_requirement_version",
-            "check_record__item_def",
-            "check_record__kit_definition_item",
-        )
-        .order_by("-recorded_at", "-id")
-        .first()
+    evidence = problem_quantity_evidence(
+        organization_id, problem.pk, problem.item_id, problem.vehicle_id
     )
     if evidence is None:
         return None
-    check = evidence.check_record
-    content = _content(check)
-    if content is None or content.kind != "QUANTITY" or content.expected_quantity is None:
-        return None
-    missing = content.expected_quantity - check.quantity
+    missing = evidence.expected_quantity - evidence.observed_quantity
     if missing <= 0:
         return None
     return Suggestion(
-        missing, (content.unit or "").strip(), content.expected_quantity, check.quantity
+        missing, evidence.unit, evidence.expected_quantity, evidence.observed_quantity
     )
 
 
@@ -184,14 +159,14 @@ def _value(target):
     return str(target.item.pk) + (f"/{target.variant.pk}" if target.variant else "")
 
 
-def _mappings(user, deficiency):
+def _mappings(user, problem):
     """The current mappings of the problem's inspection item, or none when the panel and link
     are not offered (INT-1, INT-2)."""
-    if deficiency.item_id is None or str(deficiency.organization_id) != str(user.organization_id):
+    if problem.item_id is None:
         return []
     if not withdrawals.links_offered(user.organization_id):
         return []
-    return item_catalog_map.restocking_mappings(user.organization_id, deficiency.item_id)
+    return item_catalog_map.restocking_mappings(user.organization_id, problem.item_id)
 
 
 def _distinct_targets(organization_id, mappings):
@@ -216,10 +191,13 @@ def _named(mappings):
     }
 
 
-def panel(user, deficiency):
-    """The restocking panel for ``deficiency`` as ``user`` may see it, or None when it is not
+def panel(user, problem_id):
+    """The restocking panel for ``problem_id`` as ``user`` may see it, or None when it is not
     shown: one module missing, no inspection item, or no current mapping (INT-1, INT-3)."""
-    mappings = _mappings(user, deficiency)
+    problem = problem_contexts(user.organization_id, [problem_id]).get(str(problem_id))
+    if problem is None:
+        return None
+    mappings = _mappings(user, problem)
     if not mappings:
         return None
     access = withdrawals.Access(user)
@@ -242,16 +220,16 @@ def panel(user, deficiency):
                 sum(row.quantity for row in rows),
             )
         )
-    found = suggestion(deficiency)
+    found = suggestion(problem, user.organization_id)
     return Panel(
         targets=shown,
         suggestion=found,
         suggestion_text=suggestion_text(found),
         # The start link also needs the problem to be one the user may view (issue #610).
         may_start=bool(locations)
-        and deficiency.vehicle.active
+        and problem.vehicle_active
         and withdrawals.may_view_problems(user),
-        vehicle=deficiency.vehicle,
+        vehicle_id=problem.vehicle_id,
     )
 
 
@@ -370,24 +348,27 @@ def _seed(user, mapping, locations, text):
     return row
 
 
-def link_plan(user, deficiency):
-    """What a draft linked to ``deficiency`` starts with, or None when no link is offered.
+def link_plan(user, problem_id):
+    """What a draft linked to a problem context starts with, or None when no link is offered.
 
     The header is AMBULANCE to the problem's vehicle. ``lines`` holds at most one valid line;
     when it is empty, ``seeds`` are the unsaved editor rows to show instead (see the module
     docstring for when each applies).
     """
-    mappings = _mappings(user, deficiency)
+    problem = problem_contexts(user.organization_id, [problem_id]).get(str(problem_id))
+    if problem is None:
+        return None
+    mappings = _mappings(user, problem)
     if not mappings:
         return None
     header = {
         "destination": "AMBULANCE",
-        "vehicle_id": str(deficiency.vehicle_id),
+        "vehicle_id": str(problem.vehicle_id),
         "custom_destination_id": None,
         "destination_text": "",
         "notes": "",
     }
-    found = suggestion(deficiency)
+    found = suggestion(problem, user.organization_id)
     text = suggestion_text(found)
     locations = drafting_locations(withdrawals.Access(user), user.organization_id)
     lines, described = [], []
@@ -413,7 +394,7 @@ def link_plan(user, deficiency):
                         f"{found.quantity} {shown_unit} of {_label(target)} from {location.name}"
                     ]
     seeds = [] if lines else _seeds(user, mappings, locations, text)
-    return LinkPlan(deficiency, header, lines, described, seeds, found, text)
+    return LinkPlan(problem, header, lines, described, seeds, found, text)
 
 
 __all__ = [

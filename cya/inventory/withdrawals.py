@@ -85,8 +85,7 @@ from cya.inventory.models import (
 from cya.inventory.receiving import Access, _plain, _revision, _run, instant
 from cya.routing.modules import BOTH, VEHICLE_CHECKS, agency_modules, has_module
 from cya.shell import navigation
-from cya.vehicle_checks.facade import problems
-from cya.vehicle_checks.facade import vehicles as vehicle_rows
+from cya.vehicle_checks.facade import problem_contexts, vehicle_contexts, vehicle_labels
 
 HEADER_FIELDS = frozenset(
     {"destination", "custom_destination_id", "vehicle_id", "destination_text", "notes"}
@@ -163,9 +162,7 @@ def linkable_deficiency(organization_id, deficiency_id, user=None):
         deficiency_id = canonical_id(deficiency_id)
     except (TypeError, ValueError):
         return None
-    found = (
-        problems(organization_id).filter(pk=deficiency_id).select_related("vehicle", "item").first()
-    )
+    found = problem_contexts(organization_id, [deficiency_id]).get(str(deficiency_id))
     if found is None or found.item_id is None:
         return None
     if not item_catalog_map.restocking_mappings(organization_id, found.item_id):
@@ -325,7 +322,7 @@ def _check_header(org_id, values, current=None):
         if vehicles_offered(org_id):
             if values["vehicle_id"] is None or values["destination_text"]:
                 raise CommandRefused("VEHICLE_REQUIRED")
-            row = vehicle_rows(org_id).filter(pk=values["vehicle_id"]).first()
+            row = vehicle_contexts(org_id, [values["vehicle_id"]]).get(values["vehicle_id"])
             if row is None:
                 raise CommandRefused("VEHICLE_NOT_FOUND")
             kept = current is not None and str(current.vehicle_id) == str(row.pk)
@@ -684,7 +681,8 @@ def _ledger_text(row):
     if row.destination == "CUSTOM":
         return row.custom_destination.name
     if row.vehicle_id is not None:
-        return row.vehicle.display_name[:MAX_WITHDRAWAL_DESTINATION_TEXT]
+        label = vehicle_labels(row.organization_id, [row.vehicle_id]).get(str(row.vehicle_id), "")
+        return label[:MAX_WITHDRAWAL_DESTINATION_TEXT]
     return row.destination_text
 
 
@@ -1037,7 +1035,7 @@ def visible_withdrawals(user, status, *, limit=200):
     access = Access(user)
     rows = list(
         InventoryWithdrawal.objects.filter(organization_id=user.organization_id, status=status)
-        .select_related("custom_destination", "vehicle")
+        .select_related("custom_destination")
         .order_by("-created_at", "-id")[:LIST_SCAN]
     )
     locations = line_locations([row.pk for row in rows])

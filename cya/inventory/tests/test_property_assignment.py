@@ -729,6 +729,27 @@ class AssignmentPageTests(AssignmentCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.history(assignment.pk), ["ASSIGNED", "RETURNED"])
 
+    def test_assignment_page_gets_vehicle_label_through_the_facade(self):
+        vehicle = self.vehicles[0]
+        with test_agency_modules({INVENTORY, VEHICLE_CHECKS}, agency_id=self.org.pk):
+            assignment_id = self.assign(
+                assignee_kind="VEHICLE", assignee_id=str(vehicle.pk), kind="INDEFINITE"
+            )
+        detail = self.call(
+            assignment_detail,
+            self.admin,
+            f"/inventory/assignments/{assignment_id}/",
+            assignment_id=assignment_id,
+        )
+        self.assertContains(detail, vehicle.display_name)
+        page = self.call(
+            property_detail,
+            self.admin,
+            f"/inventory/property/{self.asset_id}/",
+            asset_id=self.asset_id,
+        )
+        self.assertContains(page, vehicle.display_name)
+
     def test_an_assignment_at_another_home_reads_as_not_found(self):
         assignment_id = self.assign(kind="INDEFINITE")
         self.allow("property", self.other_station)

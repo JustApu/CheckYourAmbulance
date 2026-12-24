@@ -56,20 +56,22 @@ class RestockingCase(InventoryAuditCleanup, DeficiencyCase):
         super().setUp()
         if self.MASK_UNIT is not None:
             # Checklist validation gives a QUANTITY item no unit (``_quantity_and_unit``), so the
-            # unit is supplied where restocking reads it: the requirement the check was recorded
-            # against (``restocking._content``). The panel and the linked withdrawal both use it.
-            found = restocking._content
+            # unit is supplied where restocking reads the check evidence. The panel and the linked
+            # withdrawal both use it.
+            found = restocking.problem_quantity_evidence
             unit = self.MASK_UNIT
 
-            def with_unit(check):
-                content = found(check)
-                if content is None:
+            def with_unit(organization_id, problem_id, item_id, vehicle_id):
+                evidence = found(organization_id, problem_id, item_id, vehicle_id)
+                if evidence is None:
                     return None
                 return SimpleNamespace(
-                    kind=content.kind, expected_quantity=content.expected_quantity, unit=unit
+                    expected_quantity=evidence.expected_quantity,
+                    observed_quantity=evidence.observed_quantity,
+                    unit=unit,
                 )
 
-            self.enterContext(mock.patch.object(restocking, "_content", with_unit))
+            self.enterContext(mock.patch.object(restocking, "problem_quantity_evidence", with_unit))
         self.enterContext(test_agency_modules(BOTH_MODULES))
         self.enterContext(test_agency_modules(BOTH_MODULES, agency_id=str(self.org.pk)))
         bootstrap_inventory_access(str(self.org.pk))
@@ -187,7 +189,7 @@ class RestockingCase(InventoryAuditCleanup, DeficiencyCase):
         )
 
     def panel(self, deficiency, user=None):
-        return restocking.panel(user or self.admin, deficiency)
+        return restocking.panel(user or self.admin, deficiency.pk)
 
     def deactivate(self, item_id, variant_id=None):
         if variant_id is None:
@@ -264,7 +266,7 @@ class PanelTests(RestockingCase):
             [("Synthetic back room", 3), ("Synthetic supply shelf", 1)],
         )
         # The shelf has more stock, but most is held: the line goes to the back room.
-        plan = restocking.link_plan(self.admin, deficiency)
+        plan = restocking.link_plan(self.admin, deficiency.pk)
         (line,) = plan.lines
         self.assertEqual(line["location_id"], self.back_room)
         self.assertEqual(sum(pick["quantity"] for pick in line["picks"]), 2)
@@ -349,16 +351,25 @@ class SuggestionTests(RestockingCase):
         # A count at or above the target suggests nothing: here the target the count is judged
         # against is lowered to the count (2) and then below it.
         counted = self.problem(quantity=2)
-        real = restocking._content
+        real = restocking.problem_quantity_evidence
         for target in (2, 1):
 
-            def lowered(check, target=target):
-                content = real(check)
-                return mock.Mock(kind=content.kind, unit=content.unit, expected_quantity=target)
+            def lowered(organization_id, problem_id, item_id, vehicle_id, target=target):
+                evidence = real(organization_id, problem_id, item_id, vehicle_id)
+                if evidence is None:
+                    return None
+                return SimpleNamespace(
+                    unit=evidence.unit,
+                    expected_quantity=target,
+                    observed_quantity=evidence.observed_quantity,
+                )
 
-            with self.subTest(target=target), mock.patch.object(restocking, "_content", lowered):
-                self.assertIsNone(restocking.suggestion(counted))
-        self.assertEqual(restocking.suggestion(counted).quantity, 4)
+            with (
+                self.subTest(target=target),
+                mock.patch.object(restocking, "problem_quantity_evidence", lowered),
+            ):
+                self.assertIsNone(restocking.suggestion(counted, self.org.pk))
+        self.assertEqual(restocking.suggestion(counted, self.org.pk).quantity, 4)
         # A count of another item supporting the problem is not its count (CHK-11).
         presence = self.problem(item=self.suction)
         self.failed(
@@ -414,7 +425,7 @@ class VisibilityTests(RestockingCase):
         for keys in ({INVENTORY}, {VEHICLE_CHECKS}):
             with self.subTest(modules=keys), self.only(keys):
                 self.assertIsNone(self.panel(deficiency))
-                self.assertIsNone(restocking.link_plan(self.admin, deficiency))
+                self.assertIsNone(restocking.link_plan(self.admin, deficiency.pk))
 
     def test_another_agencys_problem_shows_nothing(self):
         self.map()
@@ -425,8 +436,8 @@ class VisibilityTests(RestockingCase):
             organization=other, email="synthetic.stranger@example.org", display_name="X"
         )
         with test_agency_modules(BOTH_MODULES, agency_id=str(other.pk)):
-            self.assertIsNone(restocking.panel(stranger, deficiency))
-            self.assertIsNone(restocking.link_plan(stranger, deficiency))
+            self.assertIsNone(restocking.panel(stranger, deficiency.pk))
+            self.assertIsNone(restocking.link_plan(stranger, deficiency.pk))
             self.assertIsNone(withdrawals.linkable_deficiency(str(other.pk), str(deficiency.pk)))
         self.assertIsNone(withdrawals.linkable_deficiency(str(self.org.pk), str(uuid4())))
         self.assertIsNotNone(withdrawals.linkable_deficiency(str(self.org.pk), str(deficiency.pk)))
@@ -493,7 +504,7 @@ class OverlappingMappingTests(RestockingCase):
         self.receive(self.shelf, 10, item_id=gowns, variant_id=small)
         self.map(gowns)
         self.map(gowns, variant_id=small)
-        plan = restocking.link_plan(self.admin, self.problem())
+        plan = restocking.link_plan(self.admin, self.problem().pk)
         self.assertEqual(plan.lines, [])
         (seed,) = plan.seeds
         self.assertEqual(seed["target"], "")
@@ -506,7 +517,7 @@ class OverlappingMappingTests(RestockingCase):
         self.map(gowns)
         self.map(gowns, variant_id=small)
         deficiency = self.problem(quantity=2)
-        plan = restocking.link_plan(self.admin, deficiency)
+        plan = restocking.link_plan(self.admin, deficiency.pk)
         self.assertEqual(plan.seeds, [])
         (line,) = plan.lines
         self.assertEqual((line["item_id"], line["variant_id"], line["quantity"]), (gowns, small, 4))
@@ -525,7 +536,7 @@ class OverlappingMappingTests(RestockingCase):
         gowns, (small,) = self.gowns("GWN-1-S")
         self.receive(self.shelf, 10, item_id=gowns, variant_id=small)
         self.map(gowns)
-        plan = restocking.link_plan(self.admin, self.problem())
+        plan = restocking.link_plan(self.admin, self.problem().pk)
         self.assertEqual(plan.lines, [])
         (seed,) = plan.seeds
         self.assertEqual(

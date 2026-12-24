@@ -41,6 +41,7 @@ from cya.inventory.models import (
     StorageLocation,
 )
 from cya.routing.modules import INVENTORY, require_module
+from cya.vehicle_checks.facade import vehicle_labels
 
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 100
@@ -457,15 +458,14 @@ def _assignment_context(user, access, row):
             target = PropertyAsset.objects.filter(pk=current.target_asset_id).first()
             if target is not None and access.allows("property", target.home_location_id):
                 names[str(target.pk)] = target.asset_tag
-        assignee = describe(current, names)
+        vehicles = vehicle_labels(org_id, [current.vehicle_id])
+        assignee = describe(current, names, vehicles)
     offered = vehicles_offered(org_id)
     vehicles = []
     if offered and current is None:
-        from cya.vehicle_checks.facade import vehicles as vehicle_rows
+        from cya.vehicle_checks.facade import vehicle_options
 
-        vehicles = list(
-            vehicle_rows(org_id).filter(active=True).order_by("display_name", "id")[:CHOICE_LIMIT]
-        )
+        vehicles = vehicle_options(org_id, active_only=True, limit=CHOICE_LIMIT)
     policy = assignments.policy_for(org_id, row.item)
     if policy is None:
         policy_text = "This item has no default return policy: choose the kind of assignment."
@@ -561,18 +561,17 @@ def _quantity_context(user, access, locations):
     rows = list(
         assignments.quantity_assignments(user, access).order_by("item__name", "id")[:PAGE_SIZE]
     )
+    vehicle_names = vehicle_labels(org_id, [row.vehicle_id for row in rows])
     cache = {}
     for row in rows:
         with_value(terms(row, assignments.latest_event(row)), access, cache)
-        row.assignee_text = describe(row)
+        row.assignee_text = describe(row, vehicle_names=vehicle_names)
     offered = vehicles_offered(org_id)
     vehicles = []
     if offered:
-        from cya.vehicle_checks.facade import vehicles as vehicle_rows
+        from cya.vehicle_checks.facade import vehicle_options
 
-        vehicles = list(
-            vehicle_rows(org_id).filter(active=True).order_by("display_name", "id")[:CHOICE_LIMIT]
-        )
+        vehicles = vehicle_options(org_id, active_only=True, limit=CHOICE_LIMIT)
     return {
         "quantity_assignments": rows,
         "returnable_items": _item_choices(org_id, "RETURNABLE"),

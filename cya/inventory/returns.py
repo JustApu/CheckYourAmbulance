@@ -577,7 +577,7 @@ def visible_returns(user, *, limit=200):
     access = Access(user)
     rows = list(
         InventoryReturn.objects.filter(organization_id=user.organization_id)
-        .select_related("custom_destination", "vehicle", "posted_by")
+        .select_related("custom_destination", "posted_by")
         .order_by("-posted_at", "-id")[:LIST_SCAN]
     )
     locations = line_locations([row.pk for row in rows])
@@ -626,7 +626,7 @@ def load(user, return_id):
         return None, []
     row = (
         InventoryReturn.objects.filter(organization_id=user.organization_id, pk=return_id)
-        .select_related("custom_destination", "vehicle", "posted_by", "withdrawal")
+        .select_related("custom_destination", "posted_by", "withdrawal")
         .first()
     )
     if row is None:

@@ -25,7 +25,7 @@ from cya.inventory.access import current_entries, current_role_ids, resolve_acce
 from cya.inventory.commands import authorizer
 from cya.inventory.models import CatalogItem, CatalogVariant, InspectionItemCatalogMap
 from cya.routing.modules import BOTH
-from cya.vehicle_checks.facade import inspection_items
+from cya.vehicle_checks.facade import inspection_item_exists
 
 COMMAND_TYPE = "INSPECTION_ITEM_CATALOG_MAP_SET"
 TARGET_TYPE = "INSPECTION_ITEM_CATALOG_MAP"
@@ -108,7 +108,7 @@ def _set(effect, inspection_item_id, catalog_item_id, variant_id, expected_revis
         expected = _expected(expected_revision)
         # The agency row is locked by the authorization (cya.inventory.commands.authorizer), so
         # every change to a series runs one at a time; the rows read below are current.
-        if not inspection_items(organization_id).filter(pk=inspection_item_id).exists():
+        if not inspection_item_exists(organization_id, inspection_item_id):
             raise CommandRefused("ITEM_NOT_FOUND")
         item = (
             CatalogItem.objects.select_for_update()

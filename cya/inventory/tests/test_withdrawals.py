@@ -926,7 +926,7 @@ class WithdrawalPageTests(WithdrawalCase):
 
 class LinkedCase(RestockingCase):
     def linked(self, deficiency, actor=None, **overrides):
-        plan = restocking.link_plan(actor or self.admin, deficiency)
+        plan = restocking.link_plan(actor or self.admin, deficiency.pk)
         values = {
             "header": plan.header,
             "lines": plan.lines,
@@ -1327,7 +1327,7 @@ class LinkedVariantTests(LinkedCase):
         self.receive(self.shelf, 10, item_id=gowns, variant_id=small)
         self.map(gowns)
         deficiency = self.problem()
-        plan = restocking.link_plan(self.admin, deficiency)
+        plan = restocking.link_plan(self.admin, deficiency.pk)
         self.assertEqual(plan.lines, [])
         (seed,) = plan.seeds
         self.assertEqual(seed["target"], "")
@@ -1501,8 +1501,8 @@ class LinkedVisibilityTests(LinkedCase):
         deficiency = self.problem()
         self.allow("withdraw", self.shelf)
         self.allow("view_stock", self.shelf)
-        plan = restocking.link_plan(self.supervisor, deficiency)
-        self.assertTrue(restocking.panel(self.supervisor, deficiency).may_start)
+        plan = restocking.link_plan(self.supervisor, deficiency.pk)
+        self.assertTrue(restocking.panel(self.supervisor, deficiency.pk).may_start)
         with self.hidden_from(self.supervisor):
             self.assertFalse(withdrawals.may_view_problems(self.supervisor))
             self.assertEqual(
@@ -1521,7 +1521,7 @@ class LinkedVisibilityTests(LinkedCase):
             ):
                 with self.subTest(method=method), self.assertRaises(Http404):
                     self.call(withdrawal_new, method, data, user=self.supervisor)
-            self.assertFalse(restocking.panel(self.supervisor, deficiency).may_start)
+                self.assertFalse(restocking.panel(self.supervisor, deficiency.pk).may_start)
         self.assertFalse(InventoryWithdrawal.objects.exists())
         # The same user, able to view problems again, may link it.
         self.linked(deficiency, self.supervisor)

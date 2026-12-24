@@ -635,7 +635,7 @@ def _restocking(user, found):
         # too (Codex review on #689): the page still renders and says stock is unavailable.
         if not links_offered(user.organization_id):
             return None
-        panel = restocking_panel(user, found)
+        panel = restocking_panel(user, found.pk)
     except Exception as error:  # noqa: BLE001 - any Inventory failure leaves the page usable
         logger.error("restocking panel unavailable (%s)", type(error).__name__)
         return {"unavailable": True}

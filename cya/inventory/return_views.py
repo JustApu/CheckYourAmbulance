@@ -47,6 +47,7 @@ from cya.inventory.withdrawal_views import (
     _whole,
 )
 from cya.routing.modules import INVENTORY, require_module
+from cya.vehicle_checks.facade import vehicle_labels
 
 logger = logging.getLogger(__name__)
 EMPTY_ROWS = 5
@@ -154,11 +155,15 @@ def _source_text(source, custom_name, vehicle_name, text):
     return SOURCE_LABELS.get(source, source)
 
 
-def _label(row):
+def _label(row, vehicle_name=None):
+    if vehicle_name is None and row.vehicle_id:
+        vehicle_name = vehicle_labels(row.organization_id, [row.vehicle_id]).get(
+            str(row.vehicle_id), ""
+        )
     row.source_label = _source_text(
         row.source,
         row.custom_destination.name if row.custom_destination_id else "",
-        row.vehicle.display_name if row.vehicle_id else "",
+        vehicle_name or "",
         row.source_text,
     )
     return row
@@ -183,7 +188,10 @@ def return_list(request):
         ):
             return _deny(request, user, "VIEW_INVENTORY_RETURNS")
         rows, more = returns.visible_returns(user)
-        rows = backdating_entry.mark_backdated([_label(row) for row in rows])
+        labels = vehicle_labels(user.organization_id, [row.vehicle_id for row in rows])
+        rows = backdating_entry.mark_backdated(
+            [_label(row, labels.get(str(row.vehicle_id), "")) for row in rows]
+        )
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("return list unavailable (%s)", type(error).__name__)
         return _unavailable(request, "inventory/returns.html")
@@ -206,7 +214,7 @@ def _linked(user, access, withdrawal_id):
         return None, []
     row = (
         InventoryWithdrawal.objects.filter(organization_id=user.organization_id, pk=withdrawal_id)
-        .select_related("custom_destination", "vehicle")
+        .select_related("custom_destination")
         .first()
     )
     if row is None or row.status != "POSTED":
@@ -553,7 +561,10 @@ def _visible(user, access, return_id):
     if row is None or not returns.may_view(access, {str(line.location_id) for line in lines}):
         raise Http404
     shown = [line for line in lines if access.may("view_stock", line.location_id)]
-    return _label(row), shown
+    vehicle_name = vehicle_labels(user.organization_id, [row.vehicle_id]).get(
+        str(row.vehicle_id), ""
+    )
+    return _label(row, vehicle_name), shown
 
 
 @never_cache
@@ -588,12 +599,14 @@ def return_detail(request, return_id):
 def linked_returns(user, access, withdrawal):
     """The returns of a posted withdrawal the user may see, oldest first (MOV-9, IAZ-5)."""
     rows = list(
-        withdrawal.returns.select_related("custom_destination", "vehicle", "posted_by").order_by(
+        withdrawal.returns.select_related("custom_destination", "posted_by").order_by(
             "posted_at", "id"
         )
     )
     locations = returns.line_locations([row.pk for row in rows])
-    return [_label(row) for row in rows if returns.may_view(access, locations[str(row.pk)])]
+    shown = [row for row in rows if returns.may_view(access, locations[str(row.pk)])]
+    labels = vehicle_labels(user.organization_id, [row.vehicle_id for row in shown])
+    return [_label(row, labels.get(str(row.vehicle_id), "")) for row in shown]
 
 
 __all__ = ["linked_returns", "return_detail", "return_list", "return_new"]

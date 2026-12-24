@@ -190,7 +190,7 @@ def _scope(org_id, values):
         "home_location": assets._home(org_id, home_id) if home_id else None,
         "category": _text(values.get("category"), MAX_AUDIT_CATEGORY, "INVALID_SCOPE"),
         "location": None,
-        "vehicle": None,
+        "vehicle_id": None,
         "vehicle_text": _text(
             values.get("vehicle_text"), MAX_ASSIGNMENT_VEHICLE_TEXT, "INVALID_SCOPE"
         ),
@@ -206,11 +206,11 @@ def _scope(org_id, values):
             raise CommandRefused("INVALID_SCOPE")
     vehicle_id = _id(values.get("vehicle_id"), "INVALID_SCOPE")
     if vehicle_id:
-        from cya.vehicle_checks.facade import vehicles as vehicle_rows
+        from cya.vehicle_checks.facade import vehicle_contexts
 
-        scope["vehicle"] = vehicle_rows(org_id).filter(pk=vehicle_id).first()
-        if scope["vehicle"] is None:
+        if str(vehicle_id) not in vehicle_contexts(org_id, [vehicle_id]):
             raise CommandRefused("INVALID_SCOPE")
+        scope["vehicle_id"] = vehicle_id
     for field in ("custodian", "responsible"):
         recipient_id = _id(values.get(f"{field}_id"), "INVALID_SCOPE")
         if recipient_id:
@@ -231,12 +231,18 @@ def narrowing(scope, name):
     if name == "category":
         return bool(get("category"))
     if name == "vehicle":
-        return get("vehicle") is not None or bool(get("vehicle_text"))
+        vehicle_id = scope.get("vehicle_id") if isinstance(scope, dict) else scope.vehicle_id
+        return vehicle_id is not None or bool(get("vehicle_text"))
     return get(name) is not None
 
 
 def _scope_of(row):
-    return {field: getattr(row, field) for field in (*NARROWINGS, "home_location", "vehicle_text")}
+    return {
+        **{field: getattr(row, field) for field in NARROWINGS if field != "vehicle"},
+        "vehicle_id": row.vehicle_id,
+        "home_location": row.home_location,
+        "vehicle_text": row.vehicle_text,
+    }
 
 
 def scope_values(row):
@@ -348,10 +354,10 @@ def _asset_candidates(org_id, scope, homes, places, limit):
         )
     if scope["location"] is not None:
         rows = rows.filter(location_id__in=places)
-    if scope["vehicle"] is not None or scope["vehicle_text"]:
+    if scope["vehicle_id"] is not None or scope["vehicle_text"]:
         held = still_open(PropertyAssignment.objects.filter(asset=OuterRef("pk")))
-        if scope["vehicle"] is not None:
-            held = held.filter(vehicle_id=scope["vehicle"].pk)
+        if scope["vehicle_id"] is not None:
+            held = held.filter(vehicle_id=scope["vehicle_id"])
         if scope["vehicle_text"]:
             held = held.alias(scope_vehicle=Collate("vehicle_text", "utf8mb4_bin")).filter(
                 scope_vehicle=scope["vehicle_text"]
@@ -393,8 +399,8 @@ def _quantity_candidates(org_id, scope, homes, places, limit):
         )
     if scope["location"] is not None:
         rows = rows.filter(location_id__in=places)
-    if scope["vehicle"] is not None:
-        rows = rows.filter(vehicle_id=scope["vehicle"].pk)
+    if scope["vehicle_id"] is not None:
+        rows = rows.filter(vehicle_id=scope["vehicle_id"])
     if scope["vehicle_text"]:
         rows = rows.alias(scope_vehicle=Collate("vehicle_text", "utf8mb4_bin")).filter(
             scope_vehicle=scope["vehicle_text"]
@@ -412,10 +418,10 @@ def _matches(scope, places, *, asset=None, assignment=None):
         where = asset.location_id if asset is not None else assignment.location_id
         if where is None or str(where) not in places:
             return False
-    if scope["vehicle"] is not None or scope["vehicle_text"]:
+    if scope["vehicle_id"] is not None or scope["vehicle_text"]:
         if assignment is None:
             return False
-        if scope["vehicle"] is not None and assignment.vehicle_id != scope["vehicle"].pk:
+        if scope["vehicle_id"] is not None and assignment.vehicle_id != scope["vehicle_id"]:
             return False
         if scope["vehicle_text"] and assignment.vehicle_text != scope["vehicle_text"]:
             return False
@@ -624,7 +630,7 @@ class Planned:
     quantity: int | None
     found_location: object
     found_recipient: object
-    found_vehicle: object
+    found_vehicle_id: str | None
     damaged: bool
     note: str
     condition: object
@@ -668,7 +674,7 @@ def _kind(expected, *, damaged, quantity, found_location, found_recipient, found
     if (
         (found_location is not None and found_location.pk != expected.location_id)
         or (found_recipient is not None and found_recipient.pk != expected.custodian_id)
-        or (found_vehicle is not None and found_vehicle.pk != expected.vehicle_id)
+        or (found_vehicle is not None and str(found_vehicle) != str(expected.vehicle_id))
     ):
         return "WRONG_ASSIGNMENT"
     if expected.assignment_id is not None:
@@ -747,15 +753,15 @@ def _plan_finding(org_id, access, actor, row, entry, expected_by, current, seen)
     recipient_id = _id(entry.get("found_recipient_id"), "RECIPIENT_NOT_FOUND")
     if recipient_id:
         found_recipient = assets._recipient(org_id, recipient_id)
-    found_vehicle = None
+    found_vehicle_id = None
     vehicle_id = _id(entry.get("found_vehicle_id"), "VEHICLE_NOT_FOUND")
     if vehicle_id:
-        from cya.vehicle_checks.facade import vehicles as vehicle_rows
+        from cya.vehicle_checks.facade import vehicle_contexts
 
-        found_vehicle = vehicle_rows(org_id).filter(pk=vehicle_id).first()
-        if found_vehicle is None:
+        if str(vehicle_id) not in vehicle_contexts(org_id, [vehicle_id]):
             raise CommandRefused("VEHICLE_NOT_FOUND")
-    if found_recipient is not None and found_vehicle is not None:
+        found_vehicle_id = str(vehicle_id)
+    if found_recipient is not None and found_vehicle_id is not None:
         raise CommandRefused("INVALID_FINDING")
     damaged = entry.get("damaged", False)
     if not isinstance(damaged, bool):
@@ -770,7 +776,7 @@ def _plan_finding(org_id, access, actor, row, entry, expected_by, current, seen)
         quantity=quantity,
         found_location=found_location,
         found_recipient=found_recipient,
-        found_vehicle=found_vehicle,
+        found_vehicle=found_vehicle_id,
     )
     return Planned(
         finding_id=new_id(),
@@ -781,7 +787,7 @@ def _plan_finding(org_id, access, actor, row, entry, expected_by, current, seen)
         quantity=quantity,
         found_location=found_location,
         found_recipient=found_recipient,
-        found_vehicle=found_vehicle,
+        found_vehicle_id=found_vehicle_id,
         damaged=damaged,
         note=note,
         condition=condition,
@@ -810,7 +816,7 @@ def _write_finding(receipt, current, row, number, planned, *, condition_event=No
         counted_quantity=planned.quantity,
         found_location=planned.found_location,
         found_recipient=planned.found_recipient,
-        found_vehicle=planned.found_vehicle,
+        found_vehicle_id=planned.found_vehicle_id,
         damaged=planned.damaged,
         note=planned.note,
         condition=planned.condition,
@@ -1244,7 +1250,7 @@ def _same_scope(rows, scope):
         home_location=scope["home_location"],
         category=scope["category"],
         location=scope["location"],
-        vehicle=scope["vehicle"],
+        vehicle_id=scope["vehicle_id"],
         vehicle_text=scope["vehicle_text"],
         custodian=scope["custodian"],
         responsible=scope["responsible"],
@@ -1437,7 +1443,6 @@ def visible_findings(access, row):
             "home_location",
             "found_location",
             "found_recipient",
-            "found_vehicle",
             "condition",
         )
         .order_by("finding_number")

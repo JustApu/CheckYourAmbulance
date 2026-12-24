@@ -25,7 +25,7 @@ from cya.inventory import item_catalog_map as mapping
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import CatalogItem, CatalogVariant
 from cya.routing.modules import BOTH, require_module
-from cya.vehicle_checks.facade import inspection_items
+from cya.vehicle_checks.facade import inspection_item_contexts
 
 logger = logging.getLogger(__name__)
 DENIAL = "MAP_INSPECTION_ITEM_CATALOG_ITEMS"
@@ -134,8 +134,8 @@ def item_catalog_map(request, item_id):
         return _unavailable(request)
     org = str(user.organization_id)
     try:
-        uuid.UUID(item_id)
-        item = inspection_items(org).filter(pk=item_id).first()
+        item_id = str(uuid.UUID(item_id))
+        item = inspection_item_contexts(org, [item_id]).get(item_id)
     except ValueError:
         item = None
     except DatabaseError:
