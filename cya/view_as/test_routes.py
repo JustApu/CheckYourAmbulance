@@ -1,7 +1,7 @@
 """Required route-mark and route-behaviour coverage for view-as (SPEC TEN-15, issue #414)."""
 
 # ruff: noqa: E402
-from cya.testing.installed import require_module_for_tests
+from cya.testing.installed import require_module_for_tests, requires_full_install
 
 require_module_for_tests("vehicle_checks")
 
@@ -306,6 +306,7 @@ class ViewAsRouteMarkTests(ScopeCase):
         )
         self.assertEqual(writes, [source_reference])
 
+    @requires_full_install
     def test_every_url_and_websocket_route_has_one_valid_mark(self):
         routes = _named_routes()
         unnamed = [str(pattern.pattern) for name, pattern in routes if name is None]
@@ -494,7 +495,10 @@ class ReadableRouteViewAsTests(ScopeCase):
         ensure_inventory_access_bootstrap(str(self.org.pk))
         self.route_values = self._seed_route_family_fixtures()
         self.routes = dict(_named_routes())
-        self.assertEqual(set(self.routes), URL_ROUTE_NAMES)
+        if installed("inventory"):
+            self.assertEqual(set(self.routes), URL_ROUTE_NAMES)
+        else:
+            self.assertLessEqual(set(self.routes), URL_ROUTE_NAMES)
         self._readable_route_setup_complete = True
 
     def _cleanup_incomplete_setup(self):
@@ -787,7 +791,8 @@ class ReadableRouteViewAsTests(ScopeCase):
         for role, (client, user) in self.targets.items():
             access = self._enable_view_as(client, user)
             try:
-                for route_name in sorted(READABLE_URL_ROUTE_NAMES):
+                # setUp requires every route in a full install, so this narrows only a scoped one.
+                for route_name in sorted(READABLE_URL_ROUTE_NAMES & set(self.routes)):
                     pattern = self.routes[route_name]
                     url = _route_path(route_name, pattern, self.route_values)
                     path = urlsplit(url).path
@@ -889,7 +894,7 @@ class ReadableRouteViewAsTests(ScopeCase):
                 client.cookies[settings.SESSION_COOKIE_NAME] = session.session_key
         self.assertEqual(
             successful_routes & READABLE_URL_ROUTE_NAMES,
-            set(READABLE_URL_ROUTE_NAMES),
+            READABLE_URL_ROUTE_NAMES & set(self.routes),
             "every route marked readable must reach its page or an in-app redirect "
             "for at least one role",
         )

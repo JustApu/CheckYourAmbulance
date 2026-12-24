@@ -30,7 +30,7 @@ from cya.routing.names import database_name
 from cya.routing.tests import RoutingAuditCleanup
 from cya.shell import navigation
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
-from cya.testing.installed import requires_full_install
+from cya.testing.installed import requires_full_install, requires_module
 from cya.view_as.context import ViewAsContext
 from cya.view_as.middleware import ViewAsMiddleware
 from cya.view_as.routes import WEBSOCKET_ROUTE_NAMES
@@ -209,6 +209,7 @@ class SelectedAgencyModuleTests(SimpleTestCase):
             self.assertFalse(modules.module_is_subscribed(modules.INVENTORY))
             self.assertFalse(modules.module_is_subscribed("parking"))
 
+    @requires_module("inventory")
     def test_inventory_only_subscription_does_not_enable_vehicle_notifications(self):
         with modules.test_agency_modules({modules.INVENTORY}):
             events = modules.current_notification_events()
@@ -217,6 +218,7 @@ class SelectedAgencyModuleTests(SimpleTestCase):
             self.assertTrue(navigation.route_available("inventory-home"))
             self.assertFalse(navigation.route_available("inspection"))
 
+    @requires_module("inventory")
     def test_navigation_shows_only_the_subscribed_module(self):
         with mock.patch.object(navigation, "roles_for", return_value=navigation.ALL_ROLES):
             with modules.test_agency_modules({modules.INVENTORY}):
@@ -270,6 +272,7 @@ class BothModulesMarkTests(SimpleTestCase):
         self.assertFalse(modules.has_module(both, "parking"))
         self.assertFalse(modules.has_module(both, None))
 
+    @requires_module("inventory")
     def test_route_action_and_command_need_both_modules(self):
         for subscribed, expected in (
             (NONE, False),

@@ -27,6 +27,7 @@ from cya.notifications.models import (
 from cya.notifications.rules import NotificationError
 from cya.notifications.tests.support import NotificationCase
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+from cya.testing.installed import requires_module
 from cya.testing.notifications import StubSender, transient
 from cya.view_as.routes import READABLE, READABLE_WHILE_OFFBOARDING, ROUTE_MARKS
 
@@ -63,6 +64,7 @@ class DigestDueTests(SimpleTestCase):
         self.assertEqual(due.astimezone(UTC), datetime(2027, 3, 14, 11, tzinfo=UTC))
 
 
+@requires_module("inventory")
 class InventoryFrameworkCase(NotificationCase):
     def setUp(self):
         super().setUp()
@@ -390,6 +392,7 @@ class MyNotificationsPageTests(CrewUiCase):
             self.url, {"operation_id": str(uuid4()), **fields}, HTTP_X_CSRFTOKEN=self.token
         )
 
+    @requires_module("inventory")
     def test_the_page_lists_the_users_switches_and_saves_a_frequency(self):
         page = self.client.get(self.url)
         self.assertEqual(page.status_code, 200)

@@ -10,7 +10,8 @@
   <h2 id="custom-inventory-roles-heading">Custom Inventory roles</h2>
   {% if custom_role_saved %}<p class="save-state save-state-saved" role="status">Custom Inventory role change saved.</p>{% endif %}
   <p>Custom roles carry Inventory permissions only. They do not grant Crew or Ambulance checks access.</p>
-  <p><a class="button" href="{% url 'inventory-access' %}">Manage Inventory role grants</a></p>
+  {# The route is missing only in a test install without Inventory (issue #720). #}
+  {% url 'inventory-access' as inventory_access_url %}{% if inventory_access_url %}<p><a class="button" href="{{ inventory_access_url }}">Manage Inventory role grants</a></p>{% endif %}
   <form method="get" action="{% url 'administration-roles' %}" role="search">
     {% if target_search_query %}<input type="hidden" name="q" value="{{ target_search_query }}">{% endif %}
     <label for="custom-role-search">Find a custom role</label> <input id="custom-role-search" name="custom_role_q" type="search" maxlength="100" value="{{ custom_role_query }}">

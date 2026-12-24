@@ -8,6 +8,7 @@ import re
 import unittest
 from pathlib import Path
 
+from cya.testing.installed import requires_full_install
 from tools.audit_enforcement import APPEND_ONLY, MUTABLE, VERSIONED
 
 CONTRACT = Path(__file__).resolve().parents[1] / "docs" / "data-model-contracts.md"
@@ -17,6 +18,7 @@ CATALOGUE_ROW = re.compile(
 )
 
 
+@requires_full_install
 class ContractManifestTests(unittest.TestCase):
     def test_every_catalogued_table_is_classified_correctly(self):
         text = CONTRACT.read_text(encoding="utf-8")
