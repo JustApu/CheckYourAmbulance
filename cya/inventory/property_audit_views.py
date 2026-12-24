@@ -494,12 +494,16 @@ def audit_detail(request, audit_id):
     try:
         expected = property_audits.visible_expected(access, row)
         findings = property_audits.visible_findings(access, row)
+        vehicle_names = vehicle_labels(
+            user.organization_id, [finding.found_vehicle_id for finding in findings]
+        )
         replaced = {str(finding.replaces_id) for finding in findings if finding.replaces_id}
         resolutions = {
             str(found.finding_id): found
             for found in PropertyAuditResolution.objects.filter(audit=row)
         }
         for finding in findings:
+            finding.found_vehicle_label = vehicle_names.get(str(finding.found_vehicle_id), "")
             finding.kind_label = property_audits.KIND_LABELS[finding.kind]
             finding.is_current = str(finding.pk) not in replaced
             # Not ``finding.resolution``: that is the reverse one-to-one descriptor, which raises
