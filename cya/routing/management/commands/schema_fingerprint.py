@@ -13,7 +13,7 @@ Options:
 
 Output:
   Prints the fingerprint as sorted JSON and the SHA-256 hash.
-  With --compare, prints differences between the current and saved fingerprint.
+  With --compare, reports differences from the saved baseline to the current database.
 """
 
 from __future__ import annotations
@@ -39,12 +39,12 @@ INFORMATION_SCHEMA_QUERIES = {
         ORDER BY TABLE_NAME
     """,
     "columns": """
-        SELECT TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, COLUMN_DEFAULT,
+        SELECT TABLE_NAME, COLUMN_NAME, COLUMN_DEFAULT,
                IS_NULLABLE, DATA_TYPE, CHARACTER_SET_NAME, COLLATION_NAME,
                EXTRA, COLUMN_TYPE
         FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE()
-        ORDER BY TABLE_NAME, ORDINAL_POSITION
+        ORDER BY TABLE_NAME, COLUMN_NAME
     """,
     "indexes": """
         SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, INDEX_TYPE,
@@ -195,7 +195,7 @@ class Command(BaseCommand):
             self.stdout.write(f"# SHA-256: {result['hash']}")
 
         if compare_file:
-            self._compare(result, compare_file)
+            self._compare(result, compare_file, to_stderr=bool(json_only or hash_only))
 
     def _fingerprint(self, connection) -> dict:
         try:
@@ -228,7 +228,7 @@ class Command(BaseCommand):
         except Exception as error:
             raise CommandError("Failed to read agency database") from error
 
-    def _compare(self, result: dict, compare_file: str) -> None:
+    def _compare(self, result: dict, compare_file: str, *, to_stderr: bool = False) -> None:
         try:
             with open(compare_file, encoding="utf-8") as handle:
                 saved = json.load(handle)
@@ -242,12 +242,13 @@ class Command(BaseCommand):
                 "Compare file must be a fingerprint JSON with 'schema' and 'hash' keys"
             )
 
-        differences = compare_fingerprints(result, saved)
+        differences = compare_fingerprints(saved, result)
+        output = self.stderr if to_stderr else self.stdout
         if differences:
-            self.stdout.write("")
-            self.stdout.write("# Differences:")
+            output.write("")
+            output.write("# Differences (baseline -> current):")
             for difference in differences:
-                self.stdout.write(f"  - {difference}")
+                output.write(f"  - {difference}")
         else:
-            self.stdout.write("")
-            self.stdout.write("# Fingerprints match.")
+            output.write("")
+            output.write("# Fingerprints match.")

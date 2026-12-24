@@ -13,7 +13,6 @@ from tools.schema_fingerprint import (
     fingerprint_foreign_keys,
     fingerprint_indexes,
     fingerprint_primary_key,
-    fingerprint_tables,
     fingerprint_triggers,
     fingerprint_unique_constraints,
     generate_fingerprint,
@@ -185,14 +184,11 @@ class FingerprintTransformationTests(unittest.TestCase):
             ],
         )
 
-    def test_triggers_and_tables(self):
+    def test_triggers(self):
         rows = row_groups()
         triggers = fingerprint_triggers(rows["triggers"])
         self.assertEqual(triggers[0]["table"], "widget")
         self.assertEqual(triggers[0]["statement"], "SET @value = 1")
-        tables = fingerprint_tables(rows["tables"], rows["columns"])
-        self.assertEqual(set(tables), {"widget", "gadget"})
-        self.assertEqual(tables["widget"][1]["name"], "name")
 
 
 class FingerprintGenerationTests(unittest.TestCase):
@@ -206,6 +202,18 @@ class FingerprintGenerationTests(unittest.TestCase):
             first["hash"],
             hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
         )
+        self.assertEqual(compare_fingerprints(first, second), [])
+
+    def test_column_order_does_not_change_the_fingerprint(self):
+        reordered = row_groups()
+        reordered["columns"] = [dict(row) for row in reversed(reordered["columns"])]
+        for position, row in enumerate(reordered["columns"], start=1):
+            row["ordinal_position"] = position
+
+        first = generate_fingerprint(row_groups())
+        second = generate_fingerprint(reordered)
+
+        self.assertEqual(first["hash"], second["hash"])
         self.assertEqual(compare_fingerprints(first, second), [])
 
 

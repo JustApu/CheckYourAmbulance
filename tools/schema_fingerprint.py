@@ -37,24 +37,14 @@ def _sorted(rows: Iterable[Row], *fields: str) -> list[Row]:
     return sorted(rows, key=lambda row: tuple(row.get(field) for field in fields))
 
 
-def fingerprint_tables(table_rows: Iterable[Row], column_rows: Iterable[Row]) -> dict[str, Any]:
-    """Map each table name to its column fingerprints."""
-    columns = list(column_rows)
-    return {
-        table: fingerprint_columns(_rows_for(columns, table))
-        for table in sorted({row["table_name"] for row in table_rows})
-    }
-
-
 def fingerprint_columns(rows: Iterable[Row]) -> list[dict[str, Any]]:
-    """Fingerprint column rows for one table."""
+    """Fingerprint column rows for one table, independent of physical column order."""
     columns = []
-    for row in _sorted(rows, "ordinal_position"):
+    for row in _sorted(rows, "column_name"):
         default = row.get("column_default")
         columns.append(
             {
                 "name": row["column_name"],
-                "position": row["ordinal_position"],
                 "default": None if default is None else str(default),
                 "nullable": row["is_nullable"] == "YES",
                 "data_type": row["data_type"],
@@ -240,7 +230,6 @@ def compare_fingerprints(fingerprint1: dict[str, Any], fingerprint2: dict[str, A
             differences.append(f"Column '{table}.{column}' removed")
         for column in sorted(set(cols1) & set(cols2)):
             for field in (
-                "position",
                 "data_type",
                 "column_type",
                 "nullable",

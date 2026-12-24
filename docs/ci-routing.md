@@ -175,25 +175,30 @@ local/venv/bin/python manage.py schema_fingerprint --hash-only
 # Save a fingerprint
 local/venv/bin/python manage.py schema_fingerprint --json > baseline.json
 
-# Compare later
+# Compare later; differences are reported from the baseline to the current database
 local/venv/bin/python manage.py schema_fingerprint --compare baseline.json
 ```
+
+With `--json` or `--hash-only`, comparison reports are written to stderr so stdout stays
+machine-readable.
 
 ### Output
 
 The fingerprint includes:
-- Tables with columns (type, character set, collation, nullability, default, extra)
+- Tables with columns (type, character set, collation, nullability, default, extra), sorted by name
 - Indexes (primary, unique, and other)
 - Primary, unique, check, and foreign key constraints
 - Triggers (table, timing, event, ACTION_ORDER, and whitespace-normalized statement)
 
-The output is sorted JSON with a SHA-256 hash. A compare mode names each difference between two fingerprints. The transformation functions in `tools/schema_fingerprint.py` are pure functions over `information_schema` rows; only the management command reads the database.
+Column position is deliberately excluded: columns are compared by name and attributes, so the
+column order in an old table does not affect the fingerprint. The output is sorted JSON with a
+SHA-256 hash. Comparison reports each difference from the saved baseline to the current database.
+The transformation functions in `tools/schema_fingerprint.py` are pure functions over
+`information_schema` rows; only the management command reads the database.
 
-### Acceptance criteria
-
-- The same database fingerprinted twice gives the same hash.
-- A whitespace-only change in a trigger body gives the same hash.
-- The command only reads; it works on an agency database and on the routing database.
+The fingerprint does not capture table engine/default collation, generated-column expressions,
+index direction/comments, or trigger SQL_MODE. Whitespace normalization also collapses whitespace
+inside string literals in trigger and check text.
 
 ## Issue #721: module contract
 
