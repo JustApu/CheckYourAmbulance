@@ -167,8 +167,7 @@ def _scope_form(user, access):
             ).order_by("name", "id")
         ],
         "vehicles": [
-            (str(found.pk), found.display_name)
-            for found in vehicle_options(user.organization_id)
+            (str(found.pk), found.display_name) for found in vehicle_options(user.organization_id)
         ],
         "recipients": [
             (str(found.pk), found.name)

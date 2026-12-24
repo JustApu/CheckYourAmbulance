@@ -1,3 +1,4 @@
+
 """Restocking from a problem: the read-only panel and its suggestion (SPEC 10.16 INT-1, INT-3,
 INT-4, AC-55; LOT-4, MOV-5, CHK-11; issue #610)."""
 
@@ -71,9 +72,7 @@ class RestockingCase(InventoryAuditCleanup, DeficiencyCase):
                     unit=unit,
                 )
 
-            self.enterContext(
-                mock.patch.object(restocking, "problem_quantity_evidence", with_unit)
-            )
+            self.enterContext(mock.patch.object(restocking, "problem_quantity_evidence", with_unit))
         self.enterContext(test_agency_modules(BOTH_MODULES))
         self.enterContext(test_agency_modules(BOTH_MODULES, agency_id=str(self.org.pk)))
         bootstrap_inventory_access(str(self.org.pk))
@@ -366,8 +365,9 @@ class SuggestionTests(RestockingCase):
                     observed_quantity=evidence.observed_quantity,
                 )
 
-            with self.subTest(target=target), mock.patch.object(
-                restocking, "problem_quantity_evidence", lowered
+            with (
+                self.subTest(target=target),
+                mock.patch.object(restocking, "problem_quantity_evidence", lowered),
             ):
                 self.assertIsNone(restocking.suggestion(counted, self.org.pk))
         self.assertEqual(restocking.suggestion(counted, self.org.pk).quantity, 4)
@@ -543,3 +543,4 @@ class OverlappingMappingTests(RestockingCase):
         self.assertEqual(
             seed["choices"], [(f"{gowns}/{small}", "Synthetic isolation gown — GWN-1-S")]
         )
+
