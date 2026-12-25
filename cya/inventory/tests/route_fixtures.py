@@ -82,7 +82,8 @@ class InventoryIsolationFixtures:
         objects["recovery_id"] = self.agency_a_recovery(
             objects["recipient_id"], objects["asset_id"]
         )
-        objects["group_id"], objects["template_id"] = self.agency_a_issuance_policies()
+        # "template_id" is a checklist template on other routes, so this one is given by route name.
+        objects["group_id"], self.issuance_template_id = self.agency_a_issuance_policies()
         # #596: the posted return's RETURN transaction, for the transaction page route.
         from cya.inventory.models import InventoryReturn
 
@@ -126,7 +127,8 @@ class InventoryIsolationFixtures:
         """Ids for routes whose parameter name means another kind of object elsewhere.
 
         ``item_id`` is a checklist item on most routes, but the catalog item page (#580, #581)
-        takes a catalog item, so it gets one of agency A.
+        takes a catalog item, so it gets one of agency A. ``template_id`` is a checklist template,
+        but the issuance template page (#618) takes an issuance template.
         """
         from cya.inventory.models import CatalogItem
 
@@ -137,7 +139,10 @@ class InventoryIsolationFixtures:
             base_unit="each",
             kind="SERVICE",
         )
-        return {"inventory-catalog-item": {"item_id": str(item.pk)}}
+        return {
+            "inventory-catalog-item": {"item_id": str(item.pk)},
+            "inventory-issuance-template": {"template_id": str(self.issuance_template_id)},
+        }
 
     def agency_a_supplier(self):
         """One supplier of agency A (#582), for the supplier page route."""
@@ -437,7 +442,7 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-assignment": (("assignment_id", "assignment_id"),),
     "inventory-recovery": (("recovery_id", "recovery_id"),),
     "inventory-eligibility-group": (("group_id", "group_id"),),
-    "inventory-issuance-template": (("template_id", "template_id"),),
+    "inventory-issuance-template": (("template_id", "issuance_template_id"),),
     "inventory-recipient-entitlements": (("recipient_id", "recipient_id"),),
     "inventory-incident": (("incident_id", "incident_id"),),
     "inventory-property-audit": (("audit_id", "audit_id"),),
@@ -700,7 +705,7 @@ def seed_view_as_records(*, organization, crew, admin_context):
 
     return {
         "group_id": str(group.pk),
-        "template_id": str(template.pk),
+        "issuance_template_id": str(template.pk),
         "incoming_transfer_id": str(incoming.pk),
         "discrepancy_id": str(discrepancy.pk),
         "receipt_id": str(receipt.pk),
