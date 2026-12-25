@@ -22,8 +22,8 @@ from cya.inventory.dashboard import (
     validate_layout,
     validate_positioned_layout,
 )
-from cya.inventory.dashboard_preferences import get_layout, save_layout
 from cya.inventory.dashboard_data import widget_summaries
+from cya.inventory.dashboard_preferences import get_layout, save_layout
 from cya.inventory.home_views import home, save_dashboard
 from cya.inventory.models import InventoryDashboardPreference
 from cya.inventory.registry import READABLE_WHILE_OFFBOARDING, VIEW_AS_READABLE
