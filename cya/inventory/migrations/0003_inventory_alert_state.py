@@ -109,9 +109,7 @@ class Migration(migrations.Migration):
                         name="inventory_alert_state",
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(
-                            subject_key__regex="^[0-9a-f]{64}$"
-                        ),
+                        condition=models.Q(subject_key__regex="^[0-9a-f]{64}$"),
                         name="inventory_alert_subject_key",
                     ),
                     models.CheckConstraint(
