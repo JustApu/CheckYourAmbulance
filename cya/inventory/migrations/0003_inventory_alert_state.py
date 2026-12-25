@@ -12,8 +12,6 @@ are sent for the same active condition.
 SPEC IRP-1, NOT-6 (issue #602 Part B).
 """
 
-from django.db import migrations
-
 from cya.core.audit_guard_operation import SyncAuditTargetGuard
 
 TABLES = ("inventory_alert_state",)

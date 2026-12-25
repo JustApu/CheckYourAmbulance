@@ -1806,8 +1806,8 @@ def _apply_catalog(record, receipt, current, org_id):
             or CatalogVariant.objects.filter(item=row, expiry_policy__isnull=False).exists()
         ):
             raise CommandRefused("VARIANT_OVERRIDES_NEED_INVENTORY_KIND")
-        for field, value in values.items():
-            setattr(row, field, value)
+        for fname, value in values.items():
+            setattr(row, fname, value)
         row.revision += 1
         row.save(update_fields=[*values, "revision"])
         catalog._write_event(receipt, current, row, "ITEM_UPDATED", catalog.item_snapshot(row))
@@ -1855,8 +1855,8 @@ def _apply_variant(record, receipt, current, org_id):
     changed = any(getattr(row, field) != value for field, value in values.items())
     if changed:
         catalog._check_variant(org_id, item, values, variant_id=row.pk)
-        for field, value in values.items():
-            setattr(row, field, value)
+        for fname, value in values.items():
+            setattr(row, fname, value)
         row.revision += 1
         row.save(update_fields=[*values, "revision"])
         catalog._write_event(
