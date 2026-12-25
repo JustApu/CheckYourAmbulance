@@ -103,6 +103,18 @@ class QuarantineTests(LotCase):
         denied = AuditEvent.objects.filter(action="LEDGER_POST", outcome="DENIED")
         self.assertEqual(denied.count(), 2)
 
+    def test_quarantine_filter_is_permission_filtered_and_applied_before_the_limit(self):
+        self.post("RECEIPT", [self.line(self.shelf, 2, lot="ORDINARY")])
+        self.post("RECEIPT", [self.line(self.quarantine, 3, lot="QUARANTINE")])
+
+        groups, more = stock.stock_groups(self.admin, limit=1, quarantine_only=True)
+
+        self.assertFalse(more)
+        self.assertEqual(
+            [(group.location.pk, group.lot) for group in groups],
+            [(self.quarantine, "QUARANTINE")],
+        )
+
     def test_expired_stock_in_quarantine_leaves_only_by_disposition(self):
         yesterday = self.dated(-1, "OLD")
         self.post(

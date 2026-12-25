@@ -216,6 +216,17 @@ class ClassificationTests(WarningCase):
         self.assertEqual(page.count("expiring within 7 days"), 2)
         self.assertEqual(page.count("expiring within 30 days"), 1)
 
+    def test_the_expiration_filter_shows_expired_or_warning_classified_stock(self):
+        self.set_scope(scope=DEFAULT, days=[30, 7])
+        request = RequestFactory().get("/inventory/stock/", {"expiry": "attention"})
+        request.cya_user = self.admin
+        with test_agency_modules({MODULE_INVENTORY}):
+            response = stock_list(request)
+        page = response.content.decode()
+        for lot in ("D0", "D5", "D20", "OLD"):
+            self.assertIn(lot, page)
+        self.assertNotIn("D40", page)
+
 
 class CatalogPageWarningTests(WarningCase):
     def submit(self, **fields):

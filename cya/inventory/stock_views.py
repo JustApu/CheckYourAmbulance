@@ -93,6 +93,12 @@ def stock_list(request):
         return _deny(request, user)
     item_id = _id(request.GET.get("item"))
     location_id = _id(request.GET.get("location"))
+    expiry_filter = request.GET.get("expiry", "")
+    if expiry_filter not in ("", "attention"):
+        expiry_filter = ""
+    quarantine_filter = request.GET.get("quarantine", "")
+    if quarantine_filter not in ("", "only"):
+        quarantine_filter = ""
     try:
         locations = list(
             StorageLocation.objects.filter(organization_id=user.organization_id, pk__in=viewable)
@@ -108,8 +114,19 @@ def stock_list(request):
             # IAZ-5: a location the user may not view is treated as absent.
             location_id = None
         groups, more = stock.stock_groups(
-            user, item_id=item.pk if item else None, location_id=location_id
+            user,
+            item_id=item.pk if item else None,
+            location_id=location_id,
+            attention_only=expiry_filter == "attention",
+            quarantine_only=quarantine_filter == "only",
         )
+        today = stock.agency_today(user.organization)
+        if expiry_filter == "attention":
+            groups = [
+                group
+                for group in groups
+                if stock.is_expired(group.expiry, today) or group.warning_days is not None
+            ]
         here = thresholds.direct_statuses(user, groups)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("stock list unavailable (%s)", type(error).__name__)
@@ -123,7 +140,9 @@ def stock_list(request):
             "more": more,
             "locations": locations,
             "location_id": location_id,
+            "expiry_filter": expiry_filter,
+            "quarantine_filter": quarantine_filter,
             "item": item,
-            "today": stock.agency_today(user.organization),
+            "today": today,
         },
     )

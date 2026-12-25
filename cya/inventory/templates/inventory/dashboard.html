@@ -1,0 +1,62 @@
+{% extends "shell/base.html" %}
+{% block main_class %} class="main-wide"{% endblock %}
+{% block page_heading %}<h1>Inventory</h1>{% endblock %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if request.GET.saved %}<p class="save-state save-state-saved" role="status">Your dashboard was saved.</p>{% endif %}
+{% if audits_due %}<p class="save-state" role="status">{{ audits_due }} property audit{{ audits_due|pluralize }} due.</p>{% endif %}
+{% if not unavailable %}
+{% for widget in widgets %}
+<section class="dashboard-widget" aria-labelledby="dashboard-{{ widget.key }}">
+  <h2 id="dashboard-{{ widget.key }}">{{ widget.label }}</h2>
+  {% if widget.summary %}<p>{{ widget.summary }}</p>{% endif %}
+  {% if widget.key == "quick_actions" %}
+  <ul class="admin-cards">
+  {% for action in quick_actions %}
+    <li><a class="admin-card" href="{% url action.url_name %}"><span class="admin-card-title">{{ action.label }}</span></a></li>
+  {% empty %}
+    <li>No quick actions are available.</li>
+  {% endfor %}
+  </ul>
+  {% elif widget.url_name %}
+  <p><a href="{% url widget.url_name %}{% if widget.url_query %}?{{ widget.url_query }}{% endif %}">View {{ widget.label|lower }}</a></p>
+  {% if widget.key == "quarantine_holds" %}<p><a href="{% url 'inventory-holds' %}">Review holds</a></p>{% endif %}
+  {% endif %}
+</section>
+{% empty %}
+<p>No inventory dashboard widgets are available to you.</p>
+{% endfor %}
+<details>
+  <summary>Arrange or hide dashboard widgets</summary>
+  <form method="post" action="{% url 'inventory-dashboard-save' %}">
+    {% csrf_token %}
+    <input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <fieldset>
+      <legend>Choose each widget's position and whether it is shown</legend>
+      {% for control in layout_controls %}
+      <div>
+        <label for="position-{{ control.widget.key }}">Position for {{ control.widget.label }}</label>
+        <input id="position-{{ control.widget.key }}" name="position-{{ control.widget.key }}" type="number" min="1" max="{{ layout_controls|length }}" step="1" value="{{ control.position }}" required>
+        <label><input type="checkbox" name="hidden" value="{{ control.widget.key }}"{% if control.hidden %} checked{% endif %}> Hide {{ control.widget.label }}</label>
+      </div>
+      {% endfor %}
+    </fieldset>
+    <button type="submit" class="button">Save dashboard layout</button>
+  </form>
+</details>
+<details>
+  <summary>Browse all Inventory pages</summary>
+  {% for group in groups %}
+  <section class="admin-group" aria-labelledby="admin-group-{{ group.key }}">
+    <h2 id="admin-group-{{ group.key }}">{{ group.label }}</h2>
+    <p class="muted">{{ group.summary }}</p>
+    <ul class="admin-cards">
+    {% for link in group.links %}
+      <li><a href="{% url link.url_name %}" class="admin-card"><span class="admin-card-title">{{ link.label }}</span> <span class="admin-card-text">{{ link.description|capfirst }}</span></a></li>
+    {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</details>
+{% endif %}
+{% endblock %}

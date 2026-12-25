@@ -5618,6 +5618,30 @@ class SavedFilter(models.Model):
 SavedReport = SavedFilter
 
 
+class InventoryDashboardPreference(models.Model):
+    """One user's saved Inventory dashboard layout (IRP-2, issue #603).
+
+    The layout is a presentation preference only. Every read filters it through current
+    permissions, so it can never grant access to a widget or its destination.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    layout = models.JSONField(default=dict)
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "inventory_dashboard_preference"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_dash_pref_org_id"),
+            models.UniqueConstraint(fields=["organization", "user"], name="inv_dash_pref_org_user"),
+        ]
+
+    def __str__(self):
+        return f"InventoryDashboardPreference {self.user_id}"
+
+
 # Archive and legal holds (SPEC 10.12 IRP-5, IRP-6, issue #606). Nothing is moved or deleted: a
 # record is archived while its latest archive event is ARCHIVED, which only takes it off the
 # day-to-day lists. Rules, events and holds are all append-only.
