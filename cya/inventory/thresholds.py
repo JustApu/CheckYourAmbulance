@@ -38,7 +38,7 @@ the stock groups first-expiry/first-received. What transfers cannot cover become
 an agency threshold is only ever bought. Only thresholds the user may view stock for are served,
 and only sources the user may draft that transfer from (IAZ-5), both decided before the pass, so
 a hidden source never uses surplus a shown row could have used. Nothing is created or sent:
-transfer rows link to a prefilled new-transfer page, and notifications are #602's.
+transfer rows link to a prefilled new-transfer page, and alerts are sent by condition_notices.
 """
 
 import datetime

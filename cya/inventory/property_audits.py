@@ -35,7 +35,8 @@ assignment event or incident of the same subject, linked), or no action, with a 
 discrepancy does (IAZ-2). Nothing here reassigns, moves, returns or writes off anything (PROP-11).
 
 **Schedules** (``PROPERTY_AUDIT_SCHEDULE_SET`` and ``_STOP``) recur every N days, weeks or months
-from an anchor date, one per scope. Due and overdue are derived on read; reminders are #602.
+from an anchor date, one per scope. Due and overdue are derived on read; condition_notices
+sends the reminders.
 
 Kept apart from possession verification (PROP-8, #614): nothing here reads or writes
 acknowledgments, and a finding is never a recipient's confirmation.

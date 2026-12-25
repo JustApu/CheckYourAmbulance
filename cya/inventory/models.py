@@ -4730,7 +4730,7 @@ class PropertyAuditSchedule(models.Model):
 
     One schedule per scope: the rules migration adds a stored generated ``scope_key`` over the
     scope columns, unique in the agency, so setting a scope again changes its schedule. Next due is
-    derived on read from the anchor and the last audit opened from it; reminders are #602.
+    derived on read from the anchor and the last audit opened from it; condition_notices reminds.
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
