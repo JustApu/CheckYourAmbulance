@@ -735,6 +735,22 @@ class StoreCheckTests(HealthyStore):
         )
         self.assert_fails(self.check(), "1 hidden or older versions under binlog/")
 
+    def test_a_log_shipped_between_the_listings_is_not_a_hidden_version(self):
+        self.build()
+        (self.dir / "arriving").mkdir()
+        (self.dir / "arriving" / log_name(999, NOW)).write_text("synthetic\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("hidden=0", result.stdout)
+
+    def test_a_log_pruned_during_the_run_is_not_a_hidden_version(self):
+        self.build()
+        name = sorted(self.keys("binlog"))[-1].rpartition("/")[2]
+        (self.dir / "pruned-after-versions").write_text(name + "\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("hidden=0", result.stdout)
+
     def test_a_gap_in_the_log_chain_fails(self):
         self.build()
         victim = next(k for k in self.keys("binlog") if ".001100--" in k)
