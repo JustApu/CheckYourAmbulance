@@ -19,12 +19,6 @@
   </ul>
   {% elif widget.url_name %}
   <p><a href="{% url widget.url_name %}{% if widget.url_query %}?{{ widget.url_query }}{% endif %}">View {{ widget.label|lower }}</a></p>
-  {% else %}
-  <ul>
-  {% for item in widget.items %}<li><a href="{{ item.url }}">{{ item.label }}</a></li>{% empty %}
-    <li>No recent activity is available.</li>
-  {% endfor %}
-  </ul>
   {% endif %}
 </section>
 {% empty %}

@@ -5634,12 +5634,8 @@ class InventoryDashboardPreference(models.Model):
     class Meta:
         db_table = "inventory_dashboard_preference"
         constraints = [
-            models.UniqueConstraint(
-                fields=["organization", "id"], name="inv_dash_pref_org_id"
-            ),
-            models.UniqueConstraint(
-                fields=["organization", "user"], name="inv_dash_pref_org_user"
-            ),
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_dash_pref_org_id"),
+            models.UniqueConstraint(fields=["organization", "user"], name="inv_dash_pref_org_user"),
         ]
 
     def __str__(self):

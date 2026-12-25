@@ -10,8 +10,8 @@ from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory.dashboard import (
-    InvalidDashboardLayout,
     WIDGET_BY_KEY,
+    InvalidDashboardLayout,
     available_quick_actions,
     available_widget_keys,
     default_layout,
@@ -49,12 +49,12 @@ class DashboardLayoutTests(SimpleTestCase):
         user = object()
         with (
             patch("cya.inventory.dashboard_data.stock.stock_groups", return_value=(groups, False)),
-            patch(
-                "cya.inventory.dashboard_data.discrepancies.visible_discrepancies"
-            ) as visible,
+            patch("cya.inventory.dashboard_data.discrepancies.visible_discrepancies") as visible,
         ):
             visible.return_value.count.return_value = 4
-            summaries = widget_summaries(user, {"can_view_stock": True})
+            summaries = widget_summaries(
+                user, {"can_view_stock": True, "can_view_discrepancies": True}
+            )
         self.assertEqual(
             summaries,
             {
@@ -69,11 +69,27 @@ class DashboardLayoutTests(SimpleTestCase):
             show_archived=False,
         )
 
+    def test_discrepancy_summary_uses_its_own_widget_permission(self):
+        user = object()
+        with patch(
+            "cya.inventory.dashboard_data.discrepancies.visible_discrepancies"
+        ) as visible:
+            visible.return_value.count.return_value = 2
+            summaries = widget_summaries(
+                user,
+                {"can_view_discrepancies": True},
+                widget_keys=("discrepancies",),
+            )
+        self.assertEqual(summaries, {"discrepancies": "2 active discrepancies."})
+        visible.assert_called_once_with(
+            user,
+            statuses=("OPEN", "INVESTIGATING"),
+            show_archived=False,
+        )
+
     def test_hidden_finance_widget_does_not_load_valuation(self):
         with patch("cya.inventory.dashboard_data.costs.valuation") as valuation:
-            summaries = widget_summaries(
-                object(), {"can_view_value": True}, widget_keys=()
-            )
+            summaries = widget_summaries(object(), {"can_view_value": True}, widget_keys=())
         self.assertEqual(summaries, {})
         valuation.assert_not_called()
 
@@ -104,14 +120,19 @@ class DashboardLayoutTests(SimpleTestCase):
 
     def test_quick_actions_follow_the_existing_page_permissions(self):
         self.assertEqual(
-            [(row.label, row.url_name) for row in available_quick_actions({"can_count": True})],
+            [
+                (row.label, row.url_name)
+                for row in available_quick_actions({"can_count_workflow": True})
+            ],
             [("Spot count", "inventory-count-spot")],
         )
         self.assertEqual(available_quick_actions({}), ())
 
     def test_default_widgets_follow_current_permissions(self):
         self.assertEqual(
-            available_widget_keys({"can_view_stock": True, "can_count": True}),
+            available_widget_keys(
+                {"can_view_stock": True, "can_count": True, "can_count_workflow": True}
+            ),
             ("quick_actions", "stock_levels", "expiry", "counts"),
         )
         self.assertEqual(
@@ -143,9 +164,7 @@ class DashboardLayoutTests(SimpleTestCase):
             ("inventory-reports", "report=user_activity&run=1"),
         )
         self.assertNotIn("recent_activity", available_widget_keys({"can_view_stock": True}))
-        self.assertIn(
-            "recent_activity", available_widget_keys({"can_manage_destinations": True})
-        )
+        self.assertIn("recent_activity", available_widget_keys({"can_manage_destinations": True}))
 
     def test_quick_actions_widget_is_available_for_every_action_permission(self):
         for permission in (
@@ -171,6 +190,7 @@ class DashboardLayoutTests(SimpleTestCase):
         permissions = {
             "can_view_stock": True,
             "can_transfer": True,
+            "can_manage_stock": True,
             "can_manage_destinations": True,
         }
         saved = {
@@ -230,7 +250,9 @@ class DashboardLayoutTests(SimpleTestCase):
     def test_new_available_widgets_are_appended_to_a_older_saved_order(self):
         saved = {"order": ["stock_levels"], "hidden": ["expiry"]}
         self.assertEqual(
-            rendered_layout({"can_view_stock": True, "can_transfer": True}, saved),
+            rendered_layout(
+                {"can_view_stock": True, "can_transfer": True, "can_manage_stock": True}, saved
+            ),
             ["stock_levels", "quick_actions", "transfers"],
         )
 
@@ -262,6 +284,7 @@ class DashboardLayoutTests(SimpleTestCase):
         permissions = {
             "can_view_stock": True,
             "can_transfer": True,
+            "can_manage_stock": True,
             "can_manage_destinations": True,
         }
         positions = {
@@ -319,14 +342,15 @@ class DashboardPreferenceCommandTests(CatalogCase):
 
     def save(self, *, actor=None, positions=None, hidden=None, context=None):
         actor = actor or self.crew
-        return save_layout(
-            organization_id=str(self.org.pk),
-            actor_id=str(actor.pk),
-            permissions=self.permissions,
-            positions=self.positions() if positions is None else positions,
-            hidden=[] if hidden is None else hidden,
-            context=self.context(actor) if context is None else context,
-        )
+        with test_agency_modules({INVENTORY}):
+            return save_layout(
+                organization_id=str(self.org.pk),
+                actor_id=str(actor.pk),
+                permissions=self.permissions,
+                positions=self.positions() if positions is None else positions,
+                hidden=[] if hidden is None else hidden,
+                context=self.context(actor) if context is None else context,
+            )
 
     def test_layout_is_saved_per_user_and_audited(self):
         self.save(hidden=["expiry"])

@@ -2,7 +2,6 @@
 
 from django.db import migrations
 
-
 TABLE = "inventory_dashboard_preference"
 FK = "cya_inventory_dashboard_preference_user_org_fk"
 UUID = "cya_inventory_dashboard_preference_uuid"

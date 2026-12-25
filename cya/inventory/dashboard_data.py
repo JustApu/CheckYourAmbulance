@@ -17,9 +17,7 @@ def widget_summaries(user, permissions, widget_keys=None):
         return selected is None or key in selected
 
     result = {}
-    if permissions.get("can_view_stock") and (
-        wanted("stock_levels") or wanted("expiry") or wanted("discrepancies")
-    ):
+    if permissions.get("can_view_stock") and (wanted("stock_levels") or wanted("expiry")):
         if wanted("stock_levels"):
             groups, more = stock.stock_groups(user, limit=200)
             result["stock_levels"] = (
@@ -27,22 +25,19 @@ def widget_summaries(user, permissions, widget_keys=None):
                 f"{sum(group.quantity for group in groups)} units in the displayed groups."
             )
         if wanted("expiry"):
-            attention, more_attention = stock.stock_groups(
-                user, limit=200, attention_only=True
-            )
+            attention, more_attention = stock.stock_groups(user, limit=200, attention_only=True)
             result["expiry"] = (
                 f"{_count_text(len(attention), more_attention)} expiring or expired stock groups."
             )
-        if wanted("discrepancies"):
-            active_discrepancies = discrepancies.visible_discrepancies(
-                user, statuses=("OPEN", "INVESTIGATING"), show_archived=False
-            )
-            result["discrepancies"] = f"{active_discrepancies.count()} active discrepancies."
+
+    if wanted("discrepancies") and permissions.get("can_view_discrepancies"):
+        active_discrepancies = discrepancies.visible_discrepancies(
+            user, statuses=("OPEN", "INVESTIGATING"), show_archived=False
+        )
+        result["discrepancies"] = f"{active_discrepancies.count()} active discrepancies."
 
     if wanted("transfers") and permissions.get("can_transfer"):
-        in_transit, more = transfers.visible_transfers(
-            user, "IN_TRANSIT", show_archived=False
-        )
+        in_transit, more = transfers.visible_transfers(user, "IN_TRANSIT", show_archived=False)
         incoming, more_incoming = transfers.incoming_transfers(user)
         result["transfers"] = (
             f"{_count_text(len(in_transit), more)} transfers in transit; "
@@ -57,9 +52,7 @@ def widget_summaries(user, permissions, widget_keys=None):
         states, _visibility = thresholds.states_for(user)
         below_minimum = sum(state.status == thresholds.BELOW_MINIMUM for state in states)
         below_target = sum(state.status == thresholds.BELOW_TARGET for state in states)
-        result["replenishment"] = (
-            f"{below_minimum} below minimum; {below_target} below target."
-        )
+        result["replenishment"] = f"{below_minimum} below minimum; {below_target} below target."
 
     if wanted("quarantine_holds") and permissions.get("can_hold"):
         access = Access(user)

@@ -67,13 +67,9 @@ WIDGETS = (
         ("can_view_discrepancies",),
         "inventory-discrepancies",
     ),
-    Widget(
-        "transfers", "Transfers", ("can_transfer",), "inventory-transfers", "show=in_transit"
-    ),
+    Widget("transfers", "Transfers", ("can_transfer",), "inventory-transfers", "show=in_transit"),
     Widget("counts", "Counts", ("can_count",), "inventory-counts", "show=open"),
-    Widget(
-        "replenishment", "Replenishment", ("can_view_thresholds",), "inventory-replenishment"
-    ),
+    Widget("replenishment", "Replenishment", ("can_view_thresholds",), "inventory-replenishment"),
     Widget("quarantine_holds", "Quarantine and holds", ("can_hold",), "inventory-holds"),
     Widget("finance", "Stock value", ("can_view_value",), "inventory-value"),
     Widget(
