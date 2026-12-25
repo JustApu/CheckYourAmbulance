@@ -169,7 +169,8 @@ def archive_settings(request):
     if request.method == "POST":
         command = _command(request, user)
         if command is None:
-            error, status = REFUSALS["INVALID_MONTHS"], 400
+            is_rule = request.POST.get("action") == "rule"
+            error, status = REFUSALS["INVALID_MONTHS"] if is_rule else INVALID_REQUEST, 400
         else:
             error, refused, _result = _run(request, user, command, REFUSALS)
             if refused == 403:

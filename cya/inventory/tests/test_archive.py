@@ -7,6 +7,7 @@ from unittest import mock
 from django.core.management import call_command
 from django.db import DatabaseError, transaction
 from django.test import RequestFactory
+from django.urls import reverse
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
@@ -134,6 +135,26 @@ class RuleAndJobTests(ArchiveCase):
         ):
             call_command("archive_inventory_records", stdout=output)
         self.assertIn(f"{self.org.pk}: archived=1 skipped=0", output.getvalue())
+
+    def test_every_record_type_has_a_page_and_the_job_can_search_it(self):
+        for record_type, spec in archive.TYPES.items():
+            with self.subTest(record_type=record_type):
+                self.assertTrue(reverse(spec.url_name, args=[str(new_id())]))
+                self.rule(1, record_type=record_type)
+        self.assertEqual(self.job().archived, 0)
+
+    def test_records_with_open_work_do_not_keep_newer_ones_waiting(self):
+        group = self.stock(2)
+        first, short = self.draft(2, group), self.draft(2, group)
+        self.submit(first)
+        self.submit(short)  # an overdraw discrepancy, older than the next withdrawal
+        newer = self.posted()
+        self.rule(1)
+        with test_agency_modules({INVENTORY}):
+            for _run in range(2):
+                archive.run_job(str(self.org.pk), now=later(), limit=1)
+        self.assertEqual(set(self.listed()), {short})
+        self.assertIn(newer, self.listed(show_archived=True))
 
     def test_months_are_calendar_months(self):
         end_of_march = datetime.datetime(2026, 3, 31, 12, tzinfo=datetime.UTC)

@@ -94,7 +94,7 @@ TYPES = {
         "Property incidents", PropertyIncident, "inventory-incident", ("RESOLVED",)
     ),
     "AUDIT": RecordType(
-        "Property audits", PropertyAudit, "inventory-audit", ("CANCELLED", "RECONCILED")
+        "Property audits", PropertyAudit, "inventory-property-audit", ("CANCELLED", "RECONCILED")
     ),
 }
 assert tuple(TYPES) == ARCHIVE_RECORD_TYPES
@@ -504,9 +504,9 @@ def due(organization_id, record_type, after_months, now):
     return (
         finished(organization_id, record_type)
         .exclude(Exists(touched))
-        .annotate(finished_at=Max("events__recorded_at"))
-        .filter(finished_at__lte=months_before(now, after_months))
-        .order_by("finished_at", "pk")
+        .annotate(last_event_at=Max("events__recorded_at"))
+        .filter(last_event_at__lte=months_before(now, after_months))
+        .order_by("last_event_at", "pk")
     )
 
 
@@ -535,7 +535,6 @@ def _job_archive(organization_id, kind, record_id):
 class JobReport:
     archived: int = 0
     skipped: int = 0
-    errors: int = 0
 
 
 def run_job(organization_id, *, now=None, limit=MAX_PER_TYPE):
@@ -552,7 +551,7 @@ def run_job(organization_id, *, now=None, limit=MAX_PER_TYPE):
         done = 0
         held = _holds(organization_id, kind).values_list("record_id", flat=True)
         rows = due(organization_id, kind, rule.after_months, now).exclude(pk__in=list(held))
-        for record_id in [str(pk) for pk in rows.values_list("pk", flat=True)[: limit * 5]]:
+        for record_id in [str(pk) for pk in rows.values_list("pk", flat=True)]:
             if done >= limit:
                 break
             record = TYPES[kind].model.objects.get(organization_id=organization_id, pk=record_id)

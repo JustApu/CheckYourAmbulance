@@ -39,7 +39,7 @@ The record ID is the last part of the record's page address.
 
 ## The job
 
-`cya-archive-inventory-records.timer` runs `for_agencies --all-agencies -- archive_inventory_records` daily, only in agencies with Inventory. Each record is archived by its own audited command under the agency lock, which checks eligibility and holds again. A run archives at most 200 records of each type (`--limit`); the rest wait for the next run, so an interrupted or repeated run is safe. Held records and records with open work are counted as `skipped`. There is no dry run: a record archived by mistake is restored from the settings page.
+`cya-archive-inventory-records.timer` runs `for_agencies --all-agencies -- archive_inventory_records` daily, only in agencies with Inventory. Each record is archived by its own audited command under the agency lock, which checks eligibility and holds again. A run archives at most 200 records of each type (`--limit`); the rest wait for the next run, so an interrupted or repeated run is safe. Held records are left out of a run; records with open work are counted as `skipped` and looked at again on the next run. There is no dry run: a record archived by mistake is restored from the settings page.
 
 ## Limits
 
