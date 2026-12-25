@@ -646,22 +646,24 @@ def next_period(policy, start, resumed_on=None):
 def next_step(org, facts, state, policies, today, resumed_on):
     """What the job writes now for one assignment and need: ``(event type, values)`` or None."""
     request = state.request
-    if state.open and state.missed is None and today > request.due_on:
-        silent = resumed_on is not None and request.due_on < resumed_on
-        return "MISSED", {"notify": not silent}
+    found = None
     if state.need == POSSESSION:
         item = facts.row.item if facts.row.asset_id is None else facts.row.asset.item
         found = policies.for_item(item)
         if found is None:
+            # Checked before the deadline: what nobody requires any more was not missed.
             return ("CLOSED", {}) if state.open else None
-        if facts.outstanding and (not state.open or state.missed is not None):
-            start = max(facts.since, stock.agency_today(org, found.since))
-            if request is not None:
-                start = max(start, request.occurred_on)
-            if today >= next_period(found.policy, start, resumed_on):
-                policy = found.policy
-                terms = _request_terms(today, policy.respond_days, policy.reminder_days)
-                return "REQUESTED", {"policy": policy, **terms}
+    if state.open and state.missed is None and today > request.due_on:
+        silent = resumed_on is not None and request.due_on < resumed_on
+        return "MISSED", {"notify": not silent}
+    if found is not None and facts.outstanding and (not state.open or state.missed is not None):
+        start = max(facts.since, stock.agency_today(org, found.since))
+        if request is not None:
+            start = max(start, request.occurred_on)
+        if today >= next_period(found.policy, start, resumed_on):
+            policy = found.policy
+            terms = _request_terms(today, policy.respond_days, policy.reminder_days)
+            return "REQUESTED", {"policy": policy, **terms}
     if state.open:
         last = state.last_notice if resumed_on is None else max(state.last_notice, resumed_on)
         if today >= last + datetime.timedelta(days=request.reminder_days):
@@ -699,6 +701,14 @@ def _write(org_id, facts, state, event_type, values, today):
         latest = assignments.latest_event(row)
         if event_type == "REQUESTED" and not is_outstanding(latest):
             raise CommandRefused("STALE_REVISION")
+        if state.need == POSSESSION:
+            # The policy may have changed since the pass read it.
+            item = row.item if row.asset_id is None else row.asset.item
+            found = Policies(org_id, POSSESSION).for_item(item)
+            if (found is None) != (event_type == "CLOSED"):
+                raise CommandRefused("STALE_REVISION")
+            if event_type == "REQUESTED" and found.policy.pk != values["policy"].pk:
+                raise CommandRefused("STALE_REVISION")
 
         def apply(receipt, actor):
             _step(receipt, actor, row, current, event_type, **{"occurred_on": today, **values})

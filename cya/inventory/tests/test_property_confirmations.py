@@ -499,6 +499,37 @@ class PossessionTests(ConfirmationCase):
         self.assertEqual(self.run_pass(90), confirmations.ConfirmationReport())
         self.assertEqual(self.steps(assignment_id, POSSESSION), ["REQUESTED", "CLOSED"])
 
+    def test_a_request_whose_policy_was_removed_is_closed_not_missed(self):
+        self.set_policy(POSSESSION)
+        assignment_id = self.give()
+        self.run_pass(30)
+        self.set_policy(POSSESSION, policy="NONE")
+        # The job does not run again until the deadline has passed.
+        report = self.run_pass(60)
+        self.assertEqual((report.closed, report.missed), (1, 0))
+        self.assertEqual(self.steps(assignment_id, POSSESSION), ["REQUESTED", "CLOSED"])
+        self.assertFalse(
+            NotificationOutbox.objects.filter(
+                event_type="inventory.property_confirmation_missed"
+            ).exists()
+        )
+
+    def test_a_policy_removed_during_the_pass_writes_no_missed_step(self):
+        self.set_policy(POSSESSION)
+        assignment_id = self.give()
+        self.run_pass(30)
+        write = confirmations._write
+
+        def remove_first(*args):
+            self.set_policy(POSSESSION, policy="NONE")
+            return write(*args)
+
+        with mock.patch.object(confirmations, "_write", side_effect=remove_first):
+            report = self.run_pass(60)
+        self.assertEqual((report.skipped, report.missed), (1, 0))
+        self.assertEqual(self.steps(assignment_id, POSSESSION), ["REQUESTED"])
+        self.assertEqual(self.run_pass(60).closed, 1)
+
     def test_a_quantity_is_confirmed_while_any_is_outstanding(self):
         item_id = self.create_item(
             **{**MONITOR, "internal_id": "VEST-614", "name": "Vest", "tracking_mode": "RETURNABLE"}

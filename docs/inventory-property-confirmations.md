@@ -36,7 +36,7 @@ Each need has its own append-only history per assignment, `property_acknowledgme
 | `REMINDED` | The job | A reminder, each interval after the last notice, until it is confirmed or closed |
 | `MISSED` | The job | The due date passed. The request stays open. |
 | `CONFIRMED` | `confirm` | A late confirmation follows the missed one, and both are kept |
-| `CLOSED` | The return or permanent issue of the property (only possession verification for a permanent issue), or the job when a possession policy was removed | No longer needed |
+| `CLOSED` | The return or permanent issue of the property (only possession verification for a permanent issue), or the job when a possession policy was removed | No longer needed. A request whose policy was removed is closed, not recorded as missed, even if its deadline has passed when the job runs. |
 | `EXEMPTED` | `set_acknowledgment` | Staff exempted this assignment, with a reason |
 
 If a possession request is still unanswered when the next period begins, a new request replaces it; the missed one stays in the history and can no longer be confirmed.
@@ -55,7 +55,7 @@ A linked user whose account is inactive cannot sign in, so their request stays o
 `request_property_confirmations` runs hourly (`deploy/rocky9/cya-property-confirmations.timer`, at 35 minutes past) through `for_agencies`, only for agencies with Inventory. Dates are in the agency's time zone. For each open assignment and need it writes at most one step per pass, each as its own audited worker command (`PROPERTY_CONFIRMATION_JOB`), with its notices in the same transaction. A pass writes at most `--limit` steps (50); the rest wait for the next.
 
 - It is **idempotent**: what is due is read from the history, so a repeated or interrupted run neither repeats nor loses a step.
-- A step is written only if the history is still what the pass read, under the lock every property command takes. If someone confirmed meanwhile, the step is counted as `skipped`.
+- A step is written only if the history, and for possession verification the policy, is still what the pass read, under the lock every property command takes. If someone confirmed meanwhile, the step is counted as `skipped`.
 - One assignment's failure is logged and counted as an error and the others still run; the command then exits with an error, and the step is tried again on the next pass.
 - After a long gap it opens one possession request, not one per missed period.
 - **Inventory switched off and on again (INVM-5):** nothing is created for the time it was off. A deadline that passed meanwhile is recorded as missed without a notice, reminders count from the day it came back, and a possession period that ended meanwhile is skipped.
