@@ -9,6 +9,11 @@
     <option value="">All locations you may view</option>
     {% for location in locations %}<option value="{{ location.pk }}"{% if location_id == location.pk|stringformat:"s" %} selected{% endif %}>{{ location.name }}{% if location.kind == "QUARANTINE" %} (quarantine){% endif %}</option>{% endfor %}
   </select>
+  <label for="stock-expiry">Expiration</label>
+  <select id="stock-expiry" name="expiry">
+    <option value=""{% if not expiry_filter %} selected{% endif %}>All expiration dates</option>
+    <option value="attention"{% if expiry_filter == "attention" %} selected{% endif %}>Expired or expiring</option>
+  </select>
   {% if item %}<input type="hidden" name="item" value="{{ item.pk }}">{% endif %}
   <button type="submit" class="button">Show</button></p>
 </form>

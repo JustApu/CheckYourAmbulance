@@ -19,6 +19,7 @@ from types import MappingProxyType
 ROUTES = frozenset(
     {
         "inventory-home",
+        "inventory-dashboard-save",  # issue #603: POST-only owner preference command
         # Location history is readable as the target user; the management view refuses every
         # mutation under view-as and offboarding through the request effect guard.
         "location-manage",
@@ -430,6 +431,7 @@ APPEND_ONLY_TABLES = frozenset(
 )
 MUTABLE_TABLES = frozenset(
     {
+        "inventory_dashboard_preference",  # issue #603: audited per-user dashboard layout
         "storage_location",  # issue #578: audited current location projection (SPEC 10.4 STO-1)
         "catalog_item",  # issue #580: shared catalog items (SPEC 10.6 CAT-1)
         "catalog_variant",  # issue #580: item variants (SPEC 10.6 CAT-2)
@@ -481,6 +483,7 @@ VERSIONED_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "inventory_dashboard_preference",
     "possession_verification",
     "property_acknowledgment",
     "property_confirmation_policy",

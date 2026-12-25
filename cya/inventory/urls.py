@@ -40,6 +40,11 @@ from cya.inventory import withdrawal_views as inventory_withdrawal_views
 
 urlpatterns = [
     path("", inventory_home_views.home, name="inventory-home"),
+    path(
+        "dashboard/save/",
+        inventory_home_views.save_dashboard,
+        name="inventory-dashboard-save",
+    ),
     path("imports/", inventory_import_views.import_page, name="inventory-import"),
     path(
         "imports/templates/",

@@ -20,11 +20,11 @@ import datetime
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from cya.inventory.access import current_entries, current_role_ids, resolve_access
-from cya.inventory.models import StockBalance, StorageLocation
+from cya.inventory.models import CatalogItem, StockBalance, StorageLocation
 
 EXPIRED = "EXPIRED"
 HELD = "HELD"
@@ -163,11 +163,14 @@ def viewable_location_ids(user):
     return _Locations(user).viewable()
 
 
-def stock_groups(user, *, item_id=None, location_id=None, today=None, limit=MAX_GROUPS):
+def stock_groups(
+    user, *, item_id=None, location_id=None, today=None, limit=MAX_GROUPS, attention_only=False
+):
     """The stock groups a user may see, with stock, in display order (IAZ-5).
 
     Ordered by item, variant, location name, expiration date (soonest first, none last) and lot.
-    Returns at most ``limit`` groups and whether more exist.
+    Returns at most ``limit`` groups and whether more exist. ``attention_only`` filters expired or
+    warning-classified stock before applying the bound, using each item's active warning window.
     """
     locations = _Locations(user)
     allowed = locations.viewable()
@@ -179,6 +182,28 @@ def stock_groups(user, *, item_id=None, location_id=None, today=None, limit=MAX_
     )
     if item_id is not None:
         rows = rows.filter(item_id=item_id)
+    if attention_only:
+        # Filter before paging by each item's exact longest warning interval. Grouping the
+        # intervals keeps the query bounded by the configured 1..365-day range, not item count.
+        default_days = warning_intervals(user.organization_id)
+        candidates = CatalogItem.objects.filter(
+            organization_id=user.organization_id, kind="INVENTORY"
+        )
+        if item_id is not None:
+            candidates = candidates.filter(pk=item_id)
+        item_days = candidates.values_list("pk", "expiry_warning_days")
+        by_maximum = {}
+        for catalog_id, override in item_days:
+            effective = default_days if override is None else override
+            if effective:
+                by_maximum.setdefault(max(effective), []).append(catalog_id)
+        attention = Q(expiry__lt=today)
+        for maximum, catalog_ids in by_maximum.items():
+            attention |= Q(
+                item_id__in=catalog_ids,
+                expiry__range=(today, today + datetime.timedelta(days=maximum)),
+            )
+        rows = rows.filter(attention)
     rows = list(
         rows.select_related("item", "variant", "location").order_by(
             "item__name",

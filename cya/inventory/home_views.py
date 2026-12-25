@@ -1,13 +1,23 @@
-"""The inventory landing page (moved from cya.shell.views by issue #692)."""
+"""The Inventory landing page and permission-aware dashboard (issue #603)."""
+
+import logging
+import uuid
 
 from django.db import DatabaseError
-from django.shortcuts import render
+from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 
 from cya.accounts.returns import sign_in_redirect
+from cya.authorization.backend import AuthorizationUnavailable
+from cya.core.audit_commands import CommandDenied, CommandRefused, OutcomeUnknown, RetryLater
+from cya.core.audit_transactions import AuditPersistenceFailure
 from cya.shell import navigation
 from cya.shell.views import deny_section
+from tools.command_identity import human_operation_id
+
+logger = logging.getLogger(__name__)
 
 # Inventory's landing-page entries. Each names the context flag that decides whether the user may
 # see it; None means the destination is available to everyone who may open Inventory. The pages
@@ -305,7 +315,19 @@ INVENTORY_GROUPS = (
 @never_cache
 @require_GET
 def home(request):
-    """Render the permission-filtered inventory landing page."""
+    """Render the Inventory dashboard without allowing writes through the read route."""
+    return _home(request)
+
+
+@never_cache
+@require_POST
+def save_dashboard(request):
+    """Save the signed-in user's layout through the separately guarded write route."""
+    return _home(request)
+
+
+def _home(request):
+    """Render the permission-filtered Inventory dashboard and feature directory."""
     user = request.cya_user
     if user is None:
         return sign_in_redirect(request)
@@ -352,6 +374,13 @@ def home(request):
         )
         can_view_value = bool(_financial_locations(user)) or allowed_at_root(user, "financial_view")
         can_view_discrepancies = can_view_stock
+        can_manage_stock = access.anywhere("manage_stock") or allowed_at_root(user, "manage_stock")
+        can_start_withdrawal = access.anywhere("withdraw") or allowed_at_root(user, "withdraw")
+        can_adjust = access.anywhere("adjust") or allowed_at_root(user, "adjust")
+        can_count_workflow = any(
+            access.may("manage_stock", location_id) and access.may("view_stock", location_id)
+            for location_id in access.active
+        )
         viewer = Viewer(user)
         can_scan = viewer.may_scan()
         # Labels have their own narrower page gate: catalog, storage management or stock viewing.
@@ -426,7 +455,7 @@ def home(request):
             location_path=(None,),
             entries=inventory_entries,
         ).allowed or access.anywhere("manage_storage")
-    except (DatabaseError, ValueError):
+    except (AuthorizationUnavailable, DatabaseError, ValueError):
         can_manage_access = can_use_catalog = can_use_directory = False
         can_view_stock = can_view_value = can_view_discrepancies = can_scan = can_receive = False
         can_use_property = can_use_property_audits = False
@@ -438,6 +467,8 @@ def home(request):
         can_import = can_export = False
         can_view_reports = False
         can_manage_storage_locations = False
+        can_manage_stock = can_start_withdrawal = can_adjust = False
+        can_count_workflow = False
     permissions = {
         "can_manage_inventory_access": can_manage_access,
         "can_use_catalog": can_use_catalog,
@@ -446,6 +477,10 @@ def home(request):
         "can_view_stock_workflows": can_view_stock_workflows,
         "can_view_value": can_view_value,
         "can_receive": can_receive,
+        "can_manage_stock": can_manage_stock,
+        "can_start_withdrawal": can_start_withdrawal,
+        "can_adjust": can_adjust,
+        "can_count_workflow": can_count_workflow,
         "can_withdraw": can_withdraw,
         "can_transfer": can_transfer,
         "can_return": can_return,
@@ -465,6 +500,73 @@ def home(request):
         "can_view_reports": can_view_reports,
         "can_manage_storage_locations": can_manage_storage_locations,
     }
+    from cya.inventory import dashboard, dashboard_data, dashboard_preferences
+
+    error = None
+    operation_id = str(uuid.uuid4())
+    if request.method == "POST":
+        try:
+            operation_id = str(human_operation_id(request.POST.get("operation_id", "")))
+            positions = {
+                key: request.POST.get(f"position-{key}", "")
+                for key in dashboard.available_widget_keys(permissions)
+            }
+            dashboard_preferences.save_layout(
+                organization_id=str(user.organization_id),
+                actor_id=str(user.pk),
+                permissions=permissions,
+                positions=positions,
+                hidden=request.POST.getlist("hidden"),
+                context={
+                    "operation_id": operation_id,
+                    "correlation_id": str(uuid.uuid4()),
+                    "request_attempt_id": str(uuid.uuid4()),
+                },
+            )
+            return redirect(f"{reverse('inventory-home')}?saved=1")
+        except (ValueError, TypeError):
+            error = "Choose one unique position for every available widget."
+        except (CommandDenied, PermissionError):
+            return deny_section(request, user, roles, "SAVE_INVENTORY_DASHBOARD")
+        except (
+            AuditPersistenceFailure,
+            AuthorizationUnavailable,
+            DatabaseError,
+            OutcomeUnknown,
+            RetryLater,
+        ):
+            logger.error("inventory dashboard preference unavailable")
+            error = "Dashboard preferences are temporarily unavailable. Please try again."
+
+    try:
+        saved_layout = dashboard_preferences.get_layout(str(user.organization_id), str(user.pk))
+    except DatabaseError:
+        logger.error("inventory dashboard preference unavailable")
+        saved_layout = None
+        error = error or (
+            "Your saved dashboard could not be loaded. Showing permission-based defaults."
+        )
+    widgets = dashboard.ordered_widgets(permissions, saved_layout)
+    layout_controls = dashboard.layout_controls(permissions, saved_layout)
+    quick_actions = dashboard.available_quick_actions(permissions)
+    try:
+        summaries = dashboard_data.widget_summaries(
+            user, permissions, widget_keys=(widget.key for widget in widgets)
+        )
+    except (AuthorizationUnavailable, CommandRefused, DatabaseError, ValueError):
+        logger.error("inventory dashboard summaries unavailable")
+        summaries = {}
+        error = error or "Some dashboard summaries are temporarily unavailable."
+    widgets = tuple(
+        {
+            "key": widget.key,
+            "label": widget.label,
+            "url_name": widget.url_name,
+            "url_query": widget.url_query,
+            "summary": summaries.get(widget.key),
+        }
+        for widget in widgets
+    )
     links = {
         name: {"url_name": name, "label": label, "description": description}
         for name, label, description, permission in INVENTORY_LINKS
@@ -486,11 +588,17 @@ def home(request):
     groups = [group for group in groups if group["links"]]
     return render(
         request,
-        "inventory/home.html",
+        "inventory/dashboard.html",
         {
             "title": "Inventory",
             "groups": groups,
             "audits_due": audits_due,
+            "widgets": widgets,
+            "summaries": summaries,
+            "layout_controls": layout_controls,
+            "quick_actions": quick_actions,
+            "operation_id": operation_id,
+            "error": error,
             **permissions,
         },
     )

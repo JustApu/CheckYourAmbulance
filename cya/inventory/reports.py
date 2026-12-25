@@ -1660,14 +1660,12 @@ def _loss_rows(ctx, filters):
     return _ledger_rows(ctx, filters, types=("DISPOSITION", "TRANSIT_SHORTFALL"))
 
 
-def _user_activity_rows(ctx, filters):
-    if not suppliers.may_at_root(ctx.user, "inventory_settings"):
-        return []
+def _user_activity_queryset(organization_id):
     from cya.inventory.registry import AUDIT_TARGET_MODELS
 
     target_types = set(AUDIT_TARGET_MODELS)
-    queryset = (
-        AuditEvent.objects.filter(organization_id=ctx.organization_id)
+    return (
+        AuditEvent.objects.filter(organization_id=organization_id)
         .filter(
             Q(target_type__in=target_types)
             | Q(action__startswith="INVENTORY_")
@@ -1678,6 +1676,12 @@ def _user_activity_rows(ctx, filters):
         .exclude(action__contains="COST")
         .exclude(action__contains="QUOTE")
     )
+
+
+def _user_activity_rows(ctx, filters):
+    if not suppliers.may_at_root(ctx.user, "inventory_settings"):
+        return []
+    queryset = _user_activity_queryset(ctx.organization_id)
     if filters.get("action"):
         queryset = queryset.filter(action__icontains=filters["action"])
     if filters.get("user"):
@@ -1710,6 +1714,30 @@ def _user_activity_rows(ctx, filters):
             }
         )
     return rows
+
+
+def latest_user_activity(user, *, limit=3):
+    """Return a small current-permission-filtered activity preview for IRP-2."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
+        raise ValueError("activity preview limit must be between 1 and 20")
+    if "user_activity" not in available_reports(user):
+        return ()
+    events = (
+        _user_activity_queryset(user.organization_id)
+        .select_related("actor_user")
+        .order_by("-recorded_at", "-id")[:limit]
+    )
+    return tuple(
+        {
+            "recorded_at": event.recorded_at,
+            "actor": event.actor_user.display_name or event.actor_user.email
+            if event.actor_user
+            else "",
+            "action": event.action,
+            "outcome": event.outcome,
+        }
+        for event in events
+    )
 
 
 def _property_rows(ctx, filters):
