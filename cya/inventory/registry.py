@@ -574,7 +574,7 @@ NOTIFICATION_EVENTS = MappingProxyType(
         "inventory.stock_expired": INVENTORY,
         "inventory.property_audit_due": INVENTORY,
         "inventory.property_audit_overdue": INVENTORY,
-        "inventory.count_review": INVENTORY,
+        "inventory.count_awaiting_review": INVENTORY,
     }
 )
 COMBINED = {

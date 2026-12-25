@@ -45,7 +45,7 @@ NOTIFICATION_EVENTS = {
     "STOCK_EXPIRED": "inventory.stock_expired",
     "PROPERTY_AUDIT_DUE": "inventory.property_audit_due",
     "PROPERTY_AUDIT_OVERDUE": "inventory.property_audit_overdue",
-    "COUNT_REVIEW": "inventory.count_review",
+    "COUNT_REVIEW": "inventory.count_awaiting_review",
 }
 
 
@@ -69,17 +69,28 @@ def _operation(org_id, kind, subject_key):
     return str(worker_operation_id(org_id, SERVICE, COMMAND, _key(org_id, kind, subject_key)))
 
 
-def _get_or_create_alert_state(org_id, kind, subject_key):
+def _get_or_create_alert_state(org_id, kind, subject_key, receipt=None):
     """Get or create the alert state row for a condition."""
+    defaults = {
+        "state": "INACTIVE",
+        "since": timezone.now(),
+        "digest": "",
+    }
+    if receipt is not None:
+        defaults.update(
+            {
+                "command_id": receipt.pk,
+                "actor_user_id": receipt.actor_user_id,
+                "actor_roles_at_time": list(receipt.actor_roles_at_time),
+                "actor_custom_roles_at_time": sorted(receipt.actor_custom_role_ids),
+                "recorded_at": receipt.recorded_at,
+            }
+        )
     row, created = InventoryAlertState.objects.get_or_create(
         organization_id=org_id,
         kind=kind,
         subject_key=subject_key,
-        defaults={
-            "state": "INACTIVE",
-            "since": timezone.now(),
-            "digest": "",
-        },
+        defaults=defaults,
     )
     return row, created
 
@@ -162,7 +173,6 @@ def notify_stock_thresholds(org_id, receipt):
 
         # Determine the subject_key for this threshold+location combination
         subject_key = digest(f"{org_id}:{threshold.pk}:{location.pk if location else 'agency'}")
-        current_alerting_subjects.add(subject_key)
 
         # Check if stock is below minimum or above maximum
         if state.status == BELOW_MINIMUM:
@@ -172,8 +182,11 @@ def notify_stock_thresholds(org_id, receipt):
         else:
             continue
 
+        # Only add to current_alerting_subjects if the threshold is actually in alerting state
+        current_alerting_subjects.add(subject_key)
+
         # Get or create the current state
-        current_state, created = _get_or_create_alert_state(org_id, kind, subject_key)
+        current_state, created = _get_or_create_alert_state(org_id, kind, subject_key, receipt)
 
         # Build payload
         payload = {
@@ -410,14 +423,15 @@ def notify_expiry_warnings(org_id, receipt):
 
 def notify_property_audits(org_id, receipt):
     """Check property audits and send notifications for due or overdue audits."""
-    from datetime import date
 
     report = InventoryConditionReport()
 
     # Get property audit schedules
     schedules = PropertyAuditSchedule.objects.filter(organization_id=org_id)
 
-    today = date.today()
+    # Use agency-local date
+    org = Organization.objects.get(pk=org_id)
+    today = stock.agency_today(org)
     current_alerting_schedules = set()
 
     for schedule in schedules:
@@ -436,7 +450,8 @@ def notify_property_audits(org_id, receipt):
             # Not due yet - skip this schedule entirely
             continue
 
-        subject_key = digest(f"{org_id}:{schedule.pk}")
+        # Use kind-specific subject key to allow due and overdue to be tracked separately
+        subject_key = digest(f"{org_id}:{schedule.pk}:{kind}")
         current_alerting_schedules.add(subject_key)
 
         current_state, created = _get_or_create_alert_state(org_id, kind, subject_key)
@@ -537,13 +552,19 @@ def notify_count_review(org_id, receipt):
 
         subject_key = digest(f"{org_id}:{count.pk}")
 
-        current_state, created = _get_or_create_alert_state(org_id, "COUNT_REVIEW", subject_key)
+        current_state, created = _get_or_create_alert_state(
+            org_id, "COUNT_REVIEW", subject_key, receipt
+        )
 
+        # Build a digest that includes which specific lines need review
+        # This ensures the digest changes when different lines need review
+        lines_needing_review_ids = sorted(str(line.pk) for line in lines_needing_review)
         payload = {
             "count_id": str(count.pk),
             "review_count": len(lines_needing_review),
+            "review_line_ids": lines_needing_review_ids,
         }
-        new_digest = digest(payload)
+        new_digest = digest(str(payload))
 
         if current_state.state == "INACTIVE":
             event_type = NOTIFICATION_EVENTS["COUNT_REVIEW"]
