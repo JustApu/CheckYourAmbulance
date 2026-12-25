@@ -95,7 +95,7 @@ class ThresholdAlertTests(ConditionMixin, ThresholdCase):
         self.assertEqual((self.sent(BELOW), self.sent(ABOVE)), (2, 1))
 
     def test_within_levels_below_target_and_cleared_thresholds_send_nothing(self):
-        body = self.put(target=5)
+        body = self.put(minimum=None, target=5)
         self.assertEqual(self.run_pass().notified, 0)
         self.put(minimum=5, revision=body["revision"])
         self.run_pass()
@@ -188,9 +188,10 @@ class ThresholdAlertTests(ConditionMixin, ThresholdCase):
         self.put(minimum=5)
         self.run_pass()
         self.receive(self.shelf, 1)
-        near = datetime.datetime.fromisoformat(f"{LATER}T12:00:00+00:00")
+        expired = datetime.datetime.fromisoformat(f"{LATER}T18:00:00+00:00")
+        expired += datetime.timedelta(days=1)
         with mock.patch.object(thresholds, "MAX_THRESHOLDS", 0):
-            report = self.run_pass(now=near)
+            report = self.run_pass(now=expired)
         self.assertEqual((report.errors, report.notified, report.cleared), (1, 1, 0))
         self.assertEqual(self.state("STOCK_BELOW_MINIMUM").state, "ACTIVE")
 
