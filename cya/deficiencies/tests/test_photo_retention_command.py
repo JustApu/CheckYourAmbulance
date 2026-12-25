@@ -10,7 +10,7 @@ from django.test import SimpleTestCase
 
 from cya.deficiencies import stored_file_owners
 from cya.deficiencies.photo_lifecycle import PhotoRetentionReport
-from cya.inventory.incident_file_lifecycle import remove_expired_incident_copies
+from cya.testing.installed import requires_module
 
 COMMAND = "cya.deficiencies.management.commands.prune_closed_deficiency_photo_copies"
 ORGANIZATION_ID = "00000000-0000-4000-8000-000000000617"
@@ -58,7 +58,10 @@ class PhotoRetentionCommandTests(SimpleTestCase):
             f"{ORGANIZATION_ID}: removed=3 already=4 skipped=1 errors=0",
         )
 
+    @requires_module("inventory")
     def test_runs_the_incident_file_job_from_the_live_registry(self):
+        from cya.inventory.incident_file_lifecycle import remove_expired_incident_copies
+
         registered = stored_file_owners.registered_retention_jobs()
         self.assertIn(remove_expired_incident_copies, registered)
         reports = [PhotoRetentionReport(removed=4, already=1, skipped=2, errors=0)] + [

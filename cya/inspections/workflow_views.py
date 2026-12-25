@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from functools import wraps
 from urllib.parse import urlencode
 
+from django.apps import apps
 from django.core.paginator import Paginator
 from django.db import DatabaseError
 from django.db.models import Case, Exists, IntegerField, OuterRef, Q, Subquery, When
@@ -626,6 +627,9 @@ def _restocking(user, found):
     with a current mapping, whatever the problem's status. It is read-only Inventory data: when
     Inventory fails, the panel says so and the problem page still renders.
     """
+    # Not installed only in a test install without Inventory (issue #720).
+    if not apps.is_installed("cya.inventory"):
+        return None
     from cya.inventory.facade import links_offered, restocking_panel
 
     if found.item_id is None:

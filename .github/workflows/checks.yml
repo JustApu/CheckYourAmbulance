@@ -60,6 +60,7 @@ jobs:
       django-shard-count: ${{ steps.filter.outputs.django-shard-count }}
       django-shards: ${{ steps.filter.outputs.django-shards }}
       django-lanes: ${{ steps.filter.outputs.django-lanes }}
+      django-scoped: ${{ steps.filter.outputs.django-scoped }}
       run-client-scripts: ${{ steps.filter.outputs.run-client-scripts }}
       run-browser-smoke: ${{ steps.filter.outputs.run-browser-smoke }}
     env:
@@ -505,3 +506,113 @@ jobs:
       - name: Offline authorization policy tests
         if: needs.stack-neutral.outputs.django-mode == 'full' && matrix.shard == 1
         run: python3 -m unittest discover -s tests/authorization -v
+
+  # Issue #720: each selected module again, installed with only core and the shared stored files,
+  # so that it keeps working without the other module. Tests that need both are skipped here and
+  # run in the django job. Temporary: the owner retires the repeat once the reset release is on the
+  # go-live host.
+  django-scoped:
+    name: django ${{ matrix.job.module }} alone (MariaDB ${{ matrix.mariadb.version }}, shard ${{ matrix.job.shard }}/${{ matrix.job.count }})
+    needs: [stack-neutral]
+    if: (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.action != 'synchronize')) && needs.stack-neutral.outputs.django-scoped != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.stack-neutral.outputs.django-scoped || '[]') }}
+        mariadb:
+          # The same digest as the django job's and compose.yaml's.
+          - version: "11.8"
+            image: mariadb:11.8@sha256:c4124d1afa875e47f2892edf26b482fa54f796e2f342d3717a04ca091a22a9bd
+    # python:3.13-bookworm includes a C compiler and the MariaDB Connector/C
+    # headers that mysqlclient needs. Index digest recorded 2026-10-20.
+    container:
+      image: python:3.13-bookworm@sha256:073ffebb96ae4d0ed73ccad59f08c47bd84af8a79f5258130f8458ac50ad9ff4
+    services:
+      mariadb:
+        image: ${{ matrix.mariadb.image }}
+        env:
+          # Throwaway CI-only database; the value is not a secret.
+          MARIADB_ROOT_PASSWORD: ci-only-root-password
+        options: >-
+          --tmpfs /var/lib/mysql:rw,noexec,nosuid,size=2048m
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      CYA_SECRET_KEY: ci-only-not-a-secret
+      CYA_DB_HOST: mariadb
+      # CI uses the throwaway server's root account as the schema owner, which
+      # can create the cya and test_cya databases. Development uses cya_owner
+      # (tools/dev-db/accounts.sql).
+      CYA_DB_USER: root
+      CYA_DATABASE_ROLE: schema_owner
+      CYA_DB_SECURITY_TESTS: '1'
+      CYA_DB_PASSWORD: ci-only-root-password
+      # cya.testing.scoped_settings needs a debug run that names one module.
+      CYA_DEBUG: '1'
+      CYA_SCOPED_MODULE: ${{ matrix.job.module }}
+      DJANGO_SETTINGS_MODULE: cya.testing.scoped_settings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Django's parallel test runner copies the test database with mysqldump.
+      - name: Install the MariaDB client tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends mariadb-client
+
+      - name: Install pinned dependencies into local/venv (hash-checked)
+        run: |
+          python3 -m venv local/venv
+          local/venv/bin/pip install --require-hashes -r requirements/dev.txt
+
+      - name: Create the database
+        run: |
+          local/venv/bin/python - <<'PY'
+          import os, MySQLdb
+          conn = MySQLdb.connect(host=os.environ["CYA_DB_HOST"], user=os.environ["CYA_DB_USER"],
+                                 password=os.environ["CYA_DB_PASSWORD"])
+          cursor = conn.cursor()
+          # The routing database ("default" and "routing", SPEC 9.0.0 TEN-4) and one CI agency
+          # database, named cyaa + the CI agency id in hex (TEN-4; issue #363).
+          for name in ("cya_routing", "cyaa00000000000040008000000000000c11"):
+              cursor.execute(f"CREATE DATABASE IF NOT EXISTS {name} CHARACTER SET utf8mb4 "
+                             "COLLATE utf8mb4_unicode_ci")
+          # In disposable CI, disable synchronous disk flushes to avoid virtualized disk I/O bottlenecks.
+          cursor.execute("SET GLOBAL innodb_flush_log_at_trx_commit = 0")
+          cursor.execute("SET GLOBAL sync_binlog = 0")
+          conn.close()
+          PY
+
+      - name: Offline tests with the module installed alone
+        env:
+          MODULE: ${{ matrix.job.module }}
+          SHARD: ${{ matrix.job.shard }}
+          SHARD_COUNT: ${{ matrix.job.count }}
+          DJANGO_EXCLUDE_TAGS: ${{ needs.stack-neutral.outputs.django-exclude-tags }}
+        shell: bash
+        run: |
+          test "${CYA_DB_SECURITY_TESTS:-}" = 1
+          printf '%s\n' "$MODULE" | grep -Eq '^[a-z][a-z0-9_]*$' || { echo "a lane key failed validation"; exit 1; }
+          case "$DJANGO_EXCLUDE_TAGS" in ''|migration_rollback) ;; *) echo "unexpected tag"; exit 1 ;; esac
+          case "$SHARD" in ''|*[!0-9]*) echo "bad shard"; exit 1 ;; esac
+          case "$SHARD_COUNT" in ''|*[!0-9]*) echo "bad shard count"; exit 1 ;; esac
+          test "$SHARD" -ge 1 && test "$SHARD" -le "$SHARD_COUNT"
+          labels=$(python3 tools/module_lane.py --labels "$MODULE")
+          test -n "$labels"
+          options=()
+          if [ -n "$DJANGO_EXCLUDE_TAGS" ]; then
+            options+=(--exclude-tag "$DJANGO_EXCLUDE_TAGS")
+          fi
+          if [ "$SHARD_COUNT" -gt 1 ]; then
+            options+=(--shard "${SHARD}/${SHARD_COUNT}")
+          fi
+          cpus=$(nproc)
+          test "$cpus" -ge 1
+          workers=$(( cpus < 4 ? cpus : 4 ))
+          # Word splitting of the label list is intended.
+          local/venv/bin/python manage.py test $labels --noinput -v 2 --parallel "$workers" \
+            --durations 15 "${options[@]}"

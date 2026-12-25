@@ -17,6 +17,7 @@ from cya.inspections.tests.test_crew_ui import CrewUiCase
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 from cya.routing.registries import registered_hooks
 from cya.shell import home, navigation
+from cya.testing.installed import requires_module
 
 
 class GreetingTests(SimpleTestCase):
@@ -352,6 +353,7 @@ class HomePanelHookTests(CrewUiCase):
         self.assertFalse(context["vehicle_checks"])
         self.assertEqual(set(context), {"greeting", "vehicle_checks", "inventory"})
 
+    @requires_module("inventory")
     def test_the_home_page_of_an_inventory_only_agency_reads_only_the_crew_message(self):
         asked = []
         real = home.panel

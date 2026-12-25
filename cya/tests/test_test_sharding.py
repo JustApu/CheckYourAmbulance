@@ -2,9 +2,14 @@
 
 import argparse
 import io
+import pickle
+import sys
+import tempfile
 import unittest
 from collections import defaultdict
 from contextlib import redirect_stderr
+from pathlib import Path
+from unittest import mock
 
 from django.test import SimpleTestCase
 from django.test.utils import iter_test_cases
@@ -82,6 +87,33 @@ class ShardOptionTests(SimpleTestCase):
         self.assertTrue(load((own, 2), labels=(label,)))
         with self.assertRaisesRegex(RuntimeError, "selected none"):
             load((3 - own, 2), labels=(label,))
+
+
+class SkippedModuleTests(SimpleTestCase):
+    """A module that skips itself on import (cya.testing.installed, issue #720)."""
+
+    def test_it_is_left_out_so_a_parallel_run_can_send_the_suite_to_its_workers(self):
+        modules = {
+            "test_synthetic_skipped_720.py": "raise unittest.SkipTest('synthetic')\n",
+            "test_synthetic_kept_720.py": (
+                "class Kept(unittest.TestCase):\n    def test_kept(self):\n        pass\n"
+            ),
+        }
+        for shard in (None, (1, 1)):
+            with (
+                self.subTest(shard=shard),
+                tempfile.TemporaryDirectory() as directory,
+                mock.patch.object(sys, "path", list(sys.path)),
+                mock.patch.dict(sys.modules),
+            ):
+                for name, body in modules.items():
+                    Path(directory, name).write_text("import unittest\n\n" + body, encoding="utf-8")
+                suite = OfflineTestRunner(verbosity=0, shard=shard).build_suite([directory])
+                self.assertEqual(
+                    [test.id() for test in iter_test_cases(suite)],
+                    ["test_synthetic_kept_720.Kept.test_kept"],
+                )
+                pickle.dumps(suite)
 
 
 class ShardCompletenessTests(SimpleTestCase):

@@ -113,11 +113,13 @@ def _key(file_id, content_hash):
 def _lock_file_owner(organization_id, file_id, when):
     """Lock the record that owns a stored file: its deficiency's lock row for a deficiency
     photo, or the owner another app registered (a property incident, PHO-10)."""
-    photo = (
-        DeficiencyPhoto.objects.filter(organization_id=organization_id, stored_file_id=file_id)
-        .values("deficiency_id")
-        .first()
-    )
+    photo = None
+    if DeficiencyPhoto is not None:  # None in a test install without Ambulance checks (#720)
+        photo = (
+            DeficiencyPhoto.objects.filter(organization_id=organization_id, stored_file_id=file_id)
+            .values("deficiency_id")
+            .first()
+        )
     if photo is None:
         if lock_registered_owner(organization_id, file_id):
             return

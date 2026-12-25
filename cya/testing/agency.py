@@ -45,4 +45,9 @@ def install_test_selection():
     context._test_physical_name = _physical
     # Tests connect to every agency test database with the test settings' own account.
     context._test_shared_credentials = True
+    # Imported here: the runner loads this module in a worker before the apps are ready.
+    from cya.routing import modules
+    from cya.testing.installed import test_modules_default
+
+    modules._test_modules.set(test_modules_default())
     allow_routing_in_tests()

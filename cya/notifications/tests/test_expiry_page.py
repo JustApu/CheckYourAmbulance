@@ -17,6 +17,7 @@ from cya.inspections.tests.test_crew_ui import CrewUiCase
 from cya.routing.modules import INVENTORY as MODULE_INVENTORY
 from cya.routing.modules import VEHICLE_CHECKS as MODULE_VEHICLE_CHECKS
 from cya.routing.modules import test_agency_modules
+from cya.testing.installed import requires_module
 
 TOKEN = re.compile(r'name="csrfmiddlewaretoken" value="([^"]+)"')
 
@@ -71,6 +72,7 @@ class ExpiryWarningPageTests(CrewUiCase):
         )
         self.assertFalse(ExpiryWarningSetting.objects.exists())
 
+    @requires_module("inventory")
     def test_the_inventory_override_needs_the_inventory_module(self):
         """Issue #601: the Inventory scope is saved like the Ambulance one, only with Inventory."""
         org = str(self.org.pk)

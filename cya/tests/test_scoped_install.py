@@ -13,6 +13,7 @@ from django.test import SimpleTestCase, TransactionTestCase, tag
 from cya.routing import context, names
 from cya.routing.context import use_agency
 from cya.routing.tests import OTHER_AGENCY_ID
+from cya.testing.installed import requires_full_install
 from tools.module_ownership import MODULE_APP_ROOTS
 
 FULL = "cya.settings"
@@ -76,6 +77,7 @@ class ScopedSettingsTests(SimpleTestCase):
                 self.assertIn(message, result.stderr)
 
 
+@requires_full_install
 @tag("migration_rollback")
 class ScopedInstallTests(TransactionTestCase):
     """Migrate one module's apps, and what they depend on, into an empty database."""

@@ -5,6 +5,11 @@ The old migrations are gone, so a test that needs an old database rewrites its r
 (PR #773) ran the refusals against databases really migrated part way through the old chain.
 """
 
+# ruff: noqa: E402
+from cya.testing.installed import require_full_install_for_tests
+
+require_full_install_for_tests()
+
 import io
 from unittest import mock
 

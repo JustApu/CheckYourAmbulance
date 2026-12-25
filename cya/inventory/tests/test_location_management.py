@@ -12,7 +12,6 @@ from django.urls import reverse
 
 from cya.accounts.middleware import SESSION_AUTH_TIME_KEY, SESSION_USER_KEY
 from cya.accounts.models import Organization
-from cya.checklists.tests.support import ChecklistCase
 from cya.core.models import AuditEvent
 from cya.inventory.access import current_entries, current_role_ids
 from cya.inventory.commands import create_location, rename_location
@@ -20,9 +19,10 @@ from cya.inventory.grants import set_inventory_grant
 from cya.inventory.location_management import _manageable_location_ids
 from cya.inventory.models import StorageLocation
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.agency_case import AgencyCase
 
 
-class LocationManagementViewTests(ChecklistCase):
+class LocationManagementViewTests(AgencyCase):
     """Test the storage-location management page."""
 
     def setUp(self):
@@ -534,7 +534,7 @@ class LocationManagementViewTests(ChecklistCase):
         self.assertIn("No storage locations are in your management scope", content)
 
 
-class ManageableLocationIdsTest(ChecklistCase):
+class ManageableLocationIdsTest(AgencyCase):
     """Test the _manageable_location_ids helper function."""
 
     def setUp(self):

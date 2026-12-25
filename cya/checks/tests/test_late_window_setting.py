@@ -15,7 +15,9 @@ NAME = "CYA_LATE_COMPLETION_HOURS"
 
 class LateWindowSettingTests(SimpleTestCase):
     def load(self, value=None):
-        environment = {k: v for k, v in os.environ.items() if k != NAME}
+        # settings.py refuses the scoped-install variable outside cya.testing.scoped_settings.
+        skipped = {NAME, "CYA_SCOPED_MODULE"}
+        environment = {k: v for k, v in os.environ.items() if k not in skipped}
         if value is not None:
             environment[NAME] = value
         with mock.patch.dict(os.environ, environment, clear=True):

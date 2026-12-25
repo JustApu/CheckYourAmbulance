@@ -22,7 +22,8 @@ from cya.inspections.commands import end_session, open_or_join_session
 from cya.inspections.models import InspectionSession
 from cya.paper.invalidation import invalidate_paper_entry_batch
 from cya.paper.models import PaperEntryBatch
-from cya.tests.test_cross_organization_isolation import other_agency, signed_in_client
+from cya.testing.agency_case import other_agency
+from cya.tests.test_cross_organization_isolation import signed_in_client
 
 from .test_paper_entry_ui import PaperUiCase
 

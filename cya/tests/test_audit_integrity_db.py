@@ -11,6 +11,7 @@ from cya.accounts.models import Organization, User
 from cya.core.audit_schema import inspect_audit_guards, inspect_command_receipt_guards
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.routing import registries
+from cya.testing.installed import requires_full_install
 from tools.audit_enforcement import (
     APPEND_ONLY,
     IMMUTABLE_HEADERS,
@@ -369,6 +370,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
     def setUp(self):
         self.addCleanup(call_command, "flush", verbosity=0, interactive=False, reset_sequences=True)
 
+    @requires_full_install
     def test_future_unknown_missing_and_noop_triggers_fail_closed(self):
         with connection.cursor() as cursor:
             try:
@@ -523,6 +525,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
             finally:
                 cursor.execute("DROP TABLE IF EXISTS vehicle_lock")
 
+    @requires_full_install
     def test_every_audited_table_has_its_guards_and_organization_keys(self):
         with connection.cursor() as cursor:
             self.assertEqual(

@@ -55,6 +55,29 @@ its number, such as `0047_item_catalog_map_rules`, mean the migrations before is
 them. Their rules are now in each app's `0002_database_rules_reset`, and their text is in the
 repository history before that change.
 
+### Tests in a module-alone run
+
+CI runs each selected module's lane twice: with every app, and with these settings (see
+[CI routing](ci-routing.md#issue-720-module-alone-runs)). A test that needs the other module says
+so through `cya.testing.installed`, and then runs only in the full install:
+
+- `@requires_module("<key>")` on a test class or method, with that test's imports of the other
+  module inside the method or under `installed("<key>")`;
+- `require_module_for_tests("<key>")` at the top of a test module that needs the other module
+  throughout;
+- `@requires_full_install`, or `require_full_install_for_tests()` for a whole module, for a test of
+  the whole product: its route list, navigation, audit manifest or migration history.
+
+A test agency in these runs subscribes only to what is installed, as a real agency must. The shared
+`STORED_FILE` audit target is registered by core, so an Inventory-alone install can audit its
+stored files.
+
+Tests that need only an agency and its users extend `cya.testing.agency_case.AgencyCase`, not the
+checklist tests' `ChecklistCase`, which adds vehicles and checklist items. Skip only what needs the
+other module's tables, routes or code: a skipped test proves nothing about the module alone. Most
+core tests of agency routes (cross-organization isolation, view-as, the troubleshooting pages)
+build Ambulance checks records, so an Inventory-alone run skips them.
+
 ## Manifests and ownership
 
 Each module manifest is a literal `MANIFEST` dictionary at `cya/<key>/manifest.py`. The static

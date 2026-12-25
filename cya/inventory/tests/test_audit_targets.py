@@ -8,6 +8,7 @@ from django.test import SimpleTestCase
 
 from cya.core import audit_targets
 from cya.routing import registries
+from cya.testing.installed import requires_full_install
 
 # Table names of each module that the other module's render must not mention.
 INVENTORY_ONLY_TABLES = audit_targets.tables_of("inventory")
@@ -52,6 +53,7 @@ class AuditTargetRenderTests(SimpleTestCase):
             owners, {"core", "shared", "vehicle_checks", "inventory"}, "unknown owner"
         )
 
+    @requires_full_install
     def test_the_list_and_the_collected_registries_name_the_same_audit_targets(self):
         listed = {
             target.target_type

@@ -7,6 +7,7 @@ cya.checklists.aliases, which decides who may act; hiding the pages is a conveni
 
 import logging
 
+from django.apps import apps
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
@@ -27,7 +28,8 @@ def _catalog_map_link(user):
     and the user may map (SPEC 10.16 INT-1, INT-2; issue #610). The page checks again."""
     from cya.routing.modules import BOTH, module_is_subscribed
 
-    if not module_is_subscribed(BOTH):
+    # The app is missing only in a test install without Inventory (issue #720).
+    if not apps.is_installed("cya.inventory") or not module_is_subscribed(BOTH):
         return False
     from cya.inventory.facade import may_map_items
 

@@ -8,6 +8,11 @@ For production code, use cya.inventory.facade for public APIs and cya.inventory.
 for module discovery. The testing module is only for test code.
 """
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("vehicle_checks")
+
 from cya.inventory.tests.test_restocking import RestockingCase
 
 __all__ = ("RestockingCase",)

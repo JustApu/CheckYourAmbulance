@@ -27,7 +27,9 @@ DEPLOYED = {**PROXY, "SECURE_SSL_REDIRECT": True, "SECURE_HSTS_SECONDS": 300}
 def load(**values):
     """The settings module's globals with CYA_<name> set (or removed when None)."""
     names = ("TRUST_PROXY_SSL_HEADER", "SSL_REDIRECT", "HSTS_SECONDS")
-    environment = {k: v for k, v in os.environ.items() if k not in {f"CYA_{n}" for n in names}}
+    # settings.py refuses the scoped-install variable outside cya.testing.scoped_settings.
+    skipped = {"CYA_SCOPED_MODULE", *(f"CYA_{n}" for n in names)}
+    environment = {k: v for k, v in os.environ.items() if k not in skipped}
     environment.update({f"CYA_{k}": v for k, v in values.items() if v is not None})
     with mock.patch.dict(os.environ, environment, clear=True):
         return runpy.run_path(str(SETTINGS_FILE))

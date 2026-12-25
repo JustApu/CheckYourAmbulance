@@ -5,6 +5,11 @@ The archive, the scanner and the decoder are stubbed; every file is synthetic an
 private temporary stores that are removed after each test.
 """
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("vehicle_checks")
+
 import importlib
 import tempfile
 from datetime import timedelta

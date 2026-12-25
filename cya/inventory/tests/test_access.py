@@ -9,7 +9,6 @@ from django.test import RequestFactory
 from cya.accounts.fields import new_id
 from cya.authorization.commands import change_role, change_roles, set_user_active
 from cya.authorization.persistence import current_role_codes
-from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory.access import (
@@ -29,6 +28,7 @@ from cya.inventory.commands import create_location
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import InventoryGrant
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
 from cya.view_as.context import ViewAsContext
 from cya.view_as.middleware import ViewAsMiddleware
 
@@ -328,7 +328,7 @@ class ResolveAccessTests(TestCase):
         )
 
 
-class InventoryGrantCommandTests(InventoryAuditCleanup, ChecklistCase):
+class InventoryGrantCommandTests(InventoryAuditCleanup, AgencyCase):
     def setUp(self):
         super().setUp()
         from cya.authorization.inventory_bootstrap import bootstrap_inventory_access

@@ -36,7 +36,8 @@ from cya.operations.tests.test_vehicle_assignment import AssignmentCase
 from cya.seals.models import KitAuditSelection
 from cya.seals.tests.test_audit_selection import SelectionCase
 from cya.seals.tests.test_expiry import SealedKitCase
-from cya.tests.test_cross_organization_isolation import organization_rows, other_agency
+from cya.testing.agency_case import other_agency
+from cya.tests.test_cross_organization_isolation import organization_rows
 
 
 def run(command):

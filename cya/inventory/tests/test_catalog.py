@@ -10,7 +10,6 @@ from django.http import Http404
 from django.test import RequestFactory
 
 from cya.accounts.models import Organization
-from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory import catalog
@@ -20,6 +19,8 @@ from cya.inventory.grants import set_inventory_grant
 from cya.inventory.home_views import home as inventory_home
 from cya.inventory.models import CatalogBarcode, CatalogEvent, CatalogItem, CatalogVariant
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
+from cya.testing.installed import installed
 
 GLOVES = {
     "internal_id": "GLV-1",
@@ -32,12 +33,19 @@ GLOVES = {
 }
 
 
-class CatalogCase(InventoryAuditCleanup, ChecklistCase):
+class CatalogCase(InventoryAuditCleanup, AgencyCase):
     def setUp(self):
         super().setUp()
         from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
 
         bootstrap_inventory_access(str(self.org.pk))
+        if installed("vehicle_checks"):
+            from cya.checklists.models import Vehicle
+
+            self.vehicles = [
+                Vehicle.objects.create(organization=self.org, display_name=f"Synthetic {n}")
+                for n in ("A", "B")
+            ]
 
     def invoke(self, command, actor=None, **kwargs):
         with test_agency_modules({INVENTORY}):

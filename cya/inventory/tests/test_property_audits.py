@@ -39,6 +39,7 @@ from cya.inventory.property_audit_views import audit_detail, audit_list, schedul
 from cya.inventory.tests.test_property_incidents import IncidentCase
 from cya.inventory.tests.test_property_quantities import QuantityCase
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.testing.installed import requires_module
 
 SECOND = {"asset_tag": "A-101", "serial_number": "SN-101", "barcode": "BC-101"}
 
@@ -760,6 +761,7 @@ class AuditPageTests(AuditCase):
             audit_id,
         )
 
+    @requires_module("vehicle_checks")
     def test_a_finding_on_another_vehicle_is_recorded_from_the_page(self):
         from cya.checklists.models import Vehicle
 

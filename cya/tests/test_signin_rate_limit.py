@@ -90,7 +90,8 @@ class AddressTests(SimpleTestCase):
 
 class SettingsTests(SimpleTestCase):
     def load(self, **values):
-        names = {"CYA_SIGNIN_RATE_LIMIT", "CYA_SIGNIN_RATE_WINDOW_SECONDS"}
+        # settings.py refuses the scoped-install variable outside cya.testing.scoped_settings.
+        names = {"CYA_SIGNIN_RATE_LIMIT", "CYA_SIGNIN_RATE_WINDOW_SECONDS", "CYA_SCOPED_MODULE"}
         environment = {k: v for k, v in os.environ.items() if k not in names}
         environment.update({f"CYA_{k}": v for k, v in values.items()})
         with mock.patch.dict(os.environ, environment, clear=True):

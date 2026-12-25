@@ -10,7 +10,6 @@ from django.http import Http404
 from django.test import RequestFactory
 
 from cya.accounts.models import Organization
-from cya.checklists.tests.support import ids
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import suppliers
@@ -21,7 +20,7 @@ from cya.inventory.models import CatalogEvent, CatalogSupplierItem, Supplier, Su
 from cya.inventory.supplier_views import supplier_detail, supplier_list
 from cya.inventory.tests.test_catalog import CatalogCase
 from cya.routing.modules import INVENTORY, test_agency_modules
-from cya.tests.test_cross_organization_isolation import other_agency
+from cya.testing.agency_case import ids, other_agency
 
 ACME = {
     "name": "Synthetic Medical Supply",

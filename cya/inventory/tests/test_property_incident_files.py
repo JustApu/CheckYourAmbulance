@@ -19,7 +19,6 @@ from django.test import RequestFactory, override_settings
 
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
-from cya.deficiencies.models import StoredFile, StoredFileEvent
 from cya.deficiencies.photo_lifecycle import archive_pending_photos
 from cya.deficiencies.photo_processing import PhotoTypeNotAccepted
 from cya.deficiencies.photo_scan import PhotoFlagged, PhotoScanUnavailable
@@ -36,6 +35,7 @@ from cya.inventory.models import (
 )
 from cya.inventory.tests.test_property_incidents import IncidentCase
 from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.stored_files.models import StoredFile, StoredFileEvent
 
 JPEG = b"\xff\xd8\xffsynthetic processed photo\xff\xd9"
 PDF = b"%PDF-1.7\nsynthetic incident document\n%%EOF\n"

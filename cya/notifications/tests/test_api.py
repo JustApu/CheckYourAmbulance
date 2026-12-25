@@ -12,6 +12,7 @@ from cya.notifications import delivery, recipients
 from cya.notifications.models import NotificationPolicy, NotificationPref, NotificationRead
 from cya.notifications.tests.support import NotificationCase
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+from cya.testing.installed import requires_module
 from cya.testing.notifications import StubSender, transient
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
@@ -212,6 +213,7 @@ class PreferenceAndPolicyEndpointTests(NotificationHttpCase):
         self.assertEqual(NotificationPref.objects.count(), 0)
         self.assertEqual(CommandReceipt.objects.count(), receipts)
 
+    @requires_module("inventory")
     def test_disabled_module_settings_are_hidden_and_writes_are_refused(self):
         self.assertEqual(self.pref(False).status_code, 200)
         admin, _, admin_token = self.as_role("ADMINISTRATOR", "notify-admin")
@@ -287,6 +289,7 @@ class RecipientRuleEndpointTests(NotificationHttpCase):
     def event(self, listing, event_type):
         return next(e for e in listing["events"] if e["event_type"] == event_type)
 
+    @requires_module("inventory")
     def test_administrators_list_and_override_the_defaults(self):
         self.assertEqual(self.client.get(self.URL).status_code, 403)
         self.assertEqual(self.change(self.client, self.token).status_code, 403)

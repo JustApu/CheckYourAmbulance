@@ -1,5 +1,10 @@
 """Custom-role identity and Inventory grants are core TEN-7 authorization data."""
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("inventory")
+
 from unittest import mock
 
 from django.test import SimpleTestCase

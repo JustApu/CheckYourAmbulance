@@ -31,6 +31,7 @@ from cya.inventory.tests.test_catalog import GLOVES
 from cya.inventory.tests.test_property import ASSET, MONITOR, PropertyCase
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.assignments import record_assignment
+from cya.testing.installed import requires_module
 
 
 class AssignmentCase(PropertyCase):
@@ -124,6 +125,7 @@ class AssignmentCommandTests(AssignmentCase):
                 self.assertEqual(self.history(assignment_id), ["ASSIGNED", "RETURNED"])
                 self.assertIsNone(self.row(self.asset_id).custodian_id)
 
+    @requires_module("vehicle_checks")
     def test_with_vehicle_checks_the_vehicle_is_one_of_the_agencys(self):
         vehicle = self.vehicles[0]
         with test_agency_modules({INVENTORY, VEHICLE_CHECKS}, agency_id=self.org.pk):
@@ -704,6 +706,7 @@ class AssignmentPageTests(AssignmentCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.history(assignment.pk), ["ASSIGNED", "RETURNED"])
 
+    @requires_module("vehicle_checks")
     def test_assignment_page_gets_vehicle_label_through_the_facade(self):
         vehicle = self.vehicles[0]
         with test_agency_modules({INVENTORY, VEHICLE_CHECKS}, agency_id=self.org.pk):

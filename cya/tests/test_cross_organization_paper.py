@@ -11,10 +11,10 @@ from uuid import uuid4
 from django.test import override_settings
 
 from cya.paper.tests.support import PaperCheckCase
+from cya.testing.agency_case import other_agency
 from cya.testing.role_http import real_collaborator_settings
 from cya.tests.test_cross_organization_isolation import (
     organization_rows,
-    other_agency,
     routes,
     signed_in_client,
 )
