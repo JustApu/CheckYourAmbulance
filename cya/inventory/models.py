@@ -4669,7 +4669,9 @@ class InventoryAlertState(models.Model):
     command = models.ForeignKey(
         "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
     )
-    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     actor_roles_at_time = models.JSONField(default=list)
     actor_custom_roles_at_time = models.JSONField(default=list)
     recorded_at = models.DateTimeField()
@@ -4691,7 +4693,7 @@ class InventoryAlertState(models.Model):
                 name="inventory_alert_subject_key",
             ),
             models.CheckConstraint(
-                condition=models.Q(digest__regex=r"^[0-9a-f]{64}$"),
+                condition=models.Q(digest__regex=r"^[0-9a-f]{64}$") | models.Q(digest=""),
                 name="inventory_alert_digest",
             ),
         ]

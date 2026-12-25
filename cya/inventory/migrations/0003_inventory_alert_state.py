@@ -66,7 +66,7 @@ class Migration(migrations.Migration):
                 (
                     "command",
                     models.ForeignKey(
-                        on_delete=django.db.models.deletion.RESTRICT,
+                        on_delete=django.db.models.deletion.PROTECT,
                         related_name="+",
                         to="cya_core.commandreceipt",
                     ),
@@ -74,7 +74,8 @@ class Migration(migrations.Migration):
                 (
                     "actor_user",
                     models.ForeignKey(
-                        on_delete=django.db.models.deletion.RESTRICT,
+                        null=True,
+                        on_delete=django.db.models.deletion.PROTECT,
                         related_name="+",
                         to="cya_accounts.user",
                     ),
@@ -113,7 +114,7 @@ class Migration(migrations.Migration):
                         name="inventory_alert_subject_key",
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(digest__regex="^[0-9a-f]{64}$"),
+                        condition=models.Q(digest__regex="^[0-9a-f]{64}$") | models.Q(digest=""),
                         name="inventory_alert_digest",
                     ),
                 ],

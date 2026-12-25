@@ -436,6 +436,17 @@
       ],
       "targets": true,
       "digest": true
+    },
+    "inventory.count_review": {
+      "label": "Count awaiting review",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
     }
   }
 }

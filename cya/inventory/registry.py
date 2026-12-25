@@ -12,6 +12,9 @@ tools/audit_enforcement.py imports it outside Django.
 
 from types import MappingProxyType
 
+# The module key, used by the NOTIFICATION_EVENTS registry.
+INVENTORY = "inventory"
+
 # Routes ---------------------------------------------------------------------------------------
 
 # The inventory module's routes (SPEC 16.0.0 TEN-7): answered only for an agency that has the
@@ -411,7 +414,6 @@ APPEND_ONLY_TABLES = frozenset(
         "property_audit_resolution",  # issue #616: how a finding was reconciled (PROP-11)
         "property_audit_event",  # issue #616: audit history (PROP-10, AUD-1)
         "property_audit_schedule_event",  # issue #616: schedule history (PROP-10, AUD-1)
-        "inventory_alert_state",  # issue #602 Part B: condition state, immutable once written
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -446,6 +448,7 @@ MUTABLE_TABLES = frozenset(
         "property_incident",  # issue #617: loss and damage reports, resolved once (PROP-12)
         "property_audit",  # issue #616: audit header, closed once (SPEC 10.13 PROP-10)
         "property_audit_schedule",  # issue #616: recurring audit scopes, stopped never deleted
+        "inventory_alert_state",  # issue #602 Part B: condition state, mutable (updated on transitions)
         "saved_filter",  # issue #604: saved report definitions, deactivated never deleted
     }
 )
@@ -551,26 +554,27 @@ TEST_TRUNCATE_TABLES = (
 # core resolves them only at the point where the integration is used.
 ACTIONS = frozenset({"manage_inventory_catalog_orders", "configure_inventory_expiry_warnings"})
 # SPEC IRP-1, NOT-6 (issue #602): inventory and accountable-property events.
-NOTIFICATION_EVENTS = frozenset(
+NOTIFICATION_EVENTS = MappingProxyType(
     {
-        "inventory.discrepancy_opened",
-        "inventory.discrepancy_assigned",
-        "inventory.count_opened",
-        "inventory.count_awaiting_review",
-        "inventory.hold_placed",
-        "inventory.hold_released",
-        "inventory.transfer_dispatched",
-        "inventory.transfer_received_short",
-        "inventory.asset_assigned",
-        "inventory.assignment_returned",
-        "inventory.incident_reported",
-        "inventory.incident_resolved",
-        "inventory.stock_below_minimum",
-        "inventory.stock_above_maximum",
-        "inventory.expiry_warning",
-        "inventory.stock_expired",
-        "inventory.property_audit_due",
-        "inventory.property_audit_overdue",
+        "inventory.discrepancy_opened": INVENTORY,
+        "inventory.discrepancy_assigned": INVENTORY,
+        "inventory.count_opened": INVENTORY,
+        "inventory.count_awaiting_review": INVENTORY,
+        "inventory.hold_placed": INVENTORY,
+        "inventory.hold_released": INVENTORY,
+        "inventory.transfer_dispatched": INVENTORY,
+        "inventory.transfer_received_short": INVENTORY,
+        "inventory.asset_assigned": INVENTORY,
+        "inventory.assignment_returned": INVENTORY,
+        "inventory.incident_reported": INVENTORY,
+        "inventory.incident_resolved": INVENTORY,
+        "inventory.stock_below_minimum": INVENTORY,
+        "inventory.stock_above_maximum": INVENTORY,
+        "inventory.expiry_warning": INVENTORY,
+        "inventory.stock_expired": INVENTORY,
+        "inventory.property_audit_due": INVENTORY,
+        "inventory.property_audit_overdue": INVENTORY,
+        "inventory.count_review": INVENTORY,
     }
 )
 COMBINED = {

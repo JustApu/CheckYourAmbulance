@@ -40,13 +40,13 @@ COMMAND = "INVENTORY_CONDITION_NOTICE"
 
 # Notification event type mapping
 NOTIFICATION_EVENTS = {
-    "stock_below_minimum": "inventory.stock_below_minimum",
-    "stock_above_maximum": "inventory.stock_above_maximum",
-    "expiry_warning": "inventory.expiry_warning",
-    "stock_expired": "inventory.stock_expired",
-    "property_audit_due": "inventory.property_audit_due",
-    "property_audit_overdue": "inventory.property_audit_overdue",
-    "count_review": "inventory.count_awaiting_review",
+    "STOCK_BELOW_MINIMUM": "inventory.stock_below_minimum",
+    "STOCK_ABOVE_MAXIMUM": "inventory.stock_above_maximum",
+    "EXPIRY_WARNING": "inventory.expiry_warning",
+    "STOCK_EXPIRED": "inventory.stock_expired",
+    "PROPERTY_AUDIT_DUE": "inventory.property_audit_due",
+    "PROPERTY_AUDIT_OVERDUE": "inventory.property_audit_overdue",
+    "COUNT_REVIEW": "inventory.count_review",
 }
 
 
@@ -163,9 +163,9 @@ def notify_stock_thresholds(org_id, receipt):
 
         # Check if stock is below minimum or above maximum
         if state.status == BELOW_MINIMUM:
-            kind = "stock_below_minimum"
+            kind = "STOCK_BELOW_MINIMUM"
         elif state.status == ABOVE_MAXIMUM:
-            kind = "stock_above_maximum"
+            kind = "STOCK_ABOVE_MAXIMUM"
         else:
             continue
 
@@ -207,53 +207,51 @@ def notify_expiry_warnings(org_id, receipt):
     today = stock.agency_today(org)
     inventory_days = stock.warning_intervals(org_id)
 
-    # Get all stock balances with expiry
+    # Get all stock balances with expiry (including expired ones)
     balance_rows = StockBalance.objects.filter(
         organization_id=org_id,
         quantity__gt=0,
         location__kind="ORDINARY",
-    ).exclude(expiry__lt=today)
+    ).exclude(expiry__isnull=True)
 
     for balance in balance_rows:
-        if balance.expiry is None:
-            continue
+        # Check for expiry warning (only for non-expired stock)
+        if balance.expiry >= today:
+            warning_days = stock.expiry_warning(
+                balance.expiry, today, item=balance.item, inventory_days=inventory_days
+            )
+            if warning_days is not None:
+                kind = "EXPIRY_WARNING"
+                subject_key = digest(f"{org_id}:{balance.pk}:{warning_days}")
 
-        # Check for expiry warning
-        warning_days = stock.expiry_warning(
-            balance.expiry, today, item=balance.item, inventory_days=inventory_days
-        )
-        if warning_days is not None:
-            kind = "expiry_warning"
-            subject_key = digest(f"{org_id}:{balance.pk}:{warning_days}")
+                current_state, _created = _get_or_create_alert_state(org_id, kind, subject_key)
+                if current_state.state == "ACTIVE":
+                    report.skipped += 1
+                    continue
 
-            current_state, _created = _get_or_create_alert_state(org_id, kind, subject_key)
-            if current_state.state == "ACTIVE":
-                report.skipped += 1
-                continue
+                event_type = NOTIFICATION_EVENTS[kind]
+                deep_link = "/inventory/stock/"
+                payload = {
+                    "balance_id": str(balance.pk),
+                    "item_id": str(balance.item.pk),
+                    "variant_id": str(balance.variant.pk) if balance.variant else None,
+                    "expiry": balance.expiry.isoformat(),
+                    "warning_days": warning_days,
+                }
 
-            event_type = NOTIFICATION_EVENTS[kind]
-            deep_link = "/inventory/stock/"
-            payload = {
-                "balance_id": str(balance.pk),
-                "item_id": str(balance.item.pk),
-                "variant_id": str(balance.variant.pk) if balance.variant else None,
-                "expiry": balance.expiry.isoformat(),
-                "warning_days": warning_days,
-            }
+                with transaction.atomic():
+                    if _notify_condition(
+                        org_id, kind, subject_key, event_type, deep_link, payload, receipt
+                    ):
+                        _update_alert_state(
+                            org_id, kind, subject_key, "ACTIVE", digest(payload), receipt
+                        )
+                        report.notified += 1
+                        report.notices.append(_key(org_id, kind, subject_key))
 
-            with transaction.atomic():
-                if _notify_condition(
-                    org_id, kind, subject_key, event_type, deep_link, payload, receipt
-                ):
-                    _update_alert_state(
-                        org_id, kind, subject_key, "ACTIVE", digest(payload), receipt
-                    )
-                    report.notified += 1
-                    report.notices.append(_key(org_id, kind, subject_key))
-
-        # Check for expired stock
+        # Check for expired stock (separately - expired items can be in the list)
         if stock.is_expired(balance.expiry, today):
-            kind = "stock_expired"
+            kind = "STOCK_EXPIRED"
             subject_key = digest(f"{org_id}:{balance.pk}")
 
             current_state, _created = _get_or_create_alert_state(org_id, kind, subject_key)
@@ -308,9 +306,9 @@ def notify_property_audits(org_id, receipt):
 
         # Determine the condition kind based on whether it's overdue
         if now > due_at:
-            kind = "property_audit_overdue"
+            kind = "PROPERTY_AUDIT_OVERDUE"
         else:
-            kind = "property_audit_due"
+            kind = "PROPERTY_AUDIT_DUE"
 
         subject_key = digest(f"{org_id}:{schedule.pk}")
 
@@ -425,12 +423,12 @@ def notify_count_review(org_id, receipt):
 
         subject_key = digest(f"{org_id}:{count.pk}")
 
-        current_state, _created = _get_or_create_alert_state(org_id, "count_review", subject_key)
+        current_state, _created = _get_or_create_alert_state(org_id, "COUNT_REVIEW", subject_key)
         if current_state.state == "ACTIVE":
             report.skipped += 1
             continue
 
-        event_type = NOTIFICATION_EVENTS["count_review"]
+        event_type = NOTIFICATION_EVENTS["COUNT_REVIEW"]
         deep_link = f"/inventory/counts/{count.pk}/"
         payload = {
             "count_id": str(count.pk),
@@ -439,13 +437,13 @@ def notify_count_review(org_id, receipt):
 
         with transaction.atomic():
             if _notify_condition(
-                org_id, "count_review", subject_key, event_type, deep_link, payload, receipt
+                org_id, "COUNT_REVIEW", subject_key, event_type, deep_link, payload, receipt
             ):
                 _update_alert_state(
-                    org_id, "count_review", subject_key, "ACTIVE", digest(payload), receipt
+                    org_id, "COUNT_REVIEW", subject_key, "ACTIVE", digest(payload), receipt
                 )
                 report.notified += 1
-                report.notices.append(_key(org_id, "count_review", subject_key))
+                report.notices.append(_key(org_id, "COUNT_REVIEW", subject_key))
 
     return report
 
@@ -495,7 +493,15 @@ class Command:
 
     def _create_receipt(self, org):
         """Create a synthetic CommandReceipt for the operation."""
+        from cya.accounts.models import User
         from cya.core.models import CommandReceipt
+
+        # Use a placeholder user (the first system user or create one)
+        # For synthetic operations, we need a valid user for the PROTECT foreign key
+        try:
+            system_user = User.objects.get(username="system")
+        except User.DoesNotExist:
+            system_user = None
 
         return CommandReceipt.objects.create(
             organization=org,
@@ -504,7 +510,7 @@ class Command:
             command_type=COMMAND,
             correlation_id=str(uuid4()),
             operation_id=_operation(str(org.pk), "all", "conditions"),
-            actor_user=None,
+            actor_user=system_user,
             actor_roles_at_time=[],
             actor_custom_role_ids=[],
             recorded_at=timezone.now(),
