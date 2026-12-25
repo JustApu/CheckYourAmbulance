@@ -218,8 +218,8 @@ def notify_stock_thresholds(org_id, receipt):
     org = Organization.objects.get(pk=org_id)
     book = Book(org)
 
-    # Track which subject_keys are currently alerting
-    current_alerting_subjects = set()
+    # Track which (kind, subject_key) pairs are currently alerting
+    current_alerting_pairs = set()
 
     for state in book.states:
         if not state.active:
@@ -240,8 +240,8 @@ def notify_stock_thresholds(org_id, receipt):
         else:
             continue
 
-        # Only add to current_alerting_subjects if the threshold is actually in alerting state
-        current_alerting_subjects.add(subject_key)
+        # Only add to current_alerting_pairs if the threshold is actually in alerting state
+        current_alerting_pairs.add((kind, subject_key))
 
         # Get or create the current state
         current_state, created = _get_or_create_alert_state(org_id, kind, subject_key, receipt)
@@ -295,12 +295,21 @@ def notify_stock_thresholds(org_id, receipt):
                 )
             report.skipped += 1
 
-    # Mark any existing ACTIVE rows as INACTIVE if they're not in current_alerting_subjects
+    # Mark any existing ACTIVE rows as INACTIVE if they're not in current_alerting_pairs
+    # Build subqueries for active pairs
+    from django.db.models import Q
+
+    from cya.inventory.models import InventoryAlertState
+
+    active_filter = Q()
+    for kind, subject_key in current_alerting_pairs:
+        active_filter |= Q(kind=kind, subject_key=subject_key)
+
     InventoryAlertState.objects.filter(
         organization_id=org_id,
         kind__in=["STOCK_BELOW_MINIMUM", "STOCK_ABOVE_MAXIMUM"],
         state="ACTIVE",
-    ).exclude(subject_key__in=current_alerting_subjects).update(
+    ).exclude(active_filter).update(
         state="INACTIVE",
         since=timezone.now(),
         digest="",
