@@ -286,7 +286,9 @@ def notify_expiry_warnings(org_id, receipt):
                 subject_key = digest(f"{org_id}:{balance.pk}:{warning_days}")
                 current_alerting_expiry_warnings.add(subject_key)
 
-                current_state, created = _get_or_create_alert_state(org_id, kind, subject_key)
+                current_state, created = _get_or_create_alert_state(
+                    org_id, kind, subject_key, receipt
+                )
 
                 payload = {
                     "balance_id": str(balance.pk),
@@ -341,7 +343,7 @@ def notify_expiry_warnings(org_id, receipt):
             subject_key = digest(f"{org_id}:{balance.pk}")
             current_alerting_expired.add(subject_key)
 
-            current_state, created = _get_or_create_alert_state(org_id, kind, subject_key)
+            current_state, created = _get_or_create_alert_state(org_id, kind, subject_key, receipt)
 
             payload = {
                 "balance_id": str(balance.pk),
@@ -454,7 +456,7 @@ def notify_property_audits(org_id, receipt):
         subject_key = digest(f"{org_id}:{schedule.pk}:{kind}")
         current_alerting_schedules.add(subject_key)
 
-        current_state, created = _get_or_create_alert_state(org_id, kind, subject_key)
+        current_state, created = _get_or_create_alert_state(org_id, kind, subject_key, receipt)
 
         payload = {
             "schedule_id": str(schedule.pk),
@@ -528,6 +530,9 @@ def notify_count_review(org_id, receipt):
         status="FINISHED",
     ).exclude(reconciliations=None)
 
+    # Track which subject_keys are currently alerting
+    current_alerting_counts = set()
+
     # Get the latest reconciliation for each count
     for count in counts:
         # Get the latest reconciliation
@@ -551,6 +556,7 @@ def notify_count_review(org_id, receipt):
             continue
 
         subject_key = digest(f"{org_id}:{count.pk}")
+        current_alerting_counts.add(subject_key)
 
         current_state, created = _get_or_create_alert_state(
             org_id, "COUNT_REVIEW", subject_key, receipt
@@ -603,9 +609,20 @@ def notify_count_review(org_id, receipt):
             report.skipped += 1
 
     # Mark any existing ACTIVE COUNT_REVIEW rows as INACTIVE if no longer needed
-    # This is more complex since we need to track which counts still need review
-    # For now, we'll skip the INACTIVE transition for COUNT_REVIEW as it requires
-    # more complex tracking across multiple counts
+    InventoryAlertState.objects.filter(
+        organization_id=org_id,
+        kind="COUNT_REVIEW",
+        state="ACTIVE",
+    ).exclude(subject_key__in=current_alerting_counts).update(
+        state="INACTIVE",
+        since=timezone.now(),
+        digest="",
+        command_id=receipt.pk,
+        actor_user_id=receipt.actor_user_id,
+        actor_roles_at_time=list(receipt.actor_roles_at_time),
+        actor_custom_roles_at_time=sorted(receipt.actor_custom_role_ids),
+        recorded_at=receipt.recorded_at,
+    )
 
     return report
 
