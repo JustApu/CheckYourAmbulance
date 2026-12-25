@@ -267,7 +267,10 @@ def update_recipient(*, recipient_id, revision, values, **context):
 
 
 def set_recipient_active(*, recipient_id, revision, active, **context):
-    """Deactivate or reactivate a recipient; history and property stay with them (PROP-4)."""
+    """Deactivate or reactivate a recipient; history and property stay with them (PROP-4).
+    Deactivating one who still has property to return starts its recovery (PROP-9)."""
+    from cya.inventory import recovery
+
     canonical_id(recipient_id)
     org_id = context["organization_id"]
 
@@ -288,6 +291,8 @@ def set_recipient_active(*, recipient_id, revision, active, **context):
             row.revision += 1
             row.save(update_fields=["active", "revision"])
             _write_event(receipt, current, row, "REACTIVATED" if active else "DEACTIVATED")
+            if not active:
+                recovery.recipient_deactivated(receipt, current, row)
 
         return _plan(recipient_id, apply, {"active": active})
 

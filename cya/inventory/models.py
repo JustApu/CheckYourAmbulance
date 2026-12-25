@@ -2454,6 +2454,148 @@ class PossessionVerification(PropertyConfirmationEvent):
         )
 
 
+# Personnel separation and property recovery (SPEC 10.13 PROP-9, issue #615).
+PROPERTY_RECOVERY_EVENT_TYPES = ("STARTED", "FINISHED", "CANCELLED")
+PROPERTY_RECOVERY_CAUSES = ("LEAVING", "INACTIVE")
+PROPERTY_RECOVERY_DISPOSITIONS = ("STILL_OWED", "LOST", "AGREED_TO_KEEP", "OTHER")
+MAX_RECOVERY_REASON = 2000
+
+
+class PropertyRecovery(models.Model):
+    """One step in a recipient's recoveries, numbered by ``sequence`` and never changed.
+
+    ``STARTED`` opens a recovery, and its id is the recovery's: the recipient is ``LEAVING``
+    (perhaps on ``leaves_on``) or was made ``INACTIVE``. ``FINISHED`` or ``CANCELLED`` (with a
+    reason) ends the one ``start`` names. A recipient has at most one open.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    recipient = models.ForeignKey(Recipient, on_delete=models.PROTECT, related_name="recoveries")
+    sequence = models.PositiveIntegerField()
+    event_type = models.CharField(max_length=9)
+    start = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="+")
+    cause = models.CharField(max_length=8, default="", blank=True)
+    leaves_on = models.DateField(null=True)
+    reason = models.TextField(default="", blank=True)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_recovery"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="prop_recovery_org_id"),
+            models.UniqueConstraint(
+                fields=["recipient", "sequence"], name="prop_recovery_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="prop_recovery_command"),
+            # A recovery ends once.
+            models.UniqueConstraint(fields=["start"], name="prop_recovery_end"),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=PROPERTY_RECOVERY_EVENT_TYPES),
+                name="prop_recovery_type",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    event_type="STARTED",
+                    start__isnull=True,
+                    cause__in=PROPERTY_RECOVERY_CAUSES,
+                    reason="",
+                )
+                | models.Q(
+                    event_type="FINISHED",
+                    start__isnull=False,
+                    cause="",
+                    leaves_on__isnull=True,
+                    reason="",
+                )
+                | models.Q(
+                    event_type="CANCELLED",
+                    start__isnull=False,
+                    cause="",
+                    leaves_on__isnull=True,
+                    reason__regex=r"\S",
+                ),
+                name="prop_recovery_terms",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(leaves_on__isnull=True) | models.Q(cause="LEAVING"),
+                name="prop_recovery_leaves_on",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="prop_recovery_seq_from_1"
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyRecovery {self.event_type} {self.sequence} ({self.pk})"
+
+
+class PropertyRecoveryItem(models.Model):
+    """One step of one assignment's line on a recovery's checklist, never changed.
+
+    ``outstanding`` is what is still to come back after it: base units of a quantity, or 1 or 0
+    for an asset. ``LISTED`` raises it; ``RECOVERED`` (a return) and ``REMOVED`` (permanently
+    issued) lower it; ``EXCEPTION`` leaves it and records what was decided and why.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    recovery = models.ForeignKey(PropertyRecovery, on_delete=models.PROTECT, related_name="items")
+    assignment = models.ForeignKey(PropertyAssignment, on_delete=models.PROTECT, related_name="+")
+    sequence = models.PositiveIntegerField()
+    event_type = models.CharField(max_length=9)
+    outstanding = models.PositiveBigIntegerField()
+    disposition = models.CharField(max_length=14, default="", blank=True)
+    reason = models.TextField(default="", blank=True)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_recovery_item"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "id"], name="prop_recovery_item_org_id"
+            ),
+            models.UniqueConstraint(
+                fields=["recovery", "assignment", "sequence"], name="prop_recovery_item_sequence"
+            ),
+            # One command writes one step of a line.
+            models.UniqueConstraint(
+                fields=["command", "assignment"], name="prop_recovery_item_command"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    event_type="LISTED", outstanding__gte=1, disposition="", reason=""
+                )
+                | models.Q(event_type__in=("RECOVERED", "REMOVED"), disposition="", reason="")
+                | models.Q(
+                    event_type="EXCEPTION",
+                    outstanding__gte=1,
+                    disposition__in=PROPERTY_RECOVERY_DISPOSITIONS,
+                    reason__regex=r"\S",
+                ),
+                name="prop_recovery_item_terms",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="prop_recovery_item_seq_from_1"
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyRecoveryItem {self.event_type} {self.sequence} ({self.pk})"
+
+
 # Condition values (SPEC 10.13 PROP-12, OQ-110, issue #617). They are inventory settings (IAZ-2):
 # four seeded values plus agency-added ones, renamed, deactivated and reactivated, never deleted;
 # an asset and its history keep the value they named.

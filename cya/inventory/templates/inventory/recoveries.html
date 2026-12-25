@@ -1,0 +1,43 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if not unavailable %}<p><a href="{% url 'inventory-property' %}">Back to property</a></p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>A recovery is the checklist of what a person must give back when they leave. One starts by itself when a recipient who still has property is made inactive. To start one for someone who is leaving, open what they have from the property page. This page shows only recoveries with property at locations where you may manage property.</p>
+<section aria-labelledby="open-recoveries-heading">
+  <h2 id="open-recoveries-heading">Open</h2>
+  {% if open_recoveries %}
+  <table aria-labelledby="open-recoveries-heading">
+    <thead><tr><th scope="col">Recipient</th><th scope="col">Why</th><th scope="col">Leaves on</th><th scope="col">Started</th><th scope="col">Lines to settle</th></tr></thead>
+    <tbody>
+    {% for row in open_recoveries %}
+      <tr>
+        <th scope="row"><a href="{% url 'inventory-recovery' row.pk %}">{{ row.recipient.name }}</a></th>
+        <td>{{ row.cause_label }}</td>
+        <td>{% if row.leaves_on %}<time>{{ row.leaves_on.isoformat }}</time>{% else %}Not given{% endif %}</td>
+        <td><time datetime="{{ row.recorded_at|utc_iso }}">{{ row.recorded_at|station_time }}</time></td>
+        <td>{{ row.unsettled }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p role="status">No open recovery.</p>
+  {% endif %}
+</section>
+<section aria-labelledby="ended-recoveries-heading">
+  <h2 id="ended-recoveries-heading">Ended</h2>
+  {% if ended_recoveries %}
+  <p>Up to {{ limit }}, newest first.</p>
+  <ul>
+  {% for row in ended_recoveries %}
+    <li><a href="{% url 'inventory-recovery' row.pk %}">{{ row.recipient.name }}</a>: {{ row.status }} <time datetime="{{ row.ending.recorded_at|utc_iso }}">{{ row.ending.recorded_at|station_time }}</time></li>
+  {% endfor %}
+  </ul>
+  {% else %}
+  <p>No ended recovery.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

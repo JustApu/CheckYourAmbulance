@@ -97,7 +97,6 @@ Refusal codes: `INVALID_ASSET`, `INVALID_ASSET_<FIELD>`, `INVALID_COST`, `INVALI
 
 - Assigning and returning returnable quantities (PROP-5): issue #613 part B. Assets are assigned in [assignments](inventory-assignments.md).
 - Acknowledgment and possession verification: issue #614.
-- Personnel separation and property recovery: issue #615.
 - Photos and documents on incidents: issue #617 part B.
 - Issuance policies and entitlements: issue #618.
 - Scanning an asset's barcode to open the asset: a later issue.
