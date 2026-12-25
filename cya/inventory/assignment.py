@@ -280,7 +280,7 @@ def _event(
     outstanding=None,
     issued=None,
 ):
-    from cya.inventory import confirmations
+    from cya.inventory import confirmations, recovery
 
     previous = latest_event(assignment)
     row = PropertyAssignmentEvent.objects.create(
@@ -305,6 +305,8 @@ def _event(
     )
     # PROP-7, PROP-8 (issue #614): its requests open and close in the same command.
     confirmations.assignment_changed(receipt, actor, assignment, row)
+    # PROP-9 (issue #615): so does its line on an open recovery's checklist.
+    recovery.assignment_changed(receipt, actor, assignment, row)
     return row
 
 

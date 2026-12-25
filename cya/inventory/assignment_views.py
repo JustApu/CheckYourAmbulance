@@ -31,7 +31,7 @@ from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import assignment as assignments
-from cya.inventory import conditions, confirmation_views, costs
+from cya.inventory import conditions, confirmation_views, costs, recovery, stock
 from cya.inventory import property as assets
 from cya.inventory.catalog_views import _context, _operation_id, _run, history_offset, history_page
 from cya.inventory.models import (
@@ -490,6 +490,14 @@ def recipient_property(request, recipient_id):
         # (IAZ-5, issue #613 review).
         if not rows:
             raise Http404
+        # Recovery (PROP-9, issue #615): the open one if the viewer may see a line of it.
+        open_recovery = recovery.open_recovery(user.organization_id, recipient.pk)
+        if open_recovery is not None and not recovery.visible_lines(access, open_recovery):
+            open_recovery = None
+        may_recover = open_recovery is None and any(
+            recovery.outstanding_after(row.current) for row in rows
+        )
+        today = stock.agency_today(user.organization)
     except ValueError:
         raise Http404 from None
     except (DatabaseError, AuthorizationUnavailable) as failure:
@@ -508,6 +516,10 @@ def recipient_property(request, recipient_id):
             "assignments": rows,
             "total": total if valued else None,
             "partial_total": len(valued) != len(rows),
+            "recovery": open_recovery,
+            "may_recover": may_recover,
+            "today": today,
+            "operation_id": str(uuid.uuid4()),
         },
     )
 

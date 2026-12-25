@@ -28,6 +28,7 @@ from cya.inventory import recall_views as inventory_recall_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
 from cya.inventory import receiving_views as inventory_receiving_views
 from cya.inventory import recipient_views as inventory_recipient_views
+from cya.inventory import recovery_views as inventory_recovery_views
 from cya.inventory import report_views as inventory_report_views
 from cya.inventory import return_views as inventory_return_views
 from cya.inventory import scan_views as inventory_scan_views
@@ -257,6 +258,17 @@ urlpatterns = [
         "recipients/<str:recipient_id>/property/",
         inventory_assignment_views.recipient_property,
         name="inventory-recipient-property",
+    ),
+    # Property recovery (PROP-9, issue #615).
+    path(
+        "property-recoveries/",
+        inventory_recovery_views.recovery_list,
+        name="inventory-recoveries",
+    ),
+    path(
+        "property-recoveries/<str:recovery_id>/",
+        inventory_recovery_views.recovery_detail,
+        name="inventory-recovery",
     ),
     path(
         "assignments/<str:assignment_id>/",

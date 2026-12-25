@@ -144,6 +144,12 @@ INVENTORY_LINKS = (
         None,
     ),
     (
+        "inventory-recoveries",
+        "Property recovery",
+        "Recover property from people who are leaving.",
+        "can_use_property",
+    ),
+    (
         "inventory-incidents",
         "Property incidents",
         "Review problems you reported and those you manage.",
@@ -284,6 +290,7 @@ INVENTORY_GROUPS = (
         (
             "inventory-property",
             "inventory-property-audits",
+            "inventory-recoveries",
             "inventory-my-property",
             "inventory-incidents",
             "inventory-recipients",

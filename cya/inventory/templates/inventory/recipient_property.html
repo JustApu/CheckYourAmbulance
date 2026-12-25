@@ -5,6 +5,9 @@
 <section aria-labelledby="recipient-property-heading">
   <h2 id="recipient-property-heading">What {{ recipient.name }} has</h2>
   <p>Open assignments to {{ recipient.name }} of assets and quantities at the locations where you may manage property.{% if not recipient.active %} The recipient is inactive; property still assigned to them is kept.{% endif %}</p>
+  {% if recovery %}
+  <p>A property recovery is open for them. <a href="{% url 'inventory-recovery' recovery.pk %}">Open the recovery</a></p>
+  {% endif %}
   {% if total %}
   <p>Outstanding value: <strong>{{ total.rounded }}</strong>{% if not total.complete %}. <strong>Incomplete:</strong> {{ total.unknown_quantity }} with an unknown cost{% endif %}.{% if partial_total %} The value covers only the assignments whose costs you may view.{% endif %}</p>
   {% endif %}
@@ -27,5 +30,17 @@
   <p role="status">No open assignment to {{ recipient.name }} is at a location where you may manage property.</p>
   {% endif %}
 </section>
+{% if may_recover %}
+<section aria-labelledby="start-recovery-heading">
+  <h2 id="start-recovery-heading">Recover their property</h2>
+  <p>Start this when they are leaving. It lists everything they must return.</p>
+  <form method="post" action="{% url 'inventory-recoveries' %}">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="recipient_id" value="{{ recipient.pk }}">
+    {% if recipient.active %}<p><label for="leaves-on">Date they leave (optional)</label>
+    <input id="leaves-on" name="leaves_on" type="date" min="{{ today.isoformat }}"></p>{% endif %}
+    <button type="submit" class="button">Start the recovery</button>
+  </form>
+</section>
+{% endif %}
 {% endif %}
 {% endblock %}

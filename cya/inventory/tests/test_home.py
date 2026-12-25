@@ -71,6 +71,7 @@ class InventoryHomePageTests(CatalogCase):
                 "property": [
                     "Property",
                     "Property audits",
+                    "Property recovery",
                     "My property",
                     "Property incidents",
                     "Recipients",

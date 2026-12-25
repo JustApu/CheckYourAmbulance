@@ -79,6 +79,9 @@ class InventoryIsolationFixtures:
         }
         objects["incident_id"] = self.agency_a_incident(objects["asset_id"])
         objects["file_id"] = self.agency_a_incident_file(objects["incident_id"])
+        objects["recovery_id"] = self.agency_a_recovery(
+            objects["recipient_id"], objects["asset_id"]
+        )
         # #596: the posted return's RETURN transaction, for the transaction page route.
         from cya.inventory.models import InventoryReturn
 
@@ -282,6 +285,22 @@ class InventoryIsolationFixtures:
             organization=self.org, user=self.crew, asset=asset, location=home
         ).pk
 
+    def agency_a_recovery(self, recipient_id, asset_id):
+        """One open property recovery of agency A (#615), for the recovery page route: its asset,
+        assigned to its recipient, is what is to be recovered."""
+        from cya.inventory.models import PropertyAsset, Recipient
+        from cya.testing.assignments import record_assignment
+        from cya.testing.property_recovery import record_recovery
+
+        recipient = Recipient.objects.get(pk=recipient_id)
+        record_assignment(
+            organization=self.org,
+            user=self.crew,
+            asset=PropertyAsset.objects.get(pk=asset_id),
+            recipient=recipient,
+        )
+        return record_recovery(organization=self.org, user=self.crew, recipient=recipient).pk
+
     def agency_a_disposition(self):
         """One empty draft disposition of agency A (#594), for the disposition page route."""
         from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
@@ -408,6 +427,7 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-recipient-property": (("recipient_id", "recipient_id"),),
     "inventory-property-asset": (("asset_id", "asset_id"),),
     "inventory-assignment": (("assignment_id", "assignment_id"),),
+    "inventory-recovery": (("recovery_id", "recovery_id"),),
     "inventory-incident": (("incident_id", "incident_id"),),
     "inventory-property-audit": (("audit_id", "audit_id"),),
     "inventory-hold": (("hold_id", "hold_id"),),
@@ -656,6 +676,12 @@ def seed_view_as_records(*, organization, crew, admin_context):
 
     audit = record_audit(organization=organization, user=crew, title="Synthetic view-as audit")
 
+    # An open recovery of the recipient's property (#615), seen by those with property at the
+    # assigned asset's home.
+    from cya.testing.property_recovery import record_recovery
+
+    recovery = record_recovery(organization=organization, user=crew, recipient=recipient)
+
     return {
         "incoming_transfer_id": str(incoming.pk),
         "discrepancy_id": str(discrepancy.pk),
@@ -670,6 +696,7 @@ def seed_view_as_records(*, organization, crew, admin_context):
         "recipient_id": str(recipient.pk),
         "asset_id": str(asset.pk),
         "assignment_id": str(assignment.pk),
+        "recovery_id": str(recovery.pk),
         "incident_id": incident_id,
         "audit_id": str(audit.pk),
         "hold_id": str(hold.pk),

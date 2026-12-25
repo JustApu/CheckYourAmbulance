@@ -79,6 +79,8 @@ ROUTES = frozenset(
         "inventory-property",
         "inventory-property-asset",
         "inventory-recipient-property",
+        "inventory-recoveries",
+        "inventory-recovery",
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
@@ -136,6 +138,8 @@ VIEW_AS_READABLE = frozenset(
         # policies (issue #614) inventory settings there. Confirming, assigning, returning, converting,
         # overriding and policy changes are POSTs, refused under view-as by the middleware.
         "inventory-recipient-property",
+        "inventory-recoveries",
+        "inventory-recovery",
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
@@ -269,6 +273,8 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-property",
         "inventory-property-asset",
         "inventory-recipient-property",
+        "inventory-recoveries",
+        "inventory-recovery",
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
@@ -366,6 +372,7 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "ARCHIVE_EVENT": "cya.inventory.models.ArchiveEvent",
         "LEGAL_HOLD": "cya.inventory.models.LegalHold",
         "PROPERTY_CONFIRMATION_POLICY": "cya.inventory.models.PropertyConfirmationPolicy",
+        "PROPERTY_RECOVERY": "cya.inventory.models.PropertyRecovery",
     }
 )
 
@@ -427,6 +434,8 @@ APPEND_ONLY_TABLES = frozenset(
         "legal_hold",  # issue #606: legal holds placed and released (IRP-5)
         "property_acknowledgment",  # issue #614: acknowledgment requests and answers (PROP-7)
         "possession_verification",  # issue #614: periodic possession confirmations (PROP-8)
+        "property_recovery",  # issue #615: recoveries started and ended (SPEC 10.13 PROP-9)
+        "property_recovery_item",  # issue #615: each line's returns and exceptions (PROP-9)
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -483,6 +492,8 @@ VERSIONED_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "property_recovery_item",
+    "property_recovery",
     "inventory_dashboard_preference",
     "possession_verification",
     "property_acknowledgment",
