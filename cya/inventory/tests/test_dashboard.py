@@ -71,9 +71,7 @@ class DashboardLayoutTests(SimpleTestCase):
 
     def test_discrepancy_summary_uses_its_own_widget_permission(self):
         user = object()
-        with patch(
-            "cya.inventory.dashboard_data.discrepancies.visible_discrepancies"
-        ) as visible:
+        with patch("cya.inventory.dashboard_data.discrepancies.visible_discrepancies") as visible:
             visible.return_value.count.return_value = 2
             summaries = widget_summaries(
                 user,
