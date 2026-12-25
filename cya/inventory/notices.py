@@ -66,6 +66,7 @@ HOLD_SOURCE = "stock_hold_event"
 TRANSFER_SOURCE = "inventory_transfer_event"
 ASSIGNMENT_SOURCE = "property_assignment_event"
 INCIDENT_SOURCE = "property_incident_event"
+ALERT_SOURCE = "inventory_alert_state"
 
 
 class Viewer:
@@ -495,6 +496,16 @@ def _audiences_of(row):
             .first()
         )
         return [] if history is None else incident_audiences(history.incident)
+    if row.source_event_type == ALERT_SOURCE:
+        # For condition alerts, the source_event_id is the subject_key.
+        # We need to determine the audiences based on the event type.
+        # Since we don't have stored event rows for alerts, we return generic
+        # audiences that check the appropriate permission.
+        from cya.inventory.notices import PERMISSIONS, _audiences
+
+        event_type = row.event_type
+        permission = PERMISSIONS.get(event_type)
+        return _audiences(permission)
     return []
 
 

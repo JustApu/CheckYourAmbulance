@@ -28,9 +28,13 @@ from cya.inventory.models import (
     StockAccess,
     StockBalance,
 )
+from cya.inventory.notices import (
+    ALERT_SOURCE,
+    PERMISSIONS,
+    notify_inventory,
+)
 from cya.inventory.property_audits import next_due
 from cya.inventory.thresholds import Book
-from cya.notifications.recipients import notify
 from tools.command_identity import worker_operation_id
 
 logger = logging.getLogger(__name__)
@@ -137,18 +141,72 @@ def _update_alert_state(org_id, kind, subject_key, state, digest_value, receipt)
     return row
 
 
+def _audiences(permission):
+    """Return an Audience that checks if the user has the given permission."""
+    from cya.inventory.notices import Audience
+
+    return [
+        Audience(
+            lambda viewer, perm=permission: (
+                hasattr(viewer, "stock") and perm in viewer.stock.access_permissions
+            ),
+            "/inventory/",
+        )
+    ]
+
+
+def _threshold_audiences(subject_key, org_id, permission):
+    """Audiences for threshold alerts - users with manage_stock at the location."""
+    return _audiences(permission)
+
+
+def _expiry_audiences(subject_key, org_id, permission):
+    """Audiences for expiry alerts - users with manage_stock at the stock's location."""
+    return _audiences(permission)
+
+
+def _audit_audiences(subject_key, org_id, permission):
+    """Audiences for audit alerts - users with property permission."""
+    return _audiences(permission)
+
+
+def _count_review_audiences(subject_key, org_id, permission):
+    """Audiences for count review - users with manage_stock."""
+    return _audiences(permission)
+
+
 def _notify_condition(org_id, kind, subject_key, event_type, deep_link, payload, receipt):
     """Send a condition notification and update the state."""
     try:
-        notify(
+        # Determine the permission needed for this alert type
+        permission = PERMISSIONS.get(event_type)
+
+        # Use the agency root as the location for condition notifications
+        location_id = None
+
+        # Define audiences for each alert kind
+        if kind in ("STOCK_BELOW_MINIMUM", "STOCK_ABOVE_MAXIMUM"):
+            audiences = _threshold_audiences(subject_key, receipt.organization_id, permission)
+        elif kind in ("EXPIRY_WARNING", "STOCK_EXPIRED"):
+            audiences = _expiry_audiences(subject_key, receipt.organization_id, permission)
+        elif kind in ("PROPERTY_AUDIT_DUE", "PROPERTY_AUDIT_OVERDUE"):
+            audiences = _audit_audiences(subject_key, receipt.organization_id, permission)
+        elif kind == "COUNT_REVIEW":
+            audiences = _count_review_audiences(subject_key, receipt.organization_id, permission)
+        else:
+            audiences = []
+
+        # Use notify_inventory to handle LOCATION_PERMISSION and audiences
+        rows = notify_inventory(
             receipt,
-            event_type=event_type,
-            source_event_type="inventory_alert_state",
+            event=event_type,
+            source_event_type=ALERT_SOURCE,
             source_event_id=subject_key,
-            deep_link=deep_link,
+            location_id=location_id,
             payload=payload,
+            audiences=audiences,
         )
-        return True
+        return len(rows) > 0
     except Exception:
         logger.error("condition notice unavailable for %s %s", kind, subject_key, exc_info=True)
         return False
