@@ -2,19 +2,21 @@
 
 The Inventory home page is a permission-aware dashboard (SPEC §10.12 IRP-2, issue #603). It offers quick actions and widgets for stock levels, expiring and expired stock, discrepancies, transfers, counts, replenishment, quarantine and holds, stock value, and recent activity. The page also keeps the grouped Inventory directory available under “Browse all Inventory pages.”
 
+When property audits are due or overdue, their count remains visible on the dashboard above the collapsed page directory.
+
 ## Permissions and links
 
 Widget defaults are derived from the signed-in user's current Inventory permissions. Quick actions use the same permission flags as their existing pages. The dashboard recalculates availability on each request. Every destination continues to enforce its own location and agency-root checks, so a saved layout cannot grant access.
 
-The expiration widget links to Stock with the `expiry=attention` filter. This includes stock that is expired or classified within an active expiration-warning interval. Items with unknown expiration dates are not classified as expiring. The filter does not change whether stock is usable.
+The expiration widget links to Stock with the `expiry=attention` filter. This includes stock that is expired or classified within an active expiration-warning interval. Items with unknown expiration dates are not classified as expiring. The filter does not change whether stock is usable. The quarantine and holds widget summarizes permission-filtered stock groups in quarantine locations and active holds in the visible hold history. It links to Stock with `quarantine=only` and to the hold list. The quarantine filter is applied before the stock-list bound.
 
-Widget summaries are derived on each request through the same permission-filtered services used by the linked pages. Stock and expiration summaries are bounded to the first 200 visible groups and say “at least” when more groups exist. Count, transfer, and hold summaries are likewise bounded by their existing list limits. Financial value appears only to users with financial view, and reports unavailable cost quantity. Recent activity shows the latest three entries from the existing user-activity read, which applies its current permission filter, and links to the full report. If a summary read fails, the dashboard keeps its authorized links and layout controls, leaves that summary blank, and displays an availability message.
+Widget summaries are derived on each request through the same permission-filtered services used by the linked pages. Stock, expiration and quarantine summaries are bounded to the first 200 visible groups and say “at least” when more groups exist. Count, transfer, and hold summaries are likewise bounded by their existing list limits. Financial value appears only to users with financial view, and reports unavailable cost quantity. Recent activity shows the latest three entries from the existing user-activity read, which applies its current permission filter, and links to the full report. If a summary read fails, the dashboard keeps its authorized links and layout controls, leaves only that summary blank, and displays an availability message.
 
 The recent-activity widget is available only to users who may run the Inventory `user_activity` report. Its link runs that existing permission-checked report.
 
 ## Saved layout
 
-Each user's order and hidden-widget choices are stored in an organization-scoped `inventory_dashboard_preference` row. The row is written through the audited `SAVE_INVENTORY_DASHBOARD` command, attributed to that user, with the prior and new layouts in the audit snapshots. Repeated submissions with the same operation ID replay the original result. Concurrent first saves are serialized on the user row.
+Each user's order and hidden-widget choices are stored in an organization-scoped `inventory_dashboard_preference` row. The row is written through the audited `SAVE_INVENTORY_DASHBOARD` command, attributed to that user, with the prior and new layouts in the audit snapshots. Repeated submissions with the same operation ID replay the original result. Reusing an operation ID for different layout details is reported as a conflict and does not say that the new layout was saved. The form preserves the attempted positions and hidden choices and issues a fresh operation ID for the next submission. Concurrent first saves are serialized on the user row.
 
 On read, stale or inaccessible widget names are discarded and newly available widgets are appended in default order. A widget hidden earlier may reappear after its permission returns. Saving requires one unique position for every currently available widget and permits hiding only available widgets. If the preference store is unavailable, the page shows permission-based defaults and reports that the saved layout could not be loaded.
 

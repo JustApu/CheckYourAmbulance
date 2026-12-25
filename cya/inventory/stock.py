@@ -164,13 +164,21 @@ def viewable_location_ids(user):
 
 
 def stock_groups(
-    user, *, item_id=None, location_id=None, today=None, limit=MAX_GROUPS, attention_only=False
+    user,
+    *,
+    item_id=None,
+    location_id=None,
+    today=None,
+    limit=MAX_GROUPS,
+    attention_only=False,
+    quarantine_only=False,
 ):
     """The stock groups a user may see, with stock, in display order (IAZ-5).
 
     Ordered by item, variant, location name, expiration date (soonest first, none last) and lot.
     Returns at most ``limit`` groups and whether more exist. ``attention_only`` filters expired or
     warning-classified stock before applying the bound, using each item's active warning window.
+    ``quarantine_only`` limits the visible groups to quarantine locations before applying the bound.
     """
     locations = _Locations(user)
     allowed = locations.viewable()
@@ -182,6 +190,8 @@ def stock_groups(
     )
     if item_id is not None:
         rows = rows.filter(item_id=item_id)
+    if quarantine_only:
+        rows = rows.filter(location__kind="QUARANTINE")
     if attention_only:
         # Filter before paging by each item's exact longest warning interval. Grouping the
         # intervals keeps the query bounded by the configured 1..365-day range, not item count.

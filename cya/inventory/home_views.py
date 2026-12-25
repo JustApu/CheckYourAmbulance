@@ -503,27 +503,39 @@ def _home(request):
     from cya.inventory import dashboard, dashboard_data, dashboard_preferences
 
     error = None
+    status = 200
+    submitted_positions = {}
+    submitted_hidden = []
     operation_id = str(uuid.uuid4())
     if request.method == "POST":
         try:
-            operation_id = str(human_operation_id(request.POST.get("operation_id", "")))
-            positions = {
+            submitted_positions = {
                 key: request.POST.get(f"position-{key}", "")
                 for key in dashboard.available_widget_keys(permissions)
             }
-            dashboard_preferences.save_layout(
+            submitted_hidden = request.POST.getlist("hidden")
+            operation_id = str(human_operation_id(request.POST.get("operation_id", "")))
+            result = dashboard_preferences.save_layout(
                 organization_id=str(user.organization_id),
                 actor_id=str(user.pk),
                 permissions=permissions,
-                positions=positions,
-                hidden=request.POST.getlist("hidden"),
+                positions=submitted_positions,
+                hidden=submitted_hidden,
                 context={
                     "operation_id": operation_id,
                     "correlation_id": str(uuid.uuid4()),
                     "request_attempt_id": str(uuid.uuid4()),
                 },
             )
-            return redirect(f"{reverse('inventory-home')}?saved=1")
+            if result.operation_reused:
+                error = (
+                    "This request ID was already used for different details. "
+                    "Your new layout was not saved."
+                )
+                operation_id = str(uuid.uuid4())
+                status = 409
+            else:
+                return redirect(f"{reverse('inventory-home')}?saved=1")
         except (ValueError, TypeError):
             error = "Choose one unique position for every available widget."
         except (CommandDenied, PermissionError):
@@ -549,13 +561,19 @@ def _home(request):
     widgets = dashboard.ordered_widgets(permissions, saved_layout)
     layout_controls = dashboard.layout_controls(permissions, saved_layout)
     quick_actions = dashboard.available_quick_actions(permissions)
-    try:
-        summaries = dashboard_data.widget_summaries(
-            user, permissions, widget_keys=(widget.key for widget in widgets)
-        )
-    except (AuthorizationUnavailable, CommandRefused, DatabaseError, ValueError):
-        logger.error("inventory dashboard summaries unavailable")
-        summaries = {}
+    summaries = {}
+    summary_unavailable = False
+    for widget in widgets:
+        try:
+            summaries.update(
+                dashboard_data.widget_summaries(
+                    user, permissions, widget_keys=(widget.key,)
+                )
+            )
+        except (AuthorizationUnavailable, CommandRefused, DatabaseError, ValueError):
+            logger.error("inventory dashboard summary unavailable for %s", widget.key)
+            summary_unavailable = True
+    if summary_unavailable:
         error = error or "Some dashboard summaries are temporarily unavailable."
     widgets = tuple(
         {
@@ -572,10 +590,6 @@ def _home(request):
         for name, label, description, permission in INVENTORY_LINKS
         if permission is None or permissions.get(permission)
     }
-    if audits_due and "inventory-property-audits" in links:
-        links["inventory-property-audits"]["description"] += (
-            f" {audits_due} audit{'' if audits_due == 1 else 's'} due."
-        )
     groups = [
         {
             "key": key,
@@ -586,6 +600,17 @@ def _home(request):
         for key, label, summary, names in INVENTORY_GROUPS
     ]
     groups = [group for group in groups if group["links"]]
+    if request.method == "POST":
+        layout_controls = tuple(
+            {
+                **control,
+                "position": submitted_positions.get(
+                    control["widget"].key, control["position"]
+                ),
+                "hidden": control["widget"].key in submitted_hidden,
+            }
+            for control in layout_controls
+        )
     return render(
         request,
         "inventory/dashboard.html",
@@ -601,4 +626,5 @@ def _home(request):
             "error": error,
             **permissions,
         },
+        status=status,
     )

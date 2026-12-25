@@ -133,7 +133,7 @@ The inventory lane runs the `cya.inventory` tests and these contract tests, whic
 
 Inventory registers itself, so a typical inventory pull request touches no core path:
 
-- URLs: `cya/inventory/urls.py`, included under `inventory/` by `cya/urls.py`. The landing page view and template are in the module too (`cya/inventory/home_views.py`, `inventory/home.html`).
+- URLs: `cya/inventory/urls.py`, included under `inventory/` by `cya/urls.py`. The landing page view and dashboard template are in the module too (`cya/inventory/home_views.py`, `inventory/dashboard.html`).
 - Route, view-as and offboarding marks, audit target types, the audit table classification and the test truncation list: `cya/inventory/registry.py`, collected by `cya/routing/modules.py`, `cya/view_as/routes.py`, `cya/core/audit_repository.py`, `tools/audit_enforcement.py` and the core tests. The registry is plain data and loads no model.
 - Route fixtures for the cross-organization isolation and view-as route tests: `cya/inventory/tests/route_fixtures.py`.
 

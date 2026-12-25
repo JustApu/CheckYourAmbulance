@@ -55,6 +55,9 @@ def widget_summaries(user, permissions, widget_keys=None):
         result["replenishment"] = f"{below_minimum} below minimum; {below_target} below target."
 
     if wanted("quarantine_holds") and permissions.get("can_hold"):
+        quarantined, more_quarantined = stock.stock_groups(
+            user, limit=200, quarantine_only=True
+        )
         access = Access(user)
         rows = list(
             StockHold.objects.filter(organization_id=user.organization_id)
@@ -64,6 +67,7 @@ def widget_summaries(user, permissions, widget_keys=None):
         visible = [row for row in rows if holds.may_view(access, row)]
         active = sum(state.active for state in holds.hold_states(visible))
         result["quarantine_holds"] = (
+            f"{_count_text(len(quarantined), more_quarantined)} stock groups in quarantine; "
             f"{_count_text(active, len(rows) == 2000)} active holds in visible history."
         )
 
