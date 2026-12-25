@@ -231,7 +231,10 @@ def audit_list(request):
         shown = request.GET.get("show", "open")
         if shown not in FILTERS:
             shown = "open"
-        rows, more = property_audits.visible_audits(user, FILTERS[shown])
+        show_archived = request.GET.get("archived") == "1"
+        rows, more = property_audits.visible_audits(
+            user, FILTERS[shown], show_archived=show_archived
+        )
         labels = vehicle_labels(user.organization_id, [row.vehicle_id for row in rows])
         for row in rows:
             row.status_label = STATUS_LABELS[row.status]
@@ -250,7 +253,14 @@ def audit_list(request):
     return render(
         request,
         "inventory/property_audits.html",
-        {"title": "Property audits", "rows": rows, "more": more, "shown": shown, "due": due},
+        {
+            "title": "Property audits",
+            "rows": rows,
+            "more": more,
+            "shown": shown,
+            "show_archived": show_archived,
+            "due": due,
+        },
     )
 
 

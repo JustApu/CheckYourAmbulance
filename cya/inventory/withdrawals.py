@@ -1026,18 +1026,20 @@ def destinations(organization_id, *, active_only=False):
     return list(rows.order_by("sort_order", "name_key", "id"))
 
 
-def visible_withdrawals(user, status, *, limit=200):
+def visible_withdrawals(user, status, *, limit=200, show_archived=True):
     """Withdrawals of one status that ``user`` may see, newest first (IAZ-5).
 
     Returns (withdrawals, more). Only the newest LIST_SCAN withdrawals of the status are
     considered.
     """
+    from cya.inventory import archive  # archive imports this module's neighbours
+
     access = Access(user)
-    rows = list(
-        InventoryWithdrawal.objects.filter(organization_id=user.organization_id, status=status)
-        .select_related("custom_destination")
-        .order_by("-created_at", "-id")[:LIST_SCAN]
-    )
+    rows = InventoryWithdrawal.objects.filter(
+        organization_id=user.organization_id, status=status
+    ).select_related("custom_destination")
+    rows = archive.hide(rows, user.organization_id, "WITHDRAWAL", show_archived=show_archived)
+    rows = list(rows.order_by("-created_at", "-id")[:LIST_SCAN])
     locations = line_locations([row.pk for row in rows])
     shown = [row for row in rows if may_view(access, row.status, locations[str(row.pk)])]
     return shown[:limit], len(shown) > limit or len(rows) == LIST_SCAN

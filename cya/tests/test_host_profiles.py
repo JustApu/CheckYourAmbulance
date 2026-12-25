@@ -188,6 +188,21 @@ class RecurringJobUnitTests(SimpleTestCase):
         timer = unit_settings(DEPLOY / "rocky9" / "cya-notify-inventory-digests.timer")
         self.assertEqual(timer["OnCalendar"], ["hourly"])
 
+    def test_the_inventory_archive_job_runs_daily_and_only_with_its_command(self):
+        # SPEC IRP-5 (issue #606): records are archived only in agencies with Inventory.
+        unit = unit_settings(DEPLOY / "rocky9" / "cya-archive-inventory-records.service")
+        self.assertEqual(
+            unit["ConditionPathExists"],
+            ["/srv/cya/current/cya/inventory/management/commands/archive_inventory_records.py"],
+        )
+        self.assertTrue(
+            unit["ExecStart"][0].endswith(
+                " manage.py for_agencies --all-agencies -- archive_inventory_records"
+            )
+        )
+        timer = unit_settings(DEPLOY / "rocky9" / "cya-archive-inventory-records.timer")
+        self.assertEqual(timer["OnCalendar"], ["daily"])
+
     def test_the_kit_audit_job_runs_hourly_and_only_with_its_command(self):
         # SPEC 18.0.0 KAUD-2 to KAUD-4 (issue #608).
         unit = unit_settings(DEPLOY / "rocky9" / "cya-kit-audits.service")

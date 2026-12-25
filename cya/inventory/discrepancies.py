@@ -425,13 +425,16 @@ def viewable_location_ids(user):
     return allowed
 
 
-def visible_discrepancies(user, *, statuses=None):
+def visible_discrepancies(user, *, statuses=None, show_archived=True):
     """Discrepancies at locations where ``user`` may view stock (IAZ-5), newest first."""
     rows = InventoryDiscrepancy.objects.filter(
         organization_id=user.organization_id, location_id__in=viewable_location_ids(user)
     )
     if statuses:
         rows = rows.filter(status__in=statuses)
+    from cya.inventory import archive  # archive imports this module's neighbours
+
+    rows = archive.hide(rows, user.organization_id, "DISCREPANCY", show_archived=show_archived)
     return rows.select_related("location", "item", "variant", "assignee").order_by(
         "-opened_at", "-id"
     )

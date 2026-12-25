@@ -187,7 +187,8 @@ def return_list(request):
             or stock.allowed_at_root(user, "manage_stock")
         ):
             return _deny(request, user, "VIEW_INVENTORY_RETURNS")
-        rows, more = returns.visible_returns(user)
+        show_archived = request.GET.get("archived") == "1"
+        rows, more = returns.visible_returns(user, show_archived=show_archived)
         labels = vehicle_labels(user.organization_id, [row.vehicle_id for row in rows])
         rows = backdating_entry.mark_backdated(
             [_label(row, labels.get(str(row.vehicle_id), "")) for row in rows]
@@ -198,7 +199,13 @@ def return_list(request):
     return render(
         request,
         "inventory/returns.html",
-        {"title": "Returns", "rows": rows, "more": more, "may_return": may_return},
+        {
+            "title": "Returns",
+            "rows": rows,
+            "show_archived": show_archived,
+            "more": more,
+            "may_return": may_return,
+        },
     )
 
 

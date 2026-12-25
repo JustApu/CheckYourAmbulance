@@ -34,4 +34,5 @@
 </section>
 {% if limited %}<p>Only the most recent incidents are shown.</p>{% endif %}
 {% endif %}
+{% if not unavailable %}{% include "inventory/archived_toggle.html" %}{% endif %}
 {% endblock %}

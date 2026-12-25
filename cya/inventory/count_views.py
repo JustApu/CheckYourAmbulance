@@ -222,8 +222,9 @@ def count_list(request):
         shown = request.GET.get("show", "open")
         if shown not in FILTERS and shown not in reconciliation.REVIEW_FILTERS:
             shown = "open"
+        show_archived = request.GET.get("archived") == "1"
         if shown in FILTERS:
-            rows, more = counts.visible_counts(user, FILTERS[shown])
+            rows, more = counts.visible_counts(user, FILTERS[shown], show_archived=show_archived)
         else:
             # CNT-4: finished counts awaiting reconciliation, needing review, or with a recount
             # pending, as the viewer may see them (IAZ-5).
@@ -240,6 +241,7 @@ def count_list(request):
             "rows": rows,
             "more": more,
             "shown": shown,
+            "show_archived": show_archived,
             "may_count": may_count,
         },
     )

@@ -1088,17 +1088,19 @@ def close_transfer(*, transfer_id, revision, reason, effective_at=None, **contex
 LIST_SCAN = 2000
 
 
-def visible_transfers(user, status, *, limit=200):
+def visible_transfers(user, status, *, limit=200, show_archived=True):
     """Transfers of one status that ``user`` may see, newest first (IAZ-5).
 
     Returns (transfers, more). Only the newest LIST_SCAN transfers of the status are considered.
     """
+    from cya.inventory import archive  # archive imports this module's neighbours
+
     access = Access(user)
-    rows = list(
-        InventoryTransfer.objects.filter(organization_id=user.organization_id, status=status)
-        .select_related("source_location", "destination_location")
-        .order_by("-created_at", "-id")[:LIST_SCAN]
-    )
+    rows = InventoryTransfer.objects.filter(
+        organization_id=user.organization_id, status=status
+    ).select_related("source_location", "destination_location")
+    rows = archive.hide(rows, user.organization_id, "TRANSFER", show_archived=show_archived)
+    rows = list(rows.order_by("-created_at", "-id")[:LIST_SCAN])
     shown = [row for row in rows if may_view(access, row)]
     return shown[:limit], len(shown) > limit or len(rows) == LIST_SCAN
 

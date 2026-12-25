@@ -67,6 +67,7 @@ ROUTES = frozenset(
         "inventory-scan",
         "inventory-labels",
         "inventory-backdating",
+        "inventory-archive",
         "inventory-catalog",
         "inventory-catalog-item",
         "inventory-suppliers",
@@ -241,6 +242,7 @@ VIEW_AS_READABLE = frozenset(
         # history only to a target user with inventory settings at the agency root; changing it
         # is a POST, refused under view-as by the middleware.
         "inventory-backdating",
+        "inventory-archive",
         ACCESS_ROUTE,
     }
 )
@@ -314,6 +316,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-property-audit-schedules",
         "inventory-property-audit",
         "inventory-backdating",
+        "inventory-archive",
     }
 )
 
@@ -354,6 +357,9 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "PROPERTY_AUDIT": "cya.inventory.models.PropertyAudit",
         "PROPERTY_AUDIT_SCHEDULE": "cya.inventory.models.PropertyAuditSchedule",
         "INVENTORY_BACKDATING_WINDOW": "cya.inventory.models.InventoryBackdatingWindow",
+        "INVENTORY_ARCHIVE_RULE": "cya.inventory.models.InventoryArchiveRule",
+        "ARCHIVE_EVENT": "cya.inventory.models.ArchiveEvent",
+        "LEGAL_HOLD": "cya.inventory.models.LegalHold",
     }
 )
 
@@ -410,6 +416,9 @@ APPEND_ONLY_TABLES = frozenset(
         "property_audit_resolution",  # issue #616: how a finding was reconciled (PROP-11)
         "property_audit_event",  # issue #616: audit history (PROP-10, AUD-1)
         "property_audit_schedule_event",  # issue #616: schedule history (PROP-10, AUD-1)
+        "inventory_archive_rule",  # issue #606: archive rule revisions (SPEC 10.12 IRP-5)
+        "archive_event",  # issue #606: records archived and restored (IRP-5)
+        "legal_hold",  # issue #606: legal holds placed and released (IRP-5)
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -463,6 +472,9 @@ VERSIONED_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "legal_hold",
+    "archive_event",
+    "inventory_archive_rule",
     "saved_filter",
     "property_audit_event",
     "property_audit_resolution",
@@ -595,4 +607,4 @@ APPS = frozenset({"cya.inventory"})
 NOTIFICATION_VISIBILITY = MappingProxyType({"inventory": "cya.inventory.facade.still_visible"})
 # SPEC IRP-1, NOT-6 (issue #602): an inventory digest is sent only while the agency has Inventory
 # (INVM-5); its held emails wait meanwhile.
-JOBS = frozenset({"send_inventory_digests"})
+JOBS = frozenset({"archive_inventory_records", "send_inventory_digests"})

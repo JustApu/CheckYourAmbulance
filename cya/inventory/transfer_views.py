@@ -227,7 +227,8 @@ def transfer_list(request):
         shown = request.GET.get("show", "drafts")
         if shown not in FILTERS:
             shown = "drafts"
-        rows, more = transfers.visible_transfers(user, FILTERS[shown])
+        show_archived = request.GET.get("archived") == "1"
+        rows, more = transfers.visible_transfers(user, FILTERS[shown], show_archived=show_archived)
         # The list shows the posting, or for a two-stage transfer the dispatch.
         rows = backdating_entry.mark_backdated(
             [_label(row) for row in rows],
@@ -253,6 +254,7 @@ def transfer_list(request):
             "rows": rows,
             "more": more,
             "shown": shown,
+            "show_archived": show_archived,
             "may_transfer": may_transfer,
             "deliveries": deliveries,
             "more_deliveries": more_deliveries,

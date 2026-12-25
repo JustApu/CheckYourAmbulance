@@ -38,4 +38,5 @@
 <p>No audits to show.</p>
 {% endif %}
 {% endif %}
+{% if not unavailable %}{% if shown != "open" %}{% include "inventory/archived_toggle.html" %}{% endif %}{% endif %}
 {% endblock %}

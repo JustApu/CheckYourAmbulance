@@ -162,7 +162,8 @@ def receipt_list(request):
         shown = request.GET.get("show", "drafts")
         if shown not in FILTERS:
             shown = "drafts"
-        rows, more = receiving.visible_receipts(user, FILTERS[shown])
+        show_archived = request.GET.get("archived") == "1"
+        rows, more = receiving.visible_receipts(user, FILTERS[shown], show_archived=show_archived)
         backdating_entry.mark_backdated(rows)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("receipt list unavailable (%s)", type(error).__name__)
@@ -175,6 +176,7 @@ def receipt_list(request):
             "rows": [_label(row) for row in rows],
             "more": more,
             "shown": shown,
+            "show_archived": show_archived,
             "may_receive": may_receive,
         },
     )
