@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from uuid import uuid4
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from cya.accounts.models import Organization
@@ -296,29 +297,41 @@ def notify_stock_thresholds(org_id, receipt):
             report.skipped += 1
 
     # Mark any existing ACTIVE rows as INACTIVE if they're not in current_alerting_pairs
-    # Build subqueries for active pairs
-    from django.db.models import Q
-
-    from cya.inventory.models import InventoryAlertState
-
-    active_filter = Q()
-    for kind, subject_key in current_alerting_pairs:
-        active_filter |= Q(kind=kind, subject_key=subject_key)
-
-    InventoryAlertState.objects.filter(
-        organization_id=org_id,
-        kind__in=["STOCK_BELOW_MINIMUM", "STOCK_ABOVE_MAXIMUM"],
-        state="ACTIVE",
-    ).exclude(active_filter).update(
-        state="INACTIVE",
-        since=timezone.now(),
-        digest="",
-        command_id=receipt.pk,
-        actor_user_id=receipt.actor_user_id,
-        actor_roles_at_time=list(receipt.actor_roles_at_time),
-        actor_custom_roles_at_time=sorted(receipt.actor_custom_role_ids),
-        recorded_at=receipt.recorded_at,
-    )
+    if current_alerting_pairs:
+        # Build filter for pairs that should remain ACTIVE
+        active_filter = Q()
+        for kind, subject_key in current_alerting_pairs:
+            active_filter |= Q(kind=kind, subject_key=subject_key)
+        InventoryAlertState.objects.filter(
+            organization_id=org_id,
+            kind__in=["STOCK_BELOW_MINIMUM", "STOCK_ABOVE_MAXIMUM"],
+            state="ACTIVE",
+        ).exclude(active_filter).update(
+            state="INACTIVE",
+            since=timezone.now(),
+            digest="",
+            command_id=receipt.pk,
+            actor_user_id=receipt.actor_user_id,
+            actor_roles_at_time=list(receipt.actor_roles_at_time),
+            actor_custom_roles_at_time=sorted(receipt.actor_custom_role_ids),
+            recorded_at=receipt.recorded_at,
+        )
+    else:
+        # No active pairs - deactivate all rows
+        InventoryAlertState.objects.filter(
+            organization_id=org_id,
+            kind__in=["STOCK_BELOW_MINIMUM", "STOCK_ABOVE_MAXIMUM"],
+            state="ACTIVE",
+        ).update(
+            state="INACTIVE",
+            since=timezone.now(),
+            digest="",
+            command_id=receipt.pk,
+            actor_user_id=receipt.actor_user_id,
+            actor_roles_at_time=list(receipt.actor_roles_at_time),
+            actor_custom_roles_at_time=sorted(receipt.actor_custom_role_ids),
+            recorded_at=receipt.recorded_at,
+        )
 
     return report
 
