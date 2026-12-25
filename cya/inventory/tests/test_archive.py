@@ -156,6 +156,26 @@ class RuleAndJobTests(ArchiveCase):
         self.assertEqual(set(self.listed()), {short})
         self.assertIn(newer, self.listed(show_archived=True))
 
+    def test_blocked_candidates_beyond_the_window_do_not_keep_others_waiting(self):
+        blocked, newer = self.posted(), self.posted()
+        self.rule(1)
+        real = archive.has_open_work
+
+        def has_open_work(record_type, record):
+            return str(record.pk) == blocked or real(record_type, record)
+
+        with (
+            test_agency_modules({INVENTORY}),
+            mock.patch.object(archive, "CANDIDATES_PER_ARCHIVE", 1),
+            mock.patch.object(archive, "has_open_work", has_open_work),
+        ):
+            for day in range(2):
+                archive.run_job(
+                    str(self.org.pk), now=later() + datetime.timedelta(days=day), limit=1
+                )
+        self.assertEqual(self.listed(), {blocked})
+        self.assertIn(newer, self.listed(show_archived=True))
+
     def test_months_are_calendar_months(self):
         end_of_march = datetime.datetime(2026, 3, 31, 12, tzinfo=datetime.UTC)
         self.assertEqual(archive.months_before(end_of_march, 1).date().isoformat(), "2026-02-28")
@@ -201,7 +221,7 @@ class HoldAndRefusalTests(ArchiveCase):
                 )
         self.rule(1)
         report = self.job()
-        self.assertEqual((report.archived, report.skipped), (1, 1))
+        self.assertEqual((report.archived, report.skipped), (1, 0))
 
     def test_bad_requests_are_refused_and_write_nothing(self):
         cases = (
@@ -294,6 +314,18 @@ class PageTests(ArchiveCase):
         self.assertEqual(InventoryArchiveRule.objects.get().after_months, 24)
         bad = self.call(archive_settings, self.admin, path, {**data, "after_months": "soon"})
         self.assertEqual(bad.status_code, 400)
+
+    def test_archiving_again_and_again_crowds_no_record_off_the_settings_page(self):
+        first, second = self.posted(), self.posted()
+        self.archive_now(first)
+        self.archive_now(second)
+        for _again in range(2):
+            self.restore(second)
+            self.archive_now(second)
+        with mock.patch("cya.inventory.archive_views.MAX_SHOWN", 2):
+            page = self.call(archive_settings, self.admin, "/inventory/archive/")
+        self.assertContains(page, f"Withdrawals {first}")
+        self.assertContains(page, f"Withdrawals {second}")
 
     def test_the_settings_page_lists_holds_and_archived_records(self):
         withdrawal_id = self.posted()

@@ -47,7 +47,8 @@ THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'archive event does not match it
 END IF;""",
         """IF NEW.sequence <> (
  SELECT IFNULL(MAX(x.sequence),0)+1 FROM archive_event x
-  WHERE x.organization_id=NEW.organization_id AND x.record_id=NEW.record_id)
+  WHERE x.organization_id=NEW.organization_id AND x.record_type=NEW.record_type
+   AND x.record_id=NEW.record_id)
  OR NEW.event_type <> IF(NEW.sequence MOD 2 = 1,'ARCHIVED','RESTORED')
 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'archive event sequence mismatch'; END IF;""",
     ),

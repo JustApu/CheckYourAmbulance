@@ -9,6 +9,7 @@ import logging
 import uuid
 
 from django.db import DatabaseError
+from django.db.models import Exists, OuterRef
 from django.http import HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
@@ -134,21 +135,25 @@ def _page_data(organization_id):
         hold.label = archive.TYPES[hold.record_type].label
     archived = []
     for key, spec in archive.TYPES.items():
-        events = ArchiveEvent.objects.filter(
+        # One per record: its latest ARCHIVED event, chosen before the page limit applies.
+        later = ArchiveEvent.objects.filter(
             organization_id=organization_id,
             record_type=key,
-            event_type="ARCHIVED",
-            record_id__in=archive.archived_ids(organization_id, key),
-        ).order_by("-recorded_at", "-id")[:MAX_SHOWN]
+            record_id=OuterRef("record_id"),
+            sequence__gt=OuterRef("sequence"),
+        )
+        events = (
+            ArchiveEvent.objects.filter(
+                organization_id=organization_id, record_type=key, event_type="ARCHIVED"
+            )
+            .exclude(Exists(later))
+            .order_by("-recorded_at", "-id")[: MAX_SHOWN + 1]
+        )
         for event in events:
             event.label = spec.label
             event.url = reverse(spec.url_name, args=[event.record_id])
             archived.append(event)
-    # A record archived again has an earlier ARCHIVED event too; show each record once.
-    newest = {}
-    for event in sorted(archived, key=lambda found: (found.recorded_at, str(found.pk))):
-        newest[(event.record_type, str(event.record_id))] = event
-    archived = list(reversed(newest.values()))
+    archived.sort(key=lambda found: (found.recorded_at, str(found.pk)), reverse=True)
     return types, holds, archived[:MAX_SHOWN], len(archived) > MAX_SHOWN
 
 

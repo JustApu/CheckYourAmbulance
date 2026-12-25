@@ -37,6 +37,7 @@ from cya.inventory.models import (
     InventoryArchiveRule,
     InventoryCount,
     InventoryCountLine,
+    InventoryCountLineResult,
     InventoryCountRecountRequest,
     InventoryDiscrepancy,
     InventoryDisposition,
@@ -55,6 +56,8 @@ SERVICE = "inventory.archive"
 JOB_COMMAND = "INVENTORY_ARCHIVE_JOB"
 OPEN_DISCREPANCY = ("OPEN", "INVESTIGATING")
 MAX_PER_TYPE = 200
+# The job reads at most this many candidates of a type for each one it may archive.
+CANDIDATES_PER_ARCHIVE = 5
 
 
 @dataclass(frozen=True)
@@ -162,6 +165,34 @@ def has_open_work(record_type, record):
     # nothing has no ledger transaction to go by.
     commands = record.events.values("command_id")
     return discrepancies.filter(events__command_id__in=commands).exists()
+
+
+def _without_known_open_work(rows, organization_id, record_type):
+    """``rows`` without those the database can tell have open work, so they are never candidates.
+
+    A count's moved expected quantity and unsatisfied recount are left to ``has_open_work``.
+    """
+    discrepancies = InventoryDiscrepancy.objects.filter(
+        organization_id=organization_id, status__in=OPEN_DISCREPANCY
+    )
+    if record_type == "DISCREPANCY":
+        return rows
+    if record_type == "COUNT":
+        unreconciled = InventoryCountLine.objects.filter(
+            organization_id=organization_id, count__status="FINISHED", replaced_by__isnull=True
+        ).exclude(Exists(InventoryCountLineResult.objects.filter(line=OuterRef("pk"))))
+        return rows.exclude(pk__in=unreconciled.values("count_id")).exclude(
+            pk__in=discrepancies.filter(source_count_line__isnull=False).values(
+                "source_count_line__count_id"
+            )
+        )
+    if record_type == "AUDIT":
+        return rows.exclude(
+            pk__in=discrepancies.filter(source_audit_finding__isnull=False).values(
+                "source_audit_finding__audit_id"
+            )
+        )
+    return rows.exclude(events__command_id__in=discrepancies.values("events__command_id"))
 
 
 def _holds(organization_id, record_type):
@@ -537,21 +568,42 @@ class JobReport:
     skipped: int = 0
 
 
+def _window(rows, size, now):
+    """At most ``size`` ids of ``rows``, oldest first, from a start that moves every day.
+
+    The start is derived from the date, so candidates that stay open cannot keep the ones behind
+    them waiting, and nothing has to be stored between runs.
+    """
+    total = rows.count()
+    if not total:
+        return []
+    ids = rows.values_list("pk", flat=True)
+    start = (now.date().toordinal() * size) % total if total > size else 0
+    found = list(ids[start : start + size])
+    if len(found) < size and start:
+        found += list(ids[: min(start, size - len(found))])
+    return [str(pk) for pk in found]
+
+
 def run_job(organization_id, *, now=None, limit=MAX_PER_TYPE):
     """Archive what each rule makes due, one audited command per record.
 
-    A held record or one with open work is skipped and looked at again on the next run. At most
-    ``limit`` records of a type are archived in a run; the rest wait for the next one.
+    Held records and those with open work are left for a later run. A run reads at most
+    ``CANDIDATES_PER_ARCHIVE`` times ``limit`` records of a type and archives at most ``limit``;
+    the rest wait for another day's run.
     """
     now = now or timezone.now()
     report = JobReport()
     for kind, rule in sorted(current_rules(organization_id).items()):
-        if rule.after_months is None or _holds(organization_id, kind).filter(record_id="").exists():
+        holds = _holds(organization_id, kind)
+        if rule.after_months is None or holds.filter(record_id="").exists():
             continue
+        rows = due(organization_id, kind, rule.after_months, now).exclude(
+            pk__in=holds.values("record_id")
+        )
+        rows = _without_known_open_work(rows, organization_id, kind)
         done = 0
-        held = _holds(organization_id, kind).values_list("record_id", flat=True)
-        rows = due(organization_id, kind, rule.after_months, now).exclude(pk__in=list(held))
-        for record_id in [str(pk) for pk in rows.values_list("pk", flat=True)]:
+        for record_id in _window(rows, limit * CANDIDATES_PER_ARCHIVE, now):
             if done >= limit:
                 break
             record = TYPES[kind].model.objects.get(organization_id=organization_id, pk=record_id)
