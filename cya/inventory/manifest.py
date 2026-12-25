@@ -10,6 +10,7 @@ MANIFEST = {
         "cya/testing/pages.py",
         "cya/testing/property.py",
         "cya/testing/property_audits.py",
+        "cya/testing/property_recovery.py",
         "cya/testing/returns.py",
         "cya/testing/thresholds.py",
         "cya/testing/transfers.py",
