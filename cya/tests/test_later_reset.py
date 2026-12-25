@@ -48,6 +48,8 @@ from cya.routing.tests import OTHER_AGENCY_ID, OtherAgencyDatabase
 OLD = _pairs(INVENTORY_RESET.old)
 NEW = _pairs(INVENTORY_RESET.new)
 APPS = {app for app, _name in OLD | NEW}
+# Added since the reset. A database of the old chain has not recorded them.
+LATER = {pair for pair in schema.code_migrations() if pair[0] in APPS} - NEW
 WRONG = "0" * 64
 OTHER = "f" * 64
 FRESH_AGENCY, MOVED_AGENCY = INVENTORY_RESET.fingerprints[AGENCY]
@@ -74,7 +76,7 @@ def fingerprint(on=connection):
 
 def as_old(on):
     """Rewrite the record as the end of the old chain left it; returns it."""
-    record = recorded(on) - NEW | OLD
+    record = recorded(on) - NEW - LATER | OLD
     record_exactly(record, on=on)
     return record
 
@@ -136,7 +138,7 @@ class LaterRefusalTests(SimpleTestCase):
 
     def test_a_complete_old_chain_is_accepted(self):
         self.assertIsNone(self.refusal(OLD))
-        self.assertIsNone(self.refusal(schema.code_migrations() - NEW | OLD))
+        self.assertIsNone(self.refusal(schema.code_migrations() - NEW - LATER | OLD))
 
     def test_a_partial_chain_names_the_first_missing_migration_and_the_release(self):
         for app, last, missing in (
@@ -416,7 +418,13 @@ class AgencyRecordTests(OtherAgencyDatabase, TransactionTestCase):
                 self.assertTrue(self.agency.maintenance)  # as after any failed migration
 
     def test_a_complete_agency_is_moved_and_its_routing_record_is_current(self):
-        with registered(agency=self.found):
+        # An old database lacks what later migrations build, so take that out first; migrate
+        # moves the record and then builds it again.
+        with use_agency(OTHER_AGENCY_ID):
+            for app in {app for app, _name in LATER}:
+                MigrationExecutor(connection).migrate([(app, INVENTORY_RESET.new[app][-1])])
+            at_reset = fingerprint()
+        with registered(agency=at_reset):
             call_command("migrate_agencies", stdout=io.StringIO(), stderr=io.StringIO())
         self.assert_agency(self.moved)
         self.agency.refresh_from_db()

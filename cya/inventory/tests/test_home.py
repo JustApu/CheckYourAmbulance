@@ -85,6 +85,7 @@ class InventoryHomePageTests(CatalogCase):
                     "Disposition reasons",
                     "Property conditions",
                     "Backdating window",
+                    "Archive and legal holds",
                     "Inventory import",
                     "Manage Inventory access",
                 ],

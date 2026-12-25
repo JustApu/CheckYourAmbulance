@@ -20,10 +20,10 @@ def _names(text, tables):
 
 
 class AuditTargetRenderTests(SimpleTestCase):
-    def test_the_list_has_35_unique_targets(self):
+    def test_the_list_has_38_unique_targets(self):
         types = [target.target_type for target in audit_targets.AUDIT_TARGETS]
-        self.assertEqual(len(types), 35)
-        self.assertEqual(len(set(types)), 35)
+        self.assertEqual(len(types), 38)
+        self.assertEqual(len(set(types)), 38)
 
     def test_core_shared_and_inventory_name_no_ambulance_checks_table(self):
         for text in (
