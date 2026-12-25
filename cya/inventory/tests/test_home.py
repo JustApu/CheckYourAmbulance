@@ -83,6 +83,7 @@ class InventoryHomePageTests(CatalogCase):
                     "Return policies",
                     "Withdrawal destinations",
                     "Disposition reasons",
+                    "Property confirmations",
                     "Property conditions",
                     "Backdating window",
                     "Archive and legal holds",

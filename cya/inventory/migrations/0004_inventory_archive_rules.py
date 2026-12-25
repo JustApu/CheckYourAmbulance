@@ -134,6 +134,8 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.RunSQL(sql=_forward(), reverse_sql=_reverse()),
-        SyncAuditTargetGuard(),
+        SyncAuditTargetGuard(
+            reverse_drops=("INVENTORY_ARCHIVE_RULE", "ARCHIVE_EVENT", "LEGAL_HOLD")
+        ),
         migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_rows),
     ]
