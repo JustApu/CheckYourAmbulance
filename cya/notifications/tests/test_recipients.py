@@ -55,6 +55,12 @@ class DefaultsTests(NotificationCase):
             "inventory.assignment_returned": ["LOCATION_PERMISSION"],
             "inventory.incident_reported": ["LOCATION_PERMISSION"],
             "inventory.incident_resolved": ["LOCATION_PERMISSION"],
+            "inventory.stock_below_minimum": ["LOCATION_PERMISSION"],
+            "inventory.stock_above_maximum": ["LOCATION_PERMISSION"],
+            "inventory.expiry_warning": ["LOCATION_PERMISSION"],
+            "inventory.stock_expired": ["LOCATION_PERMISSION"],
+            "inventory.property_audit_due": ["LOCATION_PERMISSION"],
+            "inventory.property_audit_overdue": ["LOCATION_PERMISSION"],
         }
         self.assertEqual({event: list(d) for event, (_a, d) in defaults.items()}, expected)
         for available, _default in defaults.values():

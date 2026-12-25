@@ -4638,70 +4638,6 @@ class StockThresholdEvent(models.Model):
         return f"StockThresholdEvent {self.event_type} #{self.sequence} ({self.pk})"
 
 
-# Inventory alert state (SPEC IRP-1, NOT-6; issue #602 Part B). The last notified state for each
-# condition. A missing row means the condition was not active (or never observed); an active row
-# records when the condition became active and its digest. An hourly job, notify_inventory_conditions,
-# monitors the current state of each condition type and sends a notification only when the state
-# transitions from inactive to active. When the condition clears (inactive) and reactivates, it
-# sends again. The state table keeps track so no duplicate notices are sent for the same active
-# condition.
-ALERT_KINDS = (
-    "STOCK_BELOW_MINIMUM",
-    "STOCK_ABOVE_MAXIMUM",
-    "EXPIRY_WARNING",
-    "STOCK_EXPIRED",
-    "PROPERTY_AUDIT_DUE",
-    "PROPERTY_AUDIT_OVERDUE",
-    "COUNT_REVIEW",
-)
-
-
-class InventoryAlertState(models.Model):
-    """The last notified state for one condition (IRP-1, issue #602 Part B)."""
-
-    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
-    organization = organization_fk()
-    kind = models.CharField(max_length=20)
-    subject_key = models.CharField(max_length=64, db_collation="ascii_bin")
-    state = models.CharField(max_length=10)
-    since = models.DateTimeField()
-    digest = models.CharField(max_length=64, db_collation="ascii_bin", default="", blank=True)
-    command = models.ForeignKey(
-        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
-    )
-    actor_user = models.ForeignKey(
-        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
-    )
-    actor_roles_at_time = models.JSONField(default=list)
-    actor_custom_roles_at_time = models.JSONField(default=list)
-    recorded_at = models.DateTimeField()
-
-    class Meta:
-        db_table = "inventory_alert_state"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["organization", "kind", "subject_key"], name="inventory_alert_state_key"
-            ),
-            models.CheckConstraint(
-                condition=models.Q(kind__in=ALERT_KINDS), name="inventory_alert_kind"
-            ),
-            models.CheckConstraint(
-                condition=models.Q(state__in=("ACTIVE", "INACTIVE")), name="inventory_alert_state"
-            ),
-            models.CheckConstraint(
-                condition=models.Q(subject_key__regex=r"^[0-9a-f]{64}$"),
-                name="inventory_alert_subject_key",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(digest__regex=r"^[0-9a-f]{64}$") | models.Q(digest=""),
-                name="inventory_alert_digest",
-            ),
-        ]
-
-    def __str__(self):
-        return f"InventoryAlertState {self.kind} {self.subject_key} ({self.pk})"
-
-
 # Accountable property audits (SPEC 10.13 PROP-10, PROP-11, PROP-12, IAZ-2, IAZ-5, issue #616).
 # An audit checks the accountable property recorded under a home location (its subtree; NULL is
 # the whole agency), optionally narrowed by exactly one of a category, a physical location, a
@@ -5368,6 +5304,56 @@ class InventoryImportRecord(models.Model):
         return f"InventoryImportRecord {self.kind}/{self.key_digest[:12]} ({self.pk})"
 
 
+# What the hourly condition job has alerted (SPEC 10.12 IRP-1, issue #602): one row per condition,
+# ACTIVE from the pass that found it until the pass that no longer does. No row means INACTIVE.
+ALERT_KINDS = (
+    "STOCK_BELOW_MINIMUM",
+    "STOCK_ABOVE_MAXIMUM",
+    "EXPIRY_WARNING",
+    "STOCK_EXPIRED",
+    "PROPERTY_AUDIT_DUE",
+    "PROPERTY_AUDIT_OVERDUE",
+    "COUNT_REVIEW",
+)
+
+
+class InventoryAlertState(models.Model):
+    """Whether one condition is in force and has been alerted; written only by the job."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    kind = models.CharField(max_length=24)
+    # The threshold, stock group and interval, schedule and due date, or count it is about.
+    subject_key = models.CharField(max_length=64, db_collation="ascii_bin")
+    state = models.CharField(max_length=8)
+    # What the active condition covers; empty while inactive.
+    fingerprint = models.CharField(max_length=64, db_collation="ascii_bin", default="", blank=True)
+    revision = models.PositiveIntegerField()
+    since = models.DateTimeField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        db_table = "inventory_alert_state"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_alert_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "kind", "subject_key"], name="inv_alert_subject"
+            ),
+            models.CheckConstraint(condition=models.Q(kind__in=ALERT_KINDS), name="inv_alert_kind"),
+            models.CheckConstraint(
+                condition=models.Q(state="ACTIVE", fingerprint__regex=r"^[0-9a-f]{64}$")
+                | models.Q(state="INACTIVE", fingerprint=""),
+                name="inv_alert_state",
+            ),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="inv_alert_revision"),
+        ]
+
+    def __str__(self):
+        return f"InventoryAlertState {self.kind} {self.state} ({self.pk})"
+
+
 class SavedFilter(models.Model):
     """One user's saved Inventory report definition (IRP-3, RPT-3, issue #604).
 
@@ -5411,3 +5397,137 @@ class SavedFilter(models.Model):
 
 # A descriptive alias used by report callers; the table and history are SavedFilter's.
 SavedReport = SavedFilter
+
+
+# Archive and legal holds (SPEC 10.12 IRP-5, IRP-6, issue #606). Nothing is moved or deleted: a
+# record is archived while its latest archive event is ARCHIVED, which only takes it off the
+# day-to-day lists. Rules, events and holds are all append-only.
+ARCHIVE_RECORD_TYPES = (
+    "WITHDRAWAL",
+    "RECEIPT",
+    "TRANSFER",
+    "RETURN",
+    "COUNT",
+    "DISPOSITION",
+    "DISCREPANCY",
+    "ASSIGNMENT",
+    "INCIDENT",
+    "AUDIT",
+)
+ARCHIVE_EVENT_TYPES = ("ARCHIVED", "RESTORED")
+LEGAL_HOLD_EVENT_TYPES = ("PLACED", "RELEASED")
+MAX_ARCHIVE_MONTHS = 600
+MAX_ARCHIVE_REASON = 1000
+
+
+class ArchiveStamp(models.Model):
+    """Who recorded an archive rule, event or hold, and when."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    record_type = models.CharField(max_length=12)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    # NULL only on what the archive job records; its command receipt names the job.
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        abstract = True
+
+
+class InventoryArchiveRule(ArchiveStamp):
+    """One revision of a record type's rule. ``after_months`` NULL keeps records indefinitely."""
+
+    revision = models.PositiveIntegerField()
+    after_months = models.PositiveIntegerField(null=True)
+
+    class Meta:
+        db_table = "inventory_archive_rule"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_arch_rule_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "record_type", "revision"], name="inv_arch_rule_revision"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(record_type__in=ARCHIVE_RECORD_TYPES), name="inv_arch_rule_type"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="inv_arch_rule_rev_min"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(after_months__isnull=True)
+                | models.Q(after_months__gte=1, after_months__lte=MAX_ARCHIVE_MONTHS),
+                name="inv_arch_rule_months",
+            ),
+        ]
+
+    def __str__(self):
+        return f"InventoryArchiveRule {self.record_type} r{self.revision} ({self.pk})"
+
+
+class ArchiveEvent(ArchiveStamp):
+    """One archiving or restoring of one record."""
+
+    record_id = IdentityIDField()
+    sequence = models.PositiveIntegerField()
+    event_type = models.CharField(max_length=8)
+
+    class Meta:
+        db_table = "archive_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="archive_evt_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "record_type", "record_id", "sequence"],
+                name="archive_evt_sequence",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(record_type__in=ARCHIVE_RECORD_TYPES), name="archive_evt_type"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=ARCHIVE_EVENT_TYPES), name="archive_evt_event"
+            ),
+            models.CheckConstraint(condition=models.Q(sequence__gte=1), name="archive_evt_seq_min"),
+        ]
+
+    def __str__(self):
+        return f"ArchiveEvent {self.event_type} {self.record_type} ({self.pk})"
+
+
+class LegalHold(ArchiveStamp):
+    """A hold placed on one record, or on a whole record type, and later its release."""
+
+    hold_id = IdentityIDField()
+    sequence = models.PositiveIntegerField()
+    event_type = models.CharField(max_length=8)
+    # Blank holds every record of the type.
+    record_id = models.CharField(max_length=36, default="", blank=True)
+    reason = models.TextField()
+
+    class Meta:
+        db_table = "legal_hold"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="legal_hold_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "hold_id", "sequence"], name="legal_hold_sequence"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(record_type__in=ARCHIVE_RECORD_TYPES), name="legal_hold_type"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event_type="PLACED", sequence=1)
+                | models.Q(event_type="RELEASED", sequence=2),
+                name="legal_hold_event",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="legal_hold_reason_required"
+            ),
+        ]
+
+    def __str__(self):
+        return f"LegalHold {self.event_type} {self.record_type} ({self.pk})"
