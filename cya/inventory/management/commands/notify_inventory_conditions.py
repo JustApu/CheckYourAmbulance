@@ -148,7 +148,7 @@ def _audiences(permission):
     return [
         Audience(
             lambda viewer, perm=permission: (
-                hasattr(viewer, "stock") and perm in viewer.stock.access_permissions
+                hasattr(viewer, "stock") and viewer.stock.may(perm, None)
             ),
             "/inventory/",
         )
