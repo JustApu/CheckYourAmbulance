@@ -31,7 +31,7 @@ from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import assignment as assignments
-from cya.inventory import conditions, costs
+from cya.inventory import conditions, confirmation_views, costs
 from cya.inventory import property as assets
 from cya.inventory.catalog_views import _context, _operation_id, _run, history_offset, history_page
 from cya.inventory.models import (
@@ -311,7 +311,17 @@ def assignment_detail(request, assignment_id):
     if row is None:
         raise Http404
     error = status = None
+    posted = None
     if request.method == "POST":
+        # Its confirmation forms (PROP-7, PROP-8, issue #614); None when it is another.
+        posted = confirmation_views.run_posted(request, user, row.pk)
+    if posted is not None:
+        error, status = posted
+        if status == 403:
+            return _forbidden(request)
+        if error is None:
+            return HttpResponseRedirect(reverse("inventory-assignment", args=[row.pk]) + "?saved=1")
+    elif request.method == "POST":
         try:
             command = assignment_command(
                 request.POST, _context(user, _operation_id(request)), row.pk
@@ -348,6 +358,7 @@ def assignment_detail(request, assignment_id):
             [] if row.is_quantity else list(conditions.active_conditions(user.organization_id))
         )
         recipient_page = row.recipient_id is not None
+        confirmation = confirmation_views.panel(user, row, returned=row.returned)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("property assignment unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template, "Assignment unavailable")
@@ -366,6 +377,7 @@ def assignment_detail(request, assignment_id):
             "return_places": return_places,
             "conditions": condition_choices,
             "recipient_page": recipient_page,
+            "confirmation": confirmation,
             "assignee": describe(row, names, vehicle_names),
             "assignee_label": ASSIGNEE_LABELS.get(row.assignee_kind, row.assignee_kind),
             "target_visible": target_visible,
@@ -381,15 +393,31 @@ def assignment_detail(request, assignment_id):
     )
 
 
+def _confirm_own(request, user):
+    try:
+        assignment_id = uuid.UUID(request.POST.get("assignment_id", ""))
+    except ValueError:
+        return INVALID, 400
+    return confirmation_views.run_posted(request, user, assignment_id) or (INVALID, 400)
+
+
 @never_cache
 @require_module(INVENTORY)
-@require_http_methods(["GET", "HEAD"])
+@require_http_methods(["GET", "HEAD", "POST"])
 def my_property(request):
-    """The property assigned to the signed-in user's recipient records (PROP-5). No grant."""
+    """The property assigned to the signed-in user's recipient records (PROP-5). No grant. Its
+    open confirmation requests are answered here (PROP-7, PROP-8, issue #614)."""
     template = "inventory/my_property.html"
     user = request.cya_user
     if user is None:
         return sign_in_redirect(request)
+    error = status = None
+    if request.method == "POST":
+        error, status = _confirm_own(request, user)
+        if status == 403:
+            return _forbidden(request)
+        if error is None:
+            return HttpResponseRedirect(reverse("inventory-my-property") + "?saved=1")
     try:
         mine = list(
             Recipient.objects.filter(organization_id=user.organization_id, user=user).values_list(
@@ -404,13 +432,22 @@ def my_property(request):
         for row in rows:
             # No grant is read here, so no value is shown (CST-3).
             with_value(terms(row, assignments.latest_event(row)), None, None)
+            row.subject = subject_text(row)
+        confirmation_views.attach_open(user, rows)
     except (DatabaseError, AuthorizationUnavailable) as failure:
         logger.error("my property unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template, "My property unavailable")
     return render(
         request,
         template,
-        {"title": "My property", "assignments": rows, "linked": bool(mine)},
+        {
+            "title": "My property",
+            "assignments": rows,
+            "linked": bool(mine),
+            "error": error,
+            "operation_id": str(uuid.uuid4()),
+        },
+        status=status or 200,
     )
 
 

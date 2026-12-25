@@ -81,6 +81,7 @@ ROUTES = frozenset(
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
+        "inventory-confirmation-policies",
         "inventory-property-conditions",
         "inventory-incidents",
         "inventory-incident-new",
@@ -130,12 +131,14 @@ VIEW_AS_READABLE = frozenset(
         # where the target user has property at its asset's home or its quantity's source; My
         # property shows only the target user's own assignments; what a recipient has shows only
         # the assignments the target user may see, values only with financial view there; the
-        # return policies need catalog at the agency root. Assigning, returning, converting,
+        # return policies need catalog at the agency root, and the confirmation
+        # policies (issue #614) inventory settings there. Confirming, assigning, returning, converting,
         # overriding and policy changes are POSTs, refused under view-as by the middleware.
         "inventory-recipient-property",
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
+        "inventory-confirmation-policies",
         # Property conditions and incidents (SPEC 10.13 PROP-12, OQ-110, issue #617): the condition
         # values need inventory settings at the agency root; the incident list and an incident show
         # only the target user's own reports and assignments, and those whose subject's home grants
@@ -268,6 +271,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
+        "inventory-confirmation-policies",
         "inventory-property-conditions",
         "inventory-incidents",
         "inventory-incident-new",
@@ -360,6 +364,7 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "INVENTORY_ARCHIVE_RULE": "cya.inventory.models.InventoryArchiveRule",
         "ARCHIVE_EVENT": "cya.inventory.models.ArchiveEvent",
         "LEGAL_HOLD": "cya.inventory.models.LegalHold",
+        "PROPERTY_CONFIRMATION_POLICY": "cya.inventory.models.PropertyConfirmationPolicy",
     }
 )
 
@@ -419,6 +424,8 @@ APPEND_ONLY_TABLES = frozenset(
         "inventory_archive_rule",  # issue #606: archive rule revisions (SPEC 10.12 IRP-5)
         "archive_event",  # issue #606: records archived and restored (IRP-5)
         "legal_hold",  # issue #606: legal holds placed and released (IRP-5)
+        "property_acknowledgment",  # issue #614: acknowledgment requests and answers (PROP-7)
+        "possession_verification",  # issue #614: periodic possession confirmations (PROP-8)
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -461,6 +468,7 @@ MUTABLE_TABLES = frozenset(
 VERSIONED_TABLES = frozenset(
     {
         "property_return_policy",  # issue #613: return policies, revised never edited (PROP-6)
+        "property_confirmation_policy",  # issue #614: confirmation policies (PROP-7, PROP-8)
         "stock_threshold",  # issue #600: threshold identities, never changed (RPL-1, RPL-2)
         "stock_threshold_event",  # issue #600: SET/CLEARED level revisions (RPL-1, AUD-4)
         "inventory_backdating_window",  # issue #597: window revisions (LCR-3, OQ-99)
@@ -473,6 +481,9 @@ VERSIONED_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "possession_verification",
+    "property_acknowledgment",
+    "property_confirmation_policy",
     "legal_hold",
     "archive_event",
     "inventory_archive_rule",
@@ -582,6 +593,9 @@ NOTIFICATION_EVENTS = frozenset(
         "inventory.stock_expired",
         "inventory.property_audit_due",
         "inventory.property_audit_overdue",
+        "inventory.property_confirmation_requested",
+        "inventory.property_confirmation_reminder",
+        "inventory.property_confirmation_missed",
     }
 )
 COMBINED = {
@@ -616,5 +630,10 @@ NOTIFICATION_VISIBILITY = MappingProxyType({"inventory": "cya.inventory.facade.s
 # SPEC IRP-1, NOT-6 (issue #602): an inventory digest is sent only while the agency has Inventory
 # (INVM-5); its held emails wait meanwhile.
 JOBS = frozenset(
-    {"archive_inventory_records", "notify_inventory_conditions", "send_inventory_digests"}
+    {
+        "archive_inventory_records",
+        "notify_inventory_conditions",
+        "request_property_confirmations",
+        "send_inventory_digests",
+    }
 )

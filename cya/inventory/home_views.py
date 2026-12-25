@@ -182,6 +182,12 @@ INVENTORY_LINKS = (
         "can_manage_destinations",
     ),
     (
+        "inventory-confirmation-policies",
+        "Property confirmations",
+        "Set which property must be acknowledged, and confirmed again periodically.",
+        "can_manage_destinations",
+    ),
+    (
         "inventory-property-conditions",
         "Property conditions",
         "Manage the condition values used for accountable property.",
@@ -285,6 +291,7 @@ INVENTORY_GROUPS = (
             "inventory-return-policies",
             "inventory-destinations",
             "inventory-disposition-reasons",
+            "inventory-confirmation-policies",
             "inventory-property-conditions",
             "inventory-backdating",
             "inventory-archive",

@@ -2235,6 +2235,225 @@ class PropertyAssignmentEvent(models.Model):
         return f"PropertyAssignmentEvent {self.event_type} #{self.sequence} ({self.pk})"
 
 
+# Acknowledgment and possession verification (SPEC 10.13 PROP-7, PROP-8, issue #614).
+PROPERTY_CONFIRMATION_NEEDS = ("ACKNOWLEDGMENT", "POSSESSION")
+PROPERTY_CONFIRMATION_UNITS = ("DAYS", "WEEKS", "MONTHS")
+MAX_CONFIRMATION_DAYS = 365
+MAX_CONFIRMATION_INTERVAL = 365
+MAX_CONFIRMATION_TEXT = 2000
+
+
+class PropertyConfirmationPolicy(models.Model):
+    """One version of an agency's policy to have recipients acknowledge property (PROP-7) or
+    confirm periodically that they still have it (PROP-8), for a category or an item.
+
+    Scoped and versioned as PropertyReturnPolicy is: a category's exact text, an item's policy
+    wins, ``NONE`` removes the scope's own, and the newest version is in force. ``respond_days``
+    is how long a recipient has to answer; ``reminder_days`` how often they are reminded. Only
+    possession verification repeats, every ``interval_count`` ``interval_unit``.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    need = models.CharField(max_length=14)
+    scope = models.CharField(max_length=8)
+    category = models.CharField(  # noqa: DJ001 (NULL for an item's policy)
+        max_length=100, null=True, db_collation="utf8mb4_bin"
+    )
+    item = models.ForeignKey(CatalogItem, null=True, on_delete=models.PROTECT, related_name="+")
+    revision = models.PositiveIntegerField()
+    policy = models.CharField(max_length=8)
+    respond_days = models.PositiveIntegerField(null=True)
+    reminder_days = models.PositiveIntegerField(null=True)
+    interval_unit = models.CharField(  # noqa: DJ001 (NULL unless it repeats)
+        max_length=6, null=True
+    )
+    interval_count = models.PositiveIntegerField(null=True)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "property_confirmation_policy"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="prop_conf_policy_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "need", "category", "revision"],
+                name="prop_conf_policy_cat_rev",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "need", "item", "revision"],
+                name="prop_conf_policy_item_rev",
+            ),
+            # One command writes one version.
+            models.UniqueConstraint(fields=["command"], name="prop_conf_policy_command"),
+            models.CheckConstraint(
+                condition=models.Q(need__in=PROPERTY_CONFIRMATION_NEEDS),
+                name="prop_conf_policy_need",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(scope="CATEGORY", item__isnull=True, category__regex=r"\S")
+                | models.Q(scope="ITEM", item__isnull=False, category__isnull=True),
+                name="prop_conf_policy_scope",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    policy="NONE",
+                    respond_days__isnull=True,
+                    reminder_days__isnull=True,
+                    interval_unit__isnull=True,
+                    interval_count__isnull=True,
+                )
+                | models.Q(
+                    models.Q(
+                        need="ACKNOWLEDGMENT",
+                        interval_unit__isnull=True,
+                        interval_count__isnull=True,
+                    )
+                    | models.Q(
+                        need="POSSESSION",
+                        interval_unit__isnull=False,
+                        interval_unit__in=PROPERTY_CONFIRMATION_UNITS,
+                        interval_count__isnull=False,
+                        interval_count__gte=1,
+                        interval_count__lte=MAX_CONFIRMATION_INTERVAL,
+                    ),
+                    policy="REQUIRED",
+                    respond_days__isnull=False,
+                    respond_days__gte=1,
+                    respond_days__lte=MAX_CONFIRMATION_DAYS,
+                    reminder_days__isnull=False,
+                    reminder_days__gte=1,
+                    reminder_days__lte=MAX_CONFIRMATION_DAYS,
+                ),
+                name="prop_conf_policy_value",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="prop_conf_policy_revision"
+            ),
+        ]
+
+    def __str__(self):
+        return f"PropertyConfirmationPolicy {self.need} {self.scope} r{self.revision} ({self.pk})"
+
+
+class PropertyConfirmationEvent(models.Model):
+    """What PropertyAcknowledgment and PossessionVerification share: one step in the history of an
+    assignment's confirmations, numbered by ``sequence`` and never changed.
+
+    ``REQUESTED`` opens a request and keeps its terms (``due_on``, ``reminder_days``, and the
+    ``policy`` version it came from, if any). ``REMINDED``, ``MISSED`` (the deadline passed),
+    ``CONFIRMED`` and ``CLOSED`` (the property came back, or need not be confirmed any more) name
+    that ``request``; a confirmation may follow a missed deadline and both stay. ``occurred_on``
+    is the agency date of the step; a confirmation staff record has the documented date, with its
+    ``evidence``. The job's steps have no ``actor_user``.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    assignment = models.ForeignKey(PropertyAssignment, on_delete=models.PROTECT, related_name="+")
+    sequence = models.PositiveIntegerField()
+    event_type = models.CharField(max_length=9)
+    request = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="+")
+    policy = models.ForeignKey(
+        PropertyConfirmationPolicy, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    due_on = models.DateField(null=True)
+    reminder_days = models.PositiveIntegerField(null=True)
+    occurred_on = models.DateField()
+    evidence = models.TextField(default="", blank=True)
+    reason = models.TextField(default="", blank=True)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        abstract = True
+
+    def __str__(self):
+        return f"{type(self).__name__} {self.event_type} {self.sequence} ({self.pk})"
+
+
+def _confirmation_constraints(prefix, event_types):
+    """The constraints of one confirmation table; ``event_types`` are those it may hold."""
+    return [
+        models.UniqueConstraint(fields=["organization", "id"], name=f"{prefix}_org_id"),
+        models.UniqueConstraint(fields=["assignment", "sequence"], name=f"{prefix}_sequence"),
+        # One command writes one step of an assignment.
+        models.UniqueConstraint(fields=["command", "assignment"], name=f"{prefix}_command"),
+        models.CheckConstraint(
+            condition=models.Q(event_type__in=event_types), name=f"{prefix}_type"
+        ),
+        models.CheckConstraint(
+            condition=models.Q(
+                event_type="REQUESTED",
+                request__isnull=True,
+                due_on__isnull=False,
+                due_on__gte=models.F("occurred_on"),
+                reminder_days__isnull=False,
+                reminder_days__gte=1,
+                reminder_days__lte=MAX_CONFIRMATION_DAYS,
+            )
+            | models.Q(
+                event_type="EXEMPTED",
+                request__isnull=True,
+                policy__isnull=True,
+                due_on__isnull=True,
+                reminder_days__isnull=True,
+                reason__regex=r"\S",
+            )
+            | models.Q(
+                event_type__in=("REMINDED", "CONFIRMED", "MISSED", "CLOSED"),
+                request__isnull=False,
+                policy__isnull=True,
+                due_on__isnull=True,
+                reminder_days__isnull=True,
+                reason="",
+            ),
+            name=f"{prefix}_terms",
+        ),
+        models.CheckConstraint(
+            condition=models.Q(evidence="") | models.Q(event_type="CONFIRMED"),
+            name=f"{prefix}_evidence",
+        ),
+        models.CheckConstraint(condition=models.Q(sequence__gte=1), name=f"{prefix}_seq_from_1"),
+    ]
+
+
+class PropertyAcknowledgment(PropertyConfirmationEvent):
+    """The history of a recipient's acknowledgment of one assignment (PROP-7): one request, or an
+    exemption staff gave with a reason."""
+
+    class Meta(PropertyConfirmationEvent.Meta):
+        abstract = False
+        db_table = "property_acknowledgment"
+        constraints = _confirmation_constraints(
+            "prop_ack", ("REQUESTED", "REMINDED", "CONFIRMED", "MISSED", "CLOSED", "EXEMPTED")
+        )
+
+
+class PossessionVerification(PropertyConfirmationEvent):
+    """The history of a recipient's periodic confirmations that they still have one assignment's
+    property (PROP-8): a request each period."""
+
+    class Meta(PropertyConfirmationEvent.Meta):
+        abstract = False
+        db_table = "possession_verification"
+        constraints = _confirmation_constraints(
+            "poss_ver", ("REQUESTED", "REMINDED", "CONFIRMED", "MISSED", "CLOSED")
+        )
+
+
 # Condition values (SPEC 10.13 PROP-12, OQ-110, issue #617). They are inventory settings (IAZ-2):
 # four seeded values plus agency-added ones, renamed, deactivated and reactivated, never deleted;
 # an asset and its history keep the value they named.

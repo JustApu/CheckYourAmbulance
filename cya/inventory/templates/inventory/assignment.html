@@ -111,6 +111,7 @@
 </section>
 {% endif %}
 {% endif %}
+{% if confirmation %}{% include "inventory/assignment_confirmations.html" %}{% endif %}
 <section aria-labelledby="assignment-history-heading">
   <h2 id="assignment-history-heading">History</h2>
   {% if events %}

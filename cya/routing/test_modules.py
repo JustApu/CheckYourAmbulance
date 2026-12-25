@@ -137,6 +137,9 @@ class RequiredModuleMarkTests(SimpleTestCase):
                 "inventory.stock_expired",
                 "inventory.property_audit_due",
                 "inventory.property_audit_overdue",
+                "inventory.property_confirmation_requested",
+                "inventory.property_confirmation_reminder",
+                "inventory.property_confirmation_missed",
             },
         )
 

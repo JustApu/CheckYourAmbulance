@@ -1,0 +1,10 @@
+<p><label for="policy-{{ need.need }}-{{ kind }}-{{ number }}">Policy</label>
+<select id="policy-{{ need.need }}-{{ kind }}-{{ number }}" name="policy"><option value="NONE"{% if not current %} selected{% endif %}>No policy</option><option value="REQUIRED"{% if current %} selected{% endif %}>Required</option></select></p>
+{% if need.repeats %}<p><label for="count-{{ need.need }}-{{ kind }}-{{ number }}">Ask again every</label>
+<input id="count-{{ need.need }}-{{ kind }}-{{ number }}" name="interval_count" type="number" min="1" max="{{ max_interval }}" step="1" inputmode="numeric" value="{{ current.interval_count|default:"6" }}">
+<label for="unit-{{ need.need }}-{{ kind }}-{{ number }}">Days, weeks or months</label>
+<select id="unit-{{ need.need }}-{{ kind }}-{{ number }}" name="interval_unit">{% for value, label in units %}<option value="{{ value }}"{% if current and current.interval_unit == value or not current and value == "MONTHS" %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+{% endif %}<p><label for="respond-{{ need.need }}-{{ kind }}-{{ number }}">Days to answer</label>
+<input id="respond-{{ need.need }}-{{ kind }}-{{ number }}" name="respond_days" type="number" min="1" max="{{ max_days }}" step="1" inputmode="numeric" value="{{ current.respond_days|default:respond_days }}"></p>
+<p><label for="reminder-{{ need.need }}-{{ kind }}-{{ number }}">Days between reminders</label>
+<input id="reminder-{{ need.need }}-{{ kind }}-{{ number }}" name="reminder_days" type="number" min="1" max="{{ max_days }}" step="1" inputmode="numeric" value="{{ current.reminder_days|default:reminder_days }}"></p>

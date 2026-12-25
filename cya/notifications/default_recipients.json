@@ -436,6 +436,45 @@
       ],
       "targets": true,
       "digest": true
+    },
+    "inventory.property_confirmation_requested": {
+      "label": "Property confirmation requested",
+      "available": [
+        "ASSIGNEE",
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "ASSIGNEE",
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.property_confirmation_reminder": {
+      "label": "Property confirmation reminder",
+      "available": [
+        "ASSIGNEE",
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "ASSIGNEE",
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.property_confirmation_missed": {
+      "label": "Property confirmation missed",
+      "available": [
+        "ASSIGNEE",
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "ASSIGNEE",
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
     }
   }
 }
