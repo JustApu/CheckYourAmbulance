@@ -190,7 +190,9 @@ def notify_stock_thresholds(org_id, receipt):
         }
 
         with transaction.atomic():
-            if _notify_condition(org_id, kind, subject_key, event_type, deep_link, payload, receipt):
+            if _notify_condition(
+                org_id, kind, subject_key, event_type, deep_link, payload, receipt
+            ):
                 _update_alert_state(org_id, kind, subject_key, "ACTIVE", digest(payload), receipt)
                 report.notified += 1
                 report.notices.append(_key(org_id, kind, subject_key))
@@ -243,7 +245,9 @@ def notify_expiry_warnings(org_id, receipt):
                 if _notify_condition(
                     org_id, kind, subject_key, event_type, deep_link, payload, receipt
                 ):
-                    _update_alert_state(org_id, kind, subject_key, "ACTIVE", digest(payload), receipt)
+                    _update_alert_state(
+                        org_id, kind, subject_key, "ACTIVE", digest(payload), receipt
+                    )
                     report.notified += 1
                     report.notices.append(_key(org_id, kind, subject_key))
 
@@ -270,7 +274,9 @@ def notify_expiry_warnings(org_id, receipt):
                 if _notify_condition(
                     org_id, kind, subject_key, event_type, deep_link, payload, receipt
                 ):
-                    _update_alert_state(org_id, kind, subject_key, "ACTIVE", digest(payload), receipt)
+                    _update_alert_state(
+                        org_id, kind, subject_key, "ACTIVE", digest(payload), receipt
+                    )
                     report.notified += 1
                     report.notices.append(_key(org_id, kind, subject_key))
 
@@ -342,10 +348,14 @@ def _calculate_next_due(schedule):
     interval_count = schedule.interval_count
 
     # Find the last audit from this schedule
-    last_audit = PropertyAudit.objects.filter(
-        organization_id=schedule.organization_id,
-        schedule=schedule,
-    ).order_by("-opened_at").first()
+    last_audit = (
+        PropertyAudit.objects.filter(
+            organization_id=schedule.organization_id,
+            schedule=schedule,
+        )
+        .order_by("-opened_at")
+        .first()
+    )
 
     if last_audit is None:
         # No audits yet, return the first due date based on anchor
