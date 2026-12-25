@@ -419,10 +419,13 @@ class AgencyRecordTests(OtherAgencyDatabase, TransactionTestCase):
 
     def test_a_complete_agency_is_moved_and_its_routing_record_is_current(self):
         # An old database lacks what later migrations build, so take that out first; migrate
-        # moves the record and then builds it again.
+        # moves the record and then builds it again. setUp already recorded the old chain, so
+        # put the current record back first, or there is nothing recorded to take out.
         with use_agency(OTHER_AGENCY_ID):
+            record_exactly(self.moved)
             for app in {app for app, _name in LATER}:
                 MigrationExecutor(connection).migrate([(app, INVENTORY_RESET.new[app][-1])])
+            record_exactly(self.old)
             at_reset = fingerprint()
         with registered(agency=at_reset):
             call_command("migrate_agencies", stdout=io.StringIO(), stderr=io.StringIO())
