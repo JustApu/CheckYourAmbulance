@@ -1,0 +1,55 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if not unavailable %}<p><a href="{% url 'inventory-eligibility-groups' %}">All groups</a></p>{% endif %}
+{% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The change was saved.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<section aria-labelledby="members-heading">
+  <h2 id="members-heading">Members</h2>
+  {% if not group.active %}<p>This group is inactive, so templates for it apply to nobody.</p>{% endif %}
+  {% if members %}
+  <ul>
+  {% for person in members %}
+    <li>{{ person.name }}{% if not person.active %} (inactive){% endif %}
+      <form method="post">
+        {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="recipient_id" value="{{ person.pk }}">
+        <button type="submit" class="button">Remove {{ person.name }}</button>
+      </form>
+    </li>
+  {% endfor %}
+  </ul>
+  {% else %}
+  <p>Nobody is in this group.</p>
+  {% endif %}
+  {% if group.active and others %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add">
+    <p><label for="add-member">Person to add</label>
+    <select id="add-member" name="recipient_id" required><option value="">Choose a person</option>{% for person in others %}<option value="{{ person.pk }}">{{ person.name }}</option>{% endfor %}</select></p>
+    <button type="submit" class="button">Add to the group</button>
+  </form>
+  {% endif %}
+</section>
+<section aria-labelledby="edit-group-heading">
+  <h2 id="edit-group-heading">Group details</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="save"><input type="hidden" name="revision" value="{{ group.revision }}">
+    <p><label for="group-name">Name</label>
+    <input id="group-name" name="name" maxlength="{{ max_name }}" required value="{{ group.name }}"></p>
+    <p><label for="group-description">Description (optional)</label>
+    <textarea id="group-description" name="description" rows="2" maxlength="{{ max_text }}">{{ group.description }}</textarea></p>
+    <p><input type="checkbox" id="group-active" name="active" value="1"{% if group.active %} checked{% endif %}> <label for="group-active">Active</label></p>
+    <button type="submit" class="button">Save group</button>
+  </form>
+</section>
+<section aria-labelledby="versions-heading">
+  <h2 id="versions-heading">History</h2>
+  <ul>
+  {% for row in versions %}
+    <li>Version {{ row.revision }}, {{ row.name }}{% if not row.active %} (inactive){% endif %}: saved by {{ row.actor_user.display_name }}, <time datetime="{{ row.recorded_at|utc_iso }}">{{ row.recorded_at|station_time }}</time></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

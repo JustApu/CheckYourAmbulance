@@ -227,6 +227,19 @@ def policy_for(org_id, item):
     return None
 
 
+def _default_policy(org_id, assignee, item, variant_id):
+    """The default for a new assignment: an issuance template's for this recipient (PROP-13, issue
+    #618), else the item's or its category's."""
+    from cya.inventory import entitlements
+
+    recipient = assignee["recipient"]
+    if recipient is not None:
+        found = entitlements.return_policy_for(org_id, recipient, item.pk, variant_id)
+        if found is not None:
+            return found
+    return policy_for(org_id, item)
+
+
 def default_terms(policy, today):
     """The kind and expected return date a policy gives an assignment made ``today``."""
     if policy is None:
@@ -617,7 +630,7 @@ def assign(
             assignee = _assignee(org_id, assignee_kind, target_id, text, row)
             condition = conditions.chosen_condition(org_id, condition_id)
             today = assets._today(current, receipt)
-            policy = policy_for(org_id, row.item)
+            policy = _default_policy(org_id, assignee, row.item, row.variant_id)
             terms_kind, terms_expected, overridden = _assignment_terms(
                 policy, chosen_kind, chosen_expected, reason, today, assignee_kind
             )
@@ -775,7 +788,7 @@ def _assign_quantity(
             item = CatalogItem.objects.get(organization_id=org_id, pk=cleaned["item"])
             assignee = _assignee(org_id, assignee_kind, cleaned["target"], text, None)
             today = assets._today(current, receipt)
-            policy = policy_for(org_id, item)
+            policy = _default_policy(org_id, assignee, item, cleaned["variant"])
             terms_kind, terms_expected, overridden = _assignment_terms(
                 policy, chosen_kind, chosen_expected, reason, today, assignee_kind
             )

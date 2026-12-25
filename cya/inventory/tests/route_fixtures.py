@@ -82,6 +82,7 @@ class InventoryIsolationFixtures:
         objects["recovery_id"] = self.agency_a_recovery(
             objects["recipient_id"], objects["asset_id"]
         )
+        objects["group_id"], objects["template_id"] = self.agency_a_issuance_policies()
         # #596: the posted return's RETURN transaction, for the transaction page route.
         from cya.inventory.models import InventoryReturn
 
@@ -301,6 +302,13 @@ class InventoryIsolationFixtures:
         )
         return record_recovery(organization=self.org, user=self.crew, recipient=recipient).pk
 
+    def agency_a_issuance_policies(self):
+        """One eligibility group and one issuance template of agency A (#618), for their pages."""
+        from cya.testing.issuance import record_policies
+
+        rows = record_policies(organization=self.org, user=self.crew)
+        return tuple(row.pk for row in rows)
+
     def agency_a_disposition(self):
         """One empty draft disposition of agency A (#594), for the disposition page route."""
         from cya.inventory.disposition_reasons import ensure_default_disposition_reasons
@@ -428,6 +436,9 @@ VIEW_AS_ROUTE_KWARGS = {
     "inventory-property-asset": (("asset_id", "asset_id"),),
     "inventory-assignment": (("assignment_id", "assignment_id"),),
     "inventory-recovery": (("recovery_id", "recovery_id"),),
+    "inventory-eligibility-group": (("group_id", "group_id"),),
+    "inventory-issuance-template": (("template_id", "template_id"),),
+    "inventory-recipient-entitlements": (("recipient_id", "recipient_id"),),
     "inventory-incident": (("incident_id", "incident_id"),),
     "inventory-property-audit": (("audit_id", "audit_id"),),
     "inventory-hold": (("hold_id", "hold_id"),),
@@ -682,7 +693,14 @@ def seed_view_as_records(*, organization, crew, admin_context):
 
     recovery = record_recovery(organization=organization, user=crew, recipient=recipient)
 
+    # An eligibility group and an issuance template (#618), for their settings pages.
+    from cya.testing.issuance import record_policies
+
+    group, template = record_policies(organization=organization, user=crew)
+
     return {
+        "group_id": str(group.pk),
+        "template_id": str(template.pk),
         "incoming_transfer_id": str(incoming.pk),
         "discrepancy_id": str(discrepancy.pk),
         "receipt_id": str(receipt.pk),

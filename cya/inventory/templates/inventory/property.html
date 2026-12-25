@@ -77,7 +77,7 @@
 <section aria-labelledby="property-assign-quantity-heading">
   <h2 id="property-assign-quantity-heading">Assign a quantity</h2>
   {% if returnable_items and sources %}
-  <p>The stock is taken first expiring first, then first received first, from usable stock only. Choosing other terms than the item's default return policy needs a reason.</p>
+  <p>The stock is taken first expiring first, then first received first, from usable stock only. The default return policy is the one the person's issuance template gives the item, else the item's own. Choosing other terms needs a reason.</p>
   <form method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="assign_quantity">
     <p><label for="quantity-item">Returnable item</label>
@@ -89,7 +89,7 @@
     <fieldset><legend>Assign to</legend>
     <p><input type="radio" id="quantity-assignee-recipient" name="assignee_kind" value="RECIPIENT" checked> <label for="quantity-assignee-recipient">A person</label>
     <label for="quantity-recipient">Person</label>
-    <select id="quantity-recipient" name="recipient_id"><option value="">Choose a person</option>{% for person in recipients %}<option value="{{ person.pk }}">{{ person.name }}</option>{% endfor %}</select></p>
+    <select id="quantity-recipient" name="recipient_id"><option value="">Choose a person</option>{% for person in recipients %}<option value="{{ person.pk }}"{% if form.recipient_id == person.pk|stringformat:'s' %} selected{% endif %}>{{ person.name }}</option>{% endfor %}</select></p>
     <p><input type="radio" id="quantity-assignee-vehicle" name="assignee_kind" value="VEHICLE"> <label for="quantity-assignee-vehicle">A vehicle</label>
     {% if vehicles_offered %}<label for="quantity-vehicle">Vehicle</label>
     <select id="quantity-vehicle" name="vehicle_id"><option value="">Choose a vehicle</option>{% for vehicle in vehicles %}<option value="{{ vehicle.pk }}">{{ vehicle.display_name }}</option>{% endfor %}</select>

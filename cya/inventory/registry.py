@@ -81,6 +81,13 @@ ROUTES = frozenset(
         "inventory-recipient-property",
         "inventory-recoveries",
         "inventory-recovery",
+        "inventory-eligibility-groups",
+        "inventory-eligibility-group",
+        "inventory-issuance-templates",
+        "inventory-issuance-template",
+        "inventory-entitlements",
+        "inventory-recipient-entitlements",
+        "inventory-my-sizes",
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
@@ -140,6 +147,13 @@ VIEW_AS_READABLE = frozenset(
         "inventory-recipient-property",
         "inventory-recoveries",
         "inventory-recovery",
+        "inventory-eligibility-groups",
+        "inventory-eligibility-group",
+        "inventory-issuance-templates",
+        "inventory-issuance-template",
+        "inventory-entitlements",
+        "inventory-recipient-entitlements",
+        "inventory-my-sizes",
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
@@ -275,6 +289,13 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-recipient-property",
         "inventory-recoveries",
         "inventory-recovery",
+        "inventory-eligibility-groups",
+        "inventory-eligibility-group",
+        "inventory-issuance-templates",
+        "inventory-issuance-template",
+        "inventory-entitlements",
+        "inventory-recipient-entitlements",
+        "inventory-my-sizes",
         "inventory-assignment",
         "inventory-my-property",
         "inventory-return-policies",
@@ -373,6 +394,10 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "LEGAL_HOLD": "cya.inventory.models.LegalHold",
         "PROPERTY_CONFIRMATION_POLICY": "cya.inventory.models.PropertyConfirmationPolicy",
         "PROPERTY_RECOVERY": "cya.inventory.models.PropertyRecovery",
+        "ELIGIBILITY_GROUP": "cya.inventory.models.EligibilityGroup",
+        "ISSUANCE_TEMPLATE": "cya.inventory.models.IssuanceTemplate",
+        "ISSUANCE_EXCEPTION": "cya.inventory.models.IssuanceException",
+        "SIZE_PREFERENCE": "cya.inventory.models.SizePreference",
     }
 )
 
@@ -436,6 +461,8 @@ APPEND_ONLY_TABLES = frozenset(
         "possession_verification",  # issue #614: periodic possession confirmations (PROP-8)
         "property_recovery",  # issue #615: recoveries started and ended (SPEC 10.13 PROP-9)
         "property_recovery_item",  # issue #615: each line's returns and exceptions (PROP-9)
+        "eligibility_membership",  # issue #618: who joined and left a group (PROP-13)
+        "issuance_exception",  # issue #618: exceptions granted and revoked (PROP-13)
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -472,6 +499,7 @@ MUTABLE_TABLES = frozenset(
         "property_audit",  # issue #616: audit header, closed once (SPEC 10.13 PROP-10)
         "property_audit_schedule",  # issue #616: recurring audit scopes, stopped never deleted
         "inventory_alert_state",  # issue #602: which stock and audit conditions have been alerted
+        "size_preference",  # issue #618: a recipient's current size choices (PROP-13)
         "saved_filter",  # issue #604: saved report definitions, deactivated never deleted
     }
 )
@@ -480,6 +508,9 @@ VERSIONED_TABLES = frozenset(
     {
         "property_return_policy",  # issue #613: return policies, revised never edited (PROP-6)
         "property_confirmation_policy",  # issue #614: confirmation policies (PROP-7, PROP-8)
+        "eligibility_group",  # issue #618: whole versions of a group (PROP-13)
+        "issuance_template",  # issue #618: whole versions of a template (PROP-13)
+        "issuance_template_line",  # issue #618: a template version's lines (PROP-13)
         "stock_threshold",  # issue #600: threshold identities, never changed (RPL-1, RPL-2)
         "stock_threshold_event",  # issue #600: SET/CLEARED level revisions (RPL-1, AUD-4)
         "inventory_backdating_window",  # issue #597: window revisions (LCR-3, OQ-99)
@@ -492,6 +523,12 @@ VERSIONED_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
+    "size_preference",
+    "issuance_exception",
+    "issuance_template_line",
+    "issuance_template",
+    "eligibility_membership",
+    "eligibility_group",
     "property_recovery_item",
     "property_recovery",
     "inventory_dashboard_preference",

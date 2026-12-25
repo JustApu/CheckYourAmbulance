@@ -1,0 +1,38 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if not unavailable %}<p><a href="{% url 'inventory-home' %}">Back to inventory</a></p>{% endif %}
+{% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The change was saved.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>A template lists the property that everyone, or one <a href="{% url 'inventory-eligibility-groups' %}">eligibility group</a>, should have or may have. It is used to suggest what to issue. Nothing is issued, bought or recovered automatically.</p>
+<section aria-labelledby="templates-heading">
+  <h2 id="templates-heading">Templates</h2>
+  {% if templates %}
+  <table aria-labelledby="templates-heading">
+    <thead><tr><th scope="col">Template</th><th scope="col">For</th><th scope="col">Items</th><th scope="col">State</th></tr></thead>
+    <tbody>
+    {% for row in templates %}
+      <tr><th scope="row"><a href="{% url 'inventory-issuance-template' row.key %}">{{ row.name }}</a></th><td>{{ row.group_name }}</td><td>{{ row.count }}</td><td>{% if row.active %}Active{% else %}Inactive{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No template yet.</p>
+  {% endif %}
+</section>
+<section aria-labelledby="new-template-heading">
+  <h2 id="new-template-heading">Add a template</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label for="template-name">Name</label>
+    <input id="template-name" name="name" maxlength="{{ max_name }}" required value="{{ form.name }}"></p>
+    <p><label for="template-group">For</label>
+    <select id="template-group" name="group_id"><option value="">Everyone</option>{% for group in groups %}<option value="{{ group.key }}"{% if form.group_id == group.key %} selected{% endif %}>{{ group.name }}</option>{% endfor %}</select></p>
+    <p><label for="template-description">Description (optional)</label>
+    <textarea id="template-description" name="description" rows="2" maxlength="{{ max_text }}">{{ form.description }}</textarea></p>
+    <button type="submit" class="button">Add template</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}
