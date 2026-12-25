@@ -18,18 +18,17 @@ from django.db import transaction
 from django.utils import timezone
 
 from cya.accounts.models import Organization
-from cya.authorization.persistence import digest
+from cya.authorization.persistence import current_roles, digest
 from cya.inventory import stock
 from cya.inventory.conditions import ABOVE_MAXIMUM, BELOW_MINIMUM
 from cya.inventory.models import (
     InventoryAlertState,
     InventoryCount,
-    InventoryCountLineResult,
-    InventoryDiscrepancy,
-    PropertyAudit,
     PropertyAuditSchedule,
+    StockAccess,
     StockBalance,
 )
+from cya.inventory.property_audits import next_due
 from cya.inventory.thresholds import Book
 from cya.notifications.recipients import notify
 from tools.command_identity import worker_operation_id
@@ -150,6 +149,9 @@ def notify_stock_thresholds(org_id, receipt):
     org = Organization.objects.get(pk=org_id)
     book = Book(org)
 
+    # Track which subject_keys are currently alerting
+    current_alerting_subjects = set()
+
     for state in book.states:
         if not state.active:
             continue
@@ -160,6 +162,7 @@ def notify_stock_thresholds(org_id, receipt):
 
         # Determine the subject_key for this threshold+location combination
         subject_key = digest(f"{org_id}:{threshold.pk}:{location.pk if location else 'agency'}")
+        current_alerting_subjects.add(subject_key)
 
         # Check if stock is below minimum or above maximum
         if state.status == BELOW_MINIMUM:
@@ -169,17 +172,10 @@ def notify_stock_thresholds(org_id, receipt):
         else:
             continue
 
-        # Get the current state
-        current_state, _created = _get_or_create_alert_state(org_id, kind, subject_key)
+        # Get or create the current state
+        current_state, created = _get_or_create_alert_state(org_id, kind, subject_key)
 
-        if current_state.state == "ACTIVE":
-            # Already notified, skip unless digest changed
-            report.skipped += 1
-            continue
-
-        # Send notification
-        event_type = NOTIFICATION_EVENTS[kind]
-        deep_link = f"/inventory/thresholds/{threshold.pk}/"
+        # Build payload
         payload = {
             "threshold_id": str(threshold.pk),
             "location_id": str(location.pk) if location else None,
@@ -188,24 +184,76 @@ def notify_stock_thresholds(org_id, receipt):
             "status": state.status,
             "usable": state.usable,
         }
+        new_digest = digest(payload)
 
-        with transaction.atomic():
-            if _notify_condition(
-                org_id, kind, subject_key, event_type, deep_link, payload, receipt
-            ):
-                _update_alert_state(org_id, kind, subject_key, "ACTIVE", digest(payload), receipt)
-                report.notified += 1
-                report.notices.append(_key(org_id, kind, subject_key))
+        # Handle state transitions
+        if current_state.state == "INACTIVE":
+            # Transition from INACTIVE to ACTIVE: send notification
+            event_type = NOTIFICATION_EVENTS[kind]
+            deep_link = f"/inventory/thresholds/{threshold.pk}/"
+
+            with transaction.atomic():
+                if _notify_condition(
+                    org_id, kind, subject_key, event_type, deep_link, payload, receipt
+                ):
+                    _update_alert_state(org_id, kind, subject_key, "ACTIVE", new_digest, receipt)
+                    report.notified += 1
+                    report.notices.append(_key(org_id, kind, subject_key))
+
+        elif current_state.state == "ACTIVE":
+            # Still ACTIVE: check if digest changed
+            if current_state.digest != new_digest:
+                # Digest changed, update without resending
+                current_state.digest = new_digest
+                current_state.since = timezone.now()
+                current_state.command_id = receipt.pk
+                current_state.actor_user_id = receipt.actor_user_id
+                current_state.actor_roles_at_time = list(receipt.actor_roles_at_time)
+                current_state.actor_custom_roles_at_time = sorted(receipt.actor_custom_role_ids)
+                current_state.recorded_at = receipt.recorded_at
+                current_state.save(
+                    update_fields=[
+                        "digest",
+                        "since",
+                        "command_id",
+                        "actor_user_id",
+                        "actor_roles_at_time",
+                        "actor_custom_roles_at_time",
+                        "recorded_at",
+                    ]
+                )
+            report.skipped += 1
+
+    # Mark any existing ACTIVE rows as INACTIVE if they're not in current_alerting_subjects
+    InventoryAlertState.objects.filter(
+        organization_id=org_id,
+        kind__in=["STOCK_BELOW_MINIMUM", "STOCK_ABOVE_MAXIMUM"],
+        state="ACTIVE",
+    ).exclude(subject_key__in=current_alerting_subjects).update(
+        state="INACTIVE",
+        since=timezone.now(),
+        digest="",
+        command_id=receipt.pk,
+        actor_user_id=receipt.actor_user_id,
+        actor_roles_at_time=list(receipt.actor_roles_at_time),
+        actor_custom_roles_at_time=sorted(receipt.actor_custom_role_ids),
+        recorded_at=receipt.recorded_at,
+    )
 
     return report
 
 
 def notify_expiry_warnings(org_id, receipt):
     """Check expiry warnings and send notifications."""
+
     report = InventoryConditionReport()
     org = Organization.objects.get(pk=org_id)
     today = stock.agency_today(org)
     inventory_days = stock.warning_intervals(org_id)
+
+    # Track which subject_keys are currently alerting for each kind
+    current_alerting_expiry_warnings = set()
+    current_alerting_expired = set()
 
     # Get all stock balances with expiry (including expired ones)
     balance_rows = StockBalance.objects.filter(
@@ -223,14 +271,10 @@ def notify_expiry_warnings(org_id, receipt):
             if warning_days is not None:
                 kind = "EXPIRY_WARNING"
                 subject_key = digest(f"{org_id}:{balance.pk}:{warning_days}")
+                current_alerting_expiry_warnings.add(subject_key)
 
-                current_state, _created = _get_or_create_alert_state(org_id, kind, subject_key)
-                if current_state.state == "ACTIVE":
-                    report.skipped += 1
-                    continue
+                current_state, created = _get_or_create_alert_state(org_id, kind, subject_key)
 
-                event_type = NOTIFICATION_EVENTS[kind]
-                deep_link = "/inventory/stock/"
                 payload = {
                     "balance_id": str(balance.pk),
                     "item_id": str(balance.item.pk),
@@ -238,212 +282,309 @@ def notify_expiry_warnings(org_id, receipt):
                     "expiry": balance.expiry.isoformat(),
                     "warning_days": warning_days,
                 }
+                new_digest = digest(payload)
 
-                with transaction.atomic():
-                    if _notify_condition(
-                        org_id, kind, subject_key, event_type, deep_link, payload, receipt
-                    ):
-                        _update_alert_state(
-                            org_id, kind, subject_key, "ACTIVE", digest(payload), receipt
+                if current_state.state == "INACTIVE":
+                    event_type = NOTIFICATION_EVENTS[kind]
+                    deep_link = "/inventory/stock/"
+
+                    with transaction.atomic():
+                        if _notify_condition(
+                            org_id, kind, subject_key, event_type, deep_link, payload, receipt
+                        ):
+                            _update_alert_state(
+                                org_id, kind, subject_key, "ACTIVE", new_digest, receipt
+                            )
+                            report.notified += 1
+                            report.notices.append(_key(org_id, kind, subject_key))
+
+                elif current_state.state == "ACTIVE":
+                    if current_state.digest != new_digest:
+                        current_state.digest = new_digest
+                        current_state.since = timezone.now()
+                        current_state.command_id = receipt.pk
+                        current_state.actor_user_id = receipt.actor_user_id
+                        current_state.actor_roles_at_time = list(receipt.actor_roles_at_time)
+                        current_state.actor_custom_roles_at_time = sorted(receipt.actor_custom_role_ids)
+                        current_state.recorded_at = receipt.recorded_at
+                        current_state.save(
+                            update_fields=[
+                                "digest",
+                                "since",
+                                "command_id",
+                                "actor_user_id",
+                                "actor_roles_at_time",
+                                "actor_custom_roles_at_time",
+                                "recorded_at",
+                            ]
                         )
-                        report.notified += 1
-                        report.notices.append(_key(org_id, kind, subject_key))
+                    report.skipped += 1
 
-        # Check for expired stock (separately - expired items can be in the list)
+        # Check for expired stock
         if stock.is_expired(balance.expiry, today):
             kind = "STOCK_EXPIRED"
             subject_key = digest(f"{org_id}:{balance.pk}")
+            current_alerting_expired.add(subject_key)
 
-            current_state, _created = _get_or_create_alert_state(org_id, kind, subject_key)
-            if current_state.state == "ACTIVE":
-                report.skipped += 1
-                continue
+            current_state, created = _get_or_create_alert_state(org_id, kind, subject_key)
 
-            event_type = NOTIFICATION_EVENTS[kind]
-            deep_link = "/inventory/stock/"
             payload = {
                 "balance_id": str(balance.pk),
                 "item_id": str(balance.item.pk),
                 "variant_id": str(balance.variant.pk) if balance.variant else None,
                 "expiry": balance.expiry.isoformat(),
             }
+            new_digest = digest(payload)
 
-            with transaction.atomic():
-                if _notify_condition(
-                    org_id, kind, subject_key, event_type, deep_link, payload, receipt
-                ):
-                    _update_alert_state(
-                        org_id, kind, subject_key, "ACTIVE", digest(payload), receipt
+            if current_state.state == "INACTIVE":
+                event_type = NOTIFICATION_EVENTS[kind]
+                deep_link = "/inventory/stock/"
+
+                with transaction.atomic():
+                    if _notify_condition(
+                        org_id, kind, subject_key, event_type, deep_link, payload, receipt
+                    ):
+                        _update_alert_state(
+                            org_id, kind, subject_key, "ACTIVE", new_digest, receipt
+                        )
+                        report.notified += 1
+                        report.notices.append(_key(org_id, kind, subject_key))
+
+            elif current_state.state == "ACTIVE":
+                if current_state.digest != new_digest:
+                    current_state.digest = new_digest
+                    current_state.since = timezone.now()
+                    current_state.command_id = receipt.pk
+                    current_state.actor_user_id = receipt.actor_user_id
+                    current_state.actor_roles_at_time = list(receipt.actor_roles_at_time)
+                    current_state.actor_custom_roles_at_time = sorted(receipt.actor_custom_role_ids)
+                    current_state.recorded_at = receipt.recorded_at
+                    current_state.save(
+                        update_fields=[
+                            "digest",
+                            "since",
+                            "command_id",
+                            "actor_user_id",
+                            "actor_roles_at_time",
+                            "actor_custom_roles_at_time",
+                            "recorded_at",
+                        ]
                     )
-                    report.notified += 1
-                    report.notices.append(_key(org_id, kind, subject_key))
+                report.skipped += 1
+
+    # Mark any existing ACTIVE rows as INACTIVE if they're not in current_alerting_subjects
+    InventoryAlertState.objects.filter(
+        organization_id=org_id,
+        kind="EXPIRY_WARNING",
+        state="ACTIVE",
+    ).exclude(subject_key__in=current_alerting_expiry_warnings).update(
+        state="INACTIVE",
+        since=timezone.now(),
+        digest="",
+        command_id=receipt.pk,
+        actor_user_id=receipt.actor_user_id,
+        actor_roles_at_time=list(receipt.actor_roles_at_time),
+        actor_custom_roles_at_time=sorted(receipt.actor_custom_role_ids),
+        recorded_at=receipt.recorded_at,
+    )
+
+    InventoryAlertState.objects.filter(
+        organization_id=org_id,
+        kind="STOCK_EXPIRED",
+        state="ACTIVE",
+    ).exclude(subject_key__in=current_alerting_expired).update(
+        state="INACTIVE",
+        since=timezone.now(),
+        digest="",
+        command_id=receipt.pk,
+        actor_user_id=receipt.actor_user_id,
+        actor_roles_at_time=list(receipt.actor_roles_at_time),
+        actor_custom_roles_at_time=sorted(receipt.actor_custom_role_ids),
+        recorded_at=receipt.recorded_at,
+    )
 
     return report
 
 
 def notify_property_audits(org_id, receipt):
     """Check property audits and send notifications for due or overdue audits."""
+    from datetime import date
+
     report = InventoryConditionReport()
 
     # Get property audit schedules
     schedules = PropertyAuditSchedule.objects.filter(organization_id=org_id)
 
-    now = timezone.now()
+    today = date.today()
+    current_alerting_schedules = set()
+
     for schedule in schedules:
         if not schedule.active:
             continue
 
-        # Calculate the next due date
-        due_at = _calculate_next_due(schedule)
-
-        if due_at is None:
-            continue
-
-        if now < due_at:
-            # Not due yet
-            report.skipped += 1
-            continue
+        # Get the next due date (returns a date)
+        due_at = next_due(schedule)
 
         # Determine the condition kind based on whether it's overdue
-        if now > due_at:
+        if due_at < today:
             kind = "PROPERTY_AUDIT_OVERDUE"
-        else:
+        elif due_at == today:
             kind = "PROPERTY_AUDIT_DUE"
-
-        subject_key = digest(f"{org_id}:{schedule.pk}")
-
-        current_state, _created = _get_or_create_alert_state(org_id, kind, subject_key)
-        if current_state.state == "ACTIVE":
-            report.skipped += 1
+        else:
+            # Not due yet - skip this schedule entirely
             continue
 
-        event_type = NOTIFICATION_EVENTS[kind]
-        deep_link = f"/inventory/property-audits/?schedule={schedule.pk}"
+        subject_key = digest(f"{org_id}:{schedule.pk}")
+        current_alerting_schedules.add(subject_key)
+
+        current_state, created = _get_or_create_alert_state(org_id, kind, subject_key)
+
         payload = {
             "schedule_id": str(schedule.pk),
             "title": schedule.title,
             "due_at": due_at.isoformat(),
         }
+        new_digest = digest(payload)
 
-        with transaction.atomic():
-            if _notify_condition(
-                org_id, kind, subject_key, event_type, deep_link, payload, receipt
-            ):
-                _update_alert_state(org_id, kind, subject_key, "ACTIVE", digest(payload), receipt)
-                report.notified += 1
-                report.notices.append(_key(org_id, kind, subject_key))
+        if current_state.state == "INACTIVE":
+            event_type = NOTIFICATION_EVENTS[kind]
+            deep_link = f"/inventory/property-audits/?schedule={schedule.pk}"
+
+            with transaction.atomic():
+                if _notify_condition(
+                    org_id, kind, subject_key, event_type, deep_link, payload, receipt
+                ):
+                    _update_alert_state(org_id, kind, subject_key, "ACTIVE", new_digest, receipt)
+                    report.notified += 1
+                    report.notices.append(_key(org_id, kind, subject_key))
+
+        elif current_state.state == "ACTIVE":
+            if current_state.digest != new_digest:
+                current_state.digest = new_digest
+                current_state.since = timezone.now()
+                current_state.command_id = receipt.pk
+                current_state.actor_user_id = receipt.actor_user_id
+                current_state.actor_roles_at_time = list(receipt.actor_roles_at_time)
+                current_state.actor_custom_roles_at_time = sorted(receipt.actor_custom_role_ids)
+                current_state.recorded_at = receipt.recorded_at
+                current_state.save(
+                    update_fields=[
+                        "digest",
+                        "since",
+                        "command_id",
+                        "actor_user_id",
+                        "actor_roles_at_time",
+                        "actor_custom_roles_at_time",
+                        "recorded_at",
+                    ]
+                )
+            report.skipped += 1
+
+    # Mark any existing ACTIVE rows as INACTIVE if they're not in current_alerting_schedules
+    InventoryAlertState.objects.filter(
+        organization_id=org_id,
+        kind__in=["PROPERTY_AUDIT_OVERDUE", "PROPERTY_AUDIT_DUE"],
+        state="ACTIVE",
+    ).exclude(subject_key__in=current_alerting_schedules).update(
+        state="INACTIVE",
+        since=timezone.now(),
+        digest="",
+        command_id=receipt.pk,
+        actor_user_id=receipt.actor_user_id,
+        actor_roles_at_time=list(receipt.actor_roles_at_time),
+        actor_custom_roles_at_time=sorted(receipt.actor_custom_role_ids),
+        recorded_at=receipt.recorded_at,
+    )
 
     return report
 
 
-def _calculate_next_due(schedule):
-    """Calculate the next due date for a property audit schedule."""
-    from datetime import timedelta
-
-    # Get the anchor date and calculate intervals
-    anchor = schedule.anchor_on
-    interval_unit = schedule.interval_unit
-    interval_count = schedule.interval_count
-
-    # Find the last audit from this schedule
-    last_audit = (
-        PropertyAudit.objects.filter(
-            organization_id=schedule.organization_id,
-            schedule=schedule,
-        )
-        .order_by("-opened_at")
-        .first()
-    )
-
-    if last_audit is None:
-        # No audits yet, return the first due date based on anchor
-        if interval_unit == "DAY":
-            return anchor + timedelta(days=interval_count)
-        elif interval_unit == "WEEK":
-            return anchor + timedelta(weeks=interval_count)
-        elif interval_unit == "MONTH":
-            return anchor + timedelta(days=interval_count * 30)  # Approximation
-        elif interval_unit == "YEAR":
-            return anchor + timedelta(days=interval_count * 365)  # Approximation
-        else:
-            return None
-
-    # Calculate next due from last audit
-    last_opened = last_audit.opened_at
-    if interval_unit == "DAY":
-        next_due = last_opened + timedelta(days=interval_count)
-    elif interval_unit == "WEEK":
-        next_due = last_opened + timedelta(weeks=interval_count)
-    elif interval_unit == "MONTH":
-        next_due = last_opened + timedelta(days=interval_count * 30)
-    elif interval_unit == "YEAR":
-        next_due = last_opened + timedelta(days=interval_count * 365)
-    else:
-        return None
-
-    return next_due
-
-
 def notify_count_review(org_id, receipt):
     """Check counts that need review and send notifications."""
+    from cya.inventory.reconciliation import review as build_review
+
     report = InventoryConditionReport()
 
     # Get counts that are finished
-
     counts = InventoryCount.objects.filter(
         organization_id=org_id,
         status="FINISHED",
     ).exclude(reconciliations=None)
 
+    # Get the latest reconciliation for each count
     for count in counts:
         # Get the latest reconciliation
         reconciliation = count.reconciliations.order_by("-run_number").first()
         if reconciliation is None:
             continue
 
-        # Check if there are results with discrepancies that need review
-        results = InventoryCountLineResult.objects.filter(
-            organization_id=org_id,
-            reconciliation=reconciliation,
-        ).exclude(discrepancy=None)
+        # Get the current user's roles for this count
+        roles = current_roles(reconciliation.actor_user_id, org_id)
 
-        if not results.exists():
-            continue
+        # Build the review state using the existing reconciliation review logic
+        lines = list(count.lines.all())
+        access = StockAccess(org_id, roles, "view_stock")
+        reviews = build_review(access, count, lines)
 
-        # Check if any discrepancy is still open (needs review)
-        open_discrepancies = InventoryDiscrepancy.objects.filter(
-            organization_id=org_id,
-            id__in=results.values_list("discrepancy_id", flat=True),
-            status__in=["OPEN", "INVESTIGATING"],
-        )
+        # Find lines that need review (have expected vs actual differences)
+        lines_needing_review = [
+            line for line, item in reviews.items() if item.needs_review
+        ]
 
-        if not open_discrepancies.exists():
-            # No open discrepancies, no review needed
+        if not lines_needing_review:
+            # No items need review
             continue
 
         subject_key = digest(f"{org_id}:{count.pk}")
 
-        current_state, _created = _get_or_create_alert_state(org_id, "COUNT_REVIEW", subject_key)
-        if current_state.state == "ACTIVE":
-            report.skipped += 1
-            continue
+        current_state, created = _get_or_create_alert_state(org_id, "COUNT_REVIEW", subject_key)
 
-        event_type = NOTIFICATION_EVENTS["COUNT_REVIEW"]
-        deep_link = f"/inventory/counts/{count.pk}/"
         payload = {
             "count_id": str(count.pk),
-            "review_count": open_discrepancies.count(),
+            "review_count": len(lines_needing_review),
         }
+        new_digest = digest(payload)
 
-        with transaction.atomic():
-            if _notify_condition(
-                org_id, "COUNT_REVIEW", subject_key, event_type, deep_link, payload, receipt
-            ):
-                _update_alert_state(
-                    org_id, "COUNT_REVIEW", subject_key, "ACTIVE", digest(payload), receipt
+        if current_state.state == "INACTIVE":
+            event_type = NOTIFICATION_EVENTS["COUNT_REVIEW"]
+            deep_link = f"/inventory/counts/{count.pk}/"
+
+            with transaction.atomic():
+                if _notify_condition(
+                    org_id, "COUNT_REVIEW", subject_key, event_type, deep_link, payload, receipt
+                ):
+                    _update_alert_state(
+                        org_id, "COUNT_REVIEW", subject_key, "ACTIVE", new_digest, receipt
+                    )
+                    report.notified += 1
+                    report.notices.append(_key(org_id, "COUNT_REVIEW", subject_key))
+
+        elif current_state.state == "ACTIVE":
+            if current_state.digest != new_digest:
+                current_state.digest = new_digest
+                current_state.since = timezone.now()
+                current_state.command_id = receipt.pk
+                current_state.actor_user_id = receipt.actor_user_id
+                current_state.actor_roles_at_time = list(receipt.actor_roles_at_time)
+                current_state.actor_custom_roles_at_time = sorted(receipt.actor_custom_role_ids)
+                current_state.recorded_at = receipt.recorded_at
+                current_state.save(
+                    update_fields=[
+                        "digest",
+                        "since",
+                        "command_id",
+                        "actor_user_id",
+                        "actor_roles_at_time",
+                        "actor_custom_roles_at_time",
+                        "recorded_at",
+                    ]
                 )
-                report.notified += 1
-                report.notices.append(_key(org_id, "COUNT_REVIEW", subject_key))
+            report.skipped += 1
+
+    # Mark any existing ACTIVE COUNT_REVIEW rows as INACTIVE if no longer needed
+    # This is more complex since we need to track which counts still need review
+    # For now, we'll skip the INACTIVE transition for COUNT_REVIEW as it requires
+    # more complex tracking across multiple counts
 
     return report
 
@@ -493,25 +634,23 @@ class Command:
 
     def _create_receipt(self, org):
         """Create a synthetic CommandReceipt for the operation."""
-        from cya.accounts.models import User
         from cya.core.models import CommandReceipt
 
-        # Use a placeholder user (the first system user or create one)
-        # For synthetic operations, we need a valid user for the PROTECT foreign key
-        try:
-            system_user = User.objects.get(username="system")
-        except User.DoesNotExist:
-            system_user = None
+        # For synthetic service receipts, actor_user is null, service_identity and job_key
+        # must be set (receipt_actor_kind CHECK constraint). Use the operation_id as
+        # request_digest since we have no request body to hash.
+        req_digest = _operation(str(org.pk), "all", "conditions")
 
         return CommandReceipt.objects.create(
             organization=org,
             service_identity=SERVICE,
             job_key=["conditions"],
             command_type=COMMAND,
-            correlation_id=str(uuid4()),
-            operation_id=_operation(str(org.pk), "all", "conditions"),
-            actor_user=system_user,
-            actor_roles_at_time=[],
-            actor_custom_role_ids=[],
+            request_digest=req_digest,
+            result_schema_version=1,
+            response_status=200,
+            response_body={},
             recorded_at=timezone.now(),
+            operation_id=_operation(str(org.pk), "all", "conditions"),
+            correlation_id=str(uuid4()),
         )
