@@ -4730,7 +4730,7 @@ class PropertyAuditSchedule(models.Model):
 
     One schedule per scope: the rules migration adds a stored generated ``scope_key`` over the
     scope columns, unique in the agency, so setting a scope again changes its schedule. Next due is
-    derived on read from the anchor and the last audit opened from it; reminders are #602.
+    derived on read from the anchor and the last audit opened from it; condition_notices reminds.
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
@@ -5302,6 +5302,56 @@ class InventoryImportRecord(models.Model):
 
     def __str__(self):
         return f"InventoryImportRecord {self.kind}/{self.key_digest[:12]} ({self.pk})"
+
+
+# What the hourly condition job has alerted (SPEC 10.12 IRP-1, issue #602): one row per condition,
+# ACTIVE from the pass that found it until the pass that no longer does. No row means INACTIVE.
+ALERT_KINDS = (
+    "STOCK_BELOW_MINIMUM",
+    "STOCK_ABOVE_MAXIMUM",
+    "EXPIRY_WARNING",
+    "STOCK_EXPIRED",
+    "PROPERTY_AUDIT_DUE",
+    "PROPERTY_AUDIT_OVERDUE",
+    "COUNT_REVIEW",
+)
+
+
+class InventoryAlertState(models.Model):
+    """Whether one condition is in force and has been alerted; written only by the job."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    kind = models.CharField(max_length=24)
+    # The threshold, stock group and interval, schedule and due date, or count it is about.
+    subject_key = models.CharField(max_length=64, db_collation="ascii_bin")
+    state = models.CharField(max_length=8)
+    # What the active condition covers; empty while inactive.
+    fingerprint = models.CharField(max_length=64, db_collation="ascii_bin", default="", blank=True)
+    revision = models.PositiveIntegerField()
+    since = models.DateTimeField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        db_table = "inventory_alert_state"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="inv_alert_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "kind", "subject_key"], name="inv_alert_subject"
+            ),
+            models.CheckConstraint(condition=models.Q(kind__in=ALERT_KINDS), name="inv_alert_kind"),
+            models.CheckConstraint(
+                condition=models.Q(state="ACTIVE", fingerprint__regex=r"^[0-9a-f]{64}$")
+                | models.Q(state="INACTIVE", fingerprint=""),
+                name="inv_alert_state",
+            ),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="inv_alert_revision"),
+        ]
+
+    def __str__(self):
+        return f"InventoryAlertState {self.kind} {self.state} ({self.pk})"
 
 
 class SavedFilter(models.Model):

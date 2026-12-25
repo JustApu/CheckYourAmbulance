@@ -453,6 +453,7 @@ MUTABLE_TABLES = frozenset(
         "property_incident",  # issue #617: loss and damage reports, resolved once (PROP-12)
         "property_audit",  # issue #616: audit header, closed once (SPEC 10.13 PROP-10)
         "property_audit_schedule",  # issue #616: recurring audit scopes, stopped never deleted
+        "inventory_alert_state",  # issue #602: which stock and audit conditions have been alerted
         "saved_filter",  # issue #604: saved report definitions, deactivated never deleted
     }
 )
@@ -475,6 +476,7 @@ TEST_TRUNCATE_TABLES = (
     "legal_hold",
     "archive_event",
     "inventory_archive_rule",
+    "inventory_alert_state",
     "saved_filter",
     "property_audit_event",
     "property_audit_resolution",
@@ -574,6 +576,12 @@ NOTIFICATION_EVENTS = frozenset(
         "inventory.assignment_returned",
         "inventory.incident_reported",
         "inventory.incident_resolved",
+        "inventory.stock_below_minimum",
+        "inventory.stock_above_maximum",
+        "inventory.expiry_warning",
+        "inventory.stock_expired",
+        "inventory.property_audit_due",
+        "inventory.property_audit_overdue",
     }
 )
 COMBINED = {
@@ -607,4 +615,6 @@ APPS = frozenset({"cya.inventory"})
 NOTIFICATION_VISIBILITY = MappingProxyType({"inventory": "cya.inventory.facade.still_visible"})
 # SPEC IRP-1, NOT-6 (issue #602): an inventory digest is sent only while the agency has Inventory
 # (INVM-5); its held emails wait meanwhile.
-JOBS = frozenset({"archive_inventory_records", "send_inventory_digests"})
+JOBS = frozenset(
+    {"archive_inventory_records", "notify_inventory_conditions", "send_inventory_digests"}
+)

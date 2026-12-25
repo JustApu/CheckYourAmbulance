@@ -1,10 +1,10 @@
 # Inventory notifications and digests
 
-SPEC IRP-1, IAZ-5, NOT-1, NOT-4 to NOT-6; [issue #602](https://github.com/JustApu/CheckYourAmbulance/issues/602) part A. Code: `cya/inventory/notices.py` (who gets each event), `cya/notifications/recipients.py` and `commands.py` (named recipients, frequency), `enqueue.py` (held emails), `digests.py` and the `send_inventory_digests` command (the digest job), and `views.py` (the My notifications page). The general mechanism is in [notifications](notifications.md).
+SPEC IRP-1, IAZ-5, NOT-1, NOT-4 to NOT-6; [issue #602](https://github.com/JustApu/CheckYourAmbulance/issues/602). Code: `cya/inventory/notices.py` (who gets each event), `cya/inventory/condition_notices.py` and the `notify_inventory_conditions` command (the condition job), `cya/notifications/recipients.py` and `commands.py` (named recipients, frequency), `enqueue.py` (held emails), `digests.py` and the `send_inventory_digests` command (the digest job), and `views.py` (the My notifications page). The general mechanism is in [notifications](notifications.md).
 
 ## Events
 
-All twelve belong to the Inventory module. An agency without Inventory writes none of them (its inventory commands are refused), and while it lacks the module the existing ones are neither listed nor delivered.
+All eighteen belong to the Inventory module. An agency without Inventory writes none of them (its inventory commands are refused), and while it lacks the module the existing ones are neither listed nor delivered.
 
 | Event | Fired by | Read check (IAZ-5) | Deep link | Default permission |
 |---|---|---|---|---|
@@ -20,19 +20,48 @@ All twelve belong to the Inventory module. An agency without Inventory writes no
 | `inventory.assignment_returned` | Returning an assignment | As above | As above | property |
 | `inventory.incident_reported` | Reporting a property incident | `incidents.may_view` | The incident | property |
 | `inventory.incident_resolved` | Resolving a property incident | `incidents.may_view` | The incident | property |
+| `inventory.stock_below_minimum`, `inventory.stock_above_maximum` | The condition job: a threshold's usable stock crossed its minimum or maximum | View stock at the threshold's location, or at the agency root for an agency threshold | The threshold | manage stock |
+| `inventory.expiry_warning`, `inventory.stock_expired` | The condition job: a stock group entered a warning interval, or expired | View stock at its location | The stock list, at that location and item | manage stock |
+| `inventory.property_audit_due`, `inventory.property_audit_overdue` | The condition job: an active audit schedule reached, or passed, its due date | Property at the schedule's scope home (`property_audits.may_view`) | The audit schedules | property |
 
-A count awaits review while any of its current lines differs from the ledger balance of its stock group when it was counted (zero for stock that had no group). #599 ([PR #707](https://github.com/JustApu/CheckYourAmbulance/pull/707)) adds a review state that will refine this.
+A count awaits review while any of its current lines differs from the ledger balance of its stock group when it was counted (zero for stock that had no group). The condition job sends the same event when a count that was already reconciled needs review again.
 
-Payloads carry identifiers, kinds and counts only (for example `discrepancy_id`, `kind`, `location_id`, `difference_count`, `hold_count`, `short_count`): never descriptions, names, lot numbers or quantities on hand. Each notice's source is the history row of the event (`inventory_discrepancy_event`, `inventory_count_event`, `stock_hold_event`, `inventory_transfer_event`, `property_assignment_event`, `property_incident_event`).
+Payloads carry identifiers, kinds and counts only (for example `discrepancy_id`, `kind`, `location_id`, `difference_count`, `hold_count`, `short_count`): never descriptions, names, lot numbers or quantities on hand. Each notice's source is the history row of the event (`inventory_discrepancy_event`, `inventory_count_event`, `stock_hold_event`, `inventory_transfer_event`, `property_assignment_event`, `property_incident_event`). A condition alert has no history row: its source type is `inventory_condition_alert`, its id is the receipt of the job's command, and its payload names the subject its read check uses.
 
 ## Who gets an event
 
-1. **Candidates.** The event's recipient kinds are on by default and an Administrator may switch them off per event, as for every event. Inventory events have one kind, `LOCATION_PERMISSION`: the agency's active users who hold the event's default permission at its location, read from live grants (`effective_access`). The location is the discrepancy's, the count's scope, the hold's (the held stock group's location for a quantity hold, the agency root for an agency hold), the transfer's destination, or the asset's home or quantity's source.
+1. **Candidates.** The event's recipient kinds are on by default and an Administrator may switch them off per event, as for every event. Inventory events have one kind, `LOCATION_PERMISSION`: the agency's active users who hold the event's default permission at its location, read from live grants (`effective_access`). The location is the discrepancy's, the count's scope, the hold's (the held stock group's location for a quantity hold, the agency root for an agency hold), the transfer's destination, or the asset's home or quantity's source. For a condition alert it is the threshold's or the stock group's location, the audit scope's home, or the count's scope; the agency root where a threshold or audit scope has none.
 2. **Named recipients.** An Administrator may add built-in roles, custom roles and users to any inventory event (below).
 3. **Visibility.** Every candidate must pass the event's read check. Each gets the deep link of the first audience they belong to; anyone in none gets nothing, whoever named them. The two transfer events have two audiences each, so a destination receiver who cannot see the source end gets the incoming-delivery page (which shows what OQ-108 allows) and never the full transfer.
 4. **Once each, never the actor.** A user reached several ways gets one notice per channel. The person who caused the event gets none.
 
 Preferences and mandatory policy then apply as for every event: an optional pair a user switched off writes nothing for them; a mandatory pair always writes.
+
+## Conditions
+
+Some events have no command to report them: usable stock falls below a minimum when a lot expires, an audit comes due at midnight. `notify_inventory_conditions` runs hourly (`deploy/rocky9/cya-notify-inventory-conditions.timer`, at 20 minutes past) through `for_agencies`, only for agencies with Inventory, reads the current state of each condition and alerts the ones that have **begun**.
+
+| Condition | One per | Begins when |
+|---|---|---|
+| `STOCK_BELOW_MINIMUM`, `STOCK_ABOVE_MAXIMUM` | Threshold | The threshold's status (`thresholds.Book`, usable stock only) is below its minimum or above its maximum. Below target sends nothing. |
+| `EXPIRY_WARNING` | Stock group and interval | The stock is within one of the item's, or else Inventory's, warning intervals: stock crossing into 30 days and later into 7 is alerted twice |
+| `STOCK_EXPIRED` | Stock group | Its expiration date has passed |
+| `PROPERTY_AUDIT_DUE`, `PROPERTY_AUDIT_OVERDUE` | Schedule and due date | The due date is today, or has passed, in the agency's time zone |
+| `COUNT_REVIEW` | Reconciled count | A backdated posting changed what a reconciled line was expected to find (CNT-4); sent as `inventory.count_awaiting_review` |
+
+Expiry covers stock on hand in ordinary locations; quarantined and in-transit stock is left out.
+
+`inventory_alert_state` keeps one row per condition, `ACTIVE` while it is in force:
+
+- **Begins** (no row, or `INACTIVE`): the row becomes `ACTIVE` and the notices are written, together, in one audited worker command (`INVENTORY_CONDITION_ALERT`). If it fails, neither is kept and the next pass tries again.
+- **Lasts:** nothing is sent. If what it covers changes (other lines of a count need review), only the row's fingerprint is updated.
+- **Ends:** the row becomes `INACTIVE`, silently. The condition alerts again if it returns.
+
+An alert counts as given even when nobody may see it or everyone switched it off, as for every other inventory event; someone who gains access later is not told about conditions that began before.
+
+One pass sends at most `--limit` alerts (50) per agency and leaves the rest for the next, so the first pass after installation works through an agency's existing conditions 50 an hour. Its output line counts them as `waiting`. A group of conditions that cannot be read (for example, more thresholds than `MAX_THRESHOLDS`) keeps its states, the other groups still run, and the command exits with an error.
+
+**Inventory off and on again (INVM-5).** While an agency lacks Inventory the job skips it. The first pass after it subscribes again records everything then in force as `ACTIVE` without alerting, once per group of conditions. A condition that begins between subscribing and that pass, at most about an hour, is therefore recorded and not alerted; it shows on its page as always.
 
 ## Named recipients
 
@@ -63,3 +92,5 @@ The rest go out as one email: a fixed subject, how many of each event, and a lin
 ## Migration
 
 `cya_notifications.0003_inventory_notifications` adds `notification_pref.frequency` (CHECK: a known value, and anything but `IMMEDIATE` only on `EMAIL`), `notification_outbox.digest_due_at` (CHECK: email only), the two new delivery error codes, the `LOCATION_PERMISSION` recipient kind, and the target table with same-agency foreign keys to `user` and `custom_role`. It reverses exactly; its last operation refuses to reverse while any target, digest frequency, held email, new delivery code or `LOCATION_PERMISSION` rule exists.
+
+`cya_inventory.0005_inventory_alert_state` and `0006_inventory_alert_state_rules` add `inventory_alert_state`. Triggers let only the running `INVENTORY_CONDITION_ALERT` command insert or change a row, one revision at a time, and refuse deletes. They reverse exactly, and refuse to while the table holds rows.

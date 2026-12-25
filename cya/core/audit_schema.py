@@ -140,6 +140,11 @@ COMMAND_RECEIPT_GUARD_EXEMPTIONS = {
         "cya_notification_delivery_bi binds organization, instant, command type, service "
         "identity and job key"
     ),
+    "inventory_alert_state": (
+        "written only by the inventory condition job, which has no user actor; "
+        "cya_inventory_alert_state_bi binds organization, command type, service identity and, "
+        "as since, the recorded instant"
+    ),
 }
 
 

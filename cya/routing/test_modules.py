@@ -131,6 +131,12 @@ class RequiredModuleMarkTests(SimpleTestCase):
                 "inventory.assignment_returned",
                 "inventory.incident_reported",
                 "inventory.incident_resolved",
+                "inventory.stock_below_minimum",
+                "inventory.stock_above_maximum",
+                "inventory.expiry_warning",
+                "inventory.stock_expired",
+                "inventory.property_audit_due",
+                "inventory.property_audit_overdue",
             },
         )
 

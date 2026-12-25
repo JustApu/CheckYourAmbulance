@@ -1,4 +1,4 @@
-"""Inventory notifications (SPEC IRP-1, IAZ-5, NOT-6; issue #602 part A).
+"""Inventory notifications (SPEC IRP-1, IAZ-5, NOT-6; issue #602).
 
 ``notify_inventory`` is called from a producing command's ``Plan.apply``, inside that command's
 transaction, so a notice commits or rolls back with its event (NOT-5). It never changes
@@ -29,7 +29,9 @@ none. The audiences:
   TRANSFER_SHORT discrepancy get the discrepancy;
 - property assignments: property at the asset's home or the quantity's source location gets the
   assignment page; the recipient the assignment is to gets My property;
-- property incidents: ``incidents.may_view``.
+- property incidents: ``incidents.may_view``;
+- condition alerts (cya.inventory.condition_notices): the read check of the threshold, stock
+  group, count or audit schedule the alert names.
 
 A digest checks the same audiences again before it sends (``still_visible``).
 
@@ -56,6 +58,12 @@ PERMISSIONS = {
     "inventory.assignment_returned": "property",
     "inventory.incident_reported": "property",
     "inventory.incident_resolved": "property",
+    "inventory.stock_below_minimum": "manage_stock",
+    "inventory.stock_above_maximum": "manage_stock",
+    "inventory.expiry_warning": "manage_stock",
+    "inventory.stock_expired": "manage_stock",
+    "inventory.property_audit_due": "property",
+    "inventory.property_audit_overdue": "property",
 }
 
 # The source of each notice: the history row of the event, so every occurrence is its own
@@ -66,6 +74,9 @@ HOLD_SOURCE = "stock_hold_event"
 TRANSFER_SOURCE = "inventory_transfer_event"
 ASSIGNMENT_SOURCE = "property_assignment_event"
 INCIDENT_SOURCE = "property_incident_event"
+# A condition alert has no history row: its source is the receipt of the job's command, and its
+# payload names the subject.
+ALERT_SOURCE = "inventory_condition_alert"
 
 
 class Viewer:
@@ -259,6 +270,49 @@ def incident_audiences(row):
     ]
 
 
+def alert_audiences(organization_id, payload):
+    """Who may see the subject a condition alert names, read now; [] if it is gone."""
+    from cya.inventory import models, property_audits, stock
+
+    def found(model, key):
+        return model.objects.filter(organization_id=organization_id, pk=payload[key]).first()
+
+    if "threshold_id" in payload:
+        row = found(models.StockThreshold, "threshold_id")
+        if row is None:
+            return []
+        link = f"/inventory/thresholds/{row.pk}/"
+        if row.location_id is None:
+            return [Audience(lambda viewer: stock.allowed_at_root(viewer.user, "view_stock"), link)]
+        place = str(row.location_id)
+        return [Audience(lambda viewer: viewer.stock.may("view_stock", place), link)]
+    if "balance_id" in payload:
+        row = found(models.StockBalance, "balance_id")
+        if row is None:
+            return []
+        place = str(row.location_id)
+        return [
+            Audience(
+                lambda viewer: viewer.stock.may("view_stock", place),
+                f"/inventory/stock/?location={place}&item={row.item_id}",
+            )
+        ]
+    if "schedule_id" in payload:
+        row = found(models.PropertyAuditSchedule, "schedule_id")
+        if row is None:
+            return []
+        return [
+            Audience(
+                lambda viewer: property_audits.may_view(viewer.stock, row),
+                "/inventory/property-audits/schedules/",
+            )
+        ]
+    if "count_id" in payload:
+        row = found(models.InventoryCount, "count_id")
+        return [] if row is None else count_audiences(row)
+    return []
+
+
 # Producers ----------------------------------------------------------------------------------
 
 
@@ -428,6 +482,19 @@ def incident(receipt, row, history, *, event):
     )
 
 
+def condition(receipt, *, event, location_id, payload):
+    """One alert about a condition that has begun (cya.inventory.condition_notices)."""
+    return notify_inventory(
+        receipt,
+        event=event,
+        source_event_type=ALERT_SOURCE,
+        source_event_id=receipt.pk,
+        location_id=location_id,
+        payload=payload,
+        audiences=alert_audiences(str(receipt.organization_id), payload),
+    )
+
+
 # A digest's second look -----------------------------------------------------------------------
 
 
@@ -495,6 +562,8 @@ def _audiences_of(row):
             .first()
         )
         return [] if history is None else incident_audiences(history.incident)
+    if row.source_event_type == ALERT_SOURCE:
+        return alert_audiences(str(org), row.payload)
     return []
 
 

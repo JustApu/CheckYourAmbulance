@@ -370,6 +370,72 @@
       ],
       "targets": true,
       "digest": true
+    },
+    "inventory.stock_below_minimum": {
+      "label": "Stock below minimum",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.stock_above_maximum": {
+      "label": "Stock above maximum",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.expiry_warning": {
+      "label": "Stock expiring soon",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.stock_expired": {
+      "label": "Stock expired",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.property_audit_due": {
+      "label": "Property audit due",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
+    },
+    "inventory.property_audit_overdue": {
+      "label": "Property audit overdue",
+      "available": [
+        "LOCATION_PERMISSION"
+      ],
+      "default": [
+        "LOCATION_PERMISSION"
+      ],
+      "targets": true,
+      "digest": true
     }
   }
 }
