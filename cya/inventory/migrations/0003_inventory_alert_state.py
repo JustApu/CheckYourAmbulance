@@ -79,8 +79,8 @@ class Migration(migrations.Migration):
                         to="cya_accounts.user",
                     ),
                 ),
-                ("actor_roles_at_time", models.JSONField()),
-                ("actor_custom_roles_at_time", models.JSONField()),
+                ("actor_roles_at_time", models.JSONField(default=list)),
+                ("actor_custom_roles_at_time", models.JSONField(default=list)),
                 ("recorded_at", models.DateTimeField()),
             ],
             options={
