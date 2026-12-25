@@ -290,6 +290,12 @@ def check_store(config, at):
     )
     current_logs = {key[len("binlog/") :] for key in current if key.startswith("binlog/")}
     hidden = [name for name in versions if name not in current_logs]
+    if hidden:
+        # A log shipped between the two listings above is only in the second. List again: it is
+        # current now. A log pruned meanwhile was in the first listing, so it is not suspected.
+        later = rclone(config_path, "lsf", "--files-only", "--recursive", f"{store}/binlog/")
+        later_logs = set(later.splitlines())
+        hidden = [name for name in hidden if name not in later_logs]
     duplicates = sum(
         len(entries) - len({num for num, _b, _s in entries}) for entries in logs.values()
     )

@@ -97,6 +97,8 @@ mkdir -p "$STUB_DIR/store"; cp "$src" "$STUB_DIR/store/"
     # shows; RCLONE_DELETE_FAIL_AFTER fails every delete call after that many have succeeded.
     # RCLONE_UPLOAD_BLOCK_MATCH holds an upload whose destination contains it: it creates
     # upload-blocked and waits (up to 60 s) for upload-release, before any failure it is given.
+    # To act while the check runs: files in the directory arriving reach binlog/ just before a
+    # versions listing, and files in binlog/ named in pruned-after-versions leave just after it.
     "rclone": r"""#!/bin/bash
 args=("$@"); i=0
 printf '%s\n' "$*" >> "$STUB_DIR/rclone-calls"
@@ -127,6 +129,9 @@ case "$command" in
   lsf)
     [ -z "${RCLONE_LIST_FAIL:-}" ] || { echo "synthetic list failure" >&2; exit 3; }
     dir=$(local_path "${remaining[0]}")
+    if [ -n "$versions" ] && [ -d "$STUB_DIR/arriving" ]; then
+      for path in "$STUB_DIR/arriving"/*; do [ ! -f "$path" ] || mv "$path" "$dir/"; done
+    fi
     if [ -d "$dir" ]; then
       if [ -n "$recursive" ]; then
         (cd "$dir" && find . -type f | sed 's#^\./##' | sort)
@@ -136,6 +141,12 @@ case "$command" in
     fi
     [ -z "$versions" ] || [ ! -f "$STUB_DIR/hidden-versions" ] || cat "$STUB_DIR/hidden-versions"
     [ -z "${RCLONE_LIST_EXTRA:-}" ] || printf '%s\n' "$RCLONE_LIST_EXTRA"
+    if [ -n "$versions" ] && [ -f "$STUB_DIR/pruned-after-versions" ]; then
+      mkdir -p "$STUB_DIR/pruned"
+      while IFS= read -r name; do
+        [ ! -f "$dir/$name" ] || mv "$dir/$name" "$STUB_DIR/pruned/"
+      done < "$STUB_DIR/pruned-after-versions"
+    fi
     exit 0
     ;;
   delete)
