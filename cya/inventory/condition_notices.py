@@ -326,10 +326,15 @@ def _clear(organization_id, group, ended):
     }
 
     def prepare():
+        rows = InventoryAlertState.objects.filter(
+            organization_id=organization_id, pk__in=[row.pk for row in ended]
+        )
+        held = rows.order_by("pk").select_for_update().values_list("pk", "revision")
+        if dict(held) != {row.pk: row.revision for row in ended}:
+            raise CommandRefused("STALE_REVISION")
+
         def write(receipt):
-            InventoryAlertState.objects.filter(
-                organization_id=organization_id, pk__in=[row.pk for row in ended], state="ACTIVE"
-            ).update(
+            rows.update(
                 state="INACTIVE",
                 fingerprint="",
                 revision=F("revision") + 1,

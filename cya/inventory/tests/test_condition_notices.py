@@ -10,6 +10,7 @@ from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 
 from cya.accounts.models import Organization, User
+from cya.core.audit_commands import CommandRefused
 from cya.core.models import AuditEvent
 from cya.inventory import condition_notices, notices, property_audits, stock, thresholds
 from cya.inventory.condition_notices import EVENTS, notify_conditions
@@ -194,6 +195,23 @@ class ThresholdAlertTests(ConditionMixin, ThresholdCase):
             report = self.run_pass(now=expired)
         self.assertEqual((report.errors, report.notified, report.cleared), (1, 1, 0))
         self.assertEqual(self.state("STOCK_BELOW_MINIMUM").state, "ACTIVE")
+
+    def test_a_state_another_pass_changed_meanwhile_is_not_ended(self):
+        self.put(minimum=5)
+        self.run_pass()
+        seen = self.state("STOCK_BELOW_MINIMUM")
+        self.receive(self.shelf, 9)
+        self.run_pass()
+        self.post("WITHDRAWAL", [self.line(self.shelf, 7)])
+        self.run_pass()
+        with inventory_on(self.org):
+            # Ending what an earlier pass already ended replays that pass's command.
+            condition_notices._clear(str(self.org.pk), condition_notices.GROUPS[0], [seen])
+            seen.revision = 2
+            with self.assertRaises(CommandRefused):
+                condition_notices._clear(str(self.org.pk), condition_notices.GROUPS[0], [seen])
+        state = self.state("STOCK_BELOW_MINIMUM")
+        self.assertEqual((state.state, state.revision), ("ACTIVE", 3))
 
     def test_another_agency_is_neither_read_nor_told(self):
         other = Organization.objects.create(name="Synthetic other agency", station_zone="UTC")
