@@ -12,6 +12,9 @@ tools/audit_enforcement.py imports it outside Django.
 
 from types import MappingProxyType
 
+# The module key, used by the NOTIFICATION_EVENTS registry.
+INVENTORY = "inventory"
+
 # Routes ---------------------------------------------------------------------------------------
 
 # The inventory module's routes (SPEC 16.0.0 TEN-7): answered only for an agency that has the
@@ -67,7 +70,6 @@ ROUTES = frozenset(
         "inventory-scan",
         "inventory-labels",
         "inventory-backdating",
-        "inventory-archive",
         "inventory-catalog",
         "inventory-catalog-item",
         "inventory-suppliers",
@@ -242,7 +244,6 @@ VIEW_AS_READABLE = frozenset(
         # history only to a target user with inventory settings at the agency root; changing it
         # is a POST, refused under view-as by the middleware.
         "inventory-backdating",
-        "inventory-archive",
         ACCESS_ROUTE,
     }
 )
@@ -316,7 +317,6 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-property-audit-schedules",
         "inventory-property-audit",
         "inventory-backdating",
-        "inventory-archive",
     }
 )
 
@@ -357,9 +357,7 @@ AUDIT_TARGET_MODELS = MappingProxyType(
         "PROPERTY_AUDIT": "cya.inventory.models.PropertyAudit",
         "PROPERTY_AUDIT_SCHEDULE": "cya.inventory.models.PropertyAuditSchedule",
         "INVENTORY_BACKDATING_WINDOW": "cya.inventory.models.InventoryBackdatingWindow",
-        "INVENTORY_ARCHIVE_RULE": "cya.inventory.models.InventoryArchiveRule",
-        "ARCHIVE_EVENT": "cya.inventory.models.ArchiveEvent",
-        "LEGAL_HOLD": "cya.inventory.models.LegalHold",
+        "INVENTORY_ALERT_STATE": "cya.inventory.models.InventoryAlertState",
     }
 )
 
@@ -416,9 +414,6 @@ APPEND_ONLY_TABLES = frozenset(
         "property_audit_resolution",  # issue #616: how a finding was reconciled (PROP-11)
         "property_audit_event",  # issue #616: audit history (PROP-10, AUD-1)
         "property_audit_schedule_event",  # issue #616: schedule history (PROP-10, AUD-1)
-        "inventory_archive_rule",  # issue #606: archive rule revisions (SPEC 10.12 IRP-5)
-        "archive_event",  # issue #606: records archived and restored (IRP-5)
-        "legal_hold",  # issue #606: legal holds placed and released (IRP-5)
     }
 )
 MUTABLE_TABLES = frozenset(
@@ -453,6 +448,7 @@ MUTABLE_TABLES = frozenset(
         "property_incident",  # issue #617: loss and damage reports, resolved once (PROP-12)
         "property_audit",  # issue #616: audit header, closed once (SPEC 10.13 PROP-10)
         "property_audit_schedule",  # issue #616: recurring audit scopes, stopped never deleted
+        "inventory_alert_state",  # issue #602 Part B: condition state, mutable (updated on transitions)
         "saved_filter",  # issue #604: saved report definitions, deactivated never deleted
     }
 )
@@ -472,15 +468,13 @@ VERSIONED_TABLES = frozenset(
 # append-only ones refuse the flush's DELETE, and the others refer to them
 # (cya.routing.tests.RoutingAuditCleanup, cya.checklists.tests.support.InventoryAuditCleanup).
 TEST_TRUNCATE_TABLES = (
-    "legal_hold",
-    "archive_event",
-    "inventory_archive_rule",
     "saved_filter",
     "property_audit_event",
     "property_audit_resolution",
     "property_audit_finding",
     "property_audit_expected",
     "property_audit",
+    "inventory_alert_state",
     "property_audit_schedule_event",
     "property_audit_schedule",
     "inspection_item_catalog_map",
@@ -560,20 +554,26 @@ TEST_TRUNCATE_TABLES = (
 # core resolves them only at the point where the integration is used.
 ACTIONS = frozenset({"manage_inventory_catalog_orders", "configure_inventory_expiry_warnings"})
 # SPEC IRP-1, NOT-6 (issue #602): inventory and accountable-property events.
-NOTIFICATION_EVENTS = frozenset(
+NOTIFICATION_EVENTS = MappingProxyType(
     {
-        "inventory.discrepancy_opened",
-        "inventory.discrepancy_assigned",
-        "inventory.count_opened",
-        "inventory.count_awaiting_review",
-        "inventory.hold_placed",
-        "inventory.hold_released",
-        "inventory.transfer_dispatched",
-        "inventory.transfer_received_short",
-        "inventory.asset_assigned",
-        "inventory.assignment_returned",
-        "inventory.incident_reported",
-        "inventory.incident_resolved",
+        "inventory.discrepancy_opened": INVENTORY,
+        "inventory.discrepancy_assigned": INVENTORY,
+        "inventory.count_opened": INVENTORY,
+        "inventory.count_awaiting_review": INVENTORY,
+        "inventory.hold_placed": INVENTORY,
+        "inventory.hold_released": INVENTORY,
+        "inventory.transfer_dispatched": INVENTORY,
+        "inventory.transfer_received_short": INVENTORY,
+        "inventory.asset_assigned": INVENTORY,
+        "inventory.assignment_returned": INVENTORY,
+        "inventory.incident_reported": INVENTORY,
+        "inventory.incident_resolved": INVENTORY,
+        "inventory.stock_below_minimum": INVENTORY,
+        "inventory.stock_above_maximum": INVENTORY,
+        "inventory.expiry_warning": INVENTORY,
+        "inventory.stock_expired": INVENTORY,
+        "inventory.property_audit_due": INVENTORY,
+        "inventory.property_audit_overdue": INVENTORY,
     }
 )
 COMBINED = {
@@ -607,4 +607,4 @@ APPS = frozenset({"cya.inventory"})
 NOTIFICATION_VISIBILITY = MappingProxyType({"inventory": "cya.inventory.facade.still_visible"})
 # SPEC IRP-1, NOT-6 (issue #602): an inventory digest is sent only while the agency has Inventory
 # (INVM-5); its held emails wait meanwhile.
-JOBS = frozenset({"archive_inventory_records", "send_inventory_digests"})
+JOBS = frozenset({"send_inventory_digests"})

@@ -66,6 +66,7 @@ HOLD_SOURCE = "stock_hold_event"
 TRANSFER_SOURCE = "inventory_transfer_event"
 ASSIGNMENT_SOURCE = "property_assignment_event"
 INCIDENT_SOURCE = "property_incident_event"
+ALERT_SOURCE = "inventory_alert_state"
 
 
 class Viewer:
@@ -495,6 +496,16 @@ def _audiences_of(row):
             .first()
         )
         return [] if history is None else incident_audiences(history.incident)
+    if row.source_event_type == ALERT_SOURCE:
+        # For condition alerts, the source_event_id is the subject_key.
+        # We need to determine the audiences based on the event type.
+        # Since we don't have stored event rows for alerts, we return generic
+        # audiences that check the appropriate permission.
+        from cya.inventory.notices import PERMISSIONS, _audiences
+
+        event_type = row.event_type
+        permission = PERMISSIONS.get(event_type)
+        return _audiences(permission)
     return []
 
 
@@ -503,3 +514,56 @@ def still_visible(row, user):
     if not user.active or not user.organization.active:
         return False
     return _link_for(Viewer(user), _audiences_of(row)) is not None
+
+
+# Condition events: state-based notifications --------------------------------------------------
+
+
+# The subject_key for each alert kind, as a SHA-256 digest
+def _stock_below_minimum_key(org_id, threshold_id, balance_id):
+    """SHA-256 of the threshold+balance identity for below-minimum alerts."""
+    from hashlib import sha256
+
+    return sha256(f"{org_id}:{threshold_id}:{balance_id}".encode()).hexdigest()
+
+
+def _stock_above_maximum_key(org_id, threshold_id, balance_id):
+    """SHA-256 of the threshold+balance identity for above-maximum alerts."""
+    from hashlib import sha256
+
+    return sha256(f"{org_id}:{threshold_id}:{balance_id}".encode()).hexdigest()
+
+
+def _expiry_warning_key(org_id, balance_id, interval_days):
+    """SHA-256 of the balance+interval identity for expiry-warning alerts."""
+    from hashlib import sha256
+
+    return sha256(f"{org_id}:{balance_id}:{interval_days}".encode()).hexdigest()
+
+
+def _stock_expired_key(org_id, balance_id):
+    """SHA-256 of the balance identity for stock-expired alerts."""
+    from hashlib import sha256
+
+    return sha256(f"{org_id}:{balance_id}".encode()).hexdigest()
+
+
+def _property_audit_due_key(org_id, schedule_id):
+    """SHA-256 of the schedule identity for due-audit alerts."""
+    from hashlib import sha256
+
+    return sha256(f"{org_id}:{schedule_id}".encode()).hexdigest()
+
+
+def _property_audit_overdue_key(org_id, schedule_id):
+    """SHA-256 of the schedule identity for overdue-audit alerts."""
+    from hashlib import sha256
+
+    return sha256(f"{org_id}:{schedule_id}".encode()).hexdigest()
+
+
+def _count_review_key(org_id, count_id):
+    """SHA-256 of the count identity for count-review alerts."""
+    from hashlib import sha256
+
+    return sha256(f"{org_id}:{count_id}".encode()).hexdigest()
