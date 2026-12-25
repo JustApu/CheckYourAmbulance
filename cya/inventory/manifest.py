@@ -26,7 +26,9 @@ MANIFEST = {
         "browser_scripts": (),
         "browser_css": (),
     },
-    "migration_test_inputs": (),
+    "migration_test_inputs": (
+        "cya/inventory/migrations/0003_inventory_alert_state.py",
+    ),
     # Tests build Ambulance checks records; runtime code uses its facade. Only cya.module_links
     # links the tables, and a change to it runs the full suite (issue #720).
     "uses": {"vehicle_checks": ()},
