@@ -12,50 +12,113 @@ are sent for the same active condition.
 SPEC IRP-1, NOT-6 (issue #602 Part B).
 """
 
-from cya.core.audit_guard_operation import SyncAuditTargetGuard
+import django.db.models.deletion
+from django.db import migrations, models
 
-TABLES = ("inventory_alert_state",)
-
-
-def forwards(apps, schema_editor):
-    # Create the table.
-    schema_editor.execute(
-        """
-        CREATE TABLE `inventory_alert_state` (
-            `id` char(22) COLLATE ascii_bin NOT NULL PRIMARY KEY,
-            `organization_id` char(22) COLLATE ascii_bin NOT NULL,
-            `kind` varchar(20) NOT NULL,
-            `subject_key` varchar(64) COLLATE ascii_bin NOT NULL,
-            `state` varchar(10) NOT NULL,
-            `since` datetime(6) NOT NULL,
-            `digest` varchar(64) COLLATE ascii_bin NOT NULL,
-            `command_id` char(22) COLLATE ascii_bin NOT NULL,
-            `actor_user_id` char(22) COLLATE ascii_bin NOT NULL,
-            `actor_roles_at_time` json NOT NULL,
-            `actor_custom_roles_at_time` json NOT NULL,
-            `recorded_at` datetime(6) NOT NULL,
-            CONSTRAINT `inventory_alert_state_key` UNIQUE (`organization_id`, `kind`, `subject_key`),
-            CONSTRAINT `inventory_alert_kind` CHECK (`kind` IN ('STOCK_BELOW_MINIMUM', 'STOCK_ABOVE_MAXIMUM', 'EXPIRY_WARNING', 'STOCK_EXPIRED', 'PROPERTY_AUDIT_DUE', 'PROPERTY_AUDIT_OVERDUE', 'COUNT_REVIEW')),
-            CONSTRAINT `inventory_alert_state` CHECK (`state` IN ('ACTIVE', 'INACTIVE')),
-            CONSTRAINT `inventory_alert_subject_key` CHECK (`subject_key` REGEXP '^[0-9a-f]{64}$'),
-            CONSTRAINT `inventory_alert_digest` CHECK (`digest` REGEXP '^[0-9a-f]{64}$'),
-            CONSTRAINT `inventory_alert_state_command_org_fk` FOREIGN KEY (`organization_id`, `command_id`) REFERENCES `command_receipt` (`organization_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-            CONSTRAINT `inventory_alert_state_actor_org_fk` FOREIGN KEY (`organization_id`, `actor_user_id`) REFERENCES `user` (`organization_id`, `id`) ON DELETE RESTRICT ON UPDATE RESTRICT
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-        """
-    )
-
-    # Sync the audit target guard for the new table.
-    SyncAuditTargetGuard(modules=["inventory"], reverse_modules=None).database_forwards(
-        "cya_inventory", "0003_inventory_alert_state", schema_editor, apps
-    )
+import cya.accounts.fields
 
 
-def backwards(apps, schema_editor):
-    # Drop the guard first (reverse_modules=None means render for the modules whose tables exist).
-    SyncAuditTargetGuard(modules=None, reverse_modules=["inventory"]).database_backwards(
-        "cya_inventory", "0003_inventory_alert_state", schema_editor, apps
-    )
+class Migration(migrations.Migration):
+    initial = True
 
-    # Drop the table.
-    schema_editor.execute("DROP TABLE `inventory_alert_state`")
+    dependencies = [
+        ("cya_accounts", "0001_initial"),
+        ("cya_authorization", "0004_custom_roles"),
+        ("cya_core", "0001_initial"),
+        ("cya_inventory", "0002_database_rules_reset"),
+    ]
+
+    operations = [
+        migrations.CreateModel(
+            name="InventoryAlertState",
+            fields=[
+                (
+                    "id",
+                    cya.accounts.fields.IdentityIDField(
+                        db_collation="ascii_bin",
+                        default=cya.accounts.fields.new_id,
+                        editable=False,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
+                (
+                    "organization",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to="cya_accounts.organization",
+                    ),
+                ),
+                ("kind", models.CharField(max_length=20)),
+                ("subject_key", models.CharField(max_length=64, db_collation="ascii_bin")),
+                ("state", models.CharField(max_length=10)),
+                ("since", models.DateTimeField()),
+                (
+                    "digest",
+                    models.CharField(
+                        db_collation="ascii_bin",
+                        default="",
+                        max_length=64,
+                        blank=True,
+                    ),
+                ),
+                (
+                    "command",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.RESTRICT,
+                        related_name="+",
+                        to="cya_core.commandreceipt",
+                    ),
+                ),
+                (
+                    "actor_user",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.RESTRICT,
+                        related_name="+",
+                        to="cya_accounts.user",
+                    ),
+                ),
+                ("actor_roles_at_time", models.JSONField()),
+                ("actor_custom_roles_at_time", models.JSONField()),
+                ("recorded_at", models.DateTimeField()),
+            ],
+            options={
+                "db_table": "inventory_alert_state",
+                "constraints": [
+                    models.UniqueConstraint(
+                        fields=["organization", "kind", "subject_key"],
+                        name="inventory_alert_state_key",
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(
+                            kind__in=[
+                                "STOCK_BELOW_MINIMUM",
+                                "STOCK_ABOVE_MAXIMUM",
+                                "EXPIRY_WARNING",
+                                "STOCK_EXPIRED",
+                                "PROPERTY_AUDIT_DUE",
+                                "PROPERTY_AUDIT_OVERDUE",
+                                "COUNT_REVIEW",
+                            ]
+                        ),
+                        name="inventory_alert_kind",
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(state__in=("ACTIVE", "INACTIVE")),
+                        name="inventory_alert_state",
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(
+                            subject_key__regex="^[0-9a-f]{64}$"
+                        ),
+                        name="inventory_alert_subject_key",
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(digest__regex="^[0-9a-f]{64}$"),
+                        name="inventory_alert_digest",
+                    ),
+                ],
+            },
+        ),
+    ]
