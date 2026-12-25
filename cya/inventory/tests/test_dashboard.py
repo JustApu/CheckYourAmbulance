@@ -399,7 +399,9 @@ class DashboardPreferenceCommandTests(CatalogCase):
             )
         self.assertEqual(
             summaries,
-            {"quarantine_holds": "2 stock groups in quarantine; 0 active holds in visible history."},
+            {
+                "quarantine_holds": "2 stock groups in quarantine; 0 active holds in visible history."
+            },
         )
         stock_groups.assert_called_once_with(self.crew, limit=200, quarantine_only=True)
 
@@ -524,9 +526,10 @@ class DashboardPreferenceCommandTests(CatalogCase):
         self.assertContains(
             response,
             'name="position-quick_actions" type="number" min="1" max="2" step="1" value="2"',
+            status_code=409,
         )
-        self.assertContains(response, 'value="quick_actions" checked')
-        self.assertNotContains(response, request.POST["operation_id"])
+        self.assertContains(response, 'value="quick_actions" checked', status_code=409)
+        self.assertNotContains(response, request.POST["operation_id"], status_code=409)
 
     def test_one_summary_failure_does_not_hide_other_widget_summaries(self):
         request = RequestFactory().get("/inventory/")
@@ -564,7 +567,9 @@ class DashboardPreferenceCommandTests(CatalogCase):
 
         self.assertContains(response, "2 property audits due.")
         html = response.content.decode()
-        self.assertLess(html.index("2 property audits due."), html.index("Browse all Inventory pages"))
+        self.assertLess(
+            html.index("2 property audits due."), html.index("Browse all Inventory pages")
+        )
 
     def test_read_route_does_not_accept_dashboard_changes(self):
         request = RequestFactory().post("/inventory/", {"operation_id": str(uuid4())})

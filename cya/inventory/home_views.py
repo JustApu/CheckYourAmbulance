@@ -566,9 +566,7 @@ def _home(request):
     for widget in widgets:
         try:
             summaries.update(
-                dashboard_data.widget_summaries(
-                    user, permissions, widget_keys=(widget.key,)
-                )
+                dashboard_data.widget_summaries(user, permissions, widget_keys=(widget.key,))
             )
         except (AuthorizationUnavailable, CommandRefused, DatabaseError, ValueError):
             logger.error("inventory dashboard summary unavailable for %s", widget.key)
@@ -604,9 +602,7 @@ def _home(request):
         layout_controls = tuple(
             {
                 **control,
-                "position": submitted_positions.get(
-                    control["widget"].key, control["position"]
-                ),
+                "position": submitted_positions.get(control["widget"].key, control["position"]),
                 "hidden": control["widget"].key in submitted_hidden,
             }
             for control in layout_controls
