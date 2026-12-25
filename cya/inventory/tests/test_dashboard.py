@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -354,6 +355,19 @@ class DashboardPreferenceCommandTests(CatalogCase):
         )
         self.assertEqual(audits.count(), 2)
         self.assertEqual(audits[1].prior_snapshot["values"]["layout"]["hidden"], ["expiry"])
+
+    def test_concurrent_first_saves_keep_one_row_and_both_audit_changes(self):
+        def save(hidden):
+            try:
+                return self.save(hidden=hidden, context=self.context(self.crew))
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(save, ([], ["expiry"])))
+        self.assertEqual(len(results), 2)
+        self.assertEqual(InventoryDashboardPreference.objects.count(), 1)
+        self.assertEqual(AuditEvent.objects.filter(action="SAVE_INVENTORY_DASHBOARD").count(), 2)
 
     def test_replay_is_idempotent(self):
         context = self.context(self.crew)
