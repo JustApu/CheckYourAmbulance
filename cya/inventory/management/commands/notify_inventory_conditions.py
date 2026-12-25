@@ -305,7 +305,9 @@ def notify_expiry_warnings(org_id, receipt):
                         current_state.command_id = receipt.pk
                         current_state.actor_user_id = receipt.actor_user_id
                         current_state.actor_roles_at_time = list(receipt.actor_roles_at_time)
-                        current_state.actor_custom_roles_at_time = sorted(receipt.actor_custom_role_ids)
+                        current_state.actor_custom_roles_at_time = sorted(
+                            receipt.actor_custom_role_ids
+                        )
                         current_state.recorded_at = receipt.recorded_at
                         current_state.save(
                             update_fields=[
@@ -527,9 +529,7 @@ def notify_count_review(org_id, receipt):
         reviews = build_review(access, count, lines)
 
         # Find lines that need review (have expected vs actual differences)
-        lines_needing_review = [
-            line for line, item in reviews.items() if item.needs_review
-        ]
+        lines_needing_review = [line for line, item in reviews.items() if item.needs_review]
 
         if not lines_needing_review:
             # No items need review
