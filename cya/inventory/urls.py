@@ -11,6 +11,7 @@ from cya.inventory import assignment_views as inventory_assignment_views
 from cya.inventory import backdating_views as inventory_backdating_views
 from cya.inventory import catalog_views as inventory_catalog_views
 from cya.inventory import condition_views as inventory_condition_views
+from cya.inventory import confirmation_views as inventory_confirmation_views
 from cya.inventory import cost_views as inventory_cost_views
 from cya.inventory import count_views as inventory_count_views
 from cya.inventory import discrepancy_views as inventory_discrepancy_views
@@ -266,6 +267,11 @@ urlpatterns = [
         "return-policies/",
         inventory_assignment_views.return_policies,
         name="inventory-return-policies",
+    ),
+    path(
+        "confirmation-policies/",
+        inventory_confirmation_views.confirmation_policies,
+        name="inventory-confirmation-policies",
     ),
     # Property audits (PROP-10, PROP-11, issue #616); the fixed routes come before the audit
     # route, which would otherwise take ``new`` or ``schedules`` as an audit id.

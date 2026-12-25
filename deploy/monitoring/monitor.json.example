@@ -22,6 +22,7 @@
     "cya-notify-expiration-warnings.service",
     "cya-notify-inventory-digests.service",
     "cya-notify-inventory-conditions.service",
+    "cya-property-confirmations.service",
     "cya-archive-inventory-records.service",
     "cya-kit-audits.service",
     "cya-routing-audit.service",

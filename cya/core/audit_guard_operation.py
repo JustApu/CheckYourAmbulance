@@ -8,6 +8,8 @@ already matches it runs no DDL. It changes no table, column, index or row.
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from django.db import migrations, router
 
 from cya.core import audit_targets
@@ -66,12 +68,27 @@ def _stored_trigger(cursor) -> str | None:
     return None if row is None else row[0]
 
 
-def sync(schema_editor, modules: tuple[str, ...] | list[str] | None) -> list[str]:
+def _missing_targets(connection) -> frozenset[str]:
+    """The optional modules' target types whose table does not exist in the database."""
+    with connection.cursor() as cursor:
+        present = set(connection.introspection.table_names(cursor))
+    return frozenset(
+        target.target_type
+        for target in audit_targets.targets_for(optional_modules())
+        if target.module in optional_modules()
+        and target.table is not None
+        and target.table.strip("`") not in present
+    )
+
+
+def sync(
+    schema_editor, modules: tuple[str, ...] | list[str] | None, without: Collection[str] = ()
+) -> list[str]:
     """Make the stored CHECK and trigger match the render; return what was replaced."""
     connection = schema_editor.connection
     chosen = installed_modules(connection) if modules is None else tuple(modules)
-    check = audit_targets.render_check(chosen)
-    guard = audit_targets.render_guard(chosen)
+    check = audit_targets.render_check(chosen, without)
+    guard = audit_targets.render_guard(chosen, without)
     with connection.cursor() as cursor:
         stored_check = _stored_check(cursor)
         stored_trigger = _stored_trigger(cursor)
@@ -95,16 +112,21 @@ class SyncAuditTargetGuard(migrations.operations.base.Operation):
     """Render the audit target CHECK and trigger for the installed modules.
 
     ``modules`` names the optional modules to render for; None renders for the modules whose
-    tables exist. ``reverse_modules`` is what a reverse renders for; None renders for the modules
-    whose tables exist at that point, which is a no-op on a database already in sync.
+    tables exist. ``reverse_modules`` is what a reverse renders for; None renders every optional
+    target whose table exists at that point, which is a no-op on a database already in sync.
+
+    ``reverse_drops`` names the target types whose tables this reversal removes. A reverse runs
+    before those tables are dropped, so without it the trigger would go on naming them and every
+    later insert into ``audit_event`` would fail.
     """
 
     reversible = True
     reduces_to_sql = False
 
-    def __init__(self, modules=None, reverse_modules=None):
+    def __init__(self, modules=None, reverse_modules=None, reverse_drops=()):
         self.modules = None if modules is None else tuple(modules)
         self.reverse_modules = None if reverse_modules is None else tuple(reverse_modules)
+        self.reverse_drops = tuple(reverse_drops)
 
     def deconstruct(self):
         kwargs = {}
@@ -112,6 +134,8 @@ class SyncAuditTargetGuard(migrations.operations.base.Operation):
             kwargs["modules"] = self.modules
         if self.reverse_modules is not None:
             kwargs["reverse_modules"] = self.reverse_modules
+        if self.reverse_drops:
+            kwargs["reverse_drops"] = self.reverse_drops
         return (self.__class__.__qualname__, [], kwargs)
 
     def state_forwards(self, app_label, state):
@@ -131,7 +155,11 @@ class SyncAuditTargetGuard(migrations.operations.base.Operation):
 
     def database_backwards(self, app_label, schema_editor, from_state, to_state):
         if self._allowed(app_label, schema_editor):
-            sync(schema_editor, self.reverse_modules)
+            modules, without = self.reverse_modules, frozenset(self.reverse_drops)
+            if modules is None:
+                modules = optional_modules()
+                without |= _missing_targets(schema_editor.connection)
+            sync(schema_editor, modules, without)
 
     def describe(self):
         return "Render the audit target CHECK and trigger from cya.core.audit_targets"

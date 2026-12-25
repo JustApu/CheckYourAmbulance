@@ -1,6 +1,8 @@
 """SyncAuditTargetGuard on MariaDB: no DDL when in step, replace when it differs, reverse
 (issue #767)."""
 
+from unittest import mock
+
 from django.db import connection, connections
 from django.test import TransactionTestCase
 
@@ -88,12 +90,34 @@ class SyncAuditTargetGuardTests(TransactionTestCase):
         self.assertEqual(self._fingerprint()["hash"], before["hash"])
         self.assertEqual(self._stored()[0], audit_targets.render_check(FULL))
 
+    def test_a_reversal_stops_naming_the_tables_it_is_about_to_drop(self):
+        operation = SyncAuditTargetGuard(reverse_drops=("PROPERTY_CONFIRMATION_POLICY",))
+        self.assertEqual(self._run(operation), [])
+        self.assertTrue(self._run(operation, backwards=True))
+        check, body = self._stored()
+        self.assertNotIn("PROPERTY_CONFIRMATION_POLICY", check)
+        self.assertNotIn("property_confirmation_policy", body)
+        # Every other target stays, the rest of the module included.
+        self.assertIn("LEGAL_HOLD", check)
+        self.assertIn("legal_hold", body)
+
+    def test_a_reversal_leaves_out_a_target_whose_table_is_already_gone(self):
+        tables = connection.introspection.table_names()
+        tables.remove("property_confirmation_policy")
+        with mock.patch.object(connection.introspection, "table_names", return_value=tables):
+            self.assertTrue(self._run(SyncAuditTargetGuard(), backwards=True))
+        check, _body = self._stored()
+        self.assertNotIn("PROPERTY_CONFIRMATION_POLICY", check)
+        self.assertIn("LEGAL_HOLD", check)
+
     def test_the_operation_deconstructs_for_a_migration_file(self):
         name, args, kwargs = SyncAuditTargetGuard(
             modules=("inventory",), reverse_modules=FULL
         ).deconstruct()
         self.assertEqual((name, args), ("SyncAuditTargetGuard", []))
         self.assertEqual(kwargs, {"modules": ("inventory",), "reverse_modules": FULL})
+        kwargs = SyncAuditTargetGuard(reverse_drops=("LEGAL_HOLD",)).deconstruct()[2]
+        self.assertEqual(kwargs, {"reverse_drops": ("LEGAL_HOLD",)})
 
 
 class SyncAuditTargetGuardRoutingTests(TransactionTestCase):

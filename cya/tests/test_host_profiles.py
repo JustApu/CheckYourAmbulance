@@ -108,6 +108,7 @@ class RecurringJobUnitTests(SimpleTestCase):
             "cya-notify-expiration-warnings",
             "cya-notify-inventory-digests",
             "cya-notify-inventory-conditions",
+            "cya-property-confirmations",
         ):
             with self.subTest(name):
                 self.assertIn(name, names)
@@ -203,6 +204,24 @@ class RecurringJobUnitTests(SimpleTestCase):
         )
         timer = unit_settings(DEPLOY / "rocky9" / "cya-notify-inventory-conditions.timer")
         self.assertEqual(timer["OnCalendar"], ["*-*-* *:20:00"])
+
+    def test_the_property_confirmation_job_runs_hourly_and_only_with_its_command(self):
+        # SPEC PROP-7, PROP-8 (issue #614): only in agencies with Inventory.
+        unit = unit_settings(DEPLOY / "rocky9" / "cya-property-confirmations.service")
+        self.assertEqual(
+            unit["ConditionPathExists"],
+            [
+                "/srv/cya/current/cya/inventory/management/commands/request_property_confirmations.py"
+            ],
+        )
+        self.assertTrue(
+            unit["ExecStart"][0].endswith(
+                " manage.py for_agencies --all-agencies -- request_property_confirmations"
+                " --limit 50"
+            )
+        )
+        timer = unit_settings(DEPLOY / "rocky9" / "cya-property-confirmations.timer")
+        self.assertEqual(timer["OnCalendar"], ["*-*-* *:35:00"])
 
     def test_the_inventory_archive_job_runs_daily_and_only_with_its_command(self):
         # SPEC IRP-5 (issue #606): records are archived only in agencies with Inventory.

@@ -11,6 +11,7 @@ never names another module's table. A new audit target is a list entry plus one
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import NamedTuple
 
 
@@ -76,6 +77,7 @@ AUDIT_TARGETS: tuple[AuditTarget, ...] = (
     AuditTarget("INVENTORY_ARCHIVE_RULE", INVENTORY, "inventory_archive_rule", "ar"),
     AuditTarget("ARCHIVE_EVENT", INVENTORY, "archive_event", "ae"),
     AuditTarget("LEGAL_HOLD", INVENTORY, "legal_hold", "lh"),
+    AuditTarget("PROPERTY_CONFIRMATION_POLICY", INVENTORY, "property_confirmation_policy", "cp"),
 )
 
 # Core and shared records are always installed; a module is installed when its tables are.
@@ -117,15 +119,26 @@ _GUARD_TAIL = """ THEN
 END IF; END"""
 
 
-def targets_for(modules: tuple[str, ...] | list[str] | frozenset[str]) -> tuple[AuditTarget, ...]:
-    """The targets owned by core, shared or any of ``modules``, in list order."""
+def targets_for(
+    modules: tuple[str, ...] | list[str] | frozenset[str], without: Collection[str] = ()
+) -> tuple[AuditTarget, ...]:
+    """The targets owned by core, shared or any of ``modules``, in list order.
+
+    ``without`` names target types to leave out.
+    """
     wanted = {CORE, SHARED, *modules}
-    return tuple(target for target in AUDIT_TARGETS if target.module in wanted)
+    return tuple(
+        target
+        for target in AUDIT_TARGETS
+        if target.module in wanted and target.target_type not in without
+    )
 
 
-def render_check(modules: tuple[str, ...] | list[str] | frozenset[str]) -> str:
-    """The ``audit_target`` CHECK clause for core, shared and ``modules``."""
-    names = ",".join(f"'{target.target_type}'" for target in targets_for(modules))
+def render_check(
+    modules: tuple[str, ...] | list[str] | frozenset[str], without: Collection[str] = ()
+) -> str:
+    """The ``audit_target`` CHECK clause for core, shared and ``modules``, less ``without``."""
+    names = ",".join(f"'{target.target_type}'" for target in targets_for(modules, without))
     return f"{_CHECK_HEAD}{names}{_CHECK_TAIL}"
 
 
@@ -141,9 +154,11 @@ def _guard_clause(target: AuditTarget) -> str:
     )
 
 
-def render_guard(modules: tuple[str, ...] | list[str] | frozenset[str]) -> str:
-    """The ``cya_audit_attribution_bi`` statement for core, shared and ``modules``."""
-    clauses = "\n OR ".join(_guard_clause(target) for target in targets_for(modules))
+def render_guard(
+    modules: tuple[str, ...] | list[str] | frozenset[str], without: Collection[str] = ()
+) -> str:
+    """The ``cya_audit_attribution_bi`` statement for core, shared and ``modules``, less ``without``."""
+    clauses = "\n OR ".join(_guard_clause(target) for target in targets_for(modules, without))
     return f"{_GUARD_HEAD}{clauses}{_GUARD_TAIL}"
 
 

@@ -61,6 +61,10 @@ class DefaultsTests(NotificationCase):
             "inventory.stock_expired": ["LOCATION_PERMISSION"],
             "inventory.property_audit_due": ["LOCATION_PERMISSION"],
             "inventory.property_audit_overdue": ["LOCATION_PERMISSION"],
+            # SPEC 18.0.0 PROP-7, PROP-8 (issue #614): the holder is asked.
+            "inventory.property_confirmation_requested": ["ASSIGNEE", "LOCATION_PERMISSION"],
+            "inventory.property_confirmation_reminder": ["ASSIGNEE", "LOCATION_PERMISSION"],
+            "inventory.property_confirmation_missed": ["ASSIGNEE", "LOCATION_PERMISSION"],
         }
         self.assertEqual({event: list(d) for event, (_a, d) in defaults.items()}, expected)
         for available, _default in defaults.values():

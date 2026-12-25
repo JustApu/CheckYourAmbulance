@@ -1,0 +1,59 @@
+{% load station_time %}
+<section aria-labelledby="assignment-confirmations-heading">
+  <h2 id="assignment-confirmations-heading">Acknowledgment and possession</h2>
+  {% for state in confirmation.states %}
+  <h3>{{ state.label }}: {{ state.status }}</h3>
+  {% if state.open %}
+  <p>Asked for on <time>{{ state.request.occurred_on.isoformat }}</time>, due <time>{{ state.request.due_on.isoformat }}</time>, with a reminder every {{ state.request.reminder_days }} day{{ state.request.reminder_days|pluralize }}.</p>
+  {% if not confirmation.returned %}
+  {% if confirmation.own %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="confirm"><input type="hidden" name="need" value="{{ state.need }}"><input type="hidden" name="request_id" value="{{ state.request.pk }}">
+    <button type="submit" class="button">{{ state.statement }}</button>
+  </form>
+  {% elif confirmation.has_account %}
+  <p>This person has an account and confirms it on their My property page.</p>
+  {% else %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="confirm"><input type="hidden" name="need" value="{{ state.need }}"><input type="hidden" name="request_id" value="{{ state.request.pk }}">
+    <fieldset><legend>Record their confirmation</legend>
+    <p><label for="confirmed-on-{{ state.need }}">Date they confirmed it</label>
+    <input id="confirmed-on-{{ state.need }}" name="confirmed_on" type="date" max="{{ confirmation.today.isoformat }}" required></p>
+    <p><label for="evidence-{{ state.need }}">Evidence, such as a signed receipt and where it is kept</label>
+    <textarea id="evidence-{{ state.need }}" name="evidence" maxlength="2000" rows="3" required></textarea></p>
+    <button type="submit" class="button">Record the confirmation</button></fieldset>
+  </form>
+  {% endif %}
+  {% endif %}
+  {% endif %}
+  {% if state.rows %}
+  <ol>
+  {% for step in state.rows %}
+    <li><time>{{ step.occurred_on.isoformat }}</time>: {{ step.label }}{% if step.actor_user %}, by {{ step.actor_user.display_name }}{% endif %}, recorded <time datetime="{{ step.recorded_at|utc_iso }}">{{ step.recorded_at|station_time }}</time>{% if step.due_on %}, due <time>{{ step.due_on.isoformat }}</time>{% endif %}{% if step.reason %}. Reason: {{ step.reason }}{% endif %}{% if step.evidence %}. Evidence: {{ step.evidence }}{% endif %}</li>
+  {% endfor %}
+  </ol>
+  {% endif %}
+  {% endfor %}
+  {% if confirmation.may_require %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="require"><input type="hidden" name="acknowledgment_revision" value="{{ confirmation.acknowledgment.sequence }}">
+    <fieldset><legend>Require acknowledgment of this assignment</legend>
+    <p><label for="require-respond">Days to answer</label>
+    <input id="require-respond" name="respond_days" type="number" min="1" max="{{ confirmation.max_days }}" step="1" value="{{ confirmation.respond_days }}" required></p>
+    <p><label for="require-reminder">Days between reminders</label>
+    <input id="require-reminder" name="reminder_days" type="number" min="1" max="{{ confirmation.max_days }}" step="1" value="{{ confirmation.reminder_days }}" required></p>
+    <p><label for="require-reason">Reason</label>
+    <input id="require-reason" name="reason" maxlength="2000" required></p>
+    <button type="submit" class="button">Require acknowledgment</button></fieldset>
+  </form>
+  {% endif %}
+  {% if confirmation.may_exempt %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="exempt"><input type="hidden" name="acknowledgment_revision" value="{{ confirmation.acknowledgment.sequence }}">
+    <fieldset><legend>Exempt this assignment from acknowledgment</legend>
+    <p><label for="exempt-reason">Reason</label>
+    <input id="exempt-reason" name="reason" maxlength="2000" required></p>
+    <button type="submit" class="button">Exempt</button></fieldset>
+  </form>
+  {% endif %}
+</section>

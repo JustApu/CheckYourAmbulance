@@ -29,6 +29,8 @@ none. The audiences:
   TRANSFER_SHORT discrepancy get the discrepancy;
 - property assignments: property at the asset's home or the quantity's source location gets the
   assignment page; the recipient the assignment is to gets My property;
+- property confirmations (issue #614): the same two audiences. ``ASSIGNEE`` is the recipient's
+  linked user;
 - property incidents: ``incidents.may_view``;
 - condition alerts (cya.inventory.condition_notices): the read check of the threshold, stock
   group, count or audit schedule the alert names.
@@ -64,6 +66,9 @@ PERMISSIONS = {
     "inventory.stock_expired": "manage_stock",
     "inventory.property_audit_due": "property",
     "inventory.property_audit_overdue": "property",
+    "inventory.property_confirmation_requested": "property",
+    "inventory.property_confirmation_reminder": "property",
+    "inventory.property_confirmation_missed": "property",
 }
 
 # The source of each notice: the history row of the event, so every occurrence is its own
@@ -74,6 +79,8 @@ HOLD_SOURCE = "stock_hold_event"
 TRANSFER_SOURCE = "inventory_transfer_event"
 ASSIGNMENT_SOURCE = "property_assignment_event"
 INCIDENT_SOURCE = "property_incident_event"
+ACKNOWLEDGMENT_SOURCE = "property_acknowledgment"
+POSSESSION_SOURCE = "possession_verification"
 # A condition alert has no history row: its source is the receipt of the job's command, and its
 # payload names the subject.
 ALERT_SOURCE = "inventory_condition_alert"
@@ -135,12 +142,23 @@ def location_permission_user_ids(organization_id, permission, location_id):
 
 
 def notify_inventory(
-    receipt, *, event, source_event_type, source_event_id, location_id, payload, audiences
+    receipt,
+    *,
+    event,
+    source_event_type,
+    source_event_id,
+    location_id,
+    payload,
+    audiences,
+    assignee_id=None,
+    staff=True,
 ):
     """Enqueue ``event`` for its recipients who pass one of ``audiences``; returns the rows.
 
     Call it from the producing command's Plan.apply, after the event's own rows are written.
     ``location_id`` is where LOCATION_PERMISSION reads its permission (None: the agency root).
+    ``assignee_id`` is the user ASSIGNEE stands for, if any; ``staff=False`` leaves
+    LOCATION_PERMISSION out of an event that only the assignee can act on.
     """
     from cya.notifications import recipients
     from cya.notifications.enqueue import MAX_RECIPIENTS, enqueue
@@ -148,7 +166,10 @@ def notify_inventory(
     event = recipients.known_event(event)
     organization_id = str(receipt.organization_id)
     candidates = set()
-    if "LOCATION_PERMISSION" in recipients.effective_kinds(organization_id, event):
+    kinds = recipients.effective_kinds(organization_id, event)
+    if "ASSIGNEE" in kinds and assignee_id is not None:
+        candidates.add(str(assignee_id))
+    if staff and "LOCATION_PERMISSION" in kinds:
         candidates |= location_permission_user_ids(organization_id, PERMISSIONS[event], location_id)
     candidates |= recipients.target_user_ids(organization_id, event)
     actor = str(receipt.actor_user_id) if receipt.actor_user_id else None
@@ -464,6 +485,30 @@ def assignment(receipt, row, history, *, event):
     )
 
 
+def confirmation(receipt, step, *, need, due_on, event):
+    """A property confirmation was requested, reminded of or missed (PROP-7, PROP-8, issue #614).
+    Staff are told of a request or reminder only when the recipient has no account to answer
+    with; a missed one is theirs too."""
+    from cya.inventory.incidents import home_of
+
+    row = step.assignment
+    user = row.recipient.user
+    answers = user is not None and user.active
+    return notify_inventory(
+        receipt,
+        event=event,
+        source_event_type=(
+            ACKNOWLEDGMENT_SOURCE if need == "ACKNOWLEDGMENT" else POSSESSION_SOURCE
+        ),
+        source_event_id=step.pk,
+        location_id=home_of(assignment=row),
+        payload={"assignment_id": str(row.pk), "need": need, "due_on": due_on.isoformat()},
+        audiences=assignment_audiences(row),
+        assignee_id=user.pk if answers else None,
+        staff=not answers or event == "inventory.property_confirmation_missed",
+    )
+
+
 def incident(receipt, row, history, *, event):
     """``inventory.incident_reported`` or ``inventory.incident_resolved``."""
     from cya.inventory.incidents import _subject_home
@@ -555,6 +600,18 @@ def _audiences_of(row):
             .first()
         )
         return [] if history is None else assignment_audiences(history.assignment)
+    if row.source_event_type in (ACKNOWLEDGMENT_SOURCE, POSSESSION_SOURCE):
+        model = (
+            models.PropertyAcknowledgment
+            if row.source_event_type == ACKNOWLEDGMENT_SOURCE
+            else models.PossessionVerification
+        )
+        step = (
+            model.objects.filter(organization_id=org, pk=source)
+            .select_related("assignment", "assignment__asset")
+            .first()
+        )
+        return [] if step is None else assignment_audiences(step.assignment)
     if row.source_event_type == INCIDENT_SOURCE:
         history = (
             models.PropertyIncidentEvent.objects.filter(organization_id=org, pk=source)

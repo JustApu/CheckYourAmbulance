@@ -280,8 +280,10 @@ def _event(
     outstanding=None,
     issued=None,
 ):
+    from cya.inventory import confirmations
+
     previous = latest_event(assignment)
-    return PropertyAssignmentEvent.objects.create(
+    row = PropertyAssignmentEvent.objects.create(
         organization_id=assignment.organization_id,
         assignment=assignment,
         command=receipt,
@@ -301,6 +303,9 @@ def _event(
         outstanding_quantity=outstanding,
         issued_quantity=issued,
     )
+    # PROP-7, PROP-8 (issue #614): its requests open and close in the same command.
+    confirmations.assignment_changed(receipt, actor, assignment, row)
+    return row
 
 
 def latest_event(assignment):
