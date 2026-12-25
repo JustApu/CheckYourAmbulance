@@ -25,7 +25,7 @@ class Migration(migrations.Migration):
         ("cya_accounts", "0001_initial"),
         ("cya_authorization", "0004_custom_roles"),
         ("cya_core", "0001_initial"),
-        ("cya_inventory", "0002_database_rules_reset"),
+        ("cya_inventory", "0003_inventory_archive"),
     ]
 
     operations = [
