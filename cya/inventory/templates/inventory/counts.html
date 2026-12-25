@@ -35,4 +35,5 @@
 <p>No counts to show.</p>
 {% endif %}
 {% endif %}
+{% if not unavailable %}{% if shown == "finished" or shown == "cancelled" %}{% include "inventory/archived_toggle.html" %}{% endif %}{% endif %}
 {% endblock %}

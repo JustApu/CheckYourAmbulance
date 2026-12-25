@@ -29,8 +29,8 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
+from cya.inventory import archive, conditions, incident_files, incidents
 from cya.inventory import assignment as assignments
-from cya.inventory import conditions, incident_files, incidents
 from cya.inventory import property as assets
 from cya.inventory.assignment_views import subject_text
 from cya.inventory.catalog_views import _context, _operation_id, _run
@@ -147,10 +147,17 @@ def incident_list(request):
         return sign_in_redirect(request)
     try:
         access = assets.Access(user)
+        show_archived = request.GET.get("archived") == "1"
+        visible = archive.hide(
+            _visible(user, access),
+            user.organization_id,
+            "INCIDENT",
+            show_archived=show_archived,
+        )
         rows = list(
-            _visible(user, access)
-            .select_related("asset__item", "assignment__asset__item", "assignment__item")
-            .order_by("status", "-reported_at", "-id")[:LIST_LIMIT]
+            visible.select_related(
+                "asset__item", "assignment__asset__item", "assignment__item"
+            ).order_by("status", "-reported_at", "-id")[:LIST_LIMIT]
         )
         for row in rows:
             _label(row)
@@ -165,6 +172,7 @@ def incident_list(request):
             "open_rows": [row for row in rows if row.status == "OPEN"],
             "resolved_rows": [row for row in rows if row.status != "OPEN"],
             "limited": len(rows) == LIST_LIMIT,
+            "show_archived": show_archived,
         },
     )
 

@@ -1385,12 +1385,15 @@ def stop_schedule(*, schedule_id, revision, **context):
 # Reading --------------------------------------------------------------------------------------
 
 
-def visible_audits(user, statuses=None, *, limit=200):
+def visible_audits(user, statuses=None, *, limit=200, show_archived=True):
     """Audits ``user`` may see, newest first, as (rows, more)."""
     access = Access(user)
     rows = PropertyAudit.objects.filter(organization_id=user.organization_id)
     if statuses:
         rows = rows.filter(status__in=statuses)
+    from cya.inventory import archive  # archive imports this module's neighbours
+
+    rows = archive.hide(rows, user.organization_id, "AUDIT", show_archived=show_archived)
     shown = []
     for row in rows.select_related("home_location", "opened_by").order_by("-opened_at", "-id"):
         if may_view(access, row):

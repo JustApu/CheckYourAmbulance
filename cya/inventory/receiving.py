@@ -796,17 +796,19 @@ def post_receipt(*, receipt_id, revision, effective_at=None, reason="", **contex
 LIST_SCAN = 2000
 
 
-def visible_receipts(user, status, *, limit=200):
+def visible_receipts(user, status, *, limit=200, show_archived=True):
     """Receipts of one status that ``user`` may see, newest first (IAZ-5).
 
     Returns (receipts, more). Only the newest LIST_SCAN receipts of the status are considered.
     """
+    from cya.inventory import archive  # archive imports this module's neighbours
+
     access = Access(user)
-    rows = list(
-        InventoryReceipt.objects.filter(organization_id=user.organization_id, status=status)
-        .select_related("supplier", "receiver", "receipt_type")
-        .order_by("-created_at", "-id")[:LIST_SCAN]
-    )
+    rows = InventoryReceipt.objects.filter(
+        organization_id=user.organization_id, status=status
+    ).select_related("supplier", "receiver", "receipt_type")
+    rows = archive.hide(rows, user.organization_id, "RECEIPT", show_archived=show_archived)
+    rows = list(rows.order_by("-created_at", "-id")[:LIST_SCAN])
     locations = line_locations([row.pk for row in rows])
     shown = [row for row in rows if may_view(access, row.status, locations[str(row.pk)])]
     return shown[:limit], len(shown) > limit or len(rows) == LIST_SCAN

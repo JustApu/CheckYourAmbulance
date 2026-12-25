@@ -32,4 +32,5 @@
 <p>No discrepancies to show.</p>
 {% endif %}
 {% endif %}
+{% if not unavailable %}{% if shown != "active" %}{% include "inventory/archived_toggle.html" %}{% endif %}{% endif %}
 {% endblock %}

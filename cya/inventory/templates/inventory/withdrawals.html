@@ -31,4 +31,5 @@
 <p>No withdrawals to show.</p>
 {% endif %}
 {% endif %}
+{% if not unavailable %}{% if shown != "drafts" %}{% include "inventory/archived_toggle.html" %}{% endif %}{% endif %}
 {% endblock %}

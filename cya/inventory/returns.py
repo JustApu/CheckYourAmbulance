@@ -569,17 +569,19 @@ def post_return(*, header, lines, effective_at=None, reason="", **context):
 # Reading --------------------------------------------------------------------------------------
 
 
-def visible_returns(user, *, limit=200):
+def visible_returns(user, *, limit=200, show_archived=True):
     """Returns ``user`` may see, newest first (IAZ-5); (returns, more).
 
     Only the newest LIST_SCAN returns are considered.
     """
+    from cya.inventory import archive  # archive imports this module's neighbours
+
     access = Access(user)
-    rows = list(
-        InventoryReturn.objects.filter(organization_id=user.organization_id)
-        .select_related("custom_destination", "posted_by")
-        .order_by("-posted_at", "-id")[:LIST_SCAN]
+    rows = InventoryReturn.objects.filter(organization_id=user.organization_id).select_related(
+        "custom_destination", "posted_by"
     )
+    rows = archive.hide(rows, user.organization_id, "RETURN", show_archived=show_archived)
+    rows = list(rows.order_by("-posted_at", "-id")[:LIST_SCAN])
     locations = line_locations([row.pk for row in rows])
     shown = [row for row in rows if may_view(access, locations[str(row.pk)])]
     return shown[:limit], len(shown) > limit or len(rows) == LIST_SCAN

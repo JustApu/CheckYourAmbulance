@@ -194,6 +194,12 @@ INVENTORY_LINKS = (
         "can_manage_destinations",
     ),
     (
+        "inventory-archive",
+        "Archive and legal holds",
+        "Set when finished records leave the lists, and hold records.",
+        "can_manage_destinations",
+    ),
+    (
         "inventory-import",
         "Inventory import",
         "Import catalog, stock and configuration records from a file.",
@@ -281,6 +287,7 @@ INVENTORY_GROUPS = (
             "inventory-disposition-reasons",
             "inventory-property-conditions",
             "inventory-backdating",
+            "inventory-archive",
             "inventory-import",
             "inventory-access",
         ),

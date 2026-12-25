@@ -112,9 +112,11 @@ def discrepancy_list(request):
         shown = request.GET.get("show", "active")
         if shown not in FILTERS:
             shown = "active"
-        rows = list(
-            discrepancies.visible_discrepancies(user, statuses=FILTERS[shown])[: PAGE_SIZE + 1]
+        show_archived = request.GET.get("archived") == "1"
+        found = discrepancies.visible_discrepancies(
+            user, statuses=FILTERS[shown], show_archived=show_archived
         )
+        rows = list(found[: PAGE_SIZE + 1])
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("discrepancy list unavailable (%s)", type(error).__name__)
         return _unavailable(request, "inventory/discrepancies.html")
@@ -126,6 +128,7 @@ def discrepancy_list(request):
             "rows": [_label(row) for row in rows[:PAGE_SIZE]],
             "more": len(rows) > PAGE_SIZE,
             "shown": shown,
+            "show_archived": show_archived,
         },
     )
 

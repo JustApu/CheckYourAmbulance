@@ -25,4 +25,5 @@
 <p>No returns to show.</p>
 {% endif %}
 {% endif %}
+{% if not unavailable %}{% include "inventory/archived_toggle.html" %}{% endif %}
 {% endblock %}

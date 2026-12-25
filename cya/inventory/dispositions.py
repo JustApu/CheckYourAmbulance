@@ -600,13 +600,15 @@ def post_disposition(*, disposition_id, revision, effective_at=None, **context):
 # Reading --------------------------------------------------------------------------------------
 
 
-def visible_dispositions(user, status, *, limit=200):
+def visible_dispositions(user, status, *, limit=200, show_archived=True):
     """The dispositions a user may see in one status, newest first (IAZ-5)."""
+    from cya.inventory import archive  # archive imports this module's neighbours
+
     access = Access(user)
     found = []
-    rows = InventoryDisposition.objects.filter(
-        organization_id=user.organization_id, status=status
-    ).order_by("-created_at", "-id")[:2000]
+    rows = InventoryDisposition.objects.filter(organization_id=user.organization_id, status=status)
+    rows = archive.hide(rows, user.organization_id, "DISPOSITION", show_archived=show_archived)
+    rows = rows.order_by("-created_at", "-id")[:2000]
     for row in rows:
         locations = line_locations([row.pk])[str(row.pk)]
         if may_view(access, row.status, locations):

@@ -565,9 +565,9 @@ def disposition_list(request):
         shown = request.GET.get("show", "drafts")
         if shown not in FILTERS:
             shown = "drafts"
-        rows = backdating_entry.mark_backdated(
-            [_label(row) for row in dispositions.visible_dispositions(user, FILTERS[shown])]
-        )
+        show_archived = request.GET.get("archived") == "1"
+        found = dispositions.visible_dispositions(user, FILTERS[shown], show_archived=show_archived)
+        rows = backdating_entry.mark_backdated([_label(row) for row in found])
         creators = {
             str(found.pk): found.display_name
             for found in User.objects.filter(
@@ -587,6 +587,7 @@ def disposition_list(request):
             "title": "Dispositions",
             "rows": rows,
             "shown": shown,
+            "show_archived": show_archived,
             "may_adjust": access.anywhere("adjust"),
             "may_manage_reasons": stock.allowed_at_root(user, "inventory_settings"),
         },

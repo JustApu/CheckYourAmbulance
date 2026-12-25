@@ -941,17 +941,19 @@ def spot_count(*, line, **context):
 LIST_SCAN = 2000
 
 
-def visible_counts(user, statuses, *, limit=200):
+def visible_counts(user, statuses, *, limit=200, show_archived=True):
     """Counts of the given statuses that ``user`` may see, newest first (IAZ-5).
 
     Returns (counts, more). Only the newest LIST_SCAN counts are considered.
     """
+    from cya.inventory import archive  # archive imports this module's neighbours
+
     access = Access(user)
-    rows = list(
-        InventoryCount.objects.filter(organization_id=user.organization_id, status__in=statuses)
-        .select_related("location", "item", "variant", "opened_by")
-        .order_by("-opened_at", "-id")[:LIST_SCAN]
-    )
+    rows = InventoryCount.objects.filter(
+        organization_id=user.organization_id, status__in=statuses
+    ).select_related("location", "item", "variant", "opened_by")
+    rows = archive.hide(rows, user.organization_id, "COUNT", show_archived=show_archived)
+    rows = list(rows.order_by("-opened_at", "-id")[:LIST_SCAN])
     shown = [row for row in rows if may_view(access, row)]
     return shown[:limit], len(shown) > limit or len(rows) == LIST_SCAN
 

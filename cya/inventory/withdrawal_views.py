@@ -240,7 +240,10 @@ def withdrawal_list(request):
         shown = request.GET.get("show", "drafts")
         if shown not in FILTERS:
             shown = "drafts"
-        rows, more = withdrawals.visible_withdrawals(user, FILTERS[shown])
+        show_archived = request.GET.get("archived") == "1"
+        rows, more = withdrawals.visible_withdrawals(
+            user, FILTERS[shown], show_archived=show_archived
+        )
         labels = vehicle_labels(user.organization_id, [row.vehicle_id for row in rows])
         rows = backdating_entry.mark_backdated(
             [_label(row, labels.get(str(row.vehicle_id), "")) for row in rows]
@@ -264,6 +267,7 @@ def withdrawal_list(request):
             "rows": rows,
             "more": more,
             "shown": shown,
+            "show_archived": show_archived,
             "may_withdraw": may_withdraw,
         },
     )

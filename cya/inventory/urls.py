@@ -6,6 +6,7 @@ Every name here is marked in cya/inventory/registry.py (URL_NAMES).
 from django.urls import path
 
 from cya.inventory import access_views as inventory_access_views
+from cya.inventory import archive_views as inventory_archive_views
 from cya.inventory import assignment_views as inventory_assignment_views
 from cya.inventory import backdating_views as inventory_backdating_views
 from cya.inventory import catalog_views as inventory_catalog_views
@@ -177,6 +178,7 @@ urlpatterns = [
         inventory_condition_views.condition_list,
         name="inventory-property-conditions",
     ),
+    path("archive/", inventory_archive_views.archive_settings, name="inventory-archive"),
     path(
         "backdating/",
         inventory_backdating_views.backdating_window,
