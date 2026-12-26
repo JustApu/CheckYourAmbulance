@@ -1,1 +1,453 @@
-YªçŠx-®éÜj×¢ëiºÚ+Š§j[h‘éÜ¢éíçÝ¸N‹Z–‹­¦ëeŠw¬Ôˆˆ‰	½Õ¹‘…ÉäÑ•ÍÑÌ™½ÈÑ¡”ÁÕÉ”µ…¥¹Ñ•¹…¹”‘Õ”µÍÑ…Ñ”…±Õ±…Ñ½È¸ˆˆˆ()¥µÁ½ÉÐÕ¹¥ÑÑ•ÍÐ)™É½´‘…Ñ•Ñ¥µ”¥µÁ½ÉÐ‘…Ñ”°‘…Ñ•Ñ¥µ”)™É½´‘•¥µ…°¥µÁ½ÉÐ•¥µ…°()™É½´å„¹µ…¥¹Ñ•¹…¹”¹‘Õ•}ÍÑ…Ñ”¥µÁ½ÉÐ€ (€€€½µÁ±•Ñ•‘]½É¬°(€€€5…¥¹Ñ•¹…¹•IÕ±”°(€€€5•Ñ•ÉI•…‘¥¹œ°(€€€MÑ…ÉÑ¥¹A½¥¹Ð°(€€€Q¥µ•%¹Ñ•ÉÙ…°°(€€€UÍ…•%¹Ñ•ÉÙ…°°(€€€…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ”°(¤()€ô•¥µ…°(()‘•˜É•…‘¥¹œ¡Ù…±Õ”èÍÑÈ°Õ¹¥ÐèÍÑÈ€ô€‰µ¤ˆ°½¸è‘…Ñ”€ô‘…Ñ” ÈÀÈØ°€Ì°€Ä¤¤€´ø5•Ñ•ÉI•…‘¥¹œè(€€€É•ÑÕÉ¸5•Ñ•ÉI•…‘¥¹œ¡¡Ù…±Õ”¤°Õ¹¥Ð°½¸¤(()‘•˜ÉÕ±” (€€€¥¹Ñ•ÉÙ…±Ì°(€€€€¨°(€€€ÍÑ…ÉÐõ‘…Ñ” ÈÀÈØ°€Ä°€ÄÀ¤°(€€€ÍÑ…ÉÑ}É•…‘¥¹Ìô ¤°(€€€™¥á•õ…±Í”°(€€€ÍÕ‰©•Ðô‰Ù•¡¥±”ˆ°(¤è(€€€É•ÑÕÉ¸5…¥¹Ñ•¹…¹•IÕ±” (€€€€€€€ÍÕ‰©•Ð°(€€€€€€€MÑ…ÉÑ¥¹A½¥¹Ð¡ÍÑ…ÉÐ°ÑÕÁ±”¡ÍÑ…ÉÑ}É•…‘¥¹Ì¤¤°(€€€€€€€ÑÕÁ±”¡¥¹Ñ•ÉÙ…±Ì¤°(€€€€€€€™¥á•°(€€€€¤(()±…ÍÌÕ•MÑ…Ñ•Q•ÍÑÌ¡Õ¹¥ÑÑ•ÍÐ¹Q•ÍÑ…Í”¤è(€€€‘•˜Ñ•ÍÑ}…ŒÔå}‘¥ÍÑ…¹•}µ…É¥¹}…¹‘}Ñ¡É•Í¡½±‘}½Ù•ÉÉ¥‘•}‘…Ñ”¡Í•±˜¤è(€€€€€€€ÕÉÉ•¹Ð€ôÉ•…‘¥¹œ ˆÐÐÔÀÀˆ¤(€€€€€€€É•ÍÕ±Ð€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° Ø°€‰µ½¹Ñ¡Ìˆ¤°UÍ…•%¹Ñ•ÉÙ…°¡ ˆÔÀÀÀˆ¤°€‰µ¤ˆ¤¤°(€€€€€€€€€€€€€€€€ÍÑ…ÉÑ}É•…‘¥¹Ìô¡É•…‘¥¹œ ˆÐÀÀÀÀˆ°½¸õ‘…Ñ” ÈÀÈØ°€Ä°€ÄÀ¤¤°¤¤°(€€€€€€€€€€€€ ¤°(€€€€€€€€€€€ì‰µ¤ˆèÕÉÉ•¹Ñô°(€€€€€€€€€€€‘…Ñ” ÈÀÈØ°€Ì°€Ä¤°(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹ÍÑ…Ñ”°€‰‘Õ•}Í½½¸ˆ¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡mÁ…ÉÐ¹ÍÑ…Ñ”™½ÈÁ…ÉÐ¥¸É•ÍÕ±Ð¹Á…ÉÑÍt°l‰¹½Ñ}‘Õ”ˆ°€‰‘Õ•}Í½½¸‰t¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÅt¹É•…‘¥¹}½¸°‘…Ñ” ÈÀÈØ°€Ì°€Ä¤¤((€€€€€€€½Ù•É‘Õ”€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° Ø°€‰µ½¹Ñ¡Ìˆ¤°UÍ…•%¹Ñ•ÉÙ…°¡ ˆÔÀÀÀˆ¤°€‰µ¤ˆ¤¤°(€€€€€€€€€€€€€€€€ÍÑ…ÉÑ}É•…‘¥¹Ìô¡É•…‘¥¹œ ˆÐÀÀÀÀˆ°½¸õ‘…Ñ” ÈÀÈØ°€Ä°€ÄÀ¤¤°¤¤°(€€€€€€€€€€€€ ¤°(€€€€€€€€€€€ì‰µ¤ˆèÉ•…‘¥¹œ ˆÐÔÀÀÀˆ¥ô°(€€€€€€€€€€€‘…Ñ” ÈÀÈØ°€Ì°€Ä¤°(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡½Ù•É‘Õ”¹ÍÑ…Ñ”°€‰½Ù•É‘Õ”ˆ¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡½Ù•É‘Õ”¹Á…ÉÑÍlÁt¹ÍÑ…Ñ”°€‰¹½Ñ}‘Õ”ˆ¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡½Ù•É‘Õ”¹Á…ÉÑÍlÅt¹ÍÑ…Ñ”°€‰½Ù•É‘Õ”ˆ¤((€€€‘•˜Ñ•ÍÑ}É½±±¥¹}Ñ¥µ•}½Õ¹ÑÍ}™É½µ}…ÑÕ…±}½µÁ±•Ñ¥½¹}‘…Ñ”¡Í•±˜¤è(€€€€€€€É•ÍÕ±Ð€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° Ø°€‰µ½¹Ñ¡Ìˆ¤°¤¤°(€€€€€€€€€€€m½µÁ±•Ñ•‘]½É¬¡‘…Ñ” ÈÀÈØ°€à°€ÄÀ¤°€‰Ý½É¬´Äˆ¥t°(€€€€€€€€€€€íô°(€€€€€€€€€€€‘…Ñ” ÈÀÈØ°€à°€ÄÀ¤°(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÁt¹‘Õ•}½¸°‘…Ñ” ÈÀÈÜ°€È°€ÄÀ¤¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÁt¹ÍÑ…Ñ”°€‰¹½Ñ}‘Õ”ˆ¤((€€€‘•˜Ñ•ÍÑ}™¥ÉÍÑ}™¥á•‘}…±•¹‘…É}‘…Ñ•}¥Í}½¹•}¥¹Ñ•ÉÙ…±}…™Ñ•É}ÍÑ…ÉÐ¡Í•±˜¤è(€€€€€€€É•ÍÕ±Ð€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° Ä°€‰µ½¹Ñ¡Ìˆ¤°¤°™¥á•õQÉÕ”¤°€ ¤°íô°‘…Ñ” ÈÀÈØ°€Ä°€ÄÀ¤(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÁt¹‘Õ•}½¸°‘…Ñ” ÈÀÈØ°€È°€ÄÀ¤¤((€€€‘•˜Ñ•ÍÑ}™¥á•‘}…±•¹‘…É}•…É±å}Ý½É­}½¹ÍÕµ•Í}•…É±¥•ÍÑ}½Á•¹}½ÕÉÉ•¹”¡Í•±˜¤è(€€€€€€€É•ÍÕ±Ð€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° Ä°€‰µ½¹Ñ¡Ìˆ¤°¤°™¥á•õQÉÕ”¤°(€€€€€€€€€€€m½µÁ±•Ñ•‘]½É¬¡‘…Ñ” ÈÀÈØ°€Ä°€ÈÀ¤°€‰Ý½É¬´Äˆ¥t°(€€€€€€€€€€€íô°(€€€€€€€€€€€‘…Ñ” ÈÀÈØ°€Ä°€ÈÀ¤°(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÁt¹‘Õ•}½¸°‘…Ñ” ÈÀÈØ°€Ì°€ÄÀ¤¤((€€€‘•˜Ñ•ÍÑ}™¥á•‘}…±•¹‘…É}Ý½É­}½¹}ÍÑ…ÉÑ}‘…Ñ•}‘½•Í}¹½Ñ}½¹ÍÕµ•}…}Í±½Ð¡Í•±˜¤è(€€€€€€€É•ÍÕ±Ð€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° Ä°€‰µ½¹Ñ¡Ìˆ¤°¤°™¥á•õQÉÕ”¤°(€€€€€€€€€€€m½µÁ±•Ñ•‘]½É¬¡‘…Ñ” ÈÀÈØ°€Ä°€ÄÀ¤°€‰Ý½É¬µ½¸µÍÑ…ÉÐˆ¥t°(€€€€€€€€€€€íô°(€€€€€€€€€€€‘…Ñ” ÈÀÈØ°€Ä°€ÄÀ¤°(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÁt¹‘Õ•}½¸°‘…Ñ” ÈÀÈØ°€È°€ÄÀ¤¤((€€€‘•˜Ñ•ÍÑ}É½±±¥¹}…¹‘}ÕÍ…•}Á…ÉÑÍ}ÍÑ¥±±}½Õ¹Ñ}Ý½É­}½¹}ÍÑ…ÉÑ}‘…Ñ”¡Í•±˜¤è(€€€€€€€É•ÍÕ±Ð€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” (€€€€€€€€€€€€€€€€¡Q¥µ•%¹Ñ•ÉÙ…° Ä°€‰µ½¹Ñ¡Ìˆ¤°UÍ…•%¹Ñ•ÉÙ…°¡ ˆÔÀÀÀˆ¤°€‰µ¤ˆ¤¤°(€€€€€€€€€€€€€€€ÍÑ…ÉÑ}É•…‘¥¹Ìô¡É•…‘¥¹œ ˆÐÀÀÀÀˆ°½¸õ‘…Ñ” ÈÀÈØ°€Ä°€ÄÀ¤¤°¤°(€€€€€€€€€€€€¤°(€€€€€€€€€€€l(€€€€€€€€€€€€€€€½µÁ±•Ñ•‘]½É¬ (€€€€€€€€€€€€€€€€€€€‘…Ñ” ÈÀÈØ°€Ä°€ÄÀ¤°€‰Ý½É¬µ½¸µÍÑ…ÉÐˆ°€¡É•…‘¥¹œ ˆÐÔÀÀÀˆ¤°¤(€€€€€€€€€€€€€€€€¤(€€€€€€€€€€€t°(€€€€€€€€€€€ì‰µ¤ˆèÉ•…‘¥¹œ ˆÐÔÀÀÀˆ¥ô°(€€€€€€€€€€€‘…Ñ” ÈÀÈØ°€Ä°€ÄÀ¤°(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÁt¹‘Õ•}½¸°‘…Ñ” ÈÀÈØ°€È°€ÄÀ¤¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÅt¹½Õ¹Ñ•‘}™É½µ}Ù…±Õ”° ˆÐÔÀÀÀˆ¤¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÅt¹ÍÑ…Ñ”°€‰¹½Ñ}‘Õ”ˆ¤((€€€‘•˜Ñ•ÍÑ}™¥á•‘}…±•¹‘…É}±…Ñ•}Ý½É­}½¹ÍÕµ•Í}•…¡}½ÕÉÉ•¹•}Ñ¡É½Õ¡}‘½¹•}‘…Ñ”¡Í•±˜¤è(€€€€€€€É•ÍÕ±Ð€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° Ä°€‰µ½¹Ñ¡Ìˆ¤°¤°™¥á•õQÉÕ”¤°(€€€€€€€€€€€m½µÁ±•Ñ•‘]½É¬¡‘…Ñ” ÈÀÈØ°€Ô°€ÈÀ¤°€‰Ý½É¬´Äˆ¥t°(€€€€€€€€€€€íô°(€€€€€€€€€€€‘…Ñ” ÈÀÈØ°€Ô°€ÈÀ¤°(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÁt¹‘Õ•}½¸°‘…Ñ” ÈÀÈØ°€Ø°€ÄÀ¤¤((€€€‘•˜Ñ•ÍÑ}™¥á•‘}µ½¹Ñ¡}•¹‘}ÕÍ•Í}½É¥¥¹…±}…¹¡½É}Ý¥Ñ¡½ÕÑ}±…µÁ}‘É¥™Ð¡Í•±˜¤è(€€€€€€€É•ÍÕ±Ð€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° Ä°€‰µ½¹Ñ¡Ìˆ¤°¤°ÍÑ…ÉÐõ‘…Ñ” ÈÀÈÔ°€Ä°€ÌÄ¤°™¥á•õQÉÕ”¤°(€€€€€€€€€€€m½µÁ±•Ñ•‘]½É¬¡‘…Ñ” ÈÀÈÔ°€È°€ÄÀ¤°€‰Ý½É¬´Äˆ¥t°(€€€€€€€€€€€íô°(€€€€€€€€€€€‘…Ñ” ÈÀÈÔ°€È°€ÄÀ¤°(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÁt¹‘Õ•}½¸°‘…Ñ” ÈÀÈÔ°€Ì°€ÌÄ¤¤((€€€‘•˜Ñ•ÍÑ}™¥á•‘}µ½¹Ñ¡}•¹‘}™•‰ÉÕ…Éå}±…µÁÍ}Ñ½}±…ÍÑ}‘…ä¡Í•±˜¤è(€€€€€€€¹½¹}±•…À€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° Ä°€‰µ½¹Ñ¡Ìˆ¤°¤°ÍÑ…ÉÐõ‘…Ñ” ÈÀÈÔ°€Ä°€ÌÄ¤°™¥á•õQÉÕ”¤°(€€€€€€€€€€€€ ¤°íô°‘…Ñ” ÈÀÈÔ°€Ä°€ÌÄ¤(€€€€€€€€¤(€€€€€€€±•…À€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° Ä°€‰µ½¹Ñ¡Ìˆ¤°¤°ÍÑ…ÉÐõ‘…Ñ” ÈÀÈÐ°€Ä°€ÌÄ¤°™¥á•õQÉÕ”¤°(€€€€€€€€€€€€ ¤°íô°‘…Ñ” ÈÀÈÐ°€Ä°€ÌÄ¤(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡¹½¹}±•…À¹Á…ÉÑÍlÁt¹‘Õ•}½¸°‘…Ñ” ÈÀÈÔ°€È°€Èà¤¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡±•…À¹Á…ÉÑÍlÁt¹‘Õ•}½¸°‘…Ñ” ÈÀÈÐ°€È°€Èä¤¤((€€€‘•˜Ñ•ÍÑ}…¹¹Õ…±}™•‰ÉÕ…Éå|Èå}±…µÁÍ}¥¹}¹½¹}±•…Á}å•…È¡Í•±˜¤è(€€€€€€€É•ÍÕ±Ð€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° Ä°€‰å•…ÉÌˆ¤°¤°ÍÑ…ÉÐõ‘…Ñ” ÈÀÈÐ°€È°€Èä¤¤°(€€€€€€€€€€€€ ¤°íô°‘…Ñ” ÈÀÈÐ°€È°€Èä¤(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÁt¹‘Õ•}½¸°‘…Ñ” ÈÀÈÔ°€È°€Èà¤¤((€€€‘•˜Ñ•ÍÑ}™¥á•‘}…±•¹‘…É}ÕÍ•Í}ÕÉÉ•¹Ñ}¥¹Ñ•ÉÙ…±}™É½µ}½É¥¥¹…±}…¹¡½È¡Í•±˜¤è(€€€€€€€€ŒA…ÍÍ¥¹œÑ¡”ÕÉÉ•¹ÐÙ•ÉÍ¥½¸ÌÑÝ¼µµ½¹Ñ ¥¹Ñ•ÉÙ…°É•Á±…åÌÝ½É¬……¥¹ÍÐ¥ÑÌÍ¡•‘Õ±”¸(€€€€€€€É•ÍÕ±Ð€ô…±Õ±…Ñ•}‘Õ•}ÍÑ…Ñ” (€€€€€€€€€€€ÉÕ±” ¡Q¥µ•%¹Ñ•ÉÙ…° È°€‰µ½¹Ñ¡Ìˆ¤°¤°™¥á•õQÉÕ”¤°(€€€€€€€€€€€m½µÁ±•Ñ•‘]½É¬¡‘…Ñ” ÈÀÈØ°€È°€ÄÀ¤°€‰Ý½É¬´Äˆ¥t°(€€€€€€€€€€€íô°(€€€€€€€€€€€‘…Ñ” ÈÀÈØ°€È°€ÄÀ¤°(€€€€€€€€¤(€€€€€€€Í•±˜¹…ÍÍ•ÉÑÅÕ…°¡É•ÍÕ±Ð¹Á…ÉÑÍlÁt¹‘Õ•}½¸³_vâÚ$z{-®éÜj×6vT–çFW'fÂ„B‚#S"’Â&Ö’"’’À¢7F'CÖFFRƒ##bÂ2Â’À¢7F'E÷&VF–æw3Ò‡&VF–ær‚#C"ÂöãÖFFRƒ##bÂ2Â’’Â’À¢’À¢°¢6ö×ÆWFVEv÷&²€¢FFRƒ##bÂ"Â’À¢'÷7FVBÖÆFW""À¢‡&VF–ær‚#C"ÂöãÖFFRƒ##bÂ"Â’’Â’À¢¢ÒÀ¢²&Ö’#¢&VF–ær‚#C#"—ÒÀ¢FFRƒ##bÂ2Â’À¢¢6VÆbæ76W'DWVÂ‡&W7VÇBç'G5³ÒæGVUööâÂFFRƒ##bÂ’Â’¢6VÆbæ76W'DWVÂ‡&W7VÇBç'G5³Òæ6÷VçFVEög&öÕ÷fÇVRÂB‚#C"’ ¢FVbFW7E÷6ÖUöF•÷v÷&µ÷W6W5÷7F&ÆUö¶W•öf÷%öÆFW7Eö6ö×ÆWF–öâ‡6VÆb“ ¢&W7VÇBÒ6Æ7VÆFUöGVU÷7FFR€¢'VÆR‚…W6vT–çFW'fÂ„B‚#"’Â&Ö’"’Â’’À¢°¢6ö×ÆWFVEv÷&²†FFRƒ##bÂ"Â’Â&""Â‡&VF–ær‚#CS"’Â’’À¢6ö×ÆWFVEv÷&²†FFRƒ##bÂ"Â’Â&"Â‡&VF–ær‚#C3"’Â’’À¢ÒÀ¢²&Ö’#¢&VF–ær‚#CS"—ÒÀ¢FFRƒ##bÂ2Â’À¢vVæ7•÷W6vUöÖ&v–ç3×²&Ö’#¢B‚#"—ÒÀ¢¢6VÆbæ76W'DWVÂ‡&W7VÇBç'G5³Òæ6÷VçFVEög&öÕ÷fÇVRÂB‚#CS"’¢6VÆbæ76W'DWVÂ‡&W7VÇBç'G5³Òç7FFRÂ&æ÷EöGVR" ¢FVbFW7E÷v÷&µ÷&VF–æuö—5÷6VÆV7FVEö'•÷Væ—EöæEöÖ—6ÖF6…ö—5÷Væ¶æ÷vâ‡6VÆb“ ¢Ö—6ÖF6†VE÷7F'BÒ'VÆR€¢…W6vT–çFW'fÂ„B‚#S"’Â&Ö’"’Â’À¢7F'E÷&VF–æw3Ò‡&VF–ær‚#cC"ÂVæ—CÒ&¶Ò"’Â’À¢¢&W7VÇBÒ6Æ7VÆFUöGVU÷7FFR€¢Ö—6ÖF6†VE÷7F'BÂ‚’Â²&Ö’#¢&VF–ær‚#cS"—ÒÂFFRƒ##bÂ2Â¢¢6VÆbæ76W'DWVÂ‡&W7VÇBç'G5³ÒçVæ¶æ÷vå÷&V6öâÂ'Væ—EöÖ—6ÖF6‚" ¢æõ÷7F'E÷&VF–ærÒ6Æ7VÆFUöGVU÷7FFR€¢'VÆR‚…W6vT–çFW'fÂ„B‚#S"’Â&Ö’"’Â’’À¢‚’À¢²&¶Ò#¢&VF–ær‚#cS"ÂVæ—CÒ&¶Ò"—ÒÀ¢FFRƒ##bÂ2Â’À¢¢6VÆbæ76W'DWVÂ†æõ÷7F'E÷&VF–ærç'G5³ÒçVæ¶æ÷vå÷&V6öâÂ'Væ—EöÖ—6ÖF6‚" ¢Ö—6ÖF6†VEöÆFW7BÒ6Æ7VÆFUöGVU÷7FFR€¢'VÆR€¢…W6vT–çFW'fÂ„B‚#S"’Â&Ö’"’Â’À¢7F'E÷&VF–æw3Ò‡&VF–ær‚#C"’Â’À¢’À¢‚’À¢²&Ö’#¢&VF–ær‚#C"ÂVæ—CÒ&¶Ò"—ÒÀ¢FFRƒ##bÂ2Â’À¢¢6VÆbæ76W'DWVÂ†Ö—6ÖF6†VEöÆFW7Bç'G5³ÒçVæ¶æ÷vå÷&V6öâÂ'Væ—EöÖ—6ÖF6‚" ¢FVbFW7EöÆ÷vW%öÆFW7E÷&VF–æuö—5÷Væ¶æ÷våöæ÷Eöæ÷EöGVR‡6VÆb“ ¢&W7VÇBÒ6Æ7VÆFUöGVU÷7FFR€¢'VÆR€¢…W6vT–çFW'fÂ„B‚#S"’Â&Ö’"’Â’À¢7F'E÷&VF–æw3Ò‡&VF–ær‚#C"’Â’À¢’À¢‚’À¢²&Ö’#¢&VF–ær‚#3“““’"—ÒÀ¢FFRƒ##bÂ2Â’À¢¢6VÆbæ76W'DWVÂ‡&W7VÇBç'G5³Òç7FFRÂ'Væ¶æ÷vâ"¢6VÆbæ76W'DWVÂ‡&W7VÇBç'G5³ÒçVæ¶æ÷vå÷&V6öâÂ'&VF–æuö&VÆ÷uöæ6†÷""¢6VÆbæ76W'DWVÂ‡&W7VÇBç'G5³Òç&VF–æuööâÂFFRƒ##bÂ2Â’ ¢FVbFW7Eö6÷'&V7F–öåöæE÷fö–E÷&V6ö×WFUög&öÕöVffV7F—fUö†—7F÷'’‡6VÆb“ ¢Ö–çFVææ6U÷'VÆRÒ'VÆR€¢…F–ÖT–çFW'fÂƒbÂ&ÖöçF‡2"’Â’À¢7F'CÖFFRƒ##bÂÂ’À¢¢÷&–v–æÂÒ6ö×ÆWFVEv÷&²†FFRƒ##bÂ‚Â’Â'v÷&²Ó"¢6÷'&V7FVBÒ6ö×ÆWFVEv÷&²†FFRƒ##bÂRÂ’Â'v÷&²ÓÖ6÷'&V7F–öâ"¢÷&–v–æÅ÷7FFRÒ6Æ7VÆFUöGVU÷7FFR€¢Ö–çFVææ6U÷'VÆRÂ¶÷&–v–æÅÒÂ·ÒÂFFRƒ##bÂ‚Â¢¢6÷'&V7FVE÷7FFRÒ6Æ7VÆFUöGVU÷7FFR€¢Ö–çFVææ6U÷'VÆRÂ¶6÷'&V7FVEÒÂ·ÒÂFFRƒ##bÂ‚Â¢¢fö–FVE÷7FFRÒ6Æ7VÆFUöGVU÷7FFR†Ö–çFVææ6U÷'VÆRÂµÒÂ·ÒÂFFRƒ##bÂ‚Â’¢6VÆbæ76W'DWVÂ†÷&–v–æÅ÷7FFRç'G5³ÒæGVUööâÂFFRƒ##rÂ"Â’¢6VÆbæ76W'DWVÂ†6÷'&V7FVE÷7FFRç'G5³ÒæGVUööâÂFFRƒ##bÂÂ’¢6VÆbæ76W'DWVÂ‡fö–FVE÷7FFRç'G5³ÒæGVUööâÂFFRƒ##bÂrÂ’ ¢FVbFW7Eövw&VvFU÷&W6W'fW5÷Væ¶æ÷vå÷v†Våöæ÷F†W%÷'EöFV6–FW2‡6VÆb“ ¢&W7VÇBÒ6Æ7VÆFUöGVU÷7FFR€¢'VÆR€¢…F–ÖT–çFW'fÂƒÂ&F—2"’ÂW6vT–çFW'fÂ„B‚#S"’Â&Ö’"’’À¢7F'CÖFFRƒ##bÂÂ’À¢’À¢‚’Â·ÒÂFFRƒ##bÂÂ"’ÂvVæ7•÷F–ÖUöÖ&v–åöF—3Ó ¢¢6VÆbæ76W'DWVÂ‡&W7VÇBç7FFRÂ&GVU÷6ööâ"¢6VÆbæ76W'DWVÂ…·'Bç7FFRf÷"'B–â&W7VÇBç'G5ÒÂ²&GVU÷6ööâ"Â'Væ¶æ÷vâ%Ò ¢FVbFW7Eö÷fW&GVU÷&V6VFW5÷Væ¶æ÷våöæEöGVU÷6ööâ‡6VÆb“ ¢&W7VÇBÒ6Æ7VÆFUöGVU÷7FFR€¢'VÆR€¢…F–ÖT–çFW'fÂƒÂ&F—2"’ÂW6vT–çFW'fÂ„B‚#S"’Â&Ö’"’’À¢7F'CÖFFRƒ##bÂÂ’À¢’À¢‚’Â·ÒÂFFRƒ##bÂÂ2’ÂvVæ7•÷F–ÖUöÖ&v–åöF—3Ó ¢¢6VÆbæ76W'DWVÂ‡&W7VÇBç7FFRÂ&÷fW&GVR"¢6VÆbæ76W'DWVÂ‡&W7VÇBç'G5³Òç7FFRÂ'Væ¶æ÷vâ" ¢FVbFW7EöWV—ÖVçE÷&V¦V7G5÷W6vUö–çFW'fÇ2‡6VÆb“ ¢v—F‚6VÆbæ76W'E&—6W5&VvW‚…fÇVTW'&÷"Â'F–ÖR–çFW'fÇ2öæÇ’"“ ¢6Æ7VÆFUöGVU÷7FFR€¢'VÆR‚…W6vT–çFW'fÂ„B‚#"’Â&Ö’"’Â’Â7V&¦V7CÒ&WV—ÖVçB"’À¢‚’Â·ÒÂFFRƒ##bÂ2Â¢ ¢FVbFW7EögWGW&U÷v÷&µöFöW5öæ÷Eö6†ævUöGVU÷7FFUö5ööe÷FöF’‡6VÆb“ ¢&W7VÇBÒ6Æ7VÆFUöGVU÷7FFR€¢'VÆR‚…F–ÖT–çFW'fÂƒbÂ&ÖöçF‡2"’Â’’À¢´6ö×ÆWFVEv÷&²†FFRƒ##bÂRÂ’Â&gWGW&R"•ÒÀ¢·ÒÀ¢FFRƒ##bÂ2Â’À¢¢6VÆbæ76W'DWVÂ‡&W7VÇBç'G5³ÒæGVUööâÂFFRƒ##bÂrÂ’ ¢FVbFW7E÷6ÖUöF•÷v÷&µ÷&WV—&W5÷Væ—VU÷7F&ÆUö¶W—2‡6VÆb“ ¢v÷&²Ò°¢6ö×ÆWFVEv÷&²†FFRƒ##bÂ"Â’Â'6ÖR"’À¢6ö×ÆWFVEv÷&²†FFRƒ##bÂ"Â’Â'6ÖR"’À¢Ð¢v—F‚6VÆbæ76W'E&—6W5&VvW‚…fÇVTW'&÷"Â'Væ—VR7F&ÆR÷&FW"¶W—2"“ ¢6Æ7VÆFUöGVU÷7FFR€¢'VÆR‚…F–ÖT–çFW'fÂƒbÂ&ÖöçF‡2"’Â’’Âv÷&²Â·ÒÂFFRƒ##bÂ2Â¢ ¢FVbFW7Eö6Æ7VÆF÷%÷&V¦V7G5ö–ç7FçG5ö–ç7FVEööeöÆö6ÅöFFW2‡6VÆb“ ¢v—F‚6VÆbæ76W'E&—6W5&VvW‚…fÇVTW'&÷"Â&Æö6Â6ÆVæF"FFR"“ ¢6Æ7VÆFUöGVU÷7FFR€¢'VÆR‚…F–ÖT–çFW'fÂƒbÂ&ÖöçF‡2"’Â’’À¢‚’Â·ÒÂFFWF–ÖRƒ##bÂ2ÂÂ"¢  ¦–bõöæÖUõòÓÒ%õöÖ–åõò# ¢Væ—GFW7BæÖ–â‚ 
+"""Boundary tests for the pure maintenance due-state calculator."""
+
+import unittest
+from datetime import date, datetime
+from decimal import Decimal
+
+from cya.maintenance.due_state import (
+    CompletedWork,
+    MaintenanceRule,
+    MeterReading,
+    StartingPoint,
+    TimeInterval,
+    UsageInterval,
+    calculate_due_state,
+)
+
+D = Decimal
+
+
+def reading(value: str, unit: str = "mi", on: date = date(2026, 3, 1)) -> MeterReading:
+    return MeterReading(D(value), unit, on)
+
+
+def rule(
+    intervals,
+    *,
+    start=date(2026, 1, 10),
+    start_readings=(),
+    fixed=False,
+    subject="vehicle",
+):
+    return MaintenanceRule(
+        subject,
+        StartingPoint(start, tuple(start_readings)),
+        tuple(intervals),
+        fixed,
+    )
+
+
+class DueStateTests(unittest.TestCase):
+    def test_ac59_distance_margin_and_threshold_override_date(self):
+        current = reading("44500")
+        result = calculate_due_state(
+            rule((TimeInterval(6, "months"), UsageInterval(D("5000"), "mi")),
+                 start_readings=(reading("40000", on=date(2026, 1, 10)),)),
+            (),
+            {"mi": current},
+            date(2026, 3, 1),
+        )
+        self.assertEqual(result.state, "due_soon")
+        self.assertEqual([part.state for part in result.parts], ["not_due", "due_soon"])
+        self.assertEqual(result.parts[1].reading_on, date(2026, 3, 1))
+
+        overdue = calculate_due_state(
+            rule((TimeInterval(6, "months"), UsageInterval(D("5000"), "mi")),
+                 start_readings=(reading("40000", on=date(2026, 1, 10)),)),
+            (),
+            {"mi": reading("45000")},
+            date(2026, 3, 1),
+        )
+        self.assertEqual(overdue.state, "overdue")
+        self.assertEqual(overdue.parts[0].state, "not_due")
+        self.assertEqual(overdue.parts[1].state, "overdue")
+
+    def test_rolling_time_counts_from_actual_completion_date(self):
+        result = calculate_due_state(
+            rule((TimeInterval(6, "months"),)),
+            [CompletedWork(date(2026, 8, 10), "work-1")],
+            {},
+            date(2026, 8, 10),
+        )
+        self.assertEqual(result.parts[0].due_on, date(2027, 2, 10))
+        self.assertEqual(result.parts[0].state, "not_due")
+
+    def test_first_fixed_calendar_date_is_one_interval_after_start(self):
+        result = calculate_due_state(
+            rule((TimeInterval(1, "months"),), fixed=True), (), {}, date(2026, 1, 10)
+        )
+        self.assertEqual(result.parts[0].due_on, date(2026, 2, 10))
+
+    def test_fixed_calendar_early_work_consumes_earliest_open_occurrence(self):
+        result = calculate_due_state(
+            rule((TimeInterval(1, "months"),), fixed=True),
+            [CompletedWork(date(2026, 1, 20), "work-1")],
+            {},
+            date(2026, 1, 20),
+        )
+        self.assertEqual(result.parts[0].due_on, date(2026, 3, 10))
+
+    def test_fixed_calendar_work_on_start_date_does_not_consume_a_slot(self):
+        result = calculate_due_state(
+            rule((TimeInterval(1, "months"),), fixed=True),
+            [CompletedWork(date(2026, 1, 10), "work-on-start")],
+            {},
+            date(2026, 1, 10),
+        )
+        self.assertEqual(result.parts[0].due_on, date(2026, 2, 10))
+
+    def test_rolling_and_usage_parts_still_count_work_on_start_date(self):
+        result = calculate_due_state(
+            rule(
+                (TimeInterval(1, "months"), UsageInterval(D("5000"), "mi")),
+                start_readings=(reading("40000", on=date(2026, 1, 10)),),
+            ),
+            [
+                CompletedWork(
+                    date(2026, 1, 10), "work-on-start", (reading("45000"),)
+                )
+            ],
+            {"mi": reading("45000")},
+            date(2026, 1, 10),
+        )
+        self.assertEqual(result.parts[0].due_on, date(2026, 2, 10))
+        self.assertEqual(result.parts[1].counted_from_value, D("45000"))
+        self.assertEqual(result.parts[1].state, "not_due")
+
+    def test_fixed_calendar_late_work_consumes_each_occurrence_through_done_date(self):
+        result = calculate_due_state(
+            rule((TimeInterval(1, "months"),), fixed=True),
+            [CompletedWork(date(2026, 5, 20), "work-1")],
+            {},
+            date(2026, 5, 20),
+        )
+        self.assertEqual(result.parts[0].due_on, date(2026, 6, 10))
+
+    def test_fixed_month_end_uses_original_anchor_without_clamp_drift(self):
+        result = calculate_due_state(
+            rule((TimeInterval(1, "months"),), start=date(2025, 1, 31), fixed=True),
+            [CompletedWork(date(2025, 2, 10), "work-1")],
+            {},
+            date(2025, 2, 10),
+        )
+        self.assertEqual(result.parts[0].due_on, date(2025, 3, 31))
+
+    def test_fixed_month_end_february_clamps_to_last_day(self):
+        non_leap = calculate_due_state(
+            rule((TimeInterval(1, "months"),), start=date(2025, 1, 31), fixed=True),
+            (), {}, date(2025, 1, 31)
+        )
+        leap = calculate_due_state(
+            rule((TimeInterval(1, "months"),), start=date(2024, 1, 31), fixed=True),
+            (), {}, date(2024, 1, 31)
+        )
+        self.assertEqual(non_leap.parts[0].due_on, date(2025, 2, 28))
+        self.assertEqual(leap.parts[0].due_on, date(2024, 2, 29))
+
+    def test_annual_february_29_clamps_in_non_leap_year(self):
+        result = calculate_due_state(
+            rule((TimeInterval(1, "years"),), start=date(2024, 2, 29)),
+            (), {}, date(2024, 2, 29)
+        )
+        self.assertEqual(result.parts[0].due_on, date(2025, 2, 28))
+
+    def test_fixed_calendar_uses_current_interval_from_original_anchor(self):
+        # Passing the current version's two-month interval replays work against its schedule.
+        result = calculate_due_state(
+            rule((TimeInterval(2, "months"),), fixed=True),
+            [CompletedWork(date(2026, 2, 10), "work-1")],
+            {},
+            date(2026, 2, 10),
+        )
+        self.assertEqual(result.parts[0].due_on, date(2026, 5, 10))
+
+    def test_monthly_margin_fallback_uses_actual_cycle_length_rounded_down(self):
+        result = calculate_due_state(
+            rule((TimeInterval(1, "days"),), start=date(2026, 1, 1)),
+            (), {}, date(2026, 1, 1), agency_time_margin_days=30
+        )
+        self.assertEqual(result.parts[0].warning_margin, D("0"))
+        self.assertEqual(result.state, "not_due")
+        due_day = calculate_due_state(
+            rule((TimeInterval(1, "days"),), start=date(2026, 1, 1)),
+            (), {}, date(2026, 1, 2), agency_time_margin_days=30
+        )
+        self.assertEqual(due_day.state, "due_soon")
+
+    def test_rule_time_margin_falls_back_for_short_calendar_month(self):
+        result = calculate_due_state(
+            rule(
+                (TimeInterval(1, "months", warning_margin_days=28),),
+                start=date(2025, 1, 31),
+            ),
+            (),
+            {},
+            date(2025, 2, 1),
+        )
+        self.assertEqual(result.parts[0].due_on, date(2025, 2, 28))
+        self.assertEqual(result.parts[0].warning_margin, D("14"))
+
+    def test_rule_usage_margin_falls_back_when_interval_is_not_longer(self):
+        result = calculate_due_state(
+            rule(
+                (UsageInterval(D("500"), "mi", D("500")),),
+                start_readings=(reading("40000"),),
+            ),
+            (),
+            {"mi": reading("40250")},
+            date(2026, 3, 1),
+        )
+        self.assertEqual(result.parts[0].warning_margin, D("250"))
+        self.assertEqual(result.state, "due_soon")
+
+    def test_calendar_date_boundary_around_dst_is_caller_local_date(self):
+        due_day = calculate_due_state(
+            rule((TimeInterval(1, "days"),), start=date(2026, 3, 7)),
+            (), {}, date(2026, 3, 8), agency_time_margin_days=0
+        )
+        following_local_day = calculate_due_state(
+            rule((TimeInterval(1, "days"),), start=date(2026, 3, 7)),
+            (), {}, date(2026, 3, 9), agency_time_margin_days=0
+        )
+        self.assertEqual(due_day.state, "due_soon")
+        self.assertEqual(following_local_day.state, "overdue")
+
+    def test_usage_exact_margin_is_due_soon_and_exact_threshold_is_overdue(self):
+        maintenance_rule = rule(
+            (UsageInterval(D("5000"), "mi"),),
+            start_readings=(reading("40000", on=date(2026, 1, 10)),),
+        )
+        margin = calculate_due_state(
+            maintenance_rule, (), {"mi": reading("44500")}, date(2026, 3, 1)
+        )
+        threshold = calculate_due_state(
+            maintenance_rule, (), {"mi": reading("45000")}, date(2026, 3, 1)
+        )
+        self.assertEqual(margin.state, "due_soon")
+        self.assertEqual(threshold.state, "overdue")
+
+    def test_usage_decimal_boundaries_are_exact(self):
+        result = calculate_due_state(
+            rule(
+                (UsageInterval(D("1.1"), "engine_hours", D("0.1")),),
+                start_readings=(reading("10.0", unit="engine_hours"),),
+            ),
+            (),
+            {"engine_hours": reading("11.0", unit="engine_hours")},
+            date(2026, 3, 1),
+        )
+        self.assertEqual(result.state, "due_soon")
+        self.assertEqual(result.parts[0].due_value, D("11.1"))
+
+    def test_usage_margin_fallback_keeps_half_interval_exact(self):
+        result = calculate_due_state(
+            rule(
+                (UsageInterval(D("10"), "engine_hours"),),
+                start_readings=(reading("10", unit="engine_hours"),),
+            ),
+            (),
+            {"engine_hours": reading("15", unit="engine_hours")},
+            date(2026, 3, 1),
+            agency_usage_margins={"engine_hours": D("25")},
+        )
+        self.assertEqual(result.parts[0].warning_margin, D("5"))
+        self.assertEqual(result.state, "due_soon")
+
+    def test_usage_equal_to_counted_from_is_known_with_zero_used(self):
+        result = calculate_due_state(
+            rule(
+                (UsageInterval(D("5000"), "mi"),),
+                start_readings=(reading("40000", on=date(2026, 1, 10)),),
+            ),
+            (),
+            {"mi": reading("40000")},
+            date(2026, 3, 1),
+        )
+        part = result.parts[0]
+        self.assertEqual(part.state, "not_due")
+        self.assertEqual(part.current_value - part.counted_from_value, D("0"))
+
+    def test_missing_latest_reading_is_unknown(self):
+        result = calculate_due_state(
+            rule((UsageInterval(D("5000"), "mi"),)),
+            (), {}, date(2026, 3, 1)
+        )
+        self.assertEqual(result.state, "unknown")
+        self.assertEqual(result.parts[0].unknown_reason, "starting_reading_missing")
+        self.assertTrue(result.parts[0].next_action)
+
+    def test_missing_effective_reading_with_known_start_is_unknown(self):
+        result = calculate_due_state(
+            rule(
+                (UsageInterval(D("5000"), "mi"),),
+                start_readings=(reading("40000"),),
+            ),
+            (), {}, date(2026, 3, 1)
+        )
+        self.assertEqual(result.parts[0].unknown_reason, "no_effective_reading")
+
+    def test_completion_without_reading_makes_usage_unknown_even_if_start_had_one(self):
+        result = calculate_due_state(
+            rule(
+                (UsageInterval(D("5000"), "mi"),),
+                start_readings=(reading("40000"),),
+            ),
+            [CompletedWork(date(2026, 2, 10), "work-1")],
+            {"mi": reading("42000")},
+            date(2026, 3, 1),
+        )
+        self.assertEqual(result.parts[0].unknown_reason, "completion_reading_missing")
+
+    def test_work_before_restart_point_does_not_change_counted_from_or_due_date(self):
+        result = calculate_due_state(
+            rule(
+                (TimeInterval(6, "months"), UsageInterval(D("5000"), "mi")),
+                start=date(2026, 3, 1),
+                start_readings=(reading("40000", on=date(2026, 3, 1)),),
+            ),
+            [
+                CompletedWork(
+                    date(2026, 2, 1),
+                    "posted-later",
+                    (reading("41000", on=date(2026, 2, 1)),),
+                )
+            ],
+            {"mi": reading("42000")},
+            date(2026, 3, 1),
+        )
+        self.assertEqual(result.parts[0].due_on, date(2026, 9, 1))
+        self.assertEqual(result.parts[1].counted_from_value, D("40000"))
+
+    def test_same_day_work_uses_stable_key_for_latest_completion(self):
+        result = calculate_due_state(
+            rule((UsageInterval(D("1000"), "mi"),)),
+            [
+                CompletedWork(date(2026, 2, 1), "b", (reading("45000"),)),
+                CompletedWork(date(2026, 2, 1), "a", (reading("43000"),)),
+            ],
+            {"mi": reading("45000")},
+            date(2026, 3, 1),
+            agency_usage_margins={"mi": D("100")},
+        )
+        self.assertEqual(result.parts[0].counted_from_value, D("45000"))
+        self.assertEqual(result.parts[0].state, "not_due")
+
+    def test_work_reading_is_selected_by_unit_and_mismatch_is_unknown(self):
+        mismatched_start = rule(
+            (UsageInterval(D("5000"), "mi"),),
+            start_readings=(reading("64000", unit="km"),),
+        )
+        result = calculate_due_state(
+            mismatched_start, (), {"mi": reading("65000")}, date(2026, 3, 1)
+        )
+        self.assertEqual(result.parts[0].unknown_reason, "unit_mismatch")
+
+        no_start_reading = calculate_due_state(
+            rule((UsageInterval(D("5000"), "mi"),)),
+            (),
+            {"km": reading("65000", unit="km")},
+            date(2026, 3, 1),
+        )
+        self.assertEqual(no_start_reading.parts[0].unknown_reason, "unit_mismatch")
+
+        mismatched_latest = calculate_due_state(
+            rule(
+                (UsageInterval(D("5000"), "mi"),),
+                start_readings=(reading("40000"),),
+            ),
+            (),
+            {"mi": reading("41000", unit="km")},
+            date(2026, 3, 1),
+        )
+        self.assertEqual(mismatched_latest.parts[0].unknown_reason, "unit_mismatch")
+
+    def test_lower_latest_reading_is_unknown_not_not_due(self):
+        result = calculate_due_state(
+            rule(
+                (UsageInterval(D("5000"), "mi"),),
+                start_readings=(reading("40000"),),
+            ),
+            (),
+            {"mi": reading("39999")},
+            date(2026, 3, 1),
+        )
+        self.assertEqual(result.parts[0].state, "unknown")
+        self.assertEqual(result.parts[0].unknown_reason, "reading_below_anchor")
+        self.assertEqual(result.parts[0].reading_on, date(2026, 3, 1))
+
+    def test_correction_and_void_recompute_from_effective_history(self):
+        maintenance_rule = rule(
+            (TimeInterval(6, "months"),),
+            start=date(2026, 1, 10),
+        )
+        original = CompletedWork(date(2026, 8, 10), "work-1")
+        corrected = CompletedWork(date(2026, 5, 10), "work-1-correction")
+        original_state = calculate_due_state(
+            maintenance_rule, [original], {}, date(2026, 8, 10)
+        )
+        corrected_state = calculate_due_state(
+            maintenance_rule, [corrected], {}, date(2026, 8, 10)
+        )
+        voided_state = calculate_due_state(maintenance_rule, [], {}, date(2026, 8, 10))
+        self.assertEqual(original_state.parts[0].due_on, date(2027, 2, 10))
+        self.assertEqual(corrected_state.parts[0].due_on, date(2026, 11, 10))
+        self.assertEqual(voided_state.parts[0].due_on, date(2026, 7, 10))
+
+    def test_aggregate_preserves_unknown_when_another_part_decides(self):
+        result = calculate_due_state(
+            rule(
+                (TimeInterval(1, "days"), UsageInterval(D("5000"), "mi")),
+                start=date(2026, 1, 1),
+            ),
+            (), {}, date(2026, 1, 2), agency_time_margin_days=0
+        )
+        self.assertEqual(result.state, "due_soon")
+        self.assertEqual([part.state for part in result.parts], ["due_soon", "unknown"])
+
+    def test_overdue_precedes_unknown_and_due_soon(self):
+        result = calculate_due_state(
+            rule(
+                (TimeInterval(1, "days"), UsageInterval(D("5000"), "mi")),
+                start=date(2026, 1, 1),
+            ),
+            (), {}, date(2026, 1, 3), agency_time_margin_days=0
+        )
+        self.assertEqual(result.state, "overdue")
+        self.assertEqual(result.parts[1].state, "unknown")
+
+    def test_equipment_rejects_usage_intervals(self):
+        with self.assertRaisesRegex(ValueError, "time intervals only"):
+            calculate_due_state(
+                rule((UsageInterval(D("100"), "mi"),), subject="equipment"),
+                (), {}, date(2026, 3, 1)
+            )
+
+    def test_future_work_does_not_change_due_state_as_of_today(self):
+        result = calculate_due_state(
+            rule((TimeInterval(6, "months"),)),
+            [CompletedWork(date(2026, 5, 10), "future")],
+            {},
+            date(2026, 3, 1),
+        )
+        self.assertEqual(result.parts[0].due_on, date(2026, 7, 10))
+
+    def test_same_day_work_requires_unique_stable_keys(self):
+        work = [
+            CompletedWork(date(2026, 2, 1), "same"),
+            CompletedWork(date(2026, 2, 1), "same"),
+        ]
+        with self.assertRaisesRegex(ValueError, "unique stable order keys"):
+            calculate_due_state(
+                rule((TimeInterval(6, "months"),)), work, {}, date(2026, 3, 1)
+            )
+
+    def test_calculator_rejects_instants_instead_of_local_dates(self):
+        with self.assertRaisesRegex(ValueError, "local calendar date"):
+            calculate_due_state(
+                rule((TimeInterval(6, "months"),)),
+                (), {}, datetime(2026, 3, 1, 12)
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
