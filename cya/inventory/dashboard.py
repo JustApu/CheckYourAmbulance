@@ -85,8 +85,7 @@ WIDGETS = (
         "recent_activity",
         "Recent activity",
         ("can_manage_destinations",),
-        "inventory-reports",
-        "report=user_activity&run=1",
+        "inventory-activity",
     ),
 )
 
@@ -205,11 +204,13 @@ def layout_controls(permissions, saved=None):
     """Return accessible position and visibility fields for every currently available widget."""
     layout = normalized_layout(permissions, saved)
     hidden = set(layout["hidden"])
+    defaults = {key: position for position, key in enumerate(available_widget_keys(permissions), start=1)}
     return tuple(
         {
             "widget": WIDGET_BY_KEY[key],
             "position": position,
             "hidden": key in hidden,
+            "default_position": defaults[key],
         }
         for position, key in enumerate(layout["order"], start=1)
     )

@@ -26,7 +26,7 @@ from cya.inventory.dashboard_preferences import get_layout, save_layout
 from cya.inventory.home_views import home, save_dashboard
 from cya.inventory.models import InventoryDashboardPreference
 from cya.inventory.registry import READABLE_WHILE_OFFBOARDING, VIEW_AS_READABLE
-from cya.inventory.reports import latest_user_activity
+from cya.inventory.activity_feed import events_for
 from cya.inventory.tests.test_catalog import CatalogCase
 from cya.routing.modules import INVENTORY, test_agency_modules
 
@@ -46,11 +46,11 @@ class DashboardLayoutTests(SimpleTestCase):
     def test_activity_preview_requires_the_existing_user_activity_report_permission(self):
         user = object()
         with (
-            patch("cya.inventory.reports.available_reports", return_value={}),
-            patch("cya.inventory.reports.AuditEvent") as audit_event_model,
+            patch("cya.inventory.activity_feed.reports.available_reports", return_value={}),
+            patch("cya.inventory.activity_feed.reports._user_activity_queryset") as query,
         ):
-            self.assertEqual(latest_user_activity(user), ())
-        audit_event_model.objects.filter.assert_not_called()
+            self.assertEqual(events_for(user, preview=True), ((), False))
+        query.assert_not_called()
 
     def test_quick_actions_follow_the_existing_page_permissions(self):
         self.assertEqual(
@@ -102,7 +102,7 @@ class DashboardLayoutTests(SimpleTestCase):
         widget = WIDGET_BY_KEY["recent_activity"]
         self.assertEqual(
             (widget.url_name, widget.url_query),
-            ("inventory-reports", "report=user_activity&run=1"),
+            ("inventory-activity", None),
         )
         self.assertNotIn("recent_activity", available_widget_keys({"can_view_stock": True}))
         self.assertIn("recent_activity", available_widget_keys({"can_manage_destinations": True}))
@@ -271,6 +271,10 @@ class DashboardLayoutTests(SimpleTestCase):
                 ("expiry", 1, False),
                 ("stock_levels", 2, True),
             ],
+        )
+        self.assertEqual(
+            [(row["widget"].key, row["default_position"]) for row in controls],
+            [("expiry", 2), ("stock_levels", 1)],
         )
 
 

@@ -19,6 +19,7 @@ from types import MappingProxyType
 ROUTES = frozenset(
     {
         "inventory-home",
+        "inventory-activity",
         "inventory-dashboard-save",  # issue #603: POST-only owner preference command
         # Location history is readable as the target user; the management view refuses every
         # mutation under view-as and offboarding through the request effect guard.
@@ -175,6 +176,7 @@ VIEW_AS_READABLE = frozenset(
         # Reports (SPEC 10.12 IRP-3, issue #604) are read-only and filtered by the target
         # user's permissions; exports and saved-definition writes are refused downloads/writes.
         "inventory-reports",
+        "inventory-activity",
         # The stock page (SPEC 10.7 LOT-2 to LOT-4, issue #585) is read-only and shows only the
         # locations where the target user may view stock.
         "inventory-stock",
@@ -278,6 +280,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         # Exports remain readable while offboarding so the agency can take its records.
         "inventory-export",
         "inventory-reports",
+        "inventory-activity",
         "inventory-report-export",
         "inventory-catalog",
         "inventory-catalog-item",
