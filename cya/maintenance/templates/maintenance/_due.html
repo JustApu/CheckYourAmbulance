@@ -1,0 +1,1 @@
+{% for part in row.parts %}<p>{% if row.parts|length > 1 %}<strong>{{ part.label }}:</strong> {% endif %}{% if part.unknown %}{{ part.unknown }}{% elif part.due_on %}due {{ part.due_on|date:"M j, Y" }}{% else %}due at {{ part.due_at }}{% endif %}{% if part.reading %} Latest reading {{ part.reading }} on {{ part.reading_on|date:"M j, Y" }}.{% endif %}</p>{% endfor %}

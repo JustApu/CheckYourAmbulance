@@ -1,0 +1,15 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{{ back }}">Templates and warnings</a> · {{ interval }}</p>
+{% include "maintenance/_messages.html" %}
+{% if fleet %}
+<form method="get" action="{{ form_url }}" class="admin-form">
+  <input type="hidden" name="choose" value="1">
+  <fieldset>
+    <legend>Vehicles, up to {{ limit }}</legend>
+    {% for vehicle in fleet %}<p><label><input type="checkbox" name="vehicle" value="{{ vehicle.pk }}"> {{ vehicle.display_name }}{% if vehicle.number %} ({{ vehicle.number }}){% endif %}</label></p>{% endfor %}
+  </fieldset>
+  <p><button type="submit" class="button primary">Continue</button> <a class="button" href="{{ back }}">Cancel</a></p>
+</form>
+{% else %}{% include "shell/empty_state.html" with message="No active vehicles." %}{% endif %}
+{% endblock %}

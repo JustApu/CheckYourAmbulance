@@ -1,0 +1,21 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{% url 'vehicle-maintenance-vehicles' %}">All vehicles</a>{% if vehicle.number %} · Number {{ vehicle.number }}{% endif %}</p>
+{% if not vehicle.active %}<p>This vehicle is inactive, so its rules are not listed as due. They count again when it is active.</p>{% endif %}
+<dl>
+  <dt>Odometer</dt><dd>{% if latest.odometer %}{{ latest.odometer.text }}, {{ latest.odometer.at|date:"M j, Y" }}{% else %}No reading yet{% endif %}</dd>
+  <dt>Engine hours</dt><dd>{% if latest.hours %}{{ latest.hours.text }}, {{ latest.hours.at|date:"M j, Y" }}{% else %}No reading yet{% endif %}</dd>
+</dl>
+<h2>Rules</h2>
+{% if rows %}
+<div class="table-scroll" role="region" aria-label="Rules" tabindex="0">
+<table aria-label="Rules">
+  <thead><tr><th scope="col">State</th><th scope="col">Rule</th><th scope="col">Due</th></tr></thead>
+  <tbody>{% for row in rows %}<tr><td><span class="pill pill-{{ row.tone }}">{{ row.label }}</span></td><td><a href="{% url 'vehicle-maintenance-rule' row.rule_id %}">{{ row.name }}</a><br>{{ row.interval }}</td><td>{% include "maintenance/_due.html" %}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+{% else %}<p>No active rules.</p>{% endif %}
+{% if can_manage_rules %}<p><a class="button{% if not rows %} primary{% endif %}" href="{% url 'vehicle-maintenance-rule-new' vehicle.pk %}">Add a rule</a></p>{% endif %}
+{% if ended %}<h2>Ended rules</h2>
+<ul>{% for row in ended %}<li><a href="{% url 'vehicle-maintenance-rule' row.rule_id %}">{{ row.name }}</a>: {{ row.interval }}</li>{% endfor %}</ul>{% endif %}
+{% endblock %}

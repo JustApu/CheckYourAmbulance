@@ -1,0 +1,56 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{{ back }}">{{ back_label }}</a>{% if vehicle and vehicle.display_name != back_label %} · {{ vehicle.display_name }}{% endif %}</p>
+{% include "maintenance/_messages.html" %}
+{% if template %}<p>Rules already made from this template do not change.</p>{% endif %}
+<form method="post" class="admin-form">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  {% if revision is not None %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
+  <p><label for="name">Name</label><br><input id="name" name="name" value="{{ form.name }}" maxlength="120" required{% if error_field == "name" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+  <p><label for="instructions">Instructions (optional)</label><br><textarea id="instructions" name="instructions" rows="3">{{ form.instructions }}</textarea></p>
+  <h2>When it is due</h2>
+  <p>{% if usage %}Fill in one or more. The one reached first decides.{% else %}How often the work is done.{% endif %}</p>
+  <fieldset>
+    <legend>Time</legend>
+    <p><label for="time_amount">Every</label><br><input id="time_amount" name="time_amount" value="{{ form.time_amount }}" inputmode="numeric" size="8"{% if not usage %} required{% endif %}{% if error_field == "time_amount" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+    <p><label for="time_unit">Unit of time</label><br><select id="time_unit" name="time_unit">{% for key, label in time_units %}<option value="{{ key }}"{% if form.time_unit == key or not form.time_unit and key == "months" %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="time_margin_days">Warn this many days before (optional)</label><br><input id="time_margin_days" name="time_margin_days" value="{{ form.time_margin_days }}" inputmode="numeric" size="8" aria-describedby="{% if error_field == "time_margin_days" %}form-error {% endif %}margin-help"{% if error_field == "time_margin_days" %} aria-invalid="true"{% endif %}></p>
+    <p><label><input type="checkbox" name="fixed_calendar" value="1"{% if form.fixed_calendar %} checked{% endif %}{% if error_field == "fixed_calendar" %} aria-invalid="true" aria-describedby="form-error"{% endif %}> Keep to planned dates, even when the work is done early or late</label></p>
+  </fieldset>
+  {% if usage %}
+  <fieldset>
+    <legend>Distance</legend>
+    <p><label for="distance_amount">Every</label><br><input id="distance_amount" name="distance_amount" value="{{ form.distance_amount }}" inputmode="decimal" size="12"{% if error_field == "distance_amount" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+    <p><label for="distance_unit">Unit of distance</label><br><select id="distance_unit" name="distance_unit">{% for key, label in distance_units %}<option value="{{ key }}"{% if form.distance_unit == key %} selected{% endif %}>{{ label|capfirst }}</option>{% endfor %}</select></p>
+    <p><label for="distance_margin">Warn this distance before (optional)</label><br><input id="distance_margin" name="distance_margin" value="{{ form.distance_margin }}" inputmode="decimal" size="12" aria-describedby="{% if error_field == "distance_margin" %}form-error {% endif %}margin-help"{% if error_field == "distance_margin" %} aria-invalid="true"{% endif %}></p>
+  </fieldset>
+  <fieldset>
+    <legend>Engine hours</legend>
+    <p><label for="hours_amount">Every</label><br><input id="hours_amount" name="hours_amount" value="{{ form.hours_amount }}" inputmode="decimal" size="12"{% if error_field == "hours_amount" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+    <p><label for="hours_margin">Warn this many engine hours before (optional)</label><br><input id="hours_margin" name="hours_margin" value="{{ form.hours_margin }}" inputmode="decimal" size="12" aria-describedby="{% if error_field == "hours_margin" %}form-error {% endif %}margin-help"{% if error_field == "hours_margin" %} aria-invalid="true"{% endif %}></p>
+  </fieldset>
+  {% endif %}
+  <p id="margin-help">Leave a warning empty to use the agency's.</p>
+  {% if starting %}
+  <h2>What it counts from</h2>
+  <p>Enter when the work was last done. If that is not known, choose a date to count from.</p>
+  <p><label for="start_on">Date</label><br><input id="start_on" type="date" name="start_on" value="{{ form.start_on }}" min="1900-01-01" max="2199-12-31" required{% if error_field == "start_on" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+  <p><label for="start_odometer">Odometer then, if there is a distance</label><br><input id="start_odometer" name="start_odometer" value="{{ form.start_odometer }}" inputmode="decimal" size="12" aria-describedby="{% if error_field == "start_odometer" %}form-error {% endif %}odometer-help"{% if error_field == "start_odometer" %} aria-invalid="true"{% endif %}><br><span id="odometer-help">Without it, the distance is Unknown until the work is recorded with a reading.{% if latest.odometer %} Latest: {{ latest.odometer.text }}, {{ latest.odometer.at|date:"M j, Y" }}.{% endif %}</span></p>
+  <p><label for="start_hours">Engine hours then, if they are part of the rule</label><br><input id="start_hours" name="start_hours" value="{{ form.start_hours }}" inputmode="decimal" size="12"{% if latest.hours %} aria-describedby="{% if error_field == "start_hours" %}form-error {% endif %}hours-help"{% elif error_field == "start_hours" %} aria-describedby="form-error"{% endif %}{% if error_field == "start_hours" %} aria-invalid="true"{% endif %}>{% if latest.hours %}<br><span id="hours-help">Latest: {{ latest.hours.text }}, {{ latest.hours.at|date:"M j, Y" }}.</span>{% endif %}</p>
+  {% endif %}
+  <p><button type="submit" class="button primary">{{ submit }}</button> <a class="button" href="{{ back }}">Cancel</a></p>
+</form>
+{% if template %}
+<h2 id="active-heading">{% if template.active %}Stop using this template{% else %}Use this template again{% endif %}</h2>
+<form method="post" aria-labelledby="active-heading">
+  {% csrf_token %}
+  <input type="hidden" name="stage" value="active">
+  <input type="hidden" name="active" value="{% if template.active %}0{% else %}1{% endif %}">
+  <input type="hidden" name="operation_id" value="{{ active_operation_id }}">
+  <input type="hidden" name="revision" value="{{ template.revision }}">
+  <p>{% if template.active %}It can no longer be applied. Rules made from it stay.{% else %}It can be applied again.{% endif %}</p>
+  <p><button type="submit" class="button">{% if template.active %}Stop using it{% else %}Use it again{% endif %}</button></p>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{% url 'vehicle-maintenance-vehicle' vehicle.pk %}">{{ vehicle.display_name }}</a></p>
+{% include "maintenance/_messages.html" %}
+<p><span class="pill pill-{{ row.tone }}">{{ row.label }}</span></p>
+{% include "maintenance/_due.html" %}
+{% if not vehicle.active %}<p>The vehicle is inactive, so this rule is not listed as due.</p>{% endif %}
+<dl>
+  <dt>Interval</dt><dd>{{ row.interval }}</dd>
+  {% if version.time_amount %}<dt>Dates</dt><dd>{% if version.fixed_calendar %}Planned dates that do not move{% else %}Counted from when the work was last done{% endif %}</dd>{% endif %}
+  {% if version.instructions %}<dt>Instructions</dt><dd>{{ version.instructions|linebreaksbr }}</dd>{% endif %}
+</dl>
+{% if can_manage_rules %}<p><a class="button" href="{% url 'vehicle-maintenance-rule-change' version.rule_id %}">{% if version.active %}Change{% else %}Restart{% endif %}</a></p>{% endif %}
+<h2>History</h2>
+<div class="table-scroll" role="region" aria-label="History" tabindex="0">
+<table aria-label="History">
+  <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th><th scope="col">Said</th><th scope="col">Counted from</th></tr></thead>
+  <tbody>{% for entry in history %}<tr><td>{{ entry.version.recorded_at|date:"M j, Y H:i" }}</td><td>{{ entry.event }}{% if entry.version.reason %}: {{ entry.version.reason }}{% endif %}</td><td>{{ entry.who }}</td><td>{{ entry.version.name }}. {{ entry.interval }}</td><td>{{ entry.version.start_on|date:"M j, Y" }}{% if entry.start_odometer %}, {{ entry.start_odometer }}{% endif %}{% if entry.start_hours %}, {{ entry.start_hours }}{% endif %}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+{% if can_manage_rules and version.active %}
+<h2 id="end-heading">End this rule</h2>
+<form method="post" action="{% url 'vehicle-maintenance-rule' version.rule_id %}" class="admin-form" aria-labelledby="end-heading">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="revision" value="{{ version.revision }}">
+  <p>It is no longer due. Its history stays, and it can be restarted.</p>
+  <p><label for="reason">Reason</label><br><input id="reason" name="reason" value="{{ reason }}" maxlength="500" required{% if error_field == "reason" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+  <p><button type="submit" class="button">End the rule</button></p>
+</form>
+{% endif %}
+{% endblock %}

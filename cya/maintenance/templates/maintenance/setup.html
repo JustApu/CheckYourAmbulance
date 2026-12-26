@@ -1,0 +1,29 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% include "maintenance/_messages.html" %}
+<h2>Templates</h2>
+{% if templates %}
+<div class="table-scroll" role="region" aria-label="Templates" tabindex="0">
+<table aria-label="Templates">
+  <thead><tr><th scope="col">Template</th><th scope="col">Interval</th><th scope="col">In use</th>{% if usage %}<th scope="col">Apply</th>{% endif %}</tr></thead>
+  <tbody>{% for item in templates %}<tr><td><a href="{{ item.url }}">{{ item.row.name }}</a></td><td>{{ item.interval }}</td><td>{% if item.row.active %}Yes{% else %}No{% endif %}</td>{% if usage %}<td>{% if item.apply_url %}<a class="button" href="{{ item.apply_url }}" aria-label="Apply {{ item.row.name }} to vehicles">Apply to vehicles</a>{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody>
+</table>
+</div>
+{% else %}<p>No templates yet. A template describes work that several {% if usage %}vehicles{% else %}pieces of equipment{% endif %} need, for example {% if usage %}an oil change every 6 months or 5,000 miles{% else %}a yearly inspection{% endif %}.</p>{% endif %}
+<p><a class="button{% if not templates %} primary{% endif %}" href="{{ new_url }}">Add a template</a></p>
+<h2 id="warnings-heading">Warnings</h2>
+<p>A rule shows Due soon from this long before it is due, unless the rule has its own warning. For a shorter interval, half of it is used.</p>
+<form method="post" class="admin-form" aria-labelledby="warnings-heading">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="revision" value="{{ revision }}">
+  <p><label for="time_margin_days">Days</label><br><input id="time_margin_days" name="time_margin_days" value="{{ margins.time_margin_days }}" inputmode="numeric" size="8" required{% if error_field == "time_margin_days" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+  {% if usage %}
+  <p><label for="margin_mi">Miles</label><br><input id="margin_mi" name="margin_mi" value="{{ margins.margin_mi }}" inputmode="decimal" size="12" required{% if error_field == "margin_mi" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+  <p><label for="margin_km">Kilometers</label><br><input id="margin_km" name="margin_km" value="{{ margins.margin_km }}" inputmode="decimal" size="12" required{% if error_field == "margin_km" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+  <p><label for="margin_hours">Engine hours</label><br><input id="margin_hours" name="margin_hours" value="{{ margins.margin_hours }}" inputmode="decimal" size="12" required{% if error_field == "margin_hours" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+  {% endif %}
+  <p><button type="submit" class="button">Save warnings</button></p>
+</form>
+{% if can_manage_access %}<p><a href="{% url 'maintenance-access' %}">Choose who may do what</a></p>{% endif %}
+{% endblock %}
