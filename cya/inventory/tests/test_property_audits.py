@@ -763,7 +763,7 @@ class AuditPageTests(AuditCase):
 
     @requires_module("vehicle_checks")
     def test_a_finding_on_another_vehicle_is_recorded_from_the_page(self):
-        from cya.checklists.models import Vehicle
+        from cya.vehicle_checks.testing import Vehicle
 
         vehicle = Vehicle.objects.create(organization=self.org, display_name="Synthetic M9")
         audit_id = self.open({"home_location_id": self.station})

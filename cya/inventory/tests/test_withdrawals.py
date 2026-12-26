@@ -261,7 +261,7 @@ class WithdrawalCommandTests(WithdrawalCase):
         self.assertEqual(self.checklist_row_counts(), checklist_rows)
 
     def checklist_row_counts(self):
-        from cya.deficiencies.models import Deficiency
+        from cya.vehicle_checks.testing import Deficiency
 
         return (Deficiency.objects.count(),)
 

@@ -324,7 +324,7 @@ class DiscrepancyCommandTests(DiscrepancyCase):
 
     @requires_module("vehicle_checks")
     def test_a_discrepancy_is_not_a_deficiency_and_has_no_deadline(self):
-        from cya.deficiencies.models import Deficiency
+        from cya.vehicle_checks.testing import Deficiency
 
         before = Deficiency.objects.count()
         discrepancy_id = self.open()

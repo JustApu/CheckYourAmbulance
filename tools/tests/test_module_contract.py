@@ -211,27 +211,6 @@ class EdgeScannerTests(unittest.TestCase):
         write(self.root, "cya/checklists/models.py")
         write(self.root, "cya/checklists/migrations/0001_initial.py")
         write(self.root, "cya/checklists/templates/checklists/base.html")
-        # Create a minimal testing module for checklists
-        # First create the support.py with ChecklistCase
-        write(self.root, "cya/checklists/tests/__init__.py")
-        write(
-            self.root,
-            "cya/checklists/tests/support.py",
-            """
-from cya.testing.agency_case import AgencyCase
-
-class ChecklistCase(AgencyCase):
-    pass
-""",
-        )
-        write(
-            self.root,
-            "cya/checklists/testing.py",
-            """
-from cya.checklists.tests.support import ChecklistCase
-__all__ = ('ChecklistCase',)
-""",
-        )
         write(self.root, "cya/inventory/templates/inventory/page.html")
         self.owners = {
             "core": ("cya/core/",),
@@ -729,66 +708,50 @@ __all__ = ('ChecklistCase',)
         )
     }
 
-    def test_a_module_test_imports_from_public_testing_module_are_accepted(self):
-        # Test files can import from the target module's .testing public surface
-        _path, _source = (
-            "cya/inventory/tests/test_x.py",
-            "from cya.checklists.testing import ChecklistCase\n",
-        )
-        # Create the testing modules
-        write(self.root, "cya/checklists/__init__.py")
-        write(
-            self.root,
-            "cya/checklists/testing.py",
-            "from cya.checklists.tests.support import ChecklistCase\n__all__ = ('ChecklistCase',)\n",
-        )
-        write(self.root, "cya/checklists/tests/__init__.py")
-        write(
-            self.root,
-            "cya/checklists/tests/support.py",
-            """
-from cya.testing.agency_case import AgencyCase
-class ChecklistCase(AgencyCase):
-    pass
-""",
-        )
-        write(self.root, "cya/vehicle_checks/__init__.py")
-        write(self.root, "cya/vehicle_checks/facade.py")
-        write(self.root, "cya/vehicle_checks/registry.py", "ROUTES = ()\n")
-        write(self.root, "cya/vehicle_checks/stock.py")
-        # Create manifests with testing modules in paths
-        owners = {
-            "core": ("cya/",),
-            "shared": ("cya/deficiencies/photo_purge.py",),
-            "inventory": ("cya/inventory/",),
-            "vehicle_checks": (
-                "cya/vehicle_checks/",
-                "cya/checklists/",
-                "cya/checklists/testing.py",
-            ),
-        }
-        manifests = [
-            {
-                "key": "inventory",
-                "uses": {"vehicle_checks": ()},
-                "integration_tests": (),
-            },
-            {"key": "vehicle_checks", "uses": {}, "integration_tests": ()},
-        ]
-        edges = scan_edges(self.root, owners)
-        failures = check_edges(edges, owners, manifests)
-        self.assertEqual(failures, ())
+    def test_a_module_test_uses_the_public_faces_or_the_test_support(self):
+        # Documented rule (docs/modules.md, "Public test-support surface"; issue #759).
+        path = "cya/inventory/tests/test_x.py"
+        for source in (
+            "from cya.vehicle_checks.testing import Vehicle\n",
+            "import cya.vehicle_checks.testing\n",
+            "from cya.vehicle_checks.facade import vehicle\n",
+            "from importlib import import_module\nimport_module('cya.vehicle_checks.testing')\n",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.module_failures(source, path=path), ())
+                failures = self.module_failures(source, path=path, uses=False)
+                self.assertEqual(
+                    {reason for _edge, reason in failures},
+                    {"cross-owner dependency is not declared"},
+                )
 
-    def test_a_module_test_imports_from_shared_testing_are_accepted(self):
-        # Test files can import from shared testing utilities (cya.testing)
-        path, source = (
-            "cya/inventory/tests/test_x.py",
-            "from cya.testing.agency import make_org\n",
-        )
-        failures = self.module_failures(source, path=path)
-        # This should be accepted because cya.testing is shared, not cross-module
-        # But it still needs the uses declaration for the shared path
-        self.assertEqual(failures, ())
+    def test_a_module_test_cannot_import_private_code_even_with_uses(self):
+        path = "cya/inventory/tests/test_x.py"
+        for source in (
+            "from cya.checklists.models import Vehicle\n",
+            "from cya.checklists.tests.support import ChecklistCase\n",
+            "from cya.vehicle_checks.tests.testing import helper\n",
+            "from cya.vehicle_checks.testing_private import helper\n",
+            # The surface is one per module, not one per app inside it.
+            "from cya.checklists.testing import ChecklistCase\n",
+            "from importlib import import_module\nimport_module('cya.checklists.models')\n",
+        ):
+            with self.subTest(source=source):
+                failures = self.module_failures(source, path=path)
+                self.assertEqual(
+                    {reason for _edge, reason in failures},
+                    {"test import bypasses the public test support"},
+                )
+
+    def test_runtime_code_cannot_import_the_test_support(self):
+        source = "from cya.vehicle_checks.testing import Vehicle\n"
+        for path, reason in (
+            ("cya/inventory/source.py", "module import bypasses facade"),
+            ("cya/core/source.py", "core module import bypasses registry"),
+        ):
+            with self.subTest(path=path):
+                failures = self.module_failures(source, path=path)
+                self.assertEqual({found for _edge, found in failures}, {reason})
 
     def test_a_public_import_between_modules_needs_the_uses_declaration(self):
         source = "from cya.vehicle_checks.facade import vehicle\n"

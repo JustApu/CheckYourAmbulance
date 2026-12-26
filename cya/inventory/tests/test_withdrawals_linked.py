@@ -83,14 +83,15 @@ class LinkedCase(RestockingCase):
 
     def problem_records(self, deficiency):
         """Everything about the problem that a linked withdrawal must leave alone (INT-4)."""
-        from cya.checks.models import CheckObligationLink, CheckRecord
-        from cya.deficiencies.models import (
+        from cya.vehicle_checks.testing import (
+            CheckObligationLink,
+            CheckRecord,
             Deficiency,
             DeficiencyEvent,
             DeficiencyEvidence,
             DeficiencyProjection,
+            Obligation,
         )
-        from cya.obligations.models import Obligation
 
         projection = DeficiencyProjection.objects.get(deficiency=deficiency)
         return {

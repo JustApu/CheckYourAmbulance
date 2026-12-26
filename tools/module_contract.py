@@ -954,28 +954,6 @@ def _label_covers(labels, name):
     return any(name == label or name.startswith(f"{label}.") for label in labels)
 
 
-def _is_testing_import(edge):
-    """Whether the import is from the target module's .testing public surface.
-
-    Test files can only import from cya.<module>.testing (e.g., cya.checklists.testing),
-    not from cya.testing (shared testing) or cya.<module>.tests (private).
-    """
-    # Must be from cya.<module>.testing pattern (e.g., cya.checklists.testing)
-    # or cya.<module>.testing.<something> (e.g., cya.checklists.testing.ChecklistCase)
-    if not edge.import_path.startswith("cya."):
-        return False
-    # Check for module.testing pattern (not cya.testing which is shared)
-    parts = edge.import_path.split(".")
-    if len(parts) >= 2:
-        # cya.module.testing or cya.module.testing.something
-        # Must be exactly cya.X.testing or cya.X.testing.Y (not cya.X.tests.testing)
-        if len(parts) == 2 and parts[1] == "testing":
-            return True
-        if len(parts) >= 3 and parts[-2] == "testing" and parts[-1] != "testing":
-            return True
-    return False
-
-
 def _is_public_module_import(edge, target_owner, faces):
     """Whether an import names one of the target module's public faces, not its bare package."""
     return edge.import_path in {f"cya.{target_owner}.{face}" for face in faces}
@@ -1169,20 +1147,17 @@ def check_edges(
                     declared or source_owner not in module_owners
                 )
             elif source_owner in module_owners and target_owner in module_owners:
-                # Test files can import from the target's .testing module, public facade, registry, or any module (for backward compatibility)
-                if _is_test_path(edge.source):
-                    public = edge.kind in {"import", "dotted-string"} and _is_public_module_import(
-                        edge, target_owner, ("facade", "registry")
+                # A test may also use the provider's public test support (issue #759); runtime code may not.
+                covered = declared and (
+                    public
+                    or (
+                        _is_test_path(edge.source)
+                        and edge.kind in {"import", "dotted-string"}
+                        and _is_public_module_import(edge, target_owner, ("testing",))
                     )
-                    covered = declared and (
-                        _is_testing_import(edge)
-                        or public
-                        or edge.kind in SCHEMA_KINDS
-                        # Also allow private imports for backward compatibility until migration is complete
-                        or edge.kind in {"import", "dotted-string"}
-                    )
-                else:
-                    covered = declared and (public or _is_test_path(edge.source))
+                )
+                if declared and not covered and _is_test_path(edge.source):
+                    reason = "test import bypasses the public test support"
             else:
                 covered = (
                     (public and source_owner not in {"core"} | module_owners)
@@ -1196,7 +1171,7 @@ def check_edges(
                         )
                     )
                 )
-            if not covered:
+            if not covered and reason is None:
                 reason = "cross-owner dependency is not declared"
         if reason is not None and not any(
             _matches_exception(edge, exception) for exception in transitional_exceptions

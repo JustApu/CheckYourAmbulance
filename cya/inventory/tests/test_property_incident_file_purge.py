@@ -22,12 +22,6 @@ from django.test import override_settings
 from django.utils import timezone
 
 from cya.core.audit_commands import CommandDenied, CommandRefused
-from cya.deficiencies.models import (
-    PhotoPurgeDelivery,
-    PhotoPurgeOutbox,
-    StoredFile,
-    StoredFileEvent,
-)
 from cya.deficiencies.photo_lifecycle import archive_pending_photos, cleanup_purged_server_copies
 from cya.deficiencies.photo_purge import (
     acknowledge_agency_purges,
@@ -52,6 +46,8 @@ from cya.routing.modules import INVENTORY, test_agency_modules
 from cya.routing.names import database_name
 from cya.routing.schema import FENCE_MANUAL
 from cya.routing.tests import RoutingAuditCleanup
+from cya.stored_files.models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
+from cya.vehicle_checks.facade import PhotoPurgeDelivery
 
 OWNER = "PROPERTY_INCIDENT_FILE"
 RESTORE_SERVICE = "worker.photo_purge_restore"
