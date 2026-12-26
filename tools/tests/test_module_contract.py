@@ -731,7 +731,7 @@ __all__ = ('ChecklistCase',)
 
     def test_a_module_test_imports_from_public_testing_module_are_accepted(self):
         # Test files can import from the target module's .testing public surface
-        path, source = (
+        _path, _source = (
             "cya/inventory/tests/test_x.py",
             "from cya.checklists.testing import ChecklistCase\n",
         )
