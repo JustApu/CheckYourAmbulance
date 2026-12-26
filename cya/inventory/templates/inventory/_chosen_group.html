@@ -1,0 +1,2 @@
+{% if line.group %}<p><input type="hidden" name="line-{{ index }}-group_for" value="{{ line.group_for }}"><input id="line-{{ index }}-group" name="line-{{ index }}-group" type="checkbox" value="{{ line.group }}" checked aria-describedby="line-{{ index }}-group-hint"> <label for="line-{{ index }}-group">Take it all from this stock: {{ line.group_label }}</label></p>
+<p id="line-{{ index }}-group-hint" class="hint">Clear this to use the suggestion: first expiring first, then first received first.</p>{% endif %}

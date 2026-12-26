@@ -34,6 +34,7 @@ from cya.inventory import assignment as assignments
 from cya.inventory import conditions, confirmation_views, costs, recovery, stock
 from cya.inventory import property as assets
 from cya.inventory.catalog_views import _context, _operation_id, _run, history_offset, history_page
+from cya.inventory.item_labels import item_label
 from cya.inventory.models import (
     MAX_RETURN_POLICY_DAYS,
     CatalogItem,
@@ -41,6 +42,7 @@ from cya.inventory.models import (
     PropertyAssignmentEvent,
     Recipient,
 )
+from cya.inventory.person_links import holds_visible, person_links, visible_assignments
 from cya.inventory.property_views import STATUS_LABELS, _forbidden, _homes, _locations, _require
 from cya.routing.modules import INVENTORY, require_module
 from cya.vehicle_checks.facade import vehicle_labels
@@ -205,10 +207,7 @@ def subject_text(assignment):
     """What was assigned, in words: an asset's ID, or a quantity of an item."""
     if assignment.asset_id is not None:
         return assignment.asset.asset_tag
-    name = assignment.item.name
-    if assignment.variant_id is not None:
-        name = f"{name}, {assignment.variant.internal_id}"
-    return f"{assignment.quantity:,} of {name}"
+    return f"{assignment.quantity:,} of {item_label(assignment)}"
 
 
 def with_value(assignment, access, cache):
@@ -357,7 +356,10 @@ def assignment_detail(request, assignment_id):
         condition_choices = (
             [] if row.is_quantity else list(conditions.active_conditions(user.organization_id))
         )
-        recipient_page = row.recipient_id is not None
+        # Once nothing visible is left with them, their page reads as not found (IAZ-5).
+        recipient_page = row.recipient_id is not None and holds_visible(
+            user, access, row.recipient_id
+        )
         confirmation = confirmation_views.panel(user, row, returned=row.returned)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("property assignment unavailable (%s)", type(failure).__name__)
@@ -477,11 +479,7 @@ def recipient_property(request, recipient_id):
             raise Http404
         rows = []
         cache = {}
-        for row in assignments.assignments_of(user, recipient_ids=[recipient.pk]).order_by(
-            "asset__asset_tag", "item__name", "id"
-        ):
-            if not access.allows("property", subject_place(row)):
-                continue
+        for row in visible_assignments(user, access, recipient.pk):
             rows.append(with_value(terms(row, assignments.latest_event(row)), access, cache))
             if len(rows) >= CHOICE_LIMIT:
                 break
@@ -498,6 +496,7 @@ def recipient_property(request, recipient_id):
             recovery.outstanding_after(row.current) for row in rows
         )
         today = stock.agency_today(user.organization)
+        links = person_links(user, access, recipient, "inventory-recipient-property")
     except ValueError:
         raise Http404 from None
     except (DatabaseError, AuthorizationUnavailable) as failure:
@@ -512,6 +511,7 @@ def recipient_property(request, recipient_id):
         template,
         {
             "title": f"What {recipient.name} has",
+            "person_links": links,
             "recipient": recipient,
             "assignments": rows,
             "total": total if valued else None,

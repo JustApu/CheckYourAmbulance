@@ -16,14 +16,14 @@
 </section>
 <section class="panel" aria-labelledby="backdating-change">
   <h2 id="backdating-change">Change the window</h2>
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="revision" value="{{ revision }}">
     <p><label for="backdating-hours">Window in hours (0 to {{ max_hours }})</label>
        <input id="backdating-hours" name="window_hours" value="{% if entered is not None %}{{ entered }}{% else %}{{ hours }}{% endif %}" inputmode="numeric" required aria-describedby="backdating-hours-help"></p>
     <p id="backdating-hours-help">Enter 0 to allow no backdating without the override. 24 hours is one day; {{ max_hours }} hours is 30 days.</p>
-    <p><button type="submit">Save window</button></p>
+    <p><button class="button" type="submit">Save window</button></p>
   </form>
 </section>
 <section class="panel" aria-labelledby="backdating-history">

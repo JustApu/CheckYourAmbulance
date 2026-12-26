@@ -26,6 +26,7 @@ from cya.core.audit_commands import CommandRefused
 from cya.inventory import entitlements, stock
 from cya.inventory.assignment_views import KIND_LABELS
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import ItemChoice, item_label, safe_choice_options
 from cya.inventory.models import (
     MAX_ISSUANCE_LINES,
     MAX_ISSUANCE_NAME,
@@ -43,6 +44,7 @@ from cya.inventory.models import (
     Recipient,
     SizePreference,
 )
+from cya.inventory.person_links import person_links
 from cya.inventory.property_views import _forbidden, _require
 from cya.routing.modules import INVENTORY, require_module
 
@@ -185,19 +187,21 @@ def _item_choices(org_id):
         organization_id=org_id, item__in=items, active=True
     ).order_by("internal_id", "id"):
         variants.setdefault(row.item_id, []).append(row)
-    found = []
+    choices = []
     for item in items:
-        any_variant = ", any variant" if item.pk in variants else ""
-        found.append((str(item.pk), item.name + any_variant))
-        found += [
-            (f"{item.pk}:{row.pk}", f"{item.name}, {row.internal_id}")
-            for row in variants.get(item.pk, ())
-        ]
-    return found
+        choices.append(
+            ItemChoice(str(item.pk), item, suffix="any variant")
+            if item.pk in variants
+            else ItemChoice(str(item.pk), item)
+        )
+        choices.extend(
+            ItemChoice(f"{item.pk}:{row.pk}", item, row) for row in variants.get(item.pk, ())
+        )
+    return safe_choice_options(choices)
 
 
 def _subject(row):
-    return row.item.name + (f", {row.variant.internal_id}" if row.variant else "")
+    return item_label(row)
 
 
 def _sorted(rows):
@@ -531,7 +535,7 @@ def template_detail(request, template_id):
             for row in _sorted(entitlements.groups_of(org_id))
             if row.active or row.key == str(current.group_id)
         ]
-        choices = _item_choices(org_id)
+        choices, ambiguous_choices = _item_choices(org_id)
     except DatabaseError as failure:
         logger.error("issuance template unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template)
@@ -546,6 +550,7 @@ def template_detail(request, template_id):
             "lines": lines,
             "groups": groups,
             "items": choices,
+            "ambiguous_choices": ambiguous_choices,
             "return_policies": list(RETURN_LABELS.items()),
             "error": error,
             "operation_id": str(uuid.uuid4()),
@@ -758,6 +763,7 @@ def recipient_entitlements(request, recipient_id):
             row.revoked = getattr(row, "revocation", None)
             row.ended = row.ends_on is not None and row.ends_on < today
         sizes = _sizes(org_id, recipient, [row.line.item for row in rows])
+        links = person_links(user, access, recipient, "inventory-recipient-entitlements")
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("recipient entitlements unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template)
@@ -766,6 +772,7 @@ def recipient_entitlements(request, recipient_id):
         template,
         {
             "title": f"Entitlements of {recipient.name}",
+            "person_links": links,
             "recipient": recipient,
             "rows": rows,
             "exceptions": exceptions,

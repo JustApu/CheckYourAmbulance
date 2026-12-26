@@ -931,6 +931,52 @@ class ReceivingPageTests(ReceivingCase):
                 data[f"line-{index}-{field}"] = value
         return data
 
+    def test_human_item_labels_need_no_catalog_access(self):
+        self.allow("manage_stock", self.shelf)
+
+        page = self.call(receipt_new, self.supervisor)
+
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Synthetic exam glove")
+        self.assertNotContains(page, "GLV-1")
+
+    def test_a_saved_ambiguous_item_stays_selected_in_its_draft(self):
+        self.allow("manage_stock", self.shelf)
+        duplicate = self.create_item(internal_id="GLV-2")
+        draft = self.create([self.line(self.shelf, 2)])
+        [line] = self.lines_of(draft)
+
+        page = self.call(receipt_detail, self.admin, receipt_id=draft)
+
+        self.assertContains(page, "current draft item with an ambiguous label")
+        self.assertContains(page, f'value="{self.item_id}" selected')
+        self.assertNotContains(page, f'value="{duplicate}"')
+        saved = self.call(
+            receipt_detail,
+            self.admin,
+            "post",
+            {
+                **self.form(
+                    [
+                        {
+                            "id": str(line.pk),
+                            "target": self.item_id,
+                            "quantity": "3",
+                            "location": self.shelf,
+                            "lot": "L1",
+                            "expiry": LATER,
+                        }
+                    ]
+                ),
+                "action": "save",
+                "revision": "1",
+            },
+            receipt_id=draft,
+        )
+        self.assertEqual(saved.status_code, 302)
+        [line] = self.lines_of(draft)
+        self.assertEqual((str(line.item_id), line.quantity), (self.item_id, 3))
+
     def test_the_list_and_pages_show_only_what_the_user_may_see(self):
         response = self.call(receipt_list, self.supervisor)
         self.assertEqual(response.status_code, 403)

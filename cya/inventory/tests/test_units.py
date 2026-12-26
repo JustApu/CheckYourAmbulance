@@ -667,7 +667,7 @@ class UnitPageTests(UnitCase):
         self.assertContains(page, '<h2 id="item-units-heading">Packaging units</h2>', html=False)
         self.assertContains(page, '<table aria-labelledby="item-units-heading">', html=False)
         self.assertContains(page, "<td>100 each</td>", html=False)
-        self.assertContains(page, "Variant GLV-1-S")
+        self.assertContains(page, "<td>Synthetic exam glove · Size: S · each</td>", html=True)
         self.assertContains(page, "BOX-1, one Box of 100 each")
         self.assertContains(page, "One Box (100 each)")
         self.assertContains(page, "Packaging unit added")

@@ -6,7 +6,7 @@
 <section class="panel" aria-labelledby="export-title">
   <h2 id="export-title">Download records</h2>
   <p>Only record types you may read are offered. Cost columns are included only where you have financial view. The export is audited without its contents.</p>
-  <form method="get" aria-label="Inventory export">
+  <form class="admin-form inventory-form" method="get" aria-label="Inventory export">
     <input type="hidden" name="download" value="1">
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <fieldset><legend>Record types</legend>
@@ -15,7 +15,7 @@
     {% endfor %}
     </fieldset>
     <p><label>Format <select name="format"><option value="xlsx">Excel (.xlsx)</option><option value="csv">CSV (.zip or one .csv)</option></select></label></p>
-    <p><button type="submit">Download</button></p>
+    <p><button class="button" type="submit">Download</button></p>
   </form>
 </section>
 {% endif %}

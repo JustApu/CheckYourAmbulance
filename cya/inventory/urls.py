@@ -6,6 +6,7 @@ Every name here is marked in cya/inventory/registry.py (URL_NAMES).
 from django.urls import path
 
 from cya.inventory import access_views as inventory_access_views
+from cya.inventory import activity_views as inventory_activity_views
 from cya.inventory import archive_views as inventory_archive_views
 from cya.inventory import assignment_views as inventory_assignment_views
 from cya.inventory import backdating_views as inventory_backdating_views
@@ -43,6 +44,7 @@ from cya.inventory import withdrawal_views as inventory_withdrawal_views
 
 urlpatterns = [
     path("", inventory_home_views.home, name="inventory-home"),
+    path("activity/", inventory_activity_views.activity_list, name="inventory-activity"),
     path(
         "dashboard/save/",
         inventory_home_views.save_dashboard,

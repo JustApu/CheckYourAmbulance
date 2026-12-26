@@ -173,6 +173,21 @@ def _visible(user, access, transaction_id):
     return row, lines
 
 
+def viewable(user, access, transaction_ids):
+    """The transactions of these whose page this viewer may open, by the rule of ``_visible``."""
+    places = {}
+    for line in LedgerLine.objects.filter(
+        organization_id=user.organization_id,
+        ledger_transaction_id__in={pk for pk in transaction_ids if pk},
+    ):
+        places.setdefault(line.ledger_transaction_id, []).append(line)
+    return {
+        pk
+        for pk, lines in places.items()
+        if all(access.may("view_stock", place) for place in _locations(lines))
+    }
+
+
 def _whole(value):
     value = (value or "").strip()
     if not value:

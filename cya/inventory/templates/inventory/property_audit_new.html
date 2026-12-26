@@ -4,14 +4,14 @@
 {% if not unavailable %}
 <p>Opening an audit lists the property it expects. Those listed stay as opened while the audit runs.</p>
 {% if schedules %}
-<form method="post" aria-label="Open a scheduled audit">
+<form class="admin-form inventory-form" method="post" aria-label="Open a scheduled audit">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
   <p><label for="audit-schedule">Scheduled audit</label>
   <select id="audit-schedule" name="schedule_id">{% for schedule in schedules %}<option value="{{ schedule.pk }}">{{ schedule.title|default:schedule.scope_label }} (due {{ schedule.next_due }})</option>{% endfor %}</select></p>
   <p><button type="submit" class="button">Open the scheduled audit</button></p>
 </form>
 {% endif %}
-<form method="post" aria-label="Open an audit">
+<form class="admin-form inventory-form" method="post" aria-label="Open an audit">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
   <p><label for="audit-title">Title (optional)</label> <input id="audit-title" name="title" maxlength="200"></p>
   {% include "inventory/_property_audit_scope.html" %}

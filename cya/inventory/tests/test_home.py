@@ -147,6 +147,14 @@ class NavigationPermissionTests(CatalogCase):
     def shelf(self, name="Synthetic navigation shelf"):
         return self.invoke(create_location, name=name, kind="ORDINARY").body["location_id"]
 
+    def test_activity_feed_uses_overview_workspace_navigation(self):
+        with test_agency_modules({INVENTORY}):
+            module_nav = navigation.workspace_navigation(self.admin, "inventory-activity")
+
+        self.assertIsNotNone(module_nav)
+        overview = next(item for item in module_nav["workspaces"] if item["label"] == "Overview")
+        self.assertTrue(overview["current"])
+
     def test_without_grants_only_the_personal_property_pages_are_offered(self):
         for group in navigation.WORKSPACES:
             with self.subTest(workspace=group.key):

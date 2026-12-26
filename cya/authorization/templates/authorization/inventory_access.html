@@ -5,13 +5,13 @@
 <p>Grant access to built-in or custom roles. The nearest grant on a location's path applies within each role; an allow from any of the user's roles grants the permission. Access is denied by default.</p>
 {% if not inventory_available %}<p class="panel">Inventory is not subscribed. Only agency-root grants are available; location data remains hidden.</p>{% endif %}
 {% if inventory_available %}
-<form method="get" role="search" aria-label="Find Inventory access choices">
+<form class="admin-form inventory-form" method="get" role="search" aria-label="Find Inventory access choices">
   <input type="hidden" name="role_q" value="{{ role_query }}"><input type="hidden" name="role_offset" value="{{ role_offset }}">
   <p><label for="access-location-search">Find a storage location</label><input id="access-location-search" name="location_q" type="search" maxlength="100" value="{{ location_query }}">
   <button type="submit" class="button">Search locations</button></p>
 </form>
 {% endif %}
-<form method="get" role="search" aria-label="Find custom roles">
+<form class="admin-form inventory-form" method="get" role="search" aria-label="Find custom roles">
   {% if inventory_available %}<input type="hidden" name="location_q" value="{{ location_query }}"><input type="hidden" name="location_offset" value="{{ location_offset }}">{% endif %}
   <p><label for="access-role-search">Find a custom role</label><input id="access-role-search" name="role_q" type="search" maxlength="100" value="{{ role_query }}">
   <button type="submit" class="button">Search roles</button></p>
@@ -26,7 +26,7 @@
 {% if manageable_scopes %}
 <section aria-labelledby="inventory-grant-heading">
   <h2 id="inventory-grant-heading">Change a role grant</h2>
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="stage" value="grant"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     {% if inventory_available %}<input type="hidden" name="location_q" value="{{ location_query }}"><input type="hidden" name="location_offset" value="{{ location_offset }}">{% endif %}<input type="hidden" name="role_q" value="{{ role_query }}"><input type="hidden" name="role_offset" value="{{ role_offset }}">
     <p><label for="grant-role">Role</label><select id="grant-role" name="role" required>
@@ -45,7 +45,7 @@
   <h2 id="inventory-explain-heading">Explain effective access</h2>
   <p>See the current decision and the role entry that produced it, for a user and a location you can manage.</p>
   {% if manageable_scopes %}
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="stage" value="explain">
     {% if inventory_available %}<input type="hidden" name="location_q" value="{{ location_query }}"><input type="hidden" name="location_offset" value="{{ location_offset }}">{% endif %}<input type="hidden" name="role_q" value="{{ role_query }}"><input type="hidden" name="role_offset" value="{{ role_offset }}">
   <p><label for="explain-user">User's agency email</label><input id="explain-user" name="subject_email" type="email" maxlength="254" value="{{ subject_id }}" required></p>

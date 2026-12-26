@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block page_heading %}<h1>Stock hold</h1>{% endblock %}
 {% block content %}
@@ -6,7 +7,7 @@
 {% if released %}<p class="banner" role="status">The hold was released.</p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 <section class="panel" aria-labelledby="hold-title">
-  <h2 id="hold-title">{{ hold.item.name }}{% if hold.variant %} — {{ hold.variant.internal_id }}{% endif %}</h2>
+  <h2 id="hold-title">{{ hold|inventory_label }}</h2>
   <p><strong>Kind:</strong> {{ hold.get_target_kind_display|default:hold.target_kind }}<br>
      <strong>Scope:</strong> {% if hold.scope == "AGENCY" %}Whole agency{% else %}{{ hold.location.name }} and its children{% endif %}<br>
      {% if hold.target_kind == "LOT" %}<strong>Lot:</strong> {{ hold.lot|default:"(blank)" }}<br>{% endif %}
@@ -19,7 +20,7 @@
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="release">
-    <button type="submit">Release this hold</button>
+    <button class="button" type="submit">Release this hold</button>
   </form>
   {% endif %}
 </section>

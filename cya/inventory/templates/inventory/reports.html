@@ -12,7 +12,7 @@
 <section class="panel" aria-labelledby="report-heading">
   <h2 id="report-heading">{{ label }}</h2>
   <p>{{ description }}</p>
-  <form method="get" action="" aria-label="Report filters">
+  <form class="admin-form inventory-form" method="get" action="" aria-label="Report filters">
     <input type="hidden" name="report" value="{{ kind }}">
     <input type="hidden" name="run" value="1">
     <div class="report-filters">
@@ -43,7 +43,7 @@
         {% for column in column_choices %}<label class="check"><input type="checkbox" name="column" value="{{ column.key }}"{% if column.checked %} checked{% endif %}> {{ column.label }}{% if column.financial %} (financial){% endif %}</label>{% endfor %}
       </div>
     </fieldset>
-    <p><button type="submit">Run report</button> <a href="?report={{ kind }}">Reset</a></p>
+    <p><button class="button" type="submit">Run report</button> <a href="?report={{ kind }}">Reset</a></p>
   </form>
 </section>
 {% if result %}
@@ -74,7 +74,7 @@
         <input type="hidden" name="filter_id" value="{{ saved_filter.pk }}">
         <input type="hidden" name="revision" value="{{ saved_filter.revision }}">
         <input type="hidden" name="operation_id" value="{{ saved_filter.remove_operation_id }}">
-        <button type="submit">Remove</button>
+        <button class="button" type="submit">Remove</button>
       </form>
       {% endif %}
     </li>
@@ -83,7 +83,7 @@
   {% else %}<p>No saved definitions yet.</p>{% endif %}
   {% if not saved or is_owner %}
   <h3>{% if saved %}Update this definition{% else %}Save this definition{% endif %}</h3>
-  <form method="post" action="{% url 'inventory-reports-save' %}" aria-label="Save report definition">
+  <form class="admin-form inventory-form" method="post" action="{% url 'inventory-reports-save' %}" aria-label="Save report definition">
     {% csrf_token %}
     <input type="hidden" name="report" value="{{ kind }}">
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
@@ -97,7 +97,7 @@
     <fieldset><legend>Share with roles you hold</legend>
       {% for role in shareable_roles %}<label class="check"><input type="checkbox" name="shared_role" value="{{ role }}"{% if saved and role in saved.shared_roles %} checked{% endif %}> {{ role }}</label>{% endfor %}
     </fieldset>
-    <p><button type="submit">Save definition</button></p>
+    <p><button class="button" type="submit">Save definition</button></p>
   </form>
   {% endif %}
 </section>
@@ -107,11 +107,11 @@
 <style>
 .report-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem; }
 .report-filters label { display: grid; gap: .25rem; }
-.report-filters input, .report-filters select, .report-columns input, .saved-filter-list input { min-height: 44px; max-width: 100%; padding: .45rem .6rem; font: inherit; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: .375rem; }
+.report-filters input, .report-filters select, .saved-filter-list input { min-height: 48px; max-width: 100%; padding: .45rem .6rem; font: inherit; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: .375rem; }
 .report-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .35rem; }
 .report-type-list, .saved-filter-list { display: grid; gap: .4rem; padding-left: 1.2rem; }
 .inline-form { display: inline; margin-left: .5rem; }
-.inline-form button { min-height: 44px; }
+.inline-form button { min-height: 48px; }
 @media (max-width: 47.999rem) { .report-filters { grid-template-columns: minmax(0, 1fr); } }
 @media (forced-colors: active) { .report-filters input, .report-filters select { border-color: CanvasText; } }
 </style>

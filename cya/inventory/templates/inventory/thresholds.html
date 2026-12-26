@@ -1,12 +1,14 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% block page_heading %}<h1>Stock thresholds</h1>{% endblock %}
 {% block content %}
+{% if ambiguous_choices %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
 <section class="panel" aria-labelledby="thresholds-title">
   <h2 id="thresholds-title">Minimum, target and maximum</h2>
   <p>Thresholds compare against usable stock only: expired, held, quarantined and in-transit stock is not counted. A threshold on a location and beneath it, or on the whole agency, counts each unit once. A whole-item threshold sums the item's variants.</p>
   <p>{% if can_set %}<a class="button" href="{% url 'inventory-threshold-new' %}">Set a threshold</a> {% endif %}<a class="button" href="{% url 'inventory-replenishment' %}">Replenishment suggestions</a></p>
-  <form method="get" aria-label="Filter thresholds">
+  <form class="admin-form inventory-form" method="get" aria-label="Filter thresholds">
     <p><label for="threshold-location">Location</label>
     <select id="threshold-location" name="location">
       <option value="">All</option>
@@ -15,7 +17,7 @@
     <label for="threshold-item">Item</label>
     <select id="threshold-item" name="item">
       <option value="">All</option>
-      {% for item in items %}<option value="{{ item.pk }}"{% if item_id == item.pk|stringformat:"s" %} selected{% endif %}>{{ item.name }} ({{ item.internal_id }})</option>{% endfor %}
+      {% for item in items %}<option value="{{ item.pk }}"{% if item_id == item.pk|stringformat:"s" %} selected{% endif %}>{{ item.choice_label }}</option>{% endfor %}
     </select>
     <label for="threshold-status">Status</label>
     <select id="threshold-status" name="status">
@@ -24,25 +26,25 @@
     </select>
     <button type="submit" class="button">Show</button></p>
   </form>
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Thresholds you may see"><table>
     <caption>Thresholds you may see</caption>
-    <thead><tr><th scope="col">Item</th><th scope="col">Where</th><th scope="col">Minimum</th><th scope="col">Target</th><th scope="col">Maximum</th><th scope="col">Usable</th><th scope="col">Status</th></tr></thead>
+    <thead><tr><th scope="col">Item</th><th scope="col">Where</th><th scope="col" class="stock-number">Minimum</th><th scope="col" class="stock-number">Target</th><th scope="col" class="stock-number">Maximum</th><th scope="col" class="stock-number">Usable</th><th scope="col">Status</th></tr></thead>
     <tbody>
     {% for state in states %}
       <tr>
-        <td><a href="{% url 'inventory-threshold' state.threshold.pk %}">{{ state.threshold.item.name }}{% if state.threshold.variant %} — {{ state.threshold.variant.internal_id }}{% else %} ({{ state.threshold.item.internal_id }}, all variants){% endif %}</a></td>
+        <td><a href="{% url 'inventory-threshold' state.threshold.pk %}">{{ state.threshold|inventory_label }}{% if not state.threshold.variant %} · all variants{% endif %}</a></td>
         <td>{% if state.threshold.location %}{{ state.threshold.location.name }}{% if state.threshold.scope == "SUBTREE" %} and beneath{% endif %}{% else %}Whole agency{% endif %}</td>
-        <td>{{ state.minimum|default_if_none:"—" }}</td>
-        <td>{{ state.target|default_if_none:"—" }}</td>
-        <td>{{ state.maximum|default_if_none:"—" }}</td>
-        <td>{% if state.active %}{{ state.usable }} {{ state.threshold.item.base_unit }}{% else %}—{% endif %}</td>
+        <td class="stock-number tabular">{{ state.minimum|default_if_none:"—" }}</td>
+        <td class="stock-number tabular">{{ state.target|default_if_none:"—" }}</td>
+        <td class="stock-number tabular">{{ state.maximum|default_if_none:"—" }}</td>
+        <td class="stock-number tabular">{% if state.active %}{{ state.usable }} {{ state.threshold.item.base_unit }}{% else %}—{% endif %}</td>
         <td>{{ state.status_label }}</td>
       </tr>
     {% empty %}
       <tr><td colspan="7">No thresholds to show{% if location_id or item_id or status %} for this filter{% endif %}.</td></tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% endif %}
 {% endblock %}

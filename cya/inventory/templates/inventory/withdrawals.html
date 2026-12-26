@@ -11,7 +11,7 @@
   {% if shown == "discarded" %}<strong aria-current="page">Discarded</strong>{% else %}<a href="?show=discarded">Discarded</a>{% endif %}
 </p></nav>
 {% if rows %}
-<table>
+<div class="table-scroll" role="region" tabindex="0" aria-label="Withdrawals"><table>
   <caption class="visually-hidden">Withdrawals</caption>
   <thead><tr><th scope="col">Created</th><th scope="col">Destination</th><th scope="col">Created by</th><th scope="col">Posted</th><th scope="col">Status</th></tr></thead>
   <tbody>
@@ -25,7 +25,7 @@
   </tr>
   {% endfor %}
   </tbody>
-</table>
+</table></div>
 {% if more %}<p role="status">Only the newest withdrawals are listed.</p>{% endif %}
 {% else %}
 <p>No withdrawals to show.</p>

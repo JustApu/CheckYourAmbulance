@@ -1,14 +1,13 @@
 {% extends "shell/base.html" %}
 {% load station_time %}
 {% block content %}
-{% if not unavailable %}<p><a href="{% url 'inventory-property' %}">Back to property</a></p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p>A recovery is the checklist of what a person must give back when they leave. One starts by itself when a recipient who still has property is made inactive. To start one for someone who is leaving, open what they have from the property page. This page shows only recoveries with property at locations where you may manage property.</p>
 <section aria-labelledby="open-recoveries-heading">
   <h2 id="open-recoveries-heading">Open</h2>
   {% if open_recoveries %}
-  <table aria-labelledby="open-recoveries-heading">
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="open-recoveries-heading"><table aria-labelledby="open-recoveries-heading">
     <thead><tr><th scope="col">Recipient</th><th scope="col">Why</th><th scope="col">Leaves on</th><th scope="col">Started</th><th scope="col">Lines to settle</th></tr></thead>
     <tbody>
     {% for row in open_recoveries %}
@@ -21,7 +20,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p role="status">No open recovery.</p>
   {% endif %}

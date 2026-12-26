@@ -48,8 +48,8 @@ def _blocks(user, permissions, widgets):
                 blocks.append({"kind": "quick_actions", "widget": widget})
                 continue
             if widget.key == "recent_activity":
-                text = dashboard_data.recent_activity(user, permissions)
-                blocks.append({"kind": "recent_activity", "widget": widget, "text": text})
+                activity = dashboard_data.recent_activity(user, permissions)
+                blocks.append({"kind": "recent_activity", "widget": widget, "activity": activity})
                 continue
             cards = dashboard_data.widget_cards(user, permissions, widget.key)
         except (AuthorizationUnavailable, CommandRefused, DatabaseError, ValueError) as exc:

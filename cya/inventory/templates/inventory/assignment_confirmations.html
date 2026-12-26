@@ -14,7 +14,7 @@
   {% elif confirmation.has_account %}
   <p>This person has an account and confirms it on their My property page.</p>
   {% else %}
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="confirm"><input type="hidden" name="need" value="{{ state.need }}"><input type="hidden" name="request_id" value="{{ state.request.pk }}">
     <fieldset><legend>Record their confirmation</legend>
     <p><label for="confirmed-on-{{ state.need }}">Date they confirmed it</label>
@@ -35,7 +35,7 @@
   {% endif %}
   {% endfor %}
   {% if confirmation.may_require %}
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="require"><input type="hidden" name="acknowledgment_revision" value="{{ confirmation.acknowledgment.sequence }}">
     <fieldset><legend>Require acknowledgment of this assignment</legend>
     <p><label for="require-respond">Days to answer</label>
@@ -48,7 +48,7 @@
   </form>
   {% endif %}
   {% if confirmation.may_exempt %}
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="exempt"><input type="hidden" name="acknowledgment_revision" value="{{ confirmation.acknowledgment.sequence }}">
     <fieldset><legend>Exempt this assignment from acknowledgment</legend>
     <p><label for="exempt-reason">Reason</label>

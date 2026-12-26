@@ -9,20 +9,20 @@
 
   <p class="text-muted">Create, rename, move, retire and restore locations within your storage-management scope. Import remains available for larger changes.</p>
 
-  <form method="get" action="{% url 'location-manage' %}" role="search">
+  <form class="admin-form inventory-form" method="get" action="{% url 'location-manage' %}" role="search">
     <label for="location-search">Find locations by name or path</label>
     <input id="location-search" name="q" type="search" value="{{ query }}" autocomplete="off">
     <label for="action-target-search">Find an action target</label>
     <input id="action-target-search" name="target_q" type="search" value="{{ target_query }}" autocomplete="off">
     <label for="action-parent-search">Find an active parent</label>
     <input id="action-parent-search" name="parent_q" type="search" value="{{ parent_query }}" autocomplete="off">
-    <button type="submit">Search locations</button>
+    <button class="button" type="submit">Search locations</button>
     {% if query or target_query or parent_query %}<a href="{% url 'location-manage' %}">Clear search</a>{% endif %}
   </form>
 
   <section aria-labelledby="location-action-heading">
     <h2 id="location-action-heading">Location action</h2>
-    <form method="post" action="{% url 'location-manage' %}">
+    <form class="admin-form inventory-form" method="post" action="{% url 'location-manage' %}">
       {% csrf_token %}
       {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
       {% if target_query %}<input type="hidden" name="target_q" value="{{ target_query }}">{% endif %}
@@ -67,7 +67,7 @@
         </select>
       </div>
       {% if has_more_target_locations or has_more_parent_locations %}<p role="status">Action lists show up to 100 matches each. Refine the target or parent search to find another location.</p>{% endif %}
-      <button type="submit">Apply location action</button>
+      <button class="button" type="submit">Apply location action</button>
     </form>
   </section>
 

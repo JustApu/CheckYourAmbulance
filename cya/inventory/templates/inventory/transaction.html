@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block page_heading %}<h1>{{ title }}</h1>{% endblock %}
 {% block content %}
@@ -13,25 +14,25 @@
     {% if destination_label %}<dt>Destination</dt><dd>{{ destination_label }}</dd>{% endif %}
     {% if row.reason %}<dt>Reason</dt><dd>{{ row.reason }}</dd>{% endif %}
     {% if row.count_line_id %}<dt>Count</dt><dd>{% if adjusted_count %}Count adjustment of a line of <a href="{% url 'inventory-count' adjusted_count.pk %}">{{ adjusted_count.title|default:"this count" }}</a>{% else %}Count adjustment of a counted line{% endif %}</dd>{% endif %}
-    {% if row.corrects %}<dt>Corrects</dt><dd><a href="{% url 'inventory-transaction' row.corrects_id %}">{{ row.corrects.type_label }} <code>{{ row.corrects_id }}</code></a></dd>{% endif %}
-    <dt>Transaction</dt><dd><code>{{ row.pk }}</code></dd>
+    {% if row.corrects %}<dt>Corrects</dt><dd><a href="{% url 'inventory-transaction' row.corrects_id %}">{{ row.corrects.type_label }}, {{ row.corrects.recorded_at|station_time }}</a></dd>{% endif %}
+    <dt>Transaction ID</dt><dd><code>{{ row.pk }}</code></dd>
   </dl>
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Lines, in base units"><table>
     <caption>Lines, in base units</caption>
-    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Change</th><th scope="col">Taken back</th></tr></thead>
+    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col" class="stock-number">Change</th><th scope="col">Taken back</th></tr></thead>
     <tbody>
     {% for line in lines %}
       <tr>
         <td>{{ line.line_number }}</td>
-        <td>{{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</td>
+      <td>{{ line|inventory_label }}</td>
         <td>{{ line.location.name }}{% if line.counterpart_location %} ({% if line.base_quantity < 0 %}to{% else %}from{% endif %} {{ line.counterpart_location.name }}){% endif %}</td>
         <td>{{ line.lot|default:"—" }}{% if line.expiry %}, expires {{ line.expiry.isoformat }}{% endif %}</td>
-        <td>{{ line.base_quantity }} {{ line.item.base_unit }}</td>
+        <td class="stock-number tabular">{{ line.base_quantity }} {{ line.item.base_unit }}</td>
         <td>{{ line.taken_back }}</td>
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% if corrected_by %}
 <section class="panel" aria-labelledby="transaction-corrections">
@@ -54,7 +55,7 @@
   <p>A correction takes this transaction's effective date, which is earlier than the agency's backdating window allows. Correcting it needs the <em>backdate beyond the configured window</em> permission at each location the correction touches, and you do not have it at any location this transaction touched.</p>
 </section>
 {% elif can_correct %}
-<form method="post" class="panel" aria-labelledby="transaction-correct">
+<form method="post" class="admin-form inventory-form panel" aria-labelledby="transaction-correct">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="revision" value="{{ revision }}">
@@ -64,7 +65,7 @@
   <fieldset>
     <legend>Take back (base units)</legend>
     {% for line in lines %}
-    <p><label>Line {{ line.line_number }}: {{ line.item.name }} at {{ line.location.name }} (up to {{ line.remaining }})
+    <p><label>Line {{ line.line_number }}: {{ line|inventory_label }} at {{ line.location.name }} (up to {{ line.remaining }})
       <input name="reverse-{{ line.pk }}" inputmode="numeric" {% if not line.remaining %}disabled{% endif %}></label></p>
     {% endfor %}
   </fieldset>
@@ -78,7 +79,7 @@
       <label>Destination details <input name="replace-destination-text" value="{{ row.destination_text }}" maxlength="200"></label></p>
     {% endif %}
     {% for line in lines %}{% if row.transaction_type != "TRANSFER" or line.base_quantity < 0 %}
-    <p>Line {{ line.line_number }}: {{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}
+    <p>Line {{ line.line_number }}: {{ line|inventory_label }}
       <label>Quantity (base units, blank for none) <input name="replace-{{ line.pk }}-quantity" inputmode="numeric"></label>
       <label>Location id <input name="replace-{{ line.pk }}-location" value="{{ line.location_id }}"></label>
       {% if row.transaction_type == "TRANSFER" %}<label>Destination location id <input name="replace-{{ line.pk }}-destination" value="{{ line.counterpart_location_id }}"></label>{% endif %}
@@ -90,19 +91,19 @@
   </fieldset>
   {% endif %}
   <p><label>Reason <textarea name="reason" rows="3" maxlength="2000" required></textarea></label></p>
-  <p><button type="submit" name="action" value="correct">Post correction</button></p>
+  <p><button class="button" type="submit" name="action" value="correct">Post correction</button></p>
 </form>
 {% if offer_reconcile %}
-<form method="post" class="panel" aria-labelledby="transaction-reconcile">
+<form method="post" class="admin-form inventory-form panel" aria-labelledby="transaction-reconcile">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <h2 id="transaction-reconcile">Record for reconciliation</h2>
   <p>This opens a discrepancy for the quantity that cannot be taken back. It changes no stock.</p>
   <p><label>Line
-    <select name="line_id">{% for line in lines %}{% if line.remaining %}<option value="{{ line.pk }}">Line {{ line.line_number }}: {{ line.item.name }} at {{ line.location.name }}</option>{% endif %}{% endfor %}</select></label>
+    <select name="line_id">{% for line in lines %}{% if line.remaining %}<option value="{{ line.pk }}">Line {{ line.line_number }}: {{ line|inventory_label }} at {{ line.location.name }}</option>{% endif %}{% endfor %}</select></label>
     <label>Quantity (base units) <input name="quantity" inputmode="numeric" required></label></p>
   <p><label>Reason <textarea name="reason" rows="3" maxlength="2000" required></textarea></label></p>
-  <p><button type="submit" name="action" value="reconcile">Record for reconciliation</button></p>
+  <p><button class="button" type="submit" name="action" value="reconcile">Record for reconciliation</button></p>
 </form>
 {% endif %}
 {% endif %}

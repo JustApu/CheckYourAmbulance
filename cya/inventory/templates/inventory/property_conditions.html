@@ -7,19 +7,19 @@
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 <section class="panel" aria-labelledby="condition-add">
   <h2 id="condition-add">Add a condition</h2>
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="add">
     <p><label>Name <input name="name" value="{{ form.name }}" maxlength="100" required></label>
        <label>Sort order <input name="sort_order" value="{{ form.sort_order }}" inputmode="numeric"></label></p>
-    <p><button type="submit">Add condition</button></p>
+    <p><button class="button" type="submit">Add condition</button></p>
   </form>
 </section>
 <section class="panel" aria-labelledby="condition-list">
   <h2 id="condition-list">Conditions</h2>
   {% for row in rows %}
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="update">
@@ -27,7 +27,7 @@
     <input type="hidden" name="revision" value="{{ row.revision }}">
     <p><label>Name <input name="name" value="{{ row.name }}" maxlength="100" required></label>
        <label>Sort order <input name="sort_order" value="{{ row.sort_order }}" inputmode="numeric"></label>
-       <button type="submit">Save</button>
+       <button class="button" type="submit">Save</button>
        {% if not row.active %}<em>Inactive</em>{% endif %}</p>
   </form>
   <form method="post">
@@ -36,7 +36,7 @@
     <input type="hidden" name="action" value="set_active">
     <input type="hidden" name="condition_id" value="{{ row.pk }}">
     <input type="hidden" name="revision" value="{{ row.revision }}">
-    <button type="submit" name="active" value="{% if row.active %}0{% else %}1{% endif %}">{% if row.active %}Deactivate{% else %}Reactivate{% endif %} {{ row.name }}</button>
+    <button class="button" type="submit" name="active" value="{% if row.active %}0{% else %}1{% endif %}">{% if row.active %}Deactivate{% else %}Reactivate{% endif %} {{ row.name }}</button>
   </form>
   {% endfor %}
 </section>

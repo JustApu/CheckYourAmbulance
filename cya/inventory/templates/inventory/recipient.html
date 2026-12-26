@@ -14,7 +14,7 @@
     {% if recipient.address %}<dt>Address</dt><dd>{{ recipient.address|linebreaksbr }}</dd>{% endif %}
     <dt>Status</dt><dd>{% if recipient.active %}Active{% else %}Inactive: their history and any property still assigned to them are kept.{% endif %}</dd>
   </dl>
-  {% if property_link %}<p><a href="{% url 'inventory-recipient-property' recipient.pk %}">What {{ recipient.name }} has</a></p>{% endif %}
+  {% include "inventory/_person_links.html" with person=recipient %}
   <form method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="set_active"><input type="hidden" name="revision" value="{{ recipient.revision }}">
     <input type="hidden" name="active" value="{% if recipient.active %}0{% else %}1{% endif %}">
@@ -31,7 +31,7 @@
 <section aria-labelledby="recipient-link-heading">
   <h2 id="recipient-link-heading">Link to a user account</h2>
   <p>Once linked, the entry stays linked to that account.</p>
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="link_user"><input type="hidden" name="revision" value="{{ recipient.revision }}">
     <p><label for="link-user">User</label><select id="link-user" name="user_id" required>{% for member in users %}<option value="{{ member.pk }}">{{ member.display_name }}</option>{% endfor %}</select></p>
     <button type="submit" class="button">Link user account</button>
@@ -40,7 +40,7 @@
 {% endif %}
 <section aria-labelledby="recipient-edit-heading">
   <h2 id="recipient-edit-heading">Change the recipient</h2>
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="revision" value="{{ recipient.revision }}">
     {% include "inventory/recipient_fields.html" with prefix="edit" values=recipient %}
     <button type="submit" class="button primary">Save changes</button>
@@ -53,7 +53,7 @@
   <ol>
   {% for event in events %}
     <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}, by {{ event.actor_user.display_name }}
-      <details><summary>Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
+      <details><summary class="inventory-disclosure-summary">Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
   {% endfor %}
   </ol>
   {% if newer_history is not None %}<a href="?history={{ newer_history }}#recipient-history-heading">Newer changes</a>{% endif %}

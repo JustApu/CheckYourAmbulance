@@ -1,7 +1,9 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block page_heading %}<h1>Stock holds</h1>{% endblock %}
 {% block content %}
+{% include "inventory/_stock_return.html" %}
 {% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
 {% if saved %}<p class="banner" role="status">The hold was placed.</p>{% endif %}
 {% if released %}<p class="banner" role="status">The hold was released.</p>{% endif %}
@@ -9,15 +11,15 @@
   <h2 id="holds-title">Holds and quarantine control</h2>
   <p>Held stock is not usable. Item and lot holds apply to current and future matching stock in their scope; a quantity hold covers the stock groups chosen when it was placed.</p>
   {% if can_place %}<p><a class="button" href="{% url 'inventory-hold-new' %}">Place a hold</a></p>{% endif %}
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Holds, newest first"><table>
     <caption>Holds, newest first</caption>
-    <thead><tr><th scope="col">Target</th><th scope="col">Scope</th><th scope="col">Quantity</th><th scope="col">Status</th><th scope="col">Placed</th><th scope="col">By</th></tr></thead>
+    <thead><tr><th scope="col">Target</th><th scope="col">Scope</th><th scope="col" class="stock-number">Quantity</th><th scope="col">Status</th><th scope="col">Placed</th><th scope="col">By</th></tr></thead>
     <tbody>
     {% for hold, state in states %}
       <tr>
-        <td><a href="{% url 'inventory-hold' hold.pk %}">{{ hold.item.name }}{% if hold.variant %} — {{ hold.variant.internal_id }}{% endif %}{% if hold.target_kind == "LOT" %}, lot {{ hold.lot|default:"(blank)" }}{% endif %}{% if hold.target_kind == "QUANTITY" %}, {{ hold.lot|default:"(blank)" }}{% if hold.expiry %}, expires {{ hold.expiry.isoformat }}{% endif %}{% endif %}</a></td>
+        <td><a href="{% url 'inventory-hold' hold.pk %}">{{ hold|inventory_label }}{% if hold.target_kind == "LOT" %}, lot {{ hold.lot|default:"(blank)" }}{% endif %}{% if hold.target_kind == "QUANTITY" %}, {{ hold.lot|default:"(blank)" }}{% if hold.expiry %}, expires {{ hold.expiry.isoformat }}{% endif %}{% endif %}</a></td>
         <td>{% if hold.scope == "AGENCY" %}Agency{% else %}{{ hold.location.name }}{% endif %}</td>
-        <td>{% if hold.target_kind == "QUANTITY" %}{{ state.outstanding }} of {{ hold.quantity }}{% else %}Whole target{% endif %}</td>
+        <td class="stock-number tabular">{% if hold.target_kind == "QUANTITY" %}{{ state.outstanding }} of {{ hold.quantity }}{% else %}Whole target{% endif %}</td>
         <td>{% if state.active %}Active{% else %}Released or disposed{% endif %}</td>
         <td><time datetime="{{ hold.recorded_at|utc_iso }}">{{ hold.recorded_at|station_time }}</time></td>
         <td>{{ hold.actor_user.display_name|default:hold.actor_user.email }}</td>
@@ -26,7 +28,7 @@
       <tr><td>No holds are visible.</td></tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% endif %}
 {% endblock %}

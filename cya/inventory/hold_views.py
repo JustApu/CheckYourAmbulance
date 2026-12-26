@@ -16,8 +16,9 @@ from django.views.decorators.http import require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
-from cya.inventory import holds, stock
+from cya.inventory import holds, stock, stock_context
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import ItemChoice, safe_choice_options
 from cya.inventory.models import CatalogItem, CatalogVariant, StockHold, StorageLocation
 from cya.inventory.receiving import Access
 from cya.routing.modules import INVENTORY, require_module
@@ -93,6 +94,22 @@ def _quantity(value):
         raise ValueError("invalid quantity") from None
 
 
+def _started_form(started):
+    """The form for what the user chose on the stock page (issue #796): that lot, or the item when
+    it has none, at that location. The user can still change every part."""
+    if not started.item_id:
+        return {}
+    return {
+        "target_kind": "LOT" if started.lot else "ITEM",
+        "scope": "LOCATION" if started.location_id else "",
+        "item_id": started.item_id,
+        "variant_id": started.variant_id,
+        "lot": started.lot,
+        "expiry": started.expiry,
+        "location_id": started.location_id,
+    }
+
+
 def _form_context(user):
     access = Access(user)
     items = list(
@@ -105,6 +122,18 @@ def _form_context(user):
         .select_related("item")
         .order_by("item__name", "internal_id", "id")[:2000]
     )
+    item_options, ambiguous_items = safe_choice_options(
+        [ItemChoice(str(item.pk), item) for item in items]
+    )
+    variant_options, ambiguous_variants = safe_choice_options(
+        [ItemChoice(str(variant.pk), variant.item, variant) for variant in variants]
+    )
+    item_labels = dict(item_options)
+    variant_labels = dict(variant_options)
+    for item in items:
+        item.choice_label = item_labels.get(str(item.pk), "")
+    for variant in variants:
+        variant.choice_label = variant_labels.get(str(variant.pk), "")
     locations = [
         row
         for row in StorageLocation.objects.filter(
@@ -115,6 +144,7 @@ def _form_context(user):
     return {
         "items": items,
         "variants": variants,
+        "ambiguous_choices": ambiguous_items or ambiguous_variants,
         "locations": locations,
         "can_agency": stock.allowed_at_root(user, "adjust"),
         "operation_id": str(uuid4()),
@@ -216,6 +246,8 @@ def hold_new(request):
                 return HttpResponseRedirect(reverse("inventory-holds") + "?saved=1")
             status = refused
     try:
+        if request.method != "POST":
+            form = _started_form(stock_context.from_query(user, request.GET))
         context = _form_context(user)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("hold form unavailable (%s)", type(error).__name__)

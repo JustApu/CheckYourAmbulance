@@ -10,6 +10,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.inventory import recall, stock
+from cya.inventory.item_labels import ItemChoice, choice_options
 from cya.inventory.models import CatalogItem, CatalogVariant
 from cya.routing.modules import INVENTORY, require_module
 
@@ -64,8 +65,36 @@ def recall_trace(request):
             .select_related("item")
             .order_by("item__name", "internal_id", "id")[:2000]
         )
+        item_options, ambiguous_items, ambiguous_item_labels = choice_options(
+            [ItemChoice(str(item.pk), item) for item in items]
+        )
+        variant_options, ambiguous_variants, ambiguous_variant_labels = choice_options(
+            [ItemChoice(str(variant.pk), variant.item, variant) for variant in variants]
+        )
+        item_labels = dict(item_options)
+        variant_labels = dict(variant_options)
         selected_item = _id(request.GET.get("item_id"))
         selected_variant = _id(request.GET.get("variant_id"))
+        if selected_item is not None:
+            key = str(selected_item)
+            if key in ambiguous_item_labels:
+                item_labels[key] = f"{ambiguous_item_labels[key]} (current filter; ambiguous label)"
+            elif key not in item_labels:
+                selected_item = None
+        if selected_variant is not None:
+            key = str(selected_variant)
+            if key in ambiguous_variant_labels:
+                variant_labels[key] = (
+                    f"{ambiguous_variant_labels[key]} (current filter; ambiguous label)"
+                )
+            elif key not in variant_labels:
+                selected_variant = None
+        items = [item for item in items if str(item.pk) in item_labels]
+        variants = [variant for variant in variants if str(variant.pk) in variant_labels]
+        for item in items:
+            item.choice_label = item_labels[str(item.pk)]
+        for variant in variants:
+            variant.choice_label = variant_labels[str(variant.pk)]
         lot = request.GET.get("lot", "")
         expiry = request.GET.get("expiry") or None
         events, more = [], False
@@ -88,6 +117,7 @@ def recall_trace(request):
             "title": "Recall trace",
             "items": items,
             "variants": variants,
+            "ambiguous_choices": ambiguous_items or ambiguous_variants,
             "selected_item": selected_item,
             "selected_variant": selected_variant,
             "lot": lot,

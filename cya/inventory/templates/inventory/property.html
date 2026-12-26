@@ -1,9 +1,11 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% block content %}
+{% include "inventory/_stock_return.html" %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
+{% if ambiguous_choices or ambiguous_returnable_items %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 <p>Individually tracked property at the home locations where you may manage property. Each asset records separately where it is, who has it and who is accountable for it.</p>
-<p><a href="{% url 'inventory-property-search' %}">Find who has something, or what someone has</a></p>
 <section aria-labelledby="property-outstanding-heading" class="panel">
   <h2 id="property-outstanding-heading">Outstanding property</h2>
   <p>{{ total.count }} asset{{ total.count|pluralize }} in or out of service. Permanently issued, retired and written-off assets are not counted.</p>
@@ -19,67 +21,37 @@
   </p>
   {% endif %}
 </section>
-<form method="get" role="search" aria-label="Find property">
-  <p><label for="property-search">Find an asset by asset ID, serial number, make, model, item or barcode</label>
-  <input id="property-search" name="q" type="search" maxlength="100" value="{{ query }}"></p>
-  <p><input id="property-closed" name="closed" type="checkbox" value="1"{% if show_closed %} checked{% endif %}> <label for="property-closed">Include retired and written-off assets</label></p>
-  <button type="submit" class="button">Search</button>
-</form>
-<section aria-labelledby="property-heading">
-  <h2 id="property-heading">Assets</h2>
-  {% if assets %}
-  <table aria-labelledby="property-heading">
-    <thead><tr><th scope="col">Asset ID</th><th scope="col">Item</th><th scope="col">Serial number</th><th scope="col">Home location</th><th scope="col">Where it is</th><th scope="col">Custodian</th><th scope="col">Status</th></tr></thead>
-    <tbody>
-    {% for asset in assets %}
-      <tr>
-        <th scope="row"><a href="{% url 'inventory-property-asset' asset.pk %}">{{ asset.asset_tag }}</a></th>
-        <td>{{ asset.item.name }}{% if asset.variant %}, {{ asset.variant.internal_id }}{% endif %}</td>
-        <td>{{ asset.serial_number|default:"—" }}</td>
-        <td>{{ asset.home_location.name }}</td>
-        <td>{% if asset.location %}{{ asset.location.name }}{% else %}Not recorded{% endif %}</td>
-        <td>{% if asset.custodian %}{{ asset.custodian.name }}{% else %}No one{% endif %}</td>
-        <td>{{ asset.status_label }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
+<details class="panel property-action"{% if open_form == "asset" %} open{% endif %}>
+  <summary class="inventory-disclosure-summary"><h2>Add an asset</h2></summary>
+  {% if items and homes %}
+  <form class="admin-form inventory-form" method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label for="new-item">Catalog item</label>
+    <select id="new-item" name="item" required>{% for value, label in items %}<option value="{{ value }}"{% if form.item == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="new-home">Home location</label>
+    <select id="new-home" name="home_location_id" required>{% for location in homes %}<option value="{{ location.pk }}"{% if form.home_location_id == location.pk|stringformat:'s' %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
+    <p><label for="new-location">Where it is now</label>
+    <select id="new-location" name="location_id"><option value="">Not recorded</option>{% for location in locations %}<option value="{{ location.pk }}"{% if form.location_id == location.pk|stringformat:'s' %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
+    {% include "inventory/property_fields.html" with prefix="new" values=form %}
+    <p><label for="new-condition">Condition</label>
+    <select id="new-condition" name="condition_id"><option value="">Not recorded</option>{% for value in conditions %}<option value="{{ value.pk }}"{% if form.condition_id == value.pk|stringformat:'s' %} selected{% endif %}>{{ value.name }}</option>{% endfor %}</select></p>
+    {% if may_enter_cost %}
+    <p><label for="new-cost">Acquisition cost (empty if unknown)</label>
+    <input id="new-cost" name="acquisition_cost" inputmode="decimal" value="{{ form.acquisition_cost }}"></p>
+    {% endif %}
+    <button type="submit" class="button primary">Add asset</button>
+  </form>
+  {% elif not items %}
+  <p>No active individually tracked item is in the catalog yet. An item's tracking mode is set in the catalog.</p>
   {% else %}
-  <p role="status">{% if query %}No asset matches that search.{% else %}No asset has been added yet.{% endif %}</p>
+  <p>No active storage location grants you property.</p>
   {% endif %}
-  {% if offset %}<a href="?q={{ query|urlencode }}{% if show_closed %}&amp;closed=1{% endif %}&amp;offset={{ previous_offset }}">Previous 100 assets</a>{% endif %}
-  {% if more %}<a href="?q={{ query|urlencode }}{% if show_closed %}&amp;closed=1{% endif %}&amp;offset={{ next_offset }}">Next 100 assets</a>{% endif %}
-</section>
-<section aria-labelledby="property-quantities-heading">
-  <h2 id="property-quantities-heading">Assigned quantities</h2>
-  <p>Returnable stock assigned out of the locations where you may manage property. It stays accountable until it is returned or permanently issued.</p>
-  {% if quantity_assignments %}
-  <table aria-labelledby="property-quantities-heading">
-    <thead><tr><th scope="col">Item</th><th scope="col">Outstanding</th><th scope="col">Permanently issued</th><th scope="col">Assigned to</th><th scope="col">Kind</th><th scope="col">Expected return</th><th scope="col">Taken from</th><th scope="col">Outstanding value</th></tr></thead>
-    <tbody>
-    {% for row in quantity_assignments %}
-      <tr>
-        <th scope="row"><a href="{% url 'inventory-assignment' row.pk %}">{{ row.item.name }}{% if row.variant %}, {{ row.variant.internal_id }}{% endif %}</a></th>
-        <td>{{ row.outstanding }}</td>
-        <td>{{ row.issued }}</td>
-        <td>{% if row.recipient_id %}<a href="{% url 'inventory-recipient-property' row.recipient_id %}">{{ row.assignee_text }}</a>{% else %}{{ row.assignee_text }}{% endif %}</td>
-        <td>{{ row.kind_label }}</td>
-        <td>{% if row.current.expected_return_on %}<time>{{ row.current.expected_return_on.isoformat }}</time>{% else %}None{% endif %}</td>
-        <td>{{ row.home_location.name }}</td>
-        <td>{% if row.show_value %}{{ row.outstanding_value.rounded }}{% if not row.outstanding_value.complete %} (incomplete){% endif %}{% else %}Not shown{% endif %}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p role="status">No returnable quantity is assigned out.</p>
-  {% endif %}
-</section>
-<section aria-labelledby="property-assign-quantity-heading">
-  <h2 id="property-assign-quantity-heading">Assign a quantity</h2>
+</details>
+<details class="panel property-action"{% if open_form == "quantity" %} open{% endif %}>
+  <summary class="inventory-disclosure-summary"><h2>Assign a quantity</h2></summary>
   {% if returnable_items and sources %}
   <p>The stock is taken first expiring first, then first received first, from usable stock only. The default return policy is the one the person's issuance template gives the item, else the item's own. Choosing other terms needs a reason.</p>
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="assign_quantity">
     <p><label for="quantity-item">Returnable item</label>
     <select id="quantity-item" name="item" required>{% for value, label in returnable_items %}<option value="{{ value }}"{% if form.item == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
@@ -116,31 +88,61 @@
   {% else %}
   <p>No active storage location grants you property.</p>
   {% endif %}
-</section>
-<section aria-labelledby="property-create-heading">
-  <h2 id="property-create-heading">Add an asset</h2>
-  {% if items and homes %}
-  <form method="post">
-    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
-    <p><label for="new-item">Catalog item</label>
-    <select id="new-item" name="item" required>{% for value, label in items %}<option value="{{ value }}"{% if form.item == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
-    <p><label for="new-home">Home location</label>
-    <select id="new-home" name="home_location_id" required>{% for location in homes %}<option value="{{ location.pk }}"{% if form.home_location_id == location.pk|stringformat:'s' %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
-    <p><label for="new-location">Where it is now</label>
-    <select id="new-location" name="location_id"><option value="">Not recorded</option>{% for location in locations %}<option value="{{ location.pk }}"{% if form.location_id == location.pk|stringformat:'s' %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
-    {% include "inventory/property_fields.html" with prefix="new" values=form %}
-    <p><label for="new-condition">Condition</label>
-    <select id="new-condition" name="condition_id"><option value="">Not recorded</option>{% for value in conditions %}<option value="{{ value.pk }}"{% if form.condition_id == value.pk|stringformat:'s' %} selected{% endif %}>{{ value.name }}</option>{% endfor %}</select></p>
-    {% if may_enter_cost %}
-    <p><label for="new-cost">Acquisition cost (empty if unknown)</label>
-    <input id="new-cost" name="acquisition_cost" inputmode="decimal" value="{{ form.acquisition_cost }}"></p>
-    {% endif %}
-    <button type="submit" class="button primary">Add asset</button>
-  </form>
-  {% elif not items %}
-  <p>No active individually tracked item is in the catalog yet. An item's tracking mode is set in the catalog.</p>
+</details>
+<form class="admin-form inventory-form" method="get" role="search" aria-label="Filter the assets">
+  <p><label for="property-search">Find an asset by asset ID, serial number, make, model, item or barcode</label>
+  <input id="property-search" name="q" type="search" maxlength="100" value="{{ query }}"></p>
+  <p><input id="property-closed" name="closed" type="checkbox" value="1"{% if show_closed %} checked{% endif %}> <label for="property-closed">Include retired and written-off assets</label></p>
+  <button type="submit" class="button">Search</button>
+</form>
+<section aria-labelledby="property-heading">
+  <h2 id="property-heading">Assets</h2>
+  {% if assets %}
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="property-heading"><table aria-labelledby="property-heading">
+    <thead><tr><th scope="col">Asset ID</th><th scope="col">Item</th><th scope="col">Serial number</th><th scope="col">Home location</th><th scope="col">Where it is</th><th scope="col">Custodian</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+    {% for asset in assets %}
+      <tr>
+        <th scope="row"><a href="{% url 'inventory-property-asset' asset.pk %}">{{ asset.asset_tag }}</a></th>
+        <td>{{ asset|inventory_label }}</td>
+        <td>{{ asset.serial_number|default:"—" }}</td>
+        <td>{{ asset.home_location.name }}</td>
+        <td>{% if asset.location %}{{ asset.location.name }}{% else %}Not recorded{% endif %}</td>
+        <td>{% if asset.custodian %}{{ asset.custodian.name }}{% else %}No one{% endif %}</td>
+        <td>{{ asset.status_label }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
   {% else %}
-  <p>No active storage location grants you property.</p>
+  <p role="status">{% if query %}No asset matches that search.{% else %}No asset has been added yet.{% endif %}</p>
+  {% endif %}
+  {% if offset %}<a href="?q={{ query|urlencode }}{% if show_closed %}&amp;closed=1{% endif %}&amp;offset={{ previous_offset }}">Previous 100 assets</a>{% endif %}
+  {% if more %}<a href="?q={{ query|urlencode }}{% if show_closed %}&amp;closed=1{% endif %}&amp;offset={{ next_offset }}">Next 100 assets</a>{% endif %}
+</section>
+<section aria-labelledby="property-quantities-heading">
+  <h2 id="property-quantities-heading">Assigned quantities</h2>
+  <p>Returnable stock assigned out of the locations where you may manage property. It stays accountable until it is returned or permanently issued.</p>
+  {% if quantity_assignments %}
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="property-quantities-heading"><table aria-labelledby="property-quantities-heading">
+    <thead><tr><th scope="col">Item</th><th scope="col" class="stock-number">Outstanding</th><th scope="col">Permanently issued</th><th scope="col">Assigned to</th><th scope="col">Kind</th><th scope="col">Expected return</th><th scope="col">Taken from</th><th scope="col" class="stock-number">Outstanding value</th></tr></thead>
+    <tbody>
+    {% for row in quantity_assignments %}
+      <tr>
+        <th scope="row"><a href="{% url 'inventory-assignment' row.pk %}">{{ row|inventory_label }}</a></th>
+        <td class="stock-number tabular">{{ row.outstanding }}</td>
+        <td>{{ row.issued }}</td>
+        <td>{% if row.recipient_id %}<a href="{% url 'inventory-recipient-property' row.recipient_id %}">{{ row.assignee_text }}</a>{% else %}{{ row.assignee_text }}{% endif %}</td>
+        <td>{{ row.kind_label }}</td>
+        <td>{% if row.current.expected_return_on %}<time>{{ row.current.expected_return_on.isoformat }}</time>{% else %}None{% endif %}</td>
+        <td>{{ row.home_location.name }}</td>
+        <td class="stock-number tabular">{% if row.show_value %}{{ row.outstanding_value.rounded }}{% if not row.outstanding_value.complete %} (incomplete){% endif %}{% else %}Not shown{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p role="status">No returnable quantity is assigned out.</p>
   {% endif %}
 </section>
 {% endif %}

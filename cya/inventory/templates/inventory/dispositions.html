@@ -12,7 +12,7 @@
   </nav>
   {% if may_adjust %}<p><a class="button" href="{% url 'inventory-disposition-new' %}">New disposition</a></p>{% endif %}
   {% if may_manage_reasons %}<p><a class="button" href="{% url 'inventory-disposition-reasons' %}">Disposition reasons</a></p>{% endif %}
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="{{ shown|title }} dispositions"><table>
     <caption>{{ shown|title }} dispositions</caption>
     <thead><tr><th scope="col">Reason</th><th scope="col">Supplier</th><th scope="col">Status</th><th scope="col">Created</th><th scope="col">By</th></tr></thead>
     <tbody>
@@ -28,7 +28,7 @@
       <tr><td>No {{ shown }} dispositions.</td></tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% endif %}
 {% if not unavailable %}{% if shown != "drafts" %}{% include "inventory/archived_toggle.html" %}{% endif %}{% endif %}

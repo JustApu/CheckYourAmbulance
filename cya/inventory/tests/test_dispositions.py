@@ -628,6 +628,17 @@ class DispositionPageTests(DispositionCase):
         self.assertContains(response, "Damaged")
         self.assertContains(response, "History")
 
+    def test_a_saved_ambiguous_item_stays_visible_in_its_draft(self):
+        group = self.stock(2)
+        duplicate = self.create_item(internal_id="GLV-2")
+        draft = self.ddraft([self.dline(1, [self.pick(group, 1)])])
+
+        page = self.call(disposition_detail, disposition_id=draft)
+
+        self.assertContains(page, "current draft item with an ambiguous label")
+        self.assertContains(page, f'<option value="{self.item_id}" selected>')
+        self.assertNotContains(page, f'<option value="{duplicate}"')
+
     def test_history_hides_lines_at_locations_the_viewer_cannot_see(self):
         shelf_item = self.item_id
         self.stock(2)
@@ -665,7 +676,11 @@ class DispositionPageTests(DispositionCase):
         )
         body = response.content.decode()
         self.assertNotIn(str(self.shelf), body)
-        self.assertNotIn(str(shelf_item), body)
+        # The item may still be chosen for a line (OQ-105); it is not shown as part of this draft.
+        self.assertNotIn(f'value="{shelf_item}" selected', body)
+        self.assertNotIn(
+            str(shelf_item), {line["item_id"] for event in history for line in event["lines"]}
+        )
         self.assertNotIn(str(shelf_group.pk), body)
         self.assertNotIn("hidden old notes", body)
         self.assertIn(str(cabinet_item), body)
@@ -695,13 +710,11 @@ class DispositionPageTests(DispositionCase):
             "line-0-unit": "",
             "line-0-quantity": "1",
             "line-0-location": quarantine,
-            "line-0-picks": "",
             "line-1-item": self.item_id,
             "line-1-variant": "",
             "line-1-unit": "",
             "line-1-quantity": "1",
             "line-1-location": self.shelf,
-            "line-1-picks": "",
         }
         draft = self.ddraft([])
         new_form = self.call(disposition_new, user=self.supervisor)
@@ -758,7 +771,6 @@ class DispositionPageTests(DispositionCase):
             "line-0-unit": "",
             "line-0-quantity": "1",
             "line-0-location": self.shelf,
-            "line-0-picks": "",
         }
         response = self.post_page(disposition_new, values)
         self.assertEqual(response.status_code, 302)
@@ -806,7 +818,6 @@ class DispositionPageTests(DispositionCase):
             "line-0-unit": "",
             "line-0-quantity": "1",
             "line-0-location": self.cabinet,
-            "line-0-picks": "",
         }
         responses = (
             self.post_page(
@@ -847,13 +858,11 @@ class DispositionPageTests(DispositionCase):
                 "line-0-unit": "",
                 "line-0-quantity": "1",
                 "line-0-location": self.shelf,
-                "line-0-picks": "",
                 "line-1-item": "",
                 "line-1-variant": "",
                 "line-1-unit": "",
                 "line-1-quantity": "1",
                 "line-1-location": self.shelf,
-                "line-1-picks": "",
             },
         )
         self.assertEqual(response.status_code, 400)
@@ -876,7 +885,6 @@ class DispositionPageTests(DispositionCase):
                 "line-0-unit": "",
                 "line-0-quantity": "",
                 "line-0-location": self.shelf,
-                "line-0-picks": "",
             },
         )
         self.assertEqual(response.status_code, 400)

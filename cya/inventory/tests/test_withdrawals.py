@@ -773,6 +773,17 @@ class WithdrawalPageTests(WithdrawalCase):
         with test_agency_modules({INVENTORY}):
             return view(request, **kwargs)
 
+    def test_a_saved_ambiguous_item_stays_selected_in_its_draft(self):
+        group = self.stock(2)
+        duplicate = self.create_item(internal_id="GLV-2")
+        draft = self.wdraft([self.wline(1, [self.pick(group, 1)])])
+
+        page = self.call(withdrawal_detail, self.admin, withdrawal_id=draft)
+
+        self.assertContains(page, "current draft item with an ambiguous label")
+        self.assertContains(page, f'value="{self.item_id}" selected')
+        self.assertNotContains(page, f'value="{duplicate}"')
+
     def test_the_list_and_pages_show_only_what_the_user_may_see(self):
         response = self.call(withdrawal_list, self.supervisor)
         self.assertEqual(response.status_code, 403)

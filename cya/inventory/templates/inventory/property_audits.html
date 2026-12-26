@@ -18,7 +18,7 @@
   {% if shown == "cancelled" %}<strong aria-current="page">Cancelled</strong>{% else %}<a href="?show=cancelled">Cancelled</a>{% endif %}
 </p></nav>
 {% if rows %}
-<table>
+<div class="table-scroll" role="region" tabindex="0" aria-label="Property audits"><table>
   <caption class="visually-hidden">Property audits</caption>
   <thead><tr><th scope="col">Opened</th><th scope="col">Title</th><th scope="col">Scope</th><th scope="col">Opened by</th><th scope="col">Status</th></tr></thead>
   <tbody>
@@ -32,7 +32,7 @@
   </tr>
   {% endfor %}
   </tbody>
-</table>
+</table></div>
 {% if more %}<p role="status">Only the newest audits are listed.</p>{% endif %}
 {% else %}
 <p>No audits to show.</p>

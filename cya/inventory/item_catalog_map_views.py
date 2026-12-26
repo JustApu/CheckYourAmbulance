@@ -23,6 +23,7 @@ from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import item_catalog_map as mapping
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import ItemChoice, item_label, safe_choice_options
 from cya.inventory.models import CatalogItem, CatalogVariant
 from cya.routing.modules import BOTH, require_module
 from cya.vehicle_checks.facade import inspection_item_contexts
@@ -105,18 +106,34 @@ def _choices(organization_id):
         ).order_by("name", "internal_id", "id")[:CHOICE_LIMIT]
     )
     variants = {}
-    for variant in CatalogVariant.objects.filter(
-        organization_id=organization_id, active=True, item__in=items
-    ).order_by("internal_id", "id"):
+    for variant in (
+        CatalogVariant.objects.filter(organization_id=organization_id, active=True, item__in=items)
+        .select_related("item")
+        .order_by("internal_id", "id")
+    ):
         variants.setdefault(variant.item_id, []).append(variant)
+    choice_rows = []
     for row in items:
         row.variant_list = variants.get(row.pk, [])
-    return items
+        choice_rows.append(ItemChoice(str(row.pk), row))
+        choice_rows.extend(
+            ItemChoice(f"{row.pk}:{variant.pk}", row, variant) for variant in row.variant_list
+        )
+    labels, ambiguous = safe_choice_options(choice_rows)
+    item_labels = {key: label for key, label in labels if ":" not in key}
+    variant_labels = {key.split(":", 1)[1]: label for key, label in labels if ":" in key}
+    for row in items:
+        row.choice_label = item_labels.get(str(row.pk), "")
+        row.variant_options = [
+            (str(variant.pk), variant_labels[str(variant.pk)])
+            for variant in row.variant_list
+            if str(variant.pk) in variant_labels
+        ]
+    return items, ambiguous
 
 
 def _variant_label(variant):
-    attributes = "; ".join(f"{name}: {value}" for name, value in variant.attributes.items())
-    return f"{variant.internal_id} ({attributes})" if attributes else variant.internal_id
+    return item_label(variant)
 
 
 @never_cache
@@ -167,7 +184,7 @@ def item_catalog_map(request, item_id):
     try:
         mappings = mapping.current_mappings(org, item.pk)
         changes = mapping.history(org, item.pk)
-        choices = _choices(org)
+        choices, ambiguous_choices = _choices(org)
     except DatabaseError:
         logger.error("catalog mapping unavailable")
         return _unavailable(request, item)
@@ -184,8 +201,6 @@ def item_catalog_map(request, item_id):
         }
         for current in mappings
     ]
-    for choice in choices:
-        choice.variant_options = [(str(v.pk), _variant_label(v)) for v in choice.variant_list]
     return render(
         request,
         "inventory/item_catalog_map.html",
@@ -195,6 +210,7 @@ def item_catalog_map(request, item_id):
             "mappings": rows,
             "history": changes,
             "choices": choices,
+            "ambiguous_choices": ambiguous_choices,
             "choice_limit": CHOICE_LIMIT,
             "saved": SAVED.get(request.GET.get("saved", "")),
             "error": error,

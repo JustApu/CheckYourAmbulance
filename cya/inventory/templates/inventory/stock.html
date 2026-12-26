@@ -1,54 +1,114 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
+{% block main_class %} class="main-wide"{% endblock %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
-<p>Stock at the locations where you may view it, grouped by location, lot and expiration date. Stock is usable through its expiration date ({{ today.isoformat }} is today, agency time) and expired from the next day. Expired and quarantined stock is still counted, but it is not usable. "Expiring within" uses the expiration warning intervals; it never changes whether stock is usable.</p>
-<form method="get" aria-label="Filter stock">
+<p>Open an item to see where its stock is, its lots and its expiration dates.</p>
+<details class="stock-help">
+  <summary class="inventory-disclosure-summary">How stock is counted</summary>
+  <ul>
+    <li>You see stock only at the locations where you may view it.</li>
+    <li><strong>In stock</strong> counts everything that is physically there. <strong>Usable</strong> leaves out stock that is expired, held, in quarantine or in transit.</li>
+    <li>Stock is usable through its expiration date and expired from the next day. Today is {{ today.isoformat }}, agency time.</li>
+    <li>"Expiring soon" follows the expiration warning settings. It does not change whether stock is usable.</li>
+    <li>A location filter includes the locations beneath it. With a filter, totals count only the stock that matches it.</li>
+    <li>Thresholds compare the minimum, target and maximum with all usable stock they cover, whatever the filter.</li>
+  </ul>
+</details>
+<form method="get" aria-label="Filter stock" class="admin-form stock-filters">
+  <p><label for="stock-q">Search</label>
+  <input id="stock-q" name="q" type="search" maxlength="100" value="{{ filters.q }}" aria-describedby="stock-q-hint">
+  <span id="stock-q-hint" class="muted">Name, category, description or lot</span></p>
+  <p><label for="stock-category">Category</label>
+  <select id="stock-category" name="category">
+    <option value="">All categories</option>
+    {% for value, label in categories %}<option value="{{ value }}"{% if filters.category == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></p>
   <p><label for="stock-location">Location</label>
   <select id="stock-location" name="location">
     <option value="">All locations you may view</option>
-    {% for location in locations %}<option value="{{ location.pk }}"{% if location_id == location.pk|stringformat:"s" %} selected{% endif %}>{{ location.name }}{% if location.kind == "QUARANTINE" %} (quarantine){% endif %}</option>{% endfor %}
-  </select>
-  <label for="stock-expiry">Expiration</label>
+    {% for value, label in locations %}<option value="{{ value }}"{% if filters.location == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></p>
+  <p><label for="stock-availability">Show</label>
+  <select id="stock-availability" name="availability">
+    {% for value, label in availabilities %}<option value="{{ value }}"{% if filters.availability == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></p>
+  <p><label for="stock-expiry">Expiration</label>
   <select id="stock-expiry" name="expiry">
-    <option value=""{% if not expiry_filter %} selected{% endif %}>All expiration dates</option>
-    <option value="attention"{% if expiry_filter == "attention" %} selected{% endif %}>Expired or expiring</option>
-    <option value="expired"{% if expiry_filter == "expired" %} selected{% endif %}>Expired</option>
-    <option value="expiring"{% if expiry_filter == "expiring" %} selected{% endif %}>Expiring soon</option>
-  </select>
-  <label for="stock-quarantine">Location type</label>
+    {% for value, label in expiries %}<option value="{{ value }}"{% if filters.expiry == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></p>
+  <p><label for="stock-threshold">Threshold</label>
+  <select id="stock-threshold" name="threshold">
+    {% for value, label in thresholds %}<option value="{{ value }}"{% if filters.threshold == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></p>
+  <p><label for="stock-quarantine">Location type</label>
   <select id="stock-quarantine" name="quarantine">
-    <option value=""{% if not quarantine_filter %} selected{% endif %}>All locations</option>
-    <option value="only"{% if quarantine_filter == "only" %} selected{% endif %}>Quarantine locations only</option>
-  </select>
+    <option value="">All location types</option>
+    <option value="only"{% if filters.quarantine == "only" %} selected{% endif %}>Quarantine only</option>
+  </select></p>
+  <p><label for="stock-view">Group by</label>
+  <select id="stock-view" name="view">
+    {% for value, label in views %}<option value="{{ value }}"{% if filters.view == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></p>
   {% if item %}<input type="hidden" name="item" value="{{ item.pk }}">{% endif %}
-  <button type="submit" class="button">Show</button></p>
+  <p class="stock-filter-actions"><button type="submit" class="button primary">Show stock</button>{% if filters.narrowed %} <a href="{{ clear_url }}">Clear filters</a>{% endif %}</p>
 </form>
-{% if item %}<p>Showing {{ item.name }} ({{ item.internal_id }}) only. <a href="{% url 'inventory-stock' %}{% if location_id %}?location={{ location_id }}{% endif %}">Show all items</a></p>{% endif %}
-{% for summary in summaries %}
-<section class="panel" aria-labelledby="stock-{{ forloop.counter }}">
-  <h2 id="stock-{{ forloop.counter }}">{{ summary.item.name }}{% if summary.variant %} — {{ summary.variant.internal_id }}{% else %} ({{ summary.item.internal_id }}){% endif %}</h2>
-  <p>{{ summary.usable }} {{ summary.item.base_unit }} usable of {{ summary.total }} {{ summary.item.base_unit }} shown.</p>
-  <table>
-    <caption class="visually-hidden">Stock groups of {{ summary.item.name }}{% if summary.variant %} {{ summary.variant.internal_id }}{% endif %}</caption>
-    <thead><tr><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th><th scope="col">Quantity</th><th scope="col">Status</th><th scope="col">Threshold here</th></tr></thead>
-    <tbody>
-    {% for group, here in summary.rows %}
-    <tr>
-      <td>{{ group.location.name }}</td>
-      <td>{% if group.lot %}{{ group.lot }}{% else %}No lot{% endif %}</td>
-      <td>{% if group.expiry %}{{ group.expiry.isoformat }}{% else %}No date{% endif %}</td>
-      <td>{{ group.quantity }} {{ summary.item.base_unit }}</td>
-      <td>{% if group.usable %}Usable{% elif group.available_quantity %}{{ group.available_quantity }} of {{ group.quantity }} usable ({{ group.held_quantity }} held){% else %}Not usable: {{ group.reason_labels|join:", " }}{% endif %}{% if group.warning_days %}; expiring within {{ group.warning_days }} day{{ group.warning_days|pluralize }}{% endif %}</td>
-      <td>{% for state in here %}<a href="{% url 'inventory-threshold' state.threshold.pk %}">{% if state.threshold.variant %}Variant{% else %}Whole item{% endif %}: {{ state.status_label }}</a>{% if not forloop.last %}; {% endif %}{% empty %}None{% endfor %}</td>
-    </tr>
+{% if item %}<p>Showing {{ item|inventory_label }} only. <a href="{{ without_item_url }}">Show all items</a></p>{% endif %}
+{% if by_category_only %}<p>Items without stock have no location, so this list is grouped by category.</p>{% endif %}
+<div data-stock-page>
+{% if page %}
+<p role="status">{{ page.count }} {% if filters.view == "location" %}item{{ page.count|pluralize }}, counted once at each location{% else %}item{{ page.count|pluralize }}{% endif %}{% if page.pages > 1 %}. Page {{ page.number }} of {{ page.pages }}{% endif %}.</p>
+{% for section in page.sections %}
+<details class="stock-section panel" id="section-{{ section.key }}-{{ forloop.counter }}" open>
+  <summary class="inventory-disclosure-summary"><h2>{{ section.label }}</h2></summary>
+  {% for row in section.items %}
+  <details class="stock-item" id="stock-{{ row.key }}"{% if page.count == 1 %} open{% endif %}>
+    <summary class="inventory-disclosure-summary">
+      <span class="stock-item-name">{{ row.label }}</span>
+      <span class="stock-item-figure tabular">{{ row.usable }} usable of {{ row.total }} {{ row.item.base_unit }} in stock</span>
+      <span class="stock-item-where">{% if row.group_count %}{{ row.location_count }} location{{ row.location_count|pluralize }}{% else %}No stock at the locations you may view{% endif %}</span>
+      {% if row.warnings %}<span class="stock-item-warnings">{{ row.warnings|join:", " }}</span>{% endif %}
+    </summary>
+    {% if row.item.description %}<p>{{ row.item.description }}</p>{% endif %}
+    {% if row.thresholds %}
+    <p>Thresholds: {% for state in row.thresholds %}<a href="{% url 'inventory-threshold' state.threshold.pk %}">{% if state.threshold.location %}{{ state.threshold.location.name }}{% if state.threshold.scope == "SUBTREE" %} and beneath{% endif %}{% else %}Whole agency{% endif %}{% if state.threshold.variant %} ({{ state.threshold.variant|inventory_label }}){% endif %}: {{ state.status_label }}</a>{% if not forloop.last %}; {% endif %}{% endfor %}</p>
+    {% endif %}
+    {% if row.ambiguous %}<p class="banner">Another catalog choice reads the same as this one, so it has no actions here. A catalog manager can add a distinction.</p>{% endif %}
+    {% if row.actions %}<p>{% for action in row.actions %}<a class="button" data-stock-action href="{{ action.url }}" aria-label="{{ action.label }} {{ row.label }}">{{ action.label }}</a>{% endfor %}</p>{% endif %}
+    {% for variant in row.variants %}
+    {% if variant.variant %}<h3>{{ variant.label }}</h3>{% endif %}
+    {% if variant.ambiguous %}<p class="banner">Another catalog choice reads the same as this one, so it has no actions here. A catalog manager can add a distinction.</p>{% endif %}
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Stock of {{ variant.label }}">
+    <table class="stock-table">
+      <caption class="visually-hidden">Stock of {{ variant.label }} by location, lot and expiration date</caption>
+      <thead><tr><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th><th scope="col" class="stock-number">Quantity</th><th scope="col">Status</th><th scope="col">Threshold here</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+      {% for group, here, actions in variant.groups %}
+      <tr>
+        <td>{{ group.location.name }}</td>
+        <td>{% if group.lot %}{{ group.lot }}{% else %}No lot{% endif %}</td>
+        <td>{% if group.expiry %}{{ group.expiry.isoformat }}{% else %}No date{% endif %}</td>
+        <td class="stock-number tabular">{{ group.quantity }} {{ row.item.base_unit }}</td>
+        <td>{% if group.usable %}Usable{% elif group.available_quantity %}{{ group.available_quantity }} of {{ group.quantity }} usable ({{ group.held_quantity }} held){% else %}Not usable: {{ group.reason_labels|join:", " }}{% endif %}{% if group.warning_days %}; expiring within {{ group.warning_days }} day{{ group.warning_days|pluralize }}{% endif %}</td>
+        <td>{% for state in here %}<a href="{% url 'inventory-threshold' state.threshold.pk %}">{% if state.threshold.variant %}Variant{% else %}Whole item{% endif %}: {{ state.status_label }}</a>{% if not forloop.last %}; {% endif %}{% empty %}None{% endfor %}</td>
+        <td>{% include "inventory/_stock_actions.html" %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
     {% endfor %}
-    </tbody>
-  </table>
-</section>
+    {% if row.hidden_groups %}<p>{{ row.hidden_groups }} more stock group{{ row.hidden_groups|pluralize }} of this item {{ row.hidden_groups|pluralize:"is,are" }} counted above but not listed. Choose a location to see {{ row.hidden_groups|pluralize:"it,them" }}.</p>{% endif %}
+  </details>
+  {% endfor %}
+</details>
 {% empty %}
-<p>No stock to show{% if item or location_id %} for this filter{% endif %}.</p>
+<p>No stock to show{% if filters.narrowed %} for these filters{% endif %}.</p>
 {% endfor %}
-{% if more %}<p role="status">More stock groups exist than this page shows. Choose a location to narrow the list.</p>{% endif %}
+{% if previous_url or next_url %}<nav aria-label="Stock pages"><p>{% if previous_url %}<a class="button" rel="prev" href="{{ previous_url }}">Previous page</a>{% endif %} {% if next_url %}<a class="button" rel="next" href="{{ next_url }}">Next page</a>{% endif %}</p></nav>{% endif %}
+{% endif %}
+</div>
 {% endif %}
 {% endblock %}
+{% block scripts %}<script>{% include "inventory/stock_return.js" %}</script>{% endblock %}

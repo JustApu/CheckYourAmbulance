@@ -4,7 +4,7 @@
 {% if not unavailable %}
 <p>Recurring property audits. The next due date follows the last audit opened from each schedule. Reminders are sent by the notifications feature.</p>
 {% if rows %}
-<table>
+<div class="table-scroll" role="region" tabindex="0" aria-label="Schedules"><table>
   <caption class="visually-hidden">Schedules</caption>
   <thead><tr><th scope="col">Schedule</th><th scope="col">Every</th><th scope="col">Next due</th><th scope="col">State</th><th scope="col">Actions</th></tr></thead>
   <tbody>
@@ -18,13 +18,13 @@
   </tr>
   {% endfor %}
   </tbody>
-</table>
+</table></div>
 {% else %}
 <p>No schedules to show.</p>
 {% endif %}
 <section class="panel" aria-labelledby="schedule-set">
 <h2 id="schedule-set">Set a schedule</h2>
-<form method="post" aria-labelledby="schedule-set">
+<form class="admin-form inventory-form" method="post" aria-labelledby="schedule-set">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="set">
   <p><label for="schedule-title">Title (optional)</label> <input id="schedule-title" name="title" maxlength="200"></p>
   {% include "inventory/_property_audit_scope.html" %}

@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block page_heading %}<h1>Stock threshold</h1>{% endblock %}
 {% block content %}
@@ -7,7 +8,7 @@
 {% if cleared %}<p class="banner" role="status">The threshold was cleared.</p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 <section class="panel" aria-labelledby="threshold-title">
-  <h2 id="threshold-title">{{ threshold.item.name }}{% if threshold.variant %} — {{ threshold.variant.internal_id }}{% else %} ({{ threshold.item.internal_id }}, all variants){% endif %}</h2>
+  <h2 id="threshold-title">{{ threshold|inventory_label }}{% if not threshold.variant %} · all variants{% endif %}</h2>
   <p><strong>Applies to:</strong> {% if threshold.location %}{{ threshold.location.name }}{% if threshold.scope == "SUBTREE" %} and everything beneath it{% else %} only{% endif %}{% else %}The whole agency{% endif %}<br>
      {% if state.active %}<strong>Minimum:</strong> {{ state.minimum|default_if_none:"not set" }}<br>
      <strong>Target:</strong> {{ state.target|default_if_none:"not set" }}<br>
@@ -15,7 +16,7 @@
      <strong>Usable now:</strong> {{ state.usable }} {{ threshold.item.base_unit }}<br>{% endif %}
      <strong>Status:</strong> {{ state.status_label }}</p>
   {% if can_manage %}
-  <form method="post" aria-label="Set levels">
+  <form class="admin-form inventory-form" method="post" aria-label="Set levels">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="revision" value="{{ state.revision }}">
@@ -24,16 +25,16 @@
        <label>Target <input name="target" value="{{ state.target|default_if_none:'' }}" inputmode="numeric"></label>
        <label>Maximum <input name="maximum" value="{{ state.maximum|default_if_none:'' }}" inputmode="numeric"></label></p>
     <p><label>Reason (optional) <textarea name="reason" maxlength="1000"></textarea></label></p>
-    <p><button type="submit">{% if state.active %}Change levels{% else %}Set again{% endif %}</button></p>
+    <p><button class="button" type="submit">{% if state.active %}Change levels{% else %}Set again{% endif %}</button></p>
   </form>
   {% if state.active %}
-  <form method="post" aria-label="Clear threshold">
+  <form class="admin-form inventory-form" method="post" aria-label="Clear threshold">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="revision" value="{{ state.revision }}">
     <input type="hidden" name="action" value="clear">
     <p><label>Reason (optional) <input name="reason" maxlength="1000"></label>
-    <button type="submit">Clear this threshold</button></p>
+    <button class="button" type="submit">Clear this threshold</button></p>
   </form>
   {% endif %}
   {% endif %}

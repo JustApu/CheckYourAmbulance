@@ -46,10 +46,17 @@ from cya.inventory import (
     restocking,
     scanning,
     stock,
+    stock_context,
     units,
     withdrawals,
 )
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import (
+    ItemChoice,
+    choice_options,
+    item_label,
+    preserve_ambiguous_draft_choices,
+)
 from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
@@ -295,16 +302,15 @@ def _choices(user, access, lines=(), row=None):
         "internal_id"
     ):
         variants.setdefault(variant.item_id, []).append(variant)
-    targets = []
+    target_choices = []
     for item in items:
         if item.pk in variants:
             for variant in variants[item.pk]:
                 if variant.active or str(variant.pk) in named_variants:
-                    targets.append(
-                        (f"{item.pk}/{variant.pk}", f"{item.name} — {variant.internal_id}")
-                    )
+                    target_choices.append(ItemChoice(f"{item.pk}/{variant.pk}", item, variant))
         else:
-            targets.append((str(item.pk), f"{item.name} ({item.internal_id})"))
+            target_choices.append(ItemChoice(str(item.pk), item))
+    targets, ambiguous_targets, ambiguous_target_labels = choice_options(target_choices)
     unit_choices = [
         (
             str(found.pk),
@@ -346,6 +352,8 @@ def _choices(user, access, lines=(), row=None):
         ]
     return {
         "targets": targets,
+        "ambiguous_targets": ambiguous_targets,
+        "ambiguous_target_labels": ambiguous_target_labels,
         "base_units": {str(item.pk): item.base_unit for item in items},
         "units": unit_choices,
         "locations": locations,
@@ -445,6 +453,7 @@ def _posted_rows(post):
             field: post.get(prefix + field, "")
             for field in ("target", "quantity", "unit", "location", "basis")
         }
+        row.update(stock_context.posted_group(post, prefix))
         row["resuggest"] = post.get(prefix + "resuggest") == "1"
         row["add_group"] = post.get(prefix + "add_group", "")
         row["add_quantity"] = post.get(prefix + "add_quantity", "")
@@ -537,7 +546,9 @@ def _line_values(user, rows, as_of=None):
                 )
             line["picks"] = picks
         else:
-            line["picks"] = _suggested_picks(user, line, as_of)
+            line["picks"] = stock_context.chosen_picks(user, line, row, line["location_id"])
+            if line["picks"] is None:
+                line["picks"] = _suggested_picks(user, line, as_of)
         lines.append(line)
     return lines
 
@@ -565,6 +576,14 @@ def _blank_rows(rows, count):
     return [*rows, *(_blank() for _ in range(count))]
 
 
+def _started_rows(started):
+    """Empty rows, the first filled with what the user chose on the stock page (issue #796)."""
+    if not started.item_id:
+        return _blank_rows([], EMPTY_ROWS)
+    row = {**_blank(), "target": started.target, "location": started.location_id}
+    return _blank_rows([{**row, **started.group_fields()}], EMPTY_ROWS - 1)
+
+
 def _group_text(lot, expiry):
     return f"Lot {lot or 'none'}, expires {expiry.isoformat() if expiry else 'unknown'}"
 
@@ -575,6 +594,7 @@ def _decorate(user, access, rows, base_units, as_of=None):
 
     Only groups at a location where the user may view stock are described (IAZ-5).
     """
+    stock_context.describe_groups(user, rows)
     ids = set()
     for row in rows:
         for pick in row["picks"]:
@@ -625,7 +645,13 @@ def _editor(user, access, header, rows, lines=(), row=None, as_of=None):
     choices = _choices(user, access, lines, row)
     return {
         "header": header,
-        "rows": _decorate(user, access, rows, choices["base_units"], as_of),
+        "rows": _decorate(
+            user,
+            access,
+            preserve_ambiguous_draft_choices(rows, lines, choices["ambiguous_target_labels"]),
+            choices["base_units"],
+            as_of,
+        ),
         "row_count": len(rows),
         **choices,
     }
@@ -671,7 +697,7 @@ def _scan(user, rows, raw):
     row["unit"] = str(result.unit_conversion.pk) if result.unit_conversion else ""
     if result.location is not None:
         row["location"] = str(result.location.pk)
-    name = item.name + (f" — {result.variant.internal_id}" if result.variant else "")
+    name = item_label(item, result.variant)
     return rows, f"Row {number}: {name} added. Check the quantity and location.", None
 
 
@@ -809,7 +835,11 @@ def withdrawal_new(request):
                 status = refused
     else:
         header = {"destination": "AMBULANCE"}
-        rows = _blank_rows([], EMPTY_ROWS)
+        try:
+            rows = _started_rows(stock_context.from_query(user, request.GET))
+        except (DatabaseError, AuthorizationUnavailable, ValueError):
+            logger.error("withdrawal form unavailable")
+            return _unavailable(request, "inventory/withdrawal.html")
     fields = request.POST if request.method == "POST" else request.GET
     try:
         editor = _editor(user, access, header, rows, as_of=backdating_entry.shown_as_of(fields))
@@ -962,8 +992,8 @@ def _history(access, row):
             lines.append(
                 {
                     "number": line["line_number"],
-                    "item": item.name if item else "",
-                    "variant": variant.internal_id if variant else "",
+                    "item": item_label(item, variant) if item else "",
+                    "variant": "",
                     "quantity": line["quantity"],
                     "unit": unit.unit if unit else (item.base_unit if item else ""),
                     "base_quantity": line["base_quantity"],

@@ -37,6 +37,7 @@ from collections import namedtuple
 
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import allocation, holds, item_catalog_map, stock, units, withdrawals
+from cya.inventory.item_labels import ItemChoice, item_label, safe_choice_options
 from cya.inventory.models import CatalogVariant, StockBalance, StorageLocation
 from cya.vehicle_checks.facade import problem_contexts, problem_quantity_evidence
 
@@ -145,9 +146,7 @@ def _usable(user, targets, locations):
 
 
 def _label(target):
-    if target.variant is None:
-        return f"{target.item.name} ({target.item.internal_id})"
-    return f"{target.item.name} — {target.variant.internal_id}"
+    return item_label(target.item, target.variant)
 
 
 def _key(target):
@@ -336,9 +335,10 @@ def _seed(user, mapping, locations, text):
         "mapped": _label(Target(item, mapping.catalog_variant)),
     }
     if mapping.catalog_variant is None and _has_variants(user.organization_id, item):
-        row["choices"] = [
-            (_value(target), _label(target)) for target in _targets(user.organization_id, mapping)
-        ]
+        targets = _targets(user.organization_id, mapping)
+        row["choices"], row["ambiguous_choices"] = safe_choice_options(
+            [ItemChoice(_value(target), target.item, target.variant) for target in targets]
+        )
         return row
     target = Target(item, mapping.catalog_variant)
     row["target"] = _value(target)

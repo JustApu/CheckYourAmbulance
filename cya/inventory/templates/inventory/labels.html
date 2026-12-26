@@ -11,6 +11,7 @@
 }
 </style>{% endblock %}
 {% block content %}
+{% include "inventory/_stock_return.html" %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p>A label carries a short code that names one item, variant, packaging unit, storage location or stock group. Labels are optional; a code is never reassigned, so a printed label always names the same record.</p>
@@ -43,7 +44,7 @@
 {% if storage_locations %}
 <section aria-labelledby="location-label-heading">
   <h2 id="location-label-heading">Label a storage location</h2>
-  <form method="get">
+  <form class="admin-form inventory-form" method="get">
     <input type="hidden" name="kind" value="LOCATION">
     <p><label for="location-label-choice">Location</label><select id="location-label-choice" name="location" required>{% for id, name in storage_locations %}<option value="{{ id }}">{{ name }}</option>{% endfor %}</select></p>
     <button type="submit" class="button">Show its label</button>
@@ -54,7 +55,7 @@
 <section aria-labelledby="stock-label-heading">
   <h2 id="stock-label-heading">Label a stock group</h2>
   <p>A stock group is one item or variant at one location, with its lot and expiration date.</p>
-  <form method="get">
+  <form class="admin-form inventory-form" method="get">
     <input type="hidden" name="kind" value="STOCK_GROUP">
     <p><label for="stock-label-item">Internal ID of the item or variant</label><input id="stock-label-item" name="internal_id" maxlength="64" required></p>
     <p><label for="stock-label-location">Location</label><select id="stock-label-location" name="location" required>{% for id, name in stock_locations %}<option value="{{ id }}">{{ name }}</option>{% endfor %}</select></p>

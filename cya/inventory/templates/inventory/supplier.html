@@ -1,5 +1,5 @@
 {% extends "shell/base.html" %}
-{% load station_time %}
+{% load station_time inventory_labels %}
 {% block content %}
 <p><a href="{% url 'inventory-suppliers' %}">Back to suppliers</a></p>
 {% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The supplier was saved.</p>{% endif %}
@@ -25,7 +25,7 @@
 </section>
 <section aria-labelledby="supplier-edit-heading">
   <h2 id="supplier-edit-heading">Change the supplier</h2>
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="revision" value="{{ supplier.revision }}">
     {% include "inventory/supplier_fields.html" with prefix="edit" values=supplier %}
     <button type="submit" class="button primary">Save changes</button>
@@ -36,7 +36,7 @@
   {% if items %}
   <ul>
   {% for link in items %}
-    <li><a href="{% url 'inventory-catalog-item' link.item_id %}">{{ link.item.name }}</a>{% if link.variant %}, variant {{ link.variant.internal_id }}{% endif %}{% if link.supplier_item_code %}, supplier item code {{ link.supplier_item_code }}{% endif %}{% if not link.active %} (not used){% endif %}</li>
+    <li><a href="{% url 'inventory-catalog-item' link.item_id %}">{{ link|inventory_label }}</a>{% if link.supplier_item_code %}, supplier item code {{ link.supplier_item_code }}{% endif %}{% if not link.active %} (not used){% endif %}</li>
   {% endfor %}
   </ul>
   {% else %}
@@ -50,7 +50,7 @@
   <ol>
   {% for event in events %}
     <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}, by {{ event.actor_user.display_name }}
-      <details><summary>Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
+      <details><summary class="inventory-disclosure-summary">Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
   {% endfor %}
   </ol>
   {% if newer_history is not None %}<a href="?history={{ newer_history }}#supplier-history-heading">Newer changes</a>{% endif %}

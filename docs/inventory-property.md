@@ -73,6 +73,15 @@ Assignments (issue #613) change custody and permanent issue through the asset's 
 
 Both pages are readable under view-as and while an agency offboards. Their changes are POSTs, refused there.
 
+## How the pages lead to each other
+
+The Property workspace holds the routine pages. Eligibility groups, issuance templates, return and confirmation policies and conditions are under Administration (issues #789 and #795).
+
+- **A person:** their directory record, what they have, what they should have and an open recovery are separate pages with separate permissions (IAZ-2). `cya/inventory/person_links.py` offers each from the others, and only those the viewer can open. A link to a page that would answer "not found" is never shown, because it would hint at property the viewer may not see (IAZ-5).
+- **Find property:** each result links to its assignment, and to what its holder has while the assignment is open.
+- **An assignment:** links to its asset, to what the holder has, and to a problem report while it is open.
+- **The property page:** *Add an asset* and *Assign a quantity* are closed until used. The form opens again after an error, and when an entitlement fills it in.
+
 ## Failure behavior
 
 Every change runs as one audited command under the agency row lock. It:

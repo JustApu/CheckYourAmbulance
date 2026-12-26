@@ -1,11 +1,11 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
-<p><a href="{% url 'inventory-property' %}">Back to property</a> · <a href="{% url 'inventory-reports' %}">Reports</a></p>
 <p>Search for an asset or item to see who has it, or for a person, organization, vehicle or place to see what they have and what they had before. Inactive and outside people are included. Only property at locations where you may manage property is shown.</p>
-<form method="get" role="search" aria-label="Find property or who has it">
+<form class="admin-form inventory-form" method="get" role="search" aria-label="Find property or who has it">
   <p><label for="property-find">Asset ID, serial number, barcode, item, person, organization, vehicle or place</label>
   <input id="property-find" name="q" type="search" maxlength="100" value="{{ query }}" required>
   <button type="submit" class="button">Search</button></p>
@@ -24,7 +24,7 @@
     {% for asset in found.assets %}
       <tr>
         <th scope="row"><a href="{% url 'inventory-property-asset' asset.pk %}">{{ asset.asset_tag }}</a></th>
-        <td>{{ asset.item.name }}{% if asset.variant %}, {{ asset.variant.internal_id }}{% endif %}</td>
+        <td>{{ asset|inventory_label }}</td>
         <td>{{ asset.status_label }}</td>
         <td>{{ asset.holder|default:"No one" }}</td>
         <td>{{ asset.place|default:"Not recorded" }}</td>
@@ -40,12 +40,12 @@
 <section aria-labelledby="found-accountable-heading">
   <h2 id="found-accountable-heading">To be returned</h2>
   <div class="table-scroll" role="region" tabindex="0" aria-labelledby="found-accountable-heading"><table aria-labelledby="found-accountable-heading">
-    <thead><tr><th scope="col">Property</th><th scope="col">Assigned to</th><th scope="col">Still out</th><th scope="col">Kind</th><th scope="col">Assigned</th><th scope="col">Expected return</th></tr></thead>
+    <thead><tr><th scope="col">Property</th><th scope="col">Assigned to</th><th scope="col" class="stock-number">Still out</th><th scope="col">Kind</th><th scope="col">Assigned</th><th scope="col">Expected return</th></tr></thead>
     <tbody>
     {% for fact in found.accountable %}
       <tr>
         {% include "inventory/_property_search_subject.html" %}
-        <td>{{ fact.outstanding }}</td>
+        <td class="stock-number tabular">{{ fact.outstanding }}</td>
         <td>{{ fact.kind_label }}</td>
         <td><time datetime="{{ fact.first.recorded_at|utc_iso }}">{{ fact.first.recorded_at|station_time }}</time></td>
         <td>{% if fact.latest.expected_return_on %}{{ fact.latest.expected_return_on.isoformat }}{% if fact.days_late %} <strong>({{ fact.days_late }} day{{ fact.days_late|pluralize }} overdue)</strong>{% endif %}{% else %}None{% endif %}</td>

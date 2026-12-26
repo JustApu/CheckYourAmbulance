@@ -654,45 +654,15 @@ def states_for(user, book=None, *, today=None):
     return [state for state in book.states if visibility.may_view(state.threshold)], visibility
 
 
-def direct_statuses(user, groups):
-    """The direct thresholds at each shown group's location for its variant and its parent item,
-    by balance id (for the stock page); only thresholds the user may see."""
-    if (
-        not groups
-        or not StockThreshold.objects.filter(
-            organization_id=user.organization_id, scope="DIRECT"
-        ).exists()
-    ):
-        return {}
-    book = Book(
-        user.organization,
-        thresholds=StockThreshold.objects.filter(
-            organization_id=user.organization_id, scope="DIRECT"
-        ),
+def item_states(user, item_ids):
+    """The current thresholds of ``item_ids`` that ``user`` may see (IAZ-5), as ThresholdStates."""
+    rows = StockThreshold.objects.filter(
+        organization_id=user.organization_id, item_id__in=list(item_ids)
     )
-    visibility = Visibility(user)
-    direct = {}
-    for state in book.states:
-        if state.active and visibility.may_view(state.threshold):
-            row = state.threshold
-            key = (
-                str(row.location_id),
-                str(row.item_id),
-                str(row.variant_id) if row.variant_id else None,
-            )
-            direct[key] = state
-    found = {}
-    for group in groups:
-        location_id, item_id = str(group.location.pk), str(group.item.pk)
-        variant_id = str(group.variant.pk) if group.variant else None
-        matches = []
-        for key in ((location_id, item_id, variant_id), (location_id, item_id, None)):
-            state = direct.get(key)
-            if state is not None and state not in matches:
-                matches.append(state)
-        if matches:
-            found[group.balance_id] = matches
-    return found
+    if not rows.exists():
+        return []
+    states, _visibility = states_for(user, Book(user.organization, thresholds=rows))
+    return [state for state in states if state.active]
 
 
 # Suggestions ----------------------------------------------------------------------------------

@@ -566,6 +566,18 @@ class DiscrepancyPageTests(DiscrepancyCase):
         self.assertNotContains(page, "Work on it")
         self.assertContains(page, "no deadline")
 
+    def test_a_source_is_linked_only_where_its_transaction_may_be_opened(self):
+        self.allow("view_stock", self.shelf)
+        for place, linked in ((self.shelf, True), (self.cabinet, False)):
+            posted, opened = self.post_opening("RECEIPT", [self.line(place, 4)])
+            with self.subTest(linked=linked):
+                page = self.call(discrepancy_detail, self.supervisor, discrepancy_id=opened)
+                check = self.assertContains if linked else self.assertNotContains
+                check(page, posted)
+                self.assertContains(
+                    self.call(discrepancy_detail, self.admin, discrepancy_id=opened), posted
+                )
+
     def test_a_manager_changes_status_assigns_and_adds_notes_from_the_page(self):
         discrepancy_id = self.open()
         page = self.call(discrepancy_detail, self.admin, discrepancy_id=discrepancy_id)

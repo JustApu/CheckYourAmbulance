@@ -20,7 +20,7 @@ from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import discrepancies, property_audits
+from cya.inventory import discrepancies, property_audits, transaction_views
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import InventoryDiscrepancy, InventoryDiscrepancyEvent
 from cya.inventory.receiving import Access
@@ -260,6 +260,11 @@ def discrepancy_detail(request, discrepancy_id):
             else []
         )
         audit_finding = _audit_finding(user, row)
+        viewable = transaction_views.viewable(
+            user,
+            Access(user),
+            [row.source_transaction_id] + [event.correction_transaction_id for event in events],
+        )
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("discrepancy history unavailable (%s)", type(failure).__name__)
         return _unavailable(request, "inventory/discrepancy.html")
@@ -275,6 +280,7 @@ def discrepancy_detail(request, discrepancy_id):
             "events": events,
             "can_manage": can_manage,
             "audit_finding": audit_finding,
+            "viewable": viewable,
             "users": users,
             "statuses": tuple(STATUS_LABELS.items()),
             "operation_id": str(uuid.uuid4()),

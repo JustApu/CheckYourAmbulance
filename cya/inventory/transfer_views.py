@@ -36,8 +36,24 @@ from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
-from cya.inventory import allocation, backdating_entry, ledger, scanning, stock, transfers, units
+from cya.inventory import (
+    allocation,
+    backdating_entry,
+    ledger,
+    scanning,
+    stock,
+    stock_context,
+    transaction_views,
+    transfers,
+    units,
+)
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import (
+    ItemChoice,
+    choice_options,
+    item_label,
+    preserve_ambiguous_draft_choices,
+)
 from cya.inventory.models import (
     TRANSFER_DISPATCHED_STATUSES,
     CatalogItem,
@@ -285,16 +301,15 @@ def _choices(user, access, lines=(), row=None):
         "internal_id"
     ):
         variants.setdefault(variant.item_id, []).append(variant)
-    targets = []
+    target_choices = []
     for item in items:
         if item.pk in variants:
             for variant in variants[item.pk]:
                 if variant.active or str(variant.pk) in named_variants:
-                    targets.append(
-                        (f"{item.pk}/{variant.pk}", f"{item.name} — {variant.internal_id}")
-                    )
+                    target_choices.append(ItemChoice(f"{item.pk}/{variant.pk}", item, variant))
         else:
-            targets.append((str(item.pk), f"{item.name} ({item.internal_id})"))
+            target_choices.append(ItemChoice(str(item.pk), item))
+    targets, ambiguous_targets, ambiguous_target_labels = choice_options(target_choices)
     unit_choices = [
         (
             str(found.pk),
@@ -325,6 +340,8 @@ def _choices(user, access, lines=(), row=None):
             destinations.append((key, label if managed else f"{label} (two stages only)"))
     return {
         "targets": targets,
+        "ambiguous_targets": ambiguous_targets,
+        "ambiguous_target_labels": ambiguous_target_labels,
         "base_units": {str(item.pk): item.base_unit for item in items},
         "units": unit_choices,
         "sources": sources,
@@ -403,6 +420,7 @@ def _posted_rows(post):
         row = {
             field: post.get(prefix + field, "") for field in ("target", "quantity", "unit", "basis")
         }
+        row.update(stock_context.posted_group(post, prefix))
         row["resuggest"] = post.get(prefix + "resuggest") == "1"
         row["add_group"] = post.get(prefix + "add_group", "")
         row["add_quantity"] = post.get(prefix + "add_quantity", "")
@@ -513,7 +531,9 @@ def _line_values(user, header, rows, as_of=None):
                 )
             line["picks"] = picks
         else:
-            line["picks"] = _suggested_picks(user, header, line, as_of)
+            line["picks"] = stock_context.chosen_picks(user, line, row, source)
+            if line["picks"] is None:
+                line["picks"] = _suggested_picks(user, header, line, as_of)
         lines.append(line)
     return lines
 
@@ -570,6 +590,13 @@ def _prefill(query):
     return header, _blank_rows(rows, EMPTY_ROWS - len(rows))
 
 
+def _started_rows(started, rows):
+    """``rows`` with the first filled with what the user chose on the stock page (issue #796)."""
+    if not started.item_id:
+        return rows
+    return [{**_blank(), "target": started.target, **started.group_fields()}, *rows[1:]]
+
+
 def _group_text(lot, expiry):
     return f"Lot {lot or 'none'}, expires {expiry.isoformat() if expiry else 'unknown'}"
 
@@ -580,6 +607,7 @@ def _decorate(user, access, header, rows, base_units, as_of=None):
 
     Only groups at a location where the user may view stock are described (IAZ-5).
     """
+    stock_context.describe_groups(user, rows)
     source = header.get("source_location_id") or ""
     destination = header.get("destination_location_id") or ""
     ids = set()
@@ -642,7 +670,14 @@ def _editor(user, access, header, rows, lines=(), row=None, as_of=None):
     choices = _choices(user, access, lines, row)
     return {
         "header": header,
-        "rows": _decorate(user, access, header, rows, choices["base_units"], as_of),
+        "rows": _decorate(
+            user,
+            access,
+            header,
+            preserve_ambiguous_draft_choices(rows, lines, choices["ambiguous_target_labels"]),
+            choices["base_units"],
+            as_of,
+        ),
         "row_count": len(rows),
         **choices,
     }
@@ -687,7 +722,7 @@ def _scan(user, header, rows, raw):
     row["target"] = target
     row["quantity"] = "1"
     row["unit"] = str(result.unit_conversion.pk) if result.unit_conversion else ""
-    name = item.name + (f" — {result.variant.internal_id}" if result.variant else "")
+    name = item_label(item, result.variant)
     return header, rows, f"Row {number}: {name} added. Check the quantity.", None
 
 
@@ -760,6 +795,12 @@ def transfer_new(request):
                     status = refused
     else:
         header, rows = _prefill(request.GET)
+        if not request.GET.get("quantity"):
+            try:
+                rows = _started_rows(stock_context.from_query(user, request.GET), rows)
+            except (DatabaseError, AuthorizationUnavailable, ValueError):
+                logger.error("transfer form unavailable")
+                return _unavailable(request, "inventory/transfer.html")
     fields = request.POST if request.method == "POST" else request.GET
     try:
         editor = _editor(user, access, header, rows, as_of=backdating_entry.shown_as_of(fields))
@@ -916,8 +957,8 @@ def _history(row, access):
             lines.append(
                 {
                     "number": line["line_number"],
-                    "item": item.name if item else "",
-                    "variant": variant.internal_id if variant else "",
+                    "item": item_label(item, variant) if item else "",
+                    "variant": "",
                     "quantity": line["quantity"],
                     "unit": unit.unit if unit else (item.base_unit if item else ""),
                     "base_quantity": line["base_quantity"],
@@ -1106,6 +1147,12 @@ def transfer_detail(request, transfer_id):
         if context["dispatched"]:
             context["receipts"] = _receipts(row)
             context["shortfalls"] = _shortfalls(row)
+            context["viewable"] = transaction_views.viewable(
+                user,
+                access,
+                [row.dispatch_transaction_id]
+                + [receipt.ledger_transaction_id for receipt in context["receipts"]],
+            )
         if can_edit:
             if rows is None:
                 rows = _blank_rows(_saved_rows(row, lines), EMPTY_ROWS)
@@ -1132,9 +1179,7 @@ def _delivery(user, transfer_id):
         raise Http404
     for group in delivery["groups"]:
         group["label"] = _group_text(group["lot"], group["expiry"])
-        group["name"] = group["item"].name + (
-            f" — {group['variant'].internal_id}" if group["variant"] else ""
-        )
+        group["name"] = item_label(group["item"], group["variant"])
         group["base_unit"] = group["item"].base_unit
         group["entered"] = str(group["remaining"])
     return delivery

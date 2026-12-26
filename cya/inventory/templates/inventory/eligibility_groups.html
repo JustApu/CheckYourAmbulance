@@ -19,7 +19,7 @@
 </section>
 <section aria-labelledby="new-group-heading">
   <h2 id="new-group-heading">Add a group</h2>
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label for="group-name">Name</label>
     <input id="group-name" name="name" maxlength="{{ max_name }}" required value="{{ form.name }}"></p>

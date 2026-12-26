@@ -1,6 +1,8 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block content %}
+{% include "inventory/_stock_return.html" %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if saved == "posted" %}<p class="banner" role="status">The return was posted.</p>{% endif %}
 {% if not unavailable %}
@@ -10,7 +12,7 @@
   <h2 id="return-facts">Posted return</h2>
   <dl>
     <dt>Came back from</dt><dd>{{ row.source_label }}</dd>
-    <dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time> by {{ row.posted_by.display_name }}; transaction <a href="{% url 'inventory-transaction' row.posted_transaction_id %}"><code>{{ row.posted_transaction_id }}</code></a></dd>
+    <dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time> by {{ row.posted_by.display_name }}. <a href="{% url 'inventory-transaction' row.posted_transaction_id %}">View the transaction</a></dd>
     {% include "inventory/backdated_fields.html" with transaction=row.posted_transaction %}
     {% if withdrawal %}<dt>Original withdrawal</dt><dd><a href="{% url 'inventory-withdrawal' withdrawal.pk %}">The withdrawal this stock came from</a></dd>{% endif %}
     {% if row.notes %}<dt>Notes</dt><dd>{{ row.notes|linebreaksbr }}</dd>{% endif %}
@@ -20,14 +22,14 @@
 <section class="panel" aria-labelledby="return-lines">
   <h2 id="return-lines">Lines</h2>
   {% if lines %}
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Return lines"><table>
     <caption class="visually-hidden">Return lines</caption>
     <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Returned</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Returned against</th></tr></thead>
     <tbody>
     {% for line in lines %}
     <tr>
       <td>{{ line.line_number }}</td>
-      <td>{{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</td>
+      <td>{{ line|inventory_label }}</td>
       <td>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% else %}{{ line.item.base_unit }}{% endif %}</td>
       <td>{{ line.location.name }}</td>
       <td>Lot {{ line.lot|default:"none" }}, expires {% if line.expiry %}{{ line.expiry|stringformat:"s" }}{% else %}unknown{% endif %}</td>
@@ -35,14 +37,14 @@
     </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p>No lines to show.</p>
   {% endif %}
 </section>
 {% endif %}
 {% if editing %}
-<form method="post" aria-label="Return stock">
+<form class="admin-form inventory-form" method="post" aria-label="Return stock">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="row_count" value="{{ row_count }}"><input type="hidden" name="withdrawal_id" value="{{ header.withdrawal_id|default:'' }}">
   {% if withdrawal %}<p class="hint">Returning stock from <a href="{% url 'inventory-withdrawal' withdrawal.pk %}">a posted withdrawal</a>. Each line returns stock a group gave up, with its lot and expiry, or stock taken beyond the record, up to what is left to return. Clear a quantity, or enter 0, to leave a line out. The withdrawal itself is not changed.</p>{% endif %}
   <section class="panel" aria-labelledby="return-header">
@@ -73,7 +75,7 @@
   <section class="panel" aria-labelledby="return-editor">
     <h2 id="return-editor">Lines</h2>
     <p class="hint">Fill one row per item, location, lot and expiry with the quantity that came back. Empty rows are ignored. Expired stock is returned only into a quarantine location.</p>
-    <table>
+    <div class="table-scroll" role="region" tabindex="0" aria-label="Return lines"><table>
       <caption class="visually-hidden">Return lines</caption>
       <thead><tr><th scope="col">Row</th><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Unit</th><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th></tr></thead>
       <tbody>
@@ -109,7 +111,7 @@
       {% endwith %}
       {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% if not withdrawal %}<p><button type="submit" class="button" name="action" value="more">Add 5 more rows</button></p>{% endif %}
   </section>
   {% include "inventory/effective_fields.html" with prefix="return-post" %}

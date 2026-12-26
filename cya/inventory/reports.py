@@ -1950,30 +1950,6 @@ def _user_activity_rows(ctx, filters):
     return rows
 
 
-def latest_user_activity(user, *, limit=3):
-    """Return a small current-permission-filtered activity preview for IRP-2."""
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
-        raise ValueError("activity preview limit must be between 1 and 20")
-    if "user_activity" not in available_reports(user):
-        return ()
-    events = (
-        _user_activity_queryset(user.organization_id)
-        .select_related("actor_user")
-        .order_by("-recorded_at", "-id")[:limit]
-    )
-    return tuple(
-        {
-            "recorded_at": event.recorded_at,
-            "actor": event.actor_user.display_name or event.actor_user.email
-            if event.actor_user
-            else "",
-            "action": event.action,
-            "outcome": event.outcome,
-        }
-        for event in events
-    )
-
-
 def _property_source(name):
     """A source of ``property_reports``, which builds on this module's helpers."""
 

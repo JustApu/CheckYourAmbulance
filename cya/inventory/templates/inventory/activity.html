@@ -1,0 +1,28 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>What people and automated tasks did in Inventory, newest first, at the locations where you may see stock.</p>
+<form class="admin-form inventory-form" method="get" role="search" aria-label="Search inventory activity">
+  <p><label for="activity-query">Search by person, item, location or action</label>
+  <input id="activity-query" name="q" type="search" maxlength="200" value="{{ query }}">
+  <button type="submit" class="button">Search</button></p>
+</form>
+{% if events %}
+<ol class="activity-feed">
+  {% for event in events %}
+  <li>
+    <p><strong>{{ event.description }}</strong>{% if event.result != "Completed" %} ({{ event.result }}){% endif %}</p>
+    {% if event.details %}<ul>{% for detail in event.details %}<li>{{ detail }}</li>{% endfor %}</ul>{% endif %}
+    <p class="hint">{{ event.actor }}, {{ event.at }}</p>
+  </li>
+  {% endfor %}
+</ol>
+{% elif next_start is not None %}<p role="status">Nothing found in this part of the history. Older activity has not been searched yet.</p>
+{% else %}<p role="status">No activity to show{% if query %} for this search{% endif %}.</p>{% endif %}
+{% if start or next_start is not None %}<nav aria-label="Activity pages"><p>
+  {% if start %}<a class="button" href="?q={{ query|urlencode }}">Newest activity</a>{% endif %}
+  {% if next_start is not None %}<a class="button" rel="next" href="?q={{ query|urlencode }}&amp;start={{ next_start }}&amp;until={{ until|urlencode }}">Older activity</a>{% endif %}
+</p></nav>{% endif %}
+{% endif %}
+{% endblock %}

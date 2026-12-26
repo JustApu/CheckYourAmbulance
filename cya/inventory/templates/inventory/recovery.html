@@ -7,6 +7,7 @@
 {% if not unavailable %}
 <section aria-labelledby="recovery-heading">
   <h2 id="recovery-heading">{{ recovery.recipient.name }}: {{ recovery.status }}</h2>
+  {% include "inventory/_person_links.html" with person=recovery.recipient %}
   {% if overdue %}<p class="banner banner-warning">They were to leave on <time>{{ recovery.leaves_on.isoformat }}</time> and property is still to be settled.</p>{% endif %}
   <dl>
     <dt>Why</dt><dd>{{ recovery.cause_label }}</dd>
@@ -30,7 +31,7 @@
       {% endfor %}
       </ol>
       {% if line.outstanding and not recovery.ending %}
-      <form method="post">
+      <form class="admin-form inventory-form" method="post">
         {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="exception"><input type="hidden" name="assignment_id" value="{{ line.assignment.pk }}"><input type="hidden" name="revision" value="{{ line.sequence }}">
         <fieldset><legend>{{ line.text }} will not be returned now</legend>
         <p>This records a decision. It does not return, release or write off the property.</p>
@@ -54,7 +55,7 @@
     <button type="submit" class="button">Finish the recovery</button>
   </form>
   {% if recovery.recipient.active %}
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="cancel">
     <fieldset><legend>Cancel: they are staying</legend>
     <p><label for="cancel-reason">Reason</label>

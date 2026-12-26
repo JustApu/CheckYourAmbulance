@@ -1409,7 +1409,7 @@ class ImportPageTests(ImportCase):
         self.assertIn("data-import-issue", content)
         self.assertIn('aria-live="polite"', content)
         self.assertIn("data-import-group", content)
-        self.assertIn("<summary>", content)
+        self.assertIn("<summary", content)
         self.assertIn('role="region"', content)
         self.assertIn('tabindex="0"', content)
         self.assertIn("Synthetic new item (NEW-1)", content)

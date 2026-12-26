@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
@@ -17,7 +18,7 @@
 {% if groups %}
 {% for group in groups %}
 <section aria-labelledby="group-{{ group.balance.pk }}">
-  <h2 id="group-{{ group.balance.pk }}">{{ group.balance.item.name }}{% if group.balance.variant %} — {{ group.balance.variant.internal_id }}{% endif %}, {{ group.balance.location.name }}{% if group.balance.lot %}, lot {{ group.balance.lot }}{% endif %}{% if group.balance.expiry %}, expires {{ group.balance.expiry.isoformat }}{% endif %}</h2>
+  <h2 id="group-{{ group.balance.pk }}">{{ group.balance|inventory_label }}, {{ group.balance.location.name }}{% if group.balance.lot %}, lot {{ group.balance.lot }}{% endif %}{% if group.balance.expiry %}, expires {{ group.balance.expiry.isoformat }}{% endif %}</h2>
   <p>
     {% if group.value.complete %}
     {{ group.balance.quantity }} {{ group.balance.item.base_unit }}, value {{ group.value.rounded }}.
@@ -25,19 +26,19 @@
     {{ group.balance.quantity }} {{ group.balance.item.base_unit }}. Known value {{ group.value.rounded }} for {{ group.value.known_quantity }}; <strong>{{ group.value.unknown_quantity }} with unknown cost</strong>.
     {% endif %}
   </p>
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Cost layers, oldest first"><table>
     <caption class="visually-hidden">Cost layers, oldest first</caption>
-    <thead><tr><th scope="col">Received</th><th scope="col">From</th><th scope="col">Quantity left</th><th scope="col">Cost per base unit</th><th scope="col">Correct</th></tr></thead>
+    <thead><tr><th scope="col">Received</th><th scope="col">From</th><th scope="col" class="stock-number">Quantity left</th><th scope="col" class="stock-number">Cost per base unit</th><th scope="col">Correct</th></tr></thead>
     <tbody>
     {% for layer in group.layers %}
     <tr>
       <td>{% if layer.received %}<time datetime="{{ layer.received|utc_iso }}">{{ layer.received|station_time }}</time>{% else %}—{% endif %}</td>
       <td>{{ layer.origin }}</td>
-      <td>{{ layer.quantity }}</td>
-      <td>{% if layer.unit_cost is None %}Unknown{% else %}{{ layer.unit_cost|floatformat:4 }}{% endif %}</td>
+      <td class="stock-number tabular">{{ layer.quantity }}</td>
+      <td class="stock-number tabular">{% if layer.unit_cost is None %}Unknown{% else %}{{ layer.unit_cost|floatformat:4 }}{% endif %}</td>
       <td>
         {% if layer.correctable %}
-        <form method="post">
+        <form class="admin-form inventory-form" method="post">
           {% csrf_token %}
           <input type="hidden" name="operation_id" value="{{ operation_id }}">
           <input type="hidden" name="action" value="correct">
@@ -46,14 +47,14 @@
           <input id="cost-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" name="unit_cost" inputmode="decimal">
           <label for="reason-{{ forloop.parentloop.counter }}-{{ forloop.counter }}">Reason</label>
           <input id="reason-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" name="reason" required maxlength="2000">
-          <button type="submit">Correct the cost</button>
+          <button class="button" type="submit">Correct the cost</button>
         </form>
         {% else %}—{% endif %}
       </td>
     </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% endfor %}
 {% if more %}<p role="status">More stock groups exist than this page shows; the total includes them all.</p>{% endif %}

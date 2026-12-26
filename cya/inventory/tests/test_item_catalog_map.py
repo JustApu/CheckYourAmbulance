@@ -396,7 +396,8 @@ class BothModulesGateTests(ItemCatalogMapCase):
         self.assertContains(page, "not mapped to any catalog item")
         self.assertContains(page, 'name="operation_id"')
         self.assertContains(page, '<label for="map-catalog-item">')
-        self.assertContains(page, "GLV-1-S")
+        self.assertContains(page, "Synthetic exam glove · Size: S · each")
+        self.assertNotContains(page, "GLV-1-S")
         response = self.page(
             self.admin,
             BOTH_MODULES,
@@ -406,7 +407,7 @@ class BothModulesGateTests(ItemCatalogMapCase):
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response["Location"].endswith("?saved=map"))
         page = self.page(self.admin, BOTH_MODULES)
-        self.assertContains(page, "Synthetic exam glove (GLV-1)")
+        self.assertContains(page, "Synthetic exam glove · Size: S · each")
         self.assertContains(page, "Remove the mapping to Synthetic exam glove")
         response = self.page(
             self.admin,

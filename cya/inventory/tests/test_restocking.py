@@ -220,7 +220,7 @@ class PanelTests(RestockingCase):
         self.receive(self.shelf, 5)
         self.receive(self.back_room, 3)
         deficiency = self.problem()
-        label = "Synthetic exam glove (GLV-1)"
+        label = "Synthetic exam glove · each"
         # Without grants the panel is shown with nothing usable and no withdrawal to start.
         found = self.panel(deficiency, self.supervisor)
         self.assertEqual(self.totals(found), {label: 0})
@@ -247,7 +247,7 @@ class PanelTests(RestockingCase):
         self.receive_expired(self.shelf, 3)
         self.receive(quarantine, 2)
         found = self.panel(self.problem())
-        self.assertEqual(self.totals(found), {"Synthetic exam glove (GLV-1)": 4})
+        self.assertEqual(self.totals(found), {"Synthetic exam glove · each": 4})
         self.assertEqual([row.lot for row in found.targets[0].rows], ["L1"])
 
     def test_held_stock_is_left_out_of_the_panel_and_the_linked_withdrawal(self):  # 7798288576
@@ -265,7 +265,7 @@ class PanelTests(RestockingCase):
         )
         deficiency = self.problem(quantity=4)
         found = self.panel(deficiency)
-        self.assertEqual(self.totals(found), {"Synthetic exam glove (GLV-1)": 4})
+        self.assertEqual(self.totals(found), {"Synthetic exam glove · each": 4})
         self.assertEqual(
             sorted((row.location, row.quantity) for row in found.targets[0].rows),
             [("Synthetic back room", 3), ("Synthetic supply shelf", 1)],
@@ -286,7 +286,10 @@ class PanelTests(RestockingCase):
         found = self.panel(self.problem())
         self.assertEqual(
             self.totals(found),
-            {"Synthetic isolation gown — GWN-1-L": 7, "Synthetic isolation gown — GWN-1-S": 2},
+            {
+                "Synthetic isolation gown · Size: L · each": 7,
+                "Synthetic isolation gown · Size: S · each": 2,
+            },
         )
         self.assertEqual(
             [target.variant.internal_id for target in found.targets], ["GWN-1-L", "GWN-1-S"]
@@ -300,7 +303,7 @@ class PanelTests(RestockingCase):
         self.receive(self.shelf, 7, item_id=gowns, variant_id=large)
         self.map(gowns, variant_id=small)
         found = self.panel(self.problem())
-        self.assertEqual(self.totals(found), {"Synthetic isolation gown — GWN-1-S": 2})
+        self.assertEqual(self.totals(found), {"Synthetic isolation gown · Size: S · each": 2})
 
 
 class DeactivatedTargetTests(RestockingCase):
@@ -330,7 +333,7 @@ class DeactivatedTargetTests(RestockingCase):
         self.deactivate(gowns, small)
         # The variant mapping drops out; the whole-item mapping offers only the active variant.
         self.assertEqual(
-            self.totals(self.panel(deficiency)), {"Synthetic isolation gown — GWN-1-L": 7}
+            self.totals(self.panel(deficiency)), {"Synthetic isolation gown · Size: L · each": 7}
         )
         self.assertEqual(
             [
@@ -403,7 +406,7 @@ class VisibilityTests(RestockingCase):
         self.assertEqual(status, "CLOSED_ADMINISTRATOR")
         found = self.panel(deficiency)
         self.assertIsNotNone(found)
-        self.assertEqual(self.totals(found), {"Synthetic exam glove (GLV-1)": 5})
+        self.assertEqual(self.totals(found), {"Synthetic exam glove · each": 5})
         self.assertEqual(found.suggestion.quantity, 4)
 
     def test_no_panel_without_an_inspection_item_or_a_current_mapping(self):
@@ -499,8 +502,8 @@ class OverlappingMappingTests(RestockingCase):
         self.assertEqual(
             [(target.label, target.total, len(target.rows)) for target in found.targets],
             [
-                ("Synthetic isolation gown — GWN-1-L", 7, 1),
-                ("Synthetic isolation gown — GWN-1-S", 2, 1),
+                ("Synthetic isolation gown · Size: L · each", 7, 1),
+                ("Synthetic isolation gown · Size: S · each", 2, 1),
             ],
         )
 
@@ -545,5 +548,5 @@ class OverlappingMappingTests(RestockingCase):
         self.assertEqual(plan.lines, [])
         (seed,) = plan.seeds
         self.assertEqual(
-            seed["choices"], [(f"{gowns}/{small}", "Synthetic isolation gown — GWN-1-S")]
+            seed["choices"], [(f"{gowns}/{small}", "Synthetic isolation gown · Size: S · each")]
         )

@@ -1,11 +1,12 @@
+{% load inventory_labels %}
 {% for entry in sizes %}
-<form method="post">
+<form class="admin-form inventory-form" method="post">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="size"><input type="hidden" name="item_id" value="{{ entry.item.pk }}"><input type="hidden" name="revision" value="{{ entry.preference.revision|default:"0" }}">
-  <fieldset><legend>{{ entry.item.name }}</legend>
+  <fieldset><legend>{{ entry.item|inventory_label }}</legend>
   {% if entry.variants %}<p><label for="variant-{{ forloop.counter }}">Variant</label>
-  <select id="variant-{{ forloop.counter }}" name="variant_id"><option value="">None chosen</option>{% for variant in entry.variants %}<option value="{{ variant.pk }}"{% if entry.preference.variant_id == variant.pk %} selected{% endif %}>{{ variant.internal_id }}{% for name, value in variant.attributes.items %}, {{ name }} {{ value }}{% endfor %}{% if not variant.active %} (inactive){% endif %}</option>{% endfor %}</select></p>
+  <select id="variant-{{ forloop.counter }}" name="variant_id"><option value="">None chosen</option>{% for variant in entry.variants %}<option value="{{ variant.pk }}"{% if entry.preference.variant_id == variant.pk %} selected{% endif %}>{{ variant|inventory_label }}{% if not variant.active %} (inactive){% endif %}</option>{% endfor %}</select></p>
   {% endif %}<p><label for="size-{{ forloop.counter }}">Size{% if entry.variants %}, if no variant is chosen{% endif %}</label>
   <input id="size-{{ forloop.counter }}" name="size" maxlength="{{ max_size }}" value="{{ entry.preference.size }}"></p>
-  <button type="submit" class="button">Save size for {{ entry.item.name }}</button></fieldset>
+  <button type="submit" class="button">Save size for {{ entry.item|inventory_label }}</button></fieldset>
 </form>
 {% endfor %}

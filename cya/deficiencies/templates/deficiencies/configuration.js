@@ -23,6 +23,13 @@
   // The active levels in their on-screen order, the order the server last confirmed, and the
   // server's active ranks (a reorder hands the same ranks out again in the new order).
   const order = {codes: [], saved: [], ranks: [], rows: {}, labels: {}};
+  const reorder = window.CYAReorder.attach({
+    list: severityList,
+    order: () => order.codes,
+    rowFor: code => order.rows[code],
+    frozen: orderFrozen,
+    changed: (code, _from, target) => placeAt(code, target),
+  });
   // Each row's form by key ("category:<id>" or "severity:<code>"), so a rebuild after one save can
   // keep what was typed but not yet saved in the other rows (Codex, #552 comment 7685410778).
   let rowForms = new Map();
@@ -285,8 +292,10 @@
     form.dataset.rank = item.rank;
     form.dataset.active = String(Boolean(item.active));
     const code = element("p", "config-code");
+    let reorderHandle = null;
     if (item.active) {
       const handle = element("span", "config-handle", "⠿");
+      reorderHandle = handle;
       handle.setAttribute("aria-hidden", "true");
       handle.title = "Drag to reorder";
       handle.addEventListener("pointerdown", () => { li.draggable = true; });
@@ -312,13 +321,8 @@
     if (item.active) {
       const up = actionButton("Move up", item.label);
       const down = actionButton("Move down", item.label);
-      up.dataset.move = "-1";
-      down.dataset.move = "1";
-      up.addEventListener("click", () => move(item.code, -1, up));
-      down.addEventListener("click", () => move(item.code, 1, down));
       extra.push(up, down);
-      li.moveButtons = {up, down};
-      dragTarget(li, item.code);
+      reorder.bind(li, item.code, item.label, reorderHandle, {up, down});
     }
     actions(form, name, extra);
     li.appendChild(form);
@@ -354,26 +358,6 @@
       + free + ".";
   }
 
-  // Pointer users may drag a level by its handle; the Move buttons are the equivalent that works by
-  // keyboard and screen reader (WCAG 2.5.7).
-  function dragTarget(li, code) {
-    li.addEventListener("dragstart", (event) => {
-      if (event.dataTransfer) { event.dataTransfer.setData("text/plain", code); }
-      li.classList.add("is-dragging");
-    });
-    li.addEventListener("dragend", () => {
-      li.draggable = false;
-      li.classList.remove("is-dragging");
-    });
-    li.addEventListener("dragover", (event) => { event.preventDefault(); });
-    li.addEventListener("drop", (event) => {
-      event.preventDefault();
-      const from = event.dataTransfer ? event.dataTransfer.getData("text/plain") : "";
-      if (!from || from === code || !order.rows[from]) { return; }
-      placeAt(from, order.codes.indexOf(code));
-    });
-  }
-
   function orderChanged() {
     return order.codes.join("\n") !== order.saved.join("\n");
   }
@@ -385,13 +369,7 @@
   }
 
   function layoutOrder() {
-    const frozen = orderFrozen();
-    order.codes.forEach((code, index) => {
-      const li = order.rows[code];
-      severityList.appendChild(li);
-      li.moveButtons.up.disabled = frozen || index === 0;
-      li.moveButtons.down.disabled = frozen || index === order.codes.length - 1;
-    });
+    reorder.sync();
     orderState.hidden = !orderChanged();
   }
 
@@ -409,15 +387,6 @@
     setStatus(order.labels[code] + " moved to position " + (index + 1) + " of " + order.codes.length + "."
       + (orderChanged() ? " Select Save order to keep it." : " This is the saved order."));
     return true;
-  }
-
-  function move(code, delta, buttonUsed) {
-    if (!placeAt(code, order.codes.indexOf(code) + delta)) { return; }
-    // Keep focus on the level that moved; at the top or bottom the pressed button is disabled, so
-    // focus moves to the other one.
-    const buttons = order.rows[code].moveButtons;
-    const target = buttonUsed.disabled ? (delta < 0 ? buttons.down : buttons.up) : buttonUsed;
-    target.focus();
   }
 
   function renderCurrent(data) {

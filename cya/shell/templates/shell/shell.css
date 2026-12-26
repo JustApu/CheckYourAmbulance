@@ -177,7 +177,7 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .role-history-scroll:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .role-history-table { border-collapse: collapse; min-width: 48rem; width: 100%; }
 .role-history-table th, .role-history-table td { padding: .5rem .75rem; border-bottom: 1px solid var(--line-soft); text-align: left; white-space: nowrap; }
-.table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
+.table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); position: relative; }
 .location-management form { max-width: 100%; }
 .location-management .form-row { margin-block: .75rem; }
 .location-management label { display: block; }
@@ -193,6 +193,12 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .admin-form input[size]:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), .form-fields input[size]:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]) { width: auto; }
 /* In a scrolling table a full-width field would shrink to its cell; keep it readable and let the table scroll. */
 .table-scroll .admin-form input:not([size]):not([type="checkbox"]):not([type="radio"]), .table-scroll .form-fields input:not([size]):not([type="checkbox"]):not([type="radio"]), .table-scroll .admin-form select, .table-scroll .form-fields select { min-width: 10rem; }
+.admin-form .table-scroll input:not([size]):not([type="checkbox"]):not([type="radio"]), .admin-form .table-scroll select { min-width: 10rem; }
+/* Inventory forms put each label above its field, and never grow wider than the page (issue #797). */
+.inventory-form fieldset { min-width: 0; margin: 0 0 1rem; border: 1px solid var(--line); border-radius: var(--radius-card); }
+.inventory-form p > label[for]:not(.visually-hidden) { display: block; width: fit-content; }
+.inventory-form p > input[type="checkbox"] + label[for] { display: inline; }
+.inventory-form label:has(> input[type="radio"]) { margin-right: 1rem; }
 .admin-form input[type="checkbox"], .admin-form input[type="radio"], .form-fields input[type="checkbox"], .form-fields input[type="radio"] { width: 1.5rem; height: 1.5rem; margin: .25rem .5rem .25rem 0; vertical-align: middle; }
 /* Issue #235 D7: a choice's whole label is its target, at least 48 px tall like every control. */
 .admin-form label:has(> input[type="radio"]), .admin-form label:has(> input[type="checkbox"]), .form-fields label:has(> input[type="radio"]), .form-fields label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; min-height: 48px; }
@@ -283,6 +289,38 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .home-tile-value { font-size: 1.5rem; font-weight: 800; color: var(--accent); }
 .home-tile-label { color: var(--muted); }
 .home-tile-note { font-size: .875rem; font-weight: 600; }
+/* The stock page: categories, then items, then stock groups (issue #792). */
+.stock-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: .75rem 1rem; align-items: start; margin: 1rem 0; }
+.stock-filters p { margin: 0; }
+.stock-filters label { display: block; font-weight: 600; }
+.stock-filters input, .stock-filters select { width: 100%; min-height: 48px; box-sizing: border-box; }
+.stock-filters .muted { font-size: .875rem; }
+.stock-filter-actions { align-self: end; }
+.stock-help summary, .stock-section > summary, .property-action > summary, .stock-item > summary { min-height: 48px; box-sizing: border-box; padding: .75rem 0; cursor: pointer; }
+.stock-section > summary h2, .property-action > summary h2 { display: inline; margin: 0; }
+.stock-item { border-top: 1px solid var(--line-soft); }
+.stock-item > summary:hover .stock-item-name { text-decoration: underline; }
+.stock-item-name { font-weight: 600; }
+.stock-item-figure, .stock-item-where, .stock-item-warnings { display: inline-block; margin-left: .75rem; }
+.stock-item-where { color: var(--muted); }
+.stock-item-warnings { font-weight: 600; }
+.stock-table { width: 100%; }
+.stock-table th, .stock-table td { padding: .5rem .75rem; text-align: left; vertical-align: middle; }
+.table-scroll .stock-number { text-align: right; white-space: nowrap; }
+.stock-table td a { display: inline-flex; align-items: center; min-height: 48px; margin-right: .5rem; }
+.stock-more { display: inline-block; vertical-align: middle; }
+.stock-more summary { min-height: 48px; box-sizing: border-box; padding: .625rem .25rem; cursor: pointer; }
+.inventory-disclosure-summary { min-height: 48px; box-sizing: border-box; padding: .75rem 0; cursor: pointer; }
+.stock-more ul { margin: 0; padding: 0; list-style: none; }
+/* Inventory activity and the dashboard's widget order (issues #793 and #794). */
+.activity-feed { margin: 1rem 0; padding: 0; list-style: none; }
+.activity-feed > li { padding: .75rem 0; border-bottom: 1px solid var(--line-soft); }
+.activity-feed p, .activity-feed ul { margin: .15rem 0; }
+#dashboard-widget-list { margin: 1rem 0; padding: 0; list-style: none; }
+.dashboard-widget-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .5rem 0; border-bottom: 1px solid var(--line-soft); }
+.dashboard-widget-row [hidden] { display: none; }
+.dashboard-widget-row.is-dragging { opacity: .6; }
+.dashboard-widget-name { flex: 1 1 12rem; font-weight: 600; }
 /* Compact actions with an icon (issue #791); the less common ones open under the last button. */
 .quick-actions { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; margin: 0; padding: 0; }
 .quick-action, .quick-actions-more a { display: inline-flex; align-items: center; gap: .5rem; }

@@ -5,7 +5,7 @@
   <td>{{ row.identity }}</td>
   <td>
     {% if row.details %}<dl class="import-details">{% for label, value in row.details %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>{% endif %}
-    {% if row.changes %}<details class="import-changes"><summary>Before and after</summary><div class="table-scroll" role="region" tabindex="0" aria-label="Before and after for {{ row.identity }}"><table>
+    {% if row.changes %}<details class="import-changes"><summary class="inventory-disclosure-summary">Before and after</summary><div class="table-scroll" role="region" tabindex="0" aria-label="Before and after for {{ row.identity }}"><table>
       <caption>Changed values for {{ row.identity }}</caption>
       <thead><tr><th scope="col">Field</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
       <tbody>{% for label, old, new in row.changes %}<tr><td>{{ label }}</td><td>{{ old }}</td><td>{{ new }}</td></tr>{% endfor %}</tbody>

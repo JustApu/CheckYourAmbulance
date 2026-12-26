@@ -327,7 +327,7 @@ class RecoveryPageTests(RecoveryMixin, AssignmentCase):
         again = self.call(recovery_list, self.admin, {"recipient_id": self.person})
         self.assertContains(again, "already open", status_code=409)
         page = self.call(recipient_property, self.admin, recipient_id=self.person)
-        self.assertContains(page, "Open the recovery")
+        self.assertContains(page, "Property recovery</a>")
         self.assertNotContains(page, "Start the recovery")
 
         def post(status, **data):

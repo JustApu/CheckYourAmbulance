@@ -384,7 +384,7 @@ class LinkedPageTests(LinkedCase):
         deficiency = self.problem()
         page = self.call(withdrawal_new, data={"deficiency": str(deficiency.pk)})
         self.assertContains(page, "Restock from a problem")
-        self.assertContains(page, "4 each of Synthetic exam glove (GLV-1) from Synthetic supply")
+        self.assertContains(page, "4 each of Synthetic exam glove · each from Synthetic supply")
         # Showing the page creates nothing; only the request does, and it creates a draft.
         self.assertFalse(InventoryWithdrawal.objects.exists())
         created = self.call(
@@ -435,12 +435,15 @@ class LinkedVariantTests(LinkedCase):
         self.assertEqual(seed["target"], "")
         self.assertEqual(
             [label for _value, label in seed["choices"]],
-            ["Synthetic isolation gown — GWN-1-L", "Synthetic isolation gown — GWN-1-S"],
+            [
+                "Synthetic isolation gown · Size: L · each",
+                "Synthetic isolation gown · Size: S · each",
+            ],
         )
         withdrawal_id = self.linked(deficiency)
         self.assertEqual(self.lines_of(withdrawal_id), [])
         detail = self.call(withdrawal_detail, withdrawal_id=withdrawal_id)
-        self.assertContains(detail, "Choose a variant of Synthetic isolation gown (GWN-1)")
+        self.assertContains(detail, "Choose a variant of Synthetic isolation gown · each")
         self.assertContains(detail, "Suggested: 4 (target 6, counted 2)")
         # The user picks the variant and quantity and saves through the ordinary update.
         saved = self.call(

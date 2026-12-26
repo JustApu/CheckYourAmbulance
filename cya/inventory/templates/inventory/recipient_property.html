@@ -1,32 +1,31 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <section aria-labelledby="recipient-property-heading">
   <h2 id="recipient-property-heading">What {{ recipient.name }} has</h2>
   <p>Open assignments to {{ recipient.name }} of assets and quantities at the locations where you may manage property.{% if not recipient.active %} The recipient is inactive; property still assigned to them is kept.{% endif %}</p>
-  <p><a href="{% url 'inventory-recipient-entitlements' recipient.pk %}">What they should have</a></p>
-  {% if recovery %}
-  <p>A property recovery is open for them. <a href="{% url 'inventory-recovery' recovery.pk %}">Open the recovery</a></p>
-  {% endif %}
+  {% include "inventory/_person_links.html" with person=recipient %}
+  {% if recovery %}<p>A property recovery is open for them.</p>{% endif %}
   {% if total %}
   <p>Outstanding value: <strong>{{ total.rounded }}</strong>{% if not total.complete %}. <strong>Incomplete:</strong> {{ total.unknown_quantity }} with an unknown cost{% endif %}.{% if partial_total %} The value covers only the assignments whose costs you may view.{% endif %}</p>
   {% endif %}
   {% if assignments %}
-  <table aria-labelledby="recipient-property-heading">
-    <thead><tr><th scope="col">Asset ID or quantity</th><th scope="col">Item</th><th scope="col">Kind</th><th scope="col">Expected return</th><th scope="col">Outstanding value</th></tr></thead>
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="recipient-property-heading"><table aria-labelledby="recipient-property-heading">
+    <thead><tr><th scope="col">Asset ID or quantity</th><th scope="col">Item</th><th scope="col">Kind</th><th scope="col">Expected return</th><th scope="col" class="stock-number">Outstanding value</th></tr></thead>
     <tbody>
     {% for row in assignments %}
       <tr>
         <th scope="row"><a href="{% url 'inventory-assignment' row.pk %}">{% if row.is_quantity %}{{ row.outstanding|add:row.issued }}{% if row.issued and row.outstanding %} ({{ row.issued }} permanently issued){% endif %}{% else %}{{ row.asset.asset_tag }}{% endif %}</a></th>
-        <td>{% if row.is_quantity %}{{ row.item.name }}{% if row.variant %}, {{ row.variant.internal_id }}{% endif %}{% else %}{{ row.asset.item.name }}{% endif %}</td>
+        <td>{% if row.is_quantity %}{{ row|inventory_label }}{% else %}{{ row.asset|inventory_label }}{% endif %}</td>
         <td>{{ row.kind_label }}</td>
         <td>{% if row.current.expected_return_on %}<time>{{ row.current.expected_return_on.isoformat }}</time>{% else %}None{% endif %}</td>
-        <td>{% if row.show_value %}{{ row.outstanding_value.rounded }}{% if not row.outstanding_value.complete %} (incomplete){% endif %}{% else %}Not shown{% endif %}</td>
+        <td class="stock-number tabular">{% if row.show_value %}{{ row.outstanding_value.rounded }}{% if not row.outstanding_value.complete %} (incomplete){% endif %}{% else %}Not shown{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p role="status">No open assignment to {{ recipient.name }} is at a location where you may manage property.</p>
   {% endif %}
@@ -35,7 +34,7 @@
 <section aria-labelledby="start-recovery-heading">
   <h2 id="start-recovery-heading">Recover their property</h2>
   <p>Start this when they are leaving. It lists everything they must return.</p>
-  <form method="post" action="{% url 'inventory-recoveries' %}">
+  <form class="admin-form inventory-form" method="post" action="{% url 'inventory-recoveries' %}">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="recipient_id" value="{{ recipient.pk }}">
     {% if recipient.active %}<p><label for="leaves-on">Date they leave (optional)</label>
     <input id="leaves-on" name="leaves_on" type="date" min="{{ today.isoformat }}"></p>{% endif %}

@@ -24,7 +24,14 @@ MANIFEST = {
     "documents": ("docs/data-model-contracts.md",),
     "ui": {
         "focused": {},
-        "harnesses": {},
+        "harnesses": {
+            "cya/inventory/templates/inventory/dashboard.js": (
+                "cya/inventory/tests/dashboard_reorder_harness.js"
+            ),
+            "cya/inventory/templates/inventory/stock_return.js": (
+                "cya/inventory/tests/stock_return_harness.js"
+            ),
+        },
         "browser_scripts": (),
         "browser_css": (),
     },

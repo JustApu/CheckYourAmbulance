@@ -25,10 +25,17 @@ from cya.inventory import (
     backdating_entry,
     disposition_reasons,
     dispositions,
+    ledger,
     stock,
+    stock_context,
     units,
 )
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import (
+    ItemChoice,
+    choice_options,
+    preserve_ambiguous_draft_choices,
+)
 from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
@@ -193,13 +200,57 @@ def _whole(value, limit):
     return number
 
 
-def _picks(post, index):
-    raw = post.get(f"line-{index}-picks", "")
+_LINE_FIELDS = ("item_id", "variant_id", "unit_conversion_id", "quantity", "location_id")
+
+
+def _entered(post, index):
+    """One line's fields as entered, or None for a wholly empty row.
+
+    The groups of a saved line are kept while the line still says what they were chosen for;
+    otherwise they are left empty and filled again (MOV-2).
+    """
+    prefix = f"line-{index}-"
+    if prefix + "target" in post:
+        item_id, _slash, variant_id = post.get(prefix + "target", "").partition("/")
+    else:
+        item_id, variant_id = post.get(prefix + "item", ""), post.get(prefix + "variant", "")
+    row = {
+        "item_id": item_id,
+        "variant_id": variant_id,
+        "unit_conversion_id": post.get(prefix + "unit", ""),
+        "quantity": post.get(prefix + "quantity", ""),
+        "location_id": post.get(prefix + "location", ""),
+    }
+    if not any(value.strip() for value in row.values()):
+        return None
+    row.update(stock_context.posted_group(post, prefix))
     picks = []
-    for line in raw.splitlines():
-        parts = line.replace(",", " ").split()
-        if not parts:
-            continue
+    basis = post.get(prefix + "basis", "")
+    if basis and basis == _basis(row) and post.get(prefix + "resuggest") != "1":
+        for number in range(_number(post.get(prefix + "pick_count"), ledger.MAX_LINES)):
+            quantity = post.get(f"{prefix}pick-{number}-quantity", "").strip()
+            if quantity not in ("", "0"):
+                picks.append(f"{post.get(f'{prefix}pick-{number}-balance', '')} {quantity}")
+    row["picks"] = "\n".join(picks)
+    return row
+
+
+def _basis(row):
+    """What a line's groups were chosen for."""
+    return "|".join(str(row[name] or "").strip() for name in _LINE_FIELDS)
+
+
+def _number(value, limit):
+    try:
+        return max(0, min(int(value), limit))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _picks(text):
+    picks = []
+    for line in text.splitlines():
+        parts = line.split()
         if len(parts) != 2:
             raise CommandRefused("INVALID_PICKS")
         picks.append(
@@ -222,25 +273,16 @@ def _line_rows(post):
         raise CommandRefused("INVALID_LINES")
     lines = []
     for index in range(count):
-        item_id = post.get(f"line-{index}-item", "")
-        variant_id = post.get(f"line-{index}-variant", "")
-        unit_id = post.get(f"line-{index}-unit", "")
-        quantity = post.get(f"line-{index}-quantity", "")
-        location_id = post.get(f"line-{index}-location", "")
-        raw_picks = post.get(f"line-{index}-picks", "")
-        if not any(
-            value.strip()
-            for value in (item_id, variant_id, unit_id, quantity, location_id, raw_picks)
-        ):
+        row = _entered(post, index)
+        if row is None:
             continue
         lines.append(
             {
-                "item_id": item_id,
-                "variant_id": variant_id or None,
-                "unit_conversion_id": unit_id or None,
-                "quantity": _whole(quantity, units.MAX_ENTERED_QUANTITY),
-                "location_id": location_id,
-                "picks": _picks(post, index),
+                **row,
+                "variant_id": row["variant_id"] or None,
+                "unit_conversion_id": row["unit_conversion_id"] or None,
+                "quantity": _whole(row["quantity"], units.MAX_ENTERED_QUANTITY),
+                "picks": _picks(row["picks"]),
             }
         )
     return lines
@@ -253,29 +295,8 @@ def _raw_line_rows(post):
     except ValueError:
         count = 0
     count = max(0, min(count, dispositions.MAX_LINES))
-    rows = []
-    for index in range(count):
-        item_id = post.get(f"line-{index}-item", "")
-        variant_id = post.get(f"line-{index}-variant", "")
-        unit_id = post.get(f"line-{index}-unit", "")
-        quantity = post.get(f"line-{index}-quantity", "")
-        location_id = post.get(f"line-{index}-location", "")
-        picks = post.get(f"line-{index}-picks", "")
-        if not any(
-            value.strip() for value in (item_id, variant_id, unit_id, quantity, location_id, picks)
-        ):
-            continue
-        rows.append(
-            {
-                "item_id": item_id,
-                "variant_id": variant_id,
-                "unit_conversion_id": unit_id,
-                "quantity": quantity,
-                "location_id": location_id,
-                "picks": picks,
-            }
-        )
-    return rows
+    rows = (_entered(post, index) for index in range(count))
+    return [row for row in rows if row is not None]
 
 
 def _with_suggestions(user, lines):
@@ -287,6 +308,10 @@ def _with_suggestions(user, lines):
     with transaction.atomic():
         for line in lines:
             if line["picks"]:
+                continue
+            chosen = stock_context.chosen_picks(user, line, line, line["location_id"])
+            if chosen is not None:
+                line["picks"] = chosen
                 continue
             base = dispositions._base_quantity(user.organization_id, line)
             selection = allocation.suggest(
@@ -301,11 +326,14 @@ def _with_suggestions(user, lines):
                 {"balance_id": item.balance_id, "quantity": item.quantity}
                 for item in selection.lines
             ]
-    return lines
+    return [
+        {name: value for name, value in line.items() if name in dispositions.LINE_FIELDS}
+        for line in lines
+    ]
 
 
-def _choices(user, lines=()):
-    """Items, variants, units and locations for the editor."""
+def _choices(user, access, lines=()):
+    """Items, variants, units, and the locations where the user may dispose of stock (IAZ-5)."""
     org_id = user.organization_id
     named_items = {str(line["item_id"]) for line in lines}
     named_variants = {str(line["variant_id"]) for line in lines if line["variant_id"]}
@@ -325,16 +353,15 @@ def _choices(user, lines=()):
         "internal_id"
     ):
         variants.setdefault(variant.item_id, []).append(variant)
-    targets = []
+    target_choices = []
     for item in items:
         if item.pk in variants:
             for variant in variants[item.pk]:
                 if variant.active or str(variant.pk) in named_variants:
-                    targets.append(
-                        (f"{item.pk}/{variant.pk}", f"{item.name} — {variant.internal_id}")
-                    )
+                    target_choices.append(ItemChoice(f"{item.pk}/{variant.pk}", item, variant))
         else:
-            targets.append((str(item.pk), f"{item.name} ({item.internal_id})"))
+            target_choices.append(ItemChoice(str(item.pk), item))
+    targets, ambiguous_targets, ambiguous_target_labels = choice_options(target_choices)
     unit_choices = [
         (
             str(found.pk),
@@ -348,11 +375,17 @@ def _choices(user, lines=()):
     locations = [
         (str(found.pk), found.name)
         for found in StorageLocation.objects.filter(organization_id=org_id).order_by("name", "id")
-        if (found.state == "ACTIVE" and found.kind != "IN_TRANSIT")
+        if (
+            found.state == "ACTIVE"
+            and found.kind != "IN_TRANSIT"
+            and access.may("adjust", found.pk)
+        )
         or str(found.pk) in named_locations
     ]
     return {
         "targets": targets,
+        "ambiguous_targets": ambiguous_targets,
+        "ambiguous_target_labels": ambiguous_target_labels,
         "units": unit_choices,
         "locations": locations,
     }
@@ -399,7 +432,8 @@ def _candidate_groups(user, access, line):
             {
                 "balance_id": str(row.pk),
                 "label": (
-                    f"{row.lot or 'No lot'} / {row.expiry.isoformat() if row.expiry else 'No expiry'}"
+                    f"{row.lot or 'No lot'} / "
+                    f"{row.expiry.isoformat() if row.expiry else 'No expiry'}"
                     f" — {row.quantity} {item.base_unit}"
                     f"{', ' if labels else ''}{labels}"
                 ),
@@ -408,6 +442,22 @@ def _candidate_groups(user, access, line):
             }
         )
     return found
+
+
+def _with_picked(candidates, picks):
+    """Each group with how much of it the line takes; a group taken from that is no longer listed
+    is kept, so that saving does not silently drop it."""
+    if isinstance(picks, str):
+        taken = dict(line.split(maxsplit=1) for line in picks.splitlines())
+    else:
+        taken = {pick["balance_id"]: pick["quantity"] for pick in picks}
+    for group in candidates:
+        group["taken"] = taken.pop(group["balance_id"], "")
+    gone = [
+        {"balance_id": balance_id, "label": "A stock group not shown here", "taken": quantity}
+        for balance_id, quantity in taken.items()
+    ]
+    return [*candidates, *gone]
 
 
 def _blank_row():
@@ -419,6 +469,19 @@ def _blank_row():
         "location_id": "",
         "picks": "",
     }
+
+
+def _started_rows(started):
+    """The first row, filled with what the user chose on the stock page (issue #796)."""
+    if not started.item_id:
+        return []
+    row = {
+        **_blank_row(),
+        "item_id": started.item_id,
+        "variant_id": started.variant_id,
+        "location_id": started.location_id,
+    }
+    return [{**row, **started.group_fields()}]
 
 
 def _pad_rows(rows, count=5):
@@ -450,19 +513,31 @@ def _line_values(rows):
 
 
 def _editor(user, access, rows, lines=(), *, reason=None, supplier=None):
+    choices = _choices(user, access, _line_values(lines))
     shown = []
     for line in rows:
         row = dict(line)
-        row["candidates"] = _candidate_groups(user, access, line)
+        row["target"] = str(row["item_id"] or "") + (
+            f"/{row['variant_id']}" if row["variant_id"] else ""
+        )
+        row["candidates"] = _with_picked(_candidate_groups(user, access, line), row["picks"])
         shown.append(row)
+    stock_context.describe_groups(user, shown)
+    for row in shown:
+        # The groups are listed to choose from, even when none could be suggested, unless the line
+        # still offers to take all of it from the group chosen on the stock page.
+        listed = row["candidates"] and row["quantity"] and (row["picks"] or not row.get("group"))
+        row["basis"] = _basis(row) if listed else ""
     candidates = [row["candidates"] for row in shown]
-    shown = _pad_rows(shown)
+    shown = preserve_ambiguous_draft_choices(
+        _pad_rows(shown), lines, choices["ambiguous_target_labels"]
+    )
     return {
         "rows": shown,
         "reason_choices": _reasons(user.organization_id, reason),
         "supplier_choices": _suppliers(user.organization_id, supplier),
         "candidates": candidates,
-        **_choices(user, _line_values(lines)),
+        **choices,
     }
 
 
@@ -611,6 +686,12 @@ def disposition_new(request):
     error, status = None, 200
     header = {"reason_id": "", "supplier_id": "", "notes": ""}
     rows = []
+    if request.method != "POST":
+        try:
+            rows = _started_rows(stock_context.from_query(user, request.GET))
+        except (DatabaseError, AuthorizationUnavailable, ValueError):
+            logger.error("disposition form unavailable")
+            return _unavailable(request)
     if request.method == "POST":
         header = _header_form(request.POST)
         try:

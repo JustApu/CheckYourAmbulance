@@ -33,8 +33,10 @@
 {% else %}
 <section class="home-section panel" aria-labelledby="dashboard-recent-activity">
   <h2 id="dashboard-recent-activity">Recent activity</h2>
-  <p>{{ block.text }}</p>
-  <p><a href="{% url block.widget.url_name %}?{{ block.widget.url_query }}">View recent activity</a></p>
+  {% if block.activity.events %}<ol class="activity-feed activity-feed-preview">
+    {% for event in block.activity.events %}<li><strong>{{ event.description }}</strong>{% if event.details %}<ul>{% for detail in event.details %}<li>{{ detail }}</li>{% endfor %}</ul>{% endif %}<p class="hint">{{ event.actor }}, {{ event.at }}</p></li>{% endfor %}
+  </ol>{% elif block.activity.next_start is not None %}<p>None of the latest activity was at your locations. Open the list to look further back.</p>{% else %}<p>No recent inventory activity.</p>{% endif %}
+  <p><a href="{% url block.widget.url_name %}">View recent activity</a></p>
 </section>
 {% endif %}
 {% empty %}
@@ -42,22 +44,29 @@
 {% endfor %}
 {% if layout_controls %}
 <details>
-  <summary>Arrange or hide dashboard widgets</summary>
-  <form method="post" action="{% url 'inventory-dashboard-save' %}">
+  <summary class="inventory-disclosure-summary" id="dashboard-widget-preferences">Arrange or hide dashboard widgets</summary>
+  <form class="dashboard-form" method="post" action="{% url 'inventory-dashboard-save' %}">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
-    <fieldset>
-      <legend>Choose each widget's position and whether it is shown</legend>
+    <fieldset id="dashboard-widget-order">
+      <legend>Choose which widgets are shown and arrange their order</legend>
+      <ol id="dashboard-widget-list">
       {% for control in layout_controls %}
-      <div>
-        <label for="position-{{ control.widget.key }}">Position for {{ control.widget.label }}</label>
-        <input id="position-{{ control.widget.key }}" name="position-{{ control.widget.key }}" type="number" min="1" max="{{ layout_controls|length }}" step="1" value="{{ control.position }}" required>
+      <li class="dashboard-widget-row" data-widget-key="{{ control.widget.key }}" data-default-position="{{ control.default_position }}">
+        <span class="dashboard-widget-name">{{ control.widget.label }}</span>
+        <label class="dashboard-position-fallback" for="position-{{ control.widget.key }}">Position for {{ control.widget.label }}</label>
+        <input class="dashboard-position-fallback" id="position-{{ control.widget.key }}" name="position-{{ control.widget.key }}" type="number" min="1" max="{{ layout_controls|length }}" step="1" value="{{ control.position }}" required>
         <label><input type="checkbox" name="hidden" value="{{ control.widget.key }}"{% if control.hidden %} checked{% endif %}> Hide {{ control.widget.label }}</label>
-      </div>
+      </li>
       {% endfor %}
+      </ol>
+      <p id="dashboard-reorder-status" role="status" aria-live="polite"></p>
     </fieldset>
     <button type="submit" class="button">Save dashboard layout</button>
+    <button type="button" id="dashboard-restore-defaults" class="button" hidden>Restore defaults</button>
+    <a class="button" href="{% url 'inventory-home' %}">Cancel changes</a>
   </form>
 </details>
 {% endif %}
 {% endblock %}
+{% block scripts %}{% if layout_controls %}<script>{% include "shell/reorder.js" %}{% include "inventory/dashboard.js" %}</script>{% endif %}{% endblock %}

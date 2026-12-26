@@ -25,7 +25,7 @@
   <p>Nobody is in this group.</p>
   {% endif %}
   {% if group.active and others %}
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add">
     <p><label for="add-member">Person to add</label>
     <select id="add-member" name="recipient_id" required><option value="">Choose a person</option>{% for person in others %}<option value="{{ person.pk }}">{{ person.name }}</option>{% endfor %}</select></p>
@@ -35,7 +35,7 @@
 </section>
 <section aria-labelledby="edit-group-heading">
   <h2 id="edit-group-heading">Group details</h2>
-  <form method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="save"><input type="hidden" name="revision" value="{{ group.revision }}">
     <p><label for="group-name">Name</label>
     <input id="group-name" name="name" maxlength="{{ max_name }}" required value="{{ group.name }}"></p>

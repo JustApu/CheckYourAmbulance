@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from django.urls import reverse
 
-from cya.inventory import costs, counts, discrepancies, holds, reports, stock, thresholds, transfers
+from cya.inventory import costs, counts, discrepancies, holds, stock, thresholds, transfers
 
 
 @dataclass(frozen=True)
@@ -144,13 +144,9 @@ def widget_cards(user, permissions, key):
 
 
 def recent_activity(user, permissions):
-    """One line on the latest activity, for viewers of the user-activity report."""
+    """A small current-permission-filtered preview for viewers of the activity feed."""
     if not permissions.get("can_manage_destinations"):
-        return ""
-    events = reports.latest_user_activity(user, limit=3)
-    if not events:
-        return "No recent inventory activity."
-    recent = "; ".join(
-        f"{event['action']} by {event['actor']} ({event['outcome']})" for event in events
-    )
-    return f"{recent}."
+        return None
+    from cya.inventory import activity_feed
+
+    return activity_feed.preview(user)
