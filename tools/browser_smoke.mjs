@@ -1306,7 +1306,7 @@ async function testInventoryWorkspace(viewport) {
     await disclosure.focus();
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("#synthetic-gloves").evaluate((element) => element.open), true, `${viewport.name}: keyboard could not open stock item details`);
-    const stockActionLinks = page.locator(".stock-table td a[data-stock-action]");
+    const stockActionLinks = page.locator(".stock-table td a[data-stock-action]:visible");
     assert.equal(await stockActionLinks.count(), 2, `${viewport.name}: Stock action links are incomplete`);
     for (const actionLink of await stockActionLinks.all()) {
       const box = await actionLink.boundingBox();
