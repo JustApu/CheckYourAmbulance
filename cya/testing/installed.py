@@ -7,9 +7,14 @@ skipped in that run and still run in the full install.
 
 import unittest
 
+from django.conf import settings
+
 from cya.routing import registries
+from cya.routing.catalog import MODULE_KEYS
 
 _INSTALLED = frozenset(key for key, _ in registries.REGISTRIES)
+# The module of a module-alone run, or None in a run of the whole product.
+_ALONE = getattr(settings, "SCOPED_MODULE", None)
 
 
 def installed(module_key):
@@ -18,8 +23,8 @@ def installed(module_key):
 
 def test_modules_default():
     """What a test agency subscribes to unless a test says otherwise: Ambulance checks, or in an
-    install without it, the module that is there. No agency has a module that is not installed."""
-    return frozenset({"vehicle_checks"} if installed("vehicle_checks") else _INSTALLED)
+    module-alone run, that module. No agency has a module that is not installed."""
+    return frozenset({_ALONE or "vehicle_checks"})
 
 
 def requires_module(module_key):
@@ -27,18 +32,18 @@ def requires_module(module_key):
     return unittest.skipUnless(installed(module_key), f"needs the {module_key} module installed")
 
 
-_EVERY_MODULE = frozenset({"inventory", "vehicle_checks"})
+_EVERY_MODULE = frozenset(MODULE_KEYS)
 
 # For tests of the whole product (its route list, navigation, audit manifest and migration
 # history): they hold only where every module is installed.
 requires_full_install = unittest.skipUnless(
-    _EVERY_MODULE <= _INSTALLED, "needs every module installed"
+    _ALONE is None and _EVERY_MODULE <= _INSTALLED, "needs every module installed"
 )
 
 
 def require_full_install_for_tests():
     """Call before a test module's imports; skips the whole module without every module."""
-    if not _EVERY_MODULE <= _INSTALLED:
+    if _ALONE is not None or not _EVERY_MODULE <= _INSTALLED:
         raise unittest.SkipTest("needs every module installed")
 
 

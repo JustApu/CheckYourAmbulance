@@ -363,10 +363,13 @@ class RoutingTests(unittest.TestCase):
         self.assertCountEqual(
             jobs("cya/checks/models.py", "cya/inventory/models.py"), inventory + vehicle
         )
-        # A full run covers code both modules use, so it runs both alone.
+        maintenance = [("vehicle_maintenance", 1, 1), ("equipment_maintenance", 1, 1)]
+        self.assertEqual(jobs("cya/vehicle_maintenance/facade.py"), maintenance[:1])
+        self.assertEqual(jobs("cya/equipment_maintenance/facade.py"), maintenance[1:])
+        # A full run covers code every module uses, so it runs each alone.
         for path in ("cya/core/models.py", "cya/stored_files/models.py", "cya/testing/runner.py"):
             with self.subTest(path=path):
-                self.assertCountEqual(jobs(path), inventory + vehicle)
+                self.assertCountEqual(jobs(path), inventory + vehicle + maintenance)
         # No Django job, or only a template's focused tests: nothing to repeat.
         self.assertEqual(jobs("README.md"), [])
         self.assertEqual(jobs(TEMPLATE), [])
