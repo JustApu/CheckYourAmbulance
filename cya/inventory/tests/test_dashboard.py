@@ -450,6 +450,7 @@ class DashboardPreferenceCommandTests(CatalogCase):
             'name="position-quick_actions" type="number" min="1" max="2" step="1" value="2"',
             status_code=409,
         )
+        self.assertContains(response, "Position for Quick actions", status_code=409)
         self.assertContains(response, 'value="quick_actions" checked', status_code=409)
         self.assertNotContains(response, request.POST["operation_id"], status_code=409)
 
