@@ -27,6 +27,12 @@ class PageConventionTests(SimpleTestCase):
                 with self.subTest(template=name, at=source.count("\n", 0, table.start()) + 1):
                     self.assertRegex(before, opening)
 
+    def test_every_button_has_the_button_style(self):
+        for name, source in self.sources().items():
+            for button in re.finditer(r"<button([^>]*)>", source):
+                with self.subTest(template=name, button=button[1].strip()):
+                    self.assertRegex(button[1], r'class="[^"]*\bbutton\b')
+
     def test_every_form_with_fields_uses_the_form_style(self):
         fields = re.compile(r'<select|<textarea|<input (?![^>]*type="hidden")')
         for name, source in self.sources().items():

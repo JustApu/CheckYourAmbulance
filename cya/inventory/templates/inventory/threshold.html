@@ -16,7 +16,7 @@
      <strong>Usable now:</strong> {{ state.usable }} {{ threshold.item.base_unit }}<br>{% endif %}
      <strong>Status:</strong> {{ state.status_label }}</p>
   {% if can_manage %}
-  <form class="admin-form" method="post" aria-label="Set levels">
+  <form class="admin-form inventory-form" method="post" aria-label="Set levels">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="revision" value="{{ state.revision }}">
@@ -25,16 +25,16 @@
        <label>Target <input name="target" value="{{ state.target|default_if_none:'' }}" inputmode="numeric"></label>
        <label>Maximum <input name="maximum" value="{{ state.maximum|default_if_none:'' }}" inputmode="numeric"></label></p>
     <p><label>Reason (optional) <textarea name="reason" maxlength="1000"></textarea></label></p>
-    <p><button type="submit">{% if state.active %}Change levels{% else %}Set again{% endif %}</button></p>
+    <p><button class="button" type="submit">{% if state.active %}Change levels{% else %}Set again{% endif %}</button></p>
   </form>
   {% if state.active %}
-  <form class="admin-form" method="post" aria-label="Clear threshold">
+  <form class="admin-form inventory-form" method="post" aria-label="Clear threshold">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="revision" value="{{ state.revision }}">
     <input type="hidden" name="action" value="clear">
     <p><label>Reason (optional) <input name="reason" maxlength="1000"></label>
-    <button type="submit">Clear this threshold</button></p>
+    <button class="button" type="submit">Clear this threshold</button></p>
   </form>
   {% endif %}
   {% endif %}

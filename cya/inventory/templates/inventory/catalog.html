@@ -4,7 +4,7 @@
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p>The agency's catalog of goods and services. Stock is always recorded against an exact item or variant; one item is never substituted for another.</p>
-<form class="admin-form" method="get" role="search" aria-label="Find catalog items">
+<form class="admin-form inventory-form" method="get" role="search" aria-label="Find catalog items">
   <p><label for="catalog-search">Find an item by name, internal ID, category, alternate name, variant ID or barcode</label>
   <input id="catalog-search" name="q" type="search" maxlength="100" value="{{ query }}"></p>
   <p><input id="catalog-inactive" name="inactive" type="checkbox" value="1"{% if show_inactive %} checked{% endif %}> <label for="catalog-inactive">Include inactive items</label></p>
@@ -36,7 +36,7 @@
 </section>
 <section aria-labelledby="catalog-create-heading">
   <h2 id="catalog-create-heading">Add an item</h2>
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label for="item-name">Name</label><input id="item-name" name="name" maxlength="200" required value="{{ form.name|default:'' }}"></p>
     <p><label for="item-internal-id">Internal ID</label><input id="item-internal-id" name="internal_id" maxlength="64" required value="{{ form.internal_id|default:'' }}"></p>

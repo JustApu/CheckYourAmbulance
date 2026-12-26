@@ -19,7 +19,7 @@
   </dl>
   <div class="table-scroll" role="region" tabindex="0" aria-label="Lines, in base units"><table>
     <caption>Lines, in base units</caption>
-    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Change</th><th scope="col">Taken back</th></tr></thead>
+    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col" class="stock-number">Change</th><th scope="col">Taken back</th></tr></thead>
     <tbody>
     {% for line in lines %}
       <tr>
@@ -27,7 +27,7 @@
       <td>{{ line|inventory_label }}</td>
         <td>{{ line.location.name }}{% if line.counterpart_location %} ({% if line.base_quantity < 0 %}to{% else %}from{% endif %} {{ line.counterpart_location.name }}){% endif %}</td>
         <td>{{ line.lot|default:"—" }}{% if line.expiry %}, expires {{ line.expiry.isoformat }}{% endif %}</td>
-        <td>{{ line.base_quantity }} {{ line.item.base_unit }}</td>
+        <td class="stock-number tabular">{{ line.base_quantity }} {{ line.item.base_unit }}</td>
         <td>{{ line.taken_back }}</td>
       </tr>
     {% endfor %}
@@ -55,7 +55,7 @@
   <p>A correction takes this transaction's effective date, which is earlier than the agency's backdating window allows. Correcting it needs the <em>backdate beyond the configured window</em> permission at each location the correction touches, and you do not have it at any location this transaction touched.</p>
 </section>
 {% elif can_correct %}
-<form method="post" class="admin-form panel" aria-labelledby="transaction-correct">
+<form method="post" class="admin-form inventory-form panel" aria-labelledby="transaction-correct">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="revision" value="{{ revision }}">
@@ -91,10 +91,10 @@
   </fieldset>
   {% endif %}
   <p><label>Reason <textarea name="reason" rows="3" maxlength="2000" required></textarea></label></p>
-  <p><button type="submit" name="action" value="correct">Post correction</button></p>
+  <p><button class="button" type="submit" name="action" value="correct">Post correction</button></p>
 </form>
 {% if offer_reconcile %}
-<form method="post" class="admin-form panel" aria-labelledby="transaction-reconcile">
+<form method="post" class="admin-form inventory-form panel" aria-labelledby="transaction-reconcile">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <h2 id="transaction-reconcile">Record for reconciliation</h2>
@@ -103,7 +103,7 @@
     <select name="line_id">{% for line in lines %}{% if line.remaining %}<option value="{{ line.pk }}">Line {{ line.line_number }}: {{ line|inventory_label }} at {{ line.location.name }}</option>{% endif %}{% endfor %}</select></label>
     <label>Quantity (base units) <input name="quantity" inputmode="numeric" required></label></p>
   <p><label>Reason <textarea name="reason" rows="3" maxlength="2000" required></textarea></label></p>
-  <p><button type="submit" name="action" value="reconcile">Record for reconciliation</button></p>
+  <p><button class="button" type="submit" name="action" value="reconcile">Record for reconciliation</button></p>
 </form>
 {% endif %}
 {% endif %}

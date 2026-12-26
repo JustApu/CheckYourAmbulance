@@ -9,7 +9,7 @@
 <section class="panel" aria-labelledby="recall-title">
   <h2 id="recall-title">Trace a lot through the ledger</h2>
   <p>This is historical posted Inventory movement only. It shows where the lot was issued, transferred and disposed of at the recorded times. Consumable stock issued to a destination left Inventory then; this trace does not show or estimate current vehicle contents.</p>
-  <form class="admin-form" method="get">
+  <form class="admin-form inventory-form" method="get">
     <p><label>Item
       <select name="item_id" required>
         <option value="">Choose an item</option>
@@ -24,7 +24,7 @@
     </label></p>
     <p><label>Lot <input name="lot" value="{{ lot }}" maxlength="100" required></label>
        <label>Expiry <input name="expiry" value="{{ expiry }}" placeholder="YYYY-MM-DD (optional)"></label>
-       <button type="submit">Trace lot</button></p>
+       <button class="button" type="submit">Trace lot</button></p>
   </form>
 </section>
 {% if searched %}
@@ -33,7 +33,7 @@
   {% if more %}<p role="status">Only the first 2,000 movements are shown. Narrow the lot or expiry to see the rest.</p>{% endif %}
   <div class="table-scroll" role="region" tabindex="0" aria-label="Issues, transfers and disposals visible to you"><table>
     <caption>Issues, transfers and disposals visible to you</caption>
-    <thead><tr><th scope="col">Effective</th><th scope="col">Recorded</th><th scope="col">Event</th><th scope="col">Stock</th><th scope="col">Quantity</th><th scope="col">From</th><th scope="col">To / destination</th><th scope="col">Actor / reason</th></tr></thead>
+    <thead><tr><th scope="col">Effective</th><th scope="col">Recorded</th><th scope="col">Event</th><th scope="col">Stock</th><th scope="col" class="stock-number">Quantity</th><th scope="col">From</th><th scope="col">To / destination</th><th scope="col">Actor / reason</th></tr></thead>
     <tbody>
     {% for event in events %}
       <tr>
@@ -41,7 +41,7 @@
         <td><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time></td>
         <td>{{ event.label }}</td>
         <td>{{ event|inventory_label }}; lot {{ event.lot|default:"(blank)" }}{% if event.expiry %}; expires {{ event.expiry.isoformat }}{% endif %}</td>
-        <td>{{ event.quantity }} {{ event.unit }}</td>
+        <td class="stock-number tabular">{{ event.quantity }} {{ event.unit }}</td>
         <td>{{ event.source_name }}</td>
         <td>{{ event.destination_name }}</td>
         <td>{{ event.actor }}{% if event.reason %}; {{ event.reason }}{% endif %}</td>

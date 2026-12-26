@@ -20,7 +20,7 @@
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="release">
-    <button type="submit">Release this hold</button>
+    <button class="button" type="submit">Release this hold</button>
   </form>
   {% endif %}
 </section>

@@ -13,7 +13,7 @@
 {% if rows %}
 <div class="table-scroll" role="region" tabindex="0" aria-label="Discrepancies"><table>
   <caption class="visually-hidden">Discrepancies</caption>
-  <thead><tr><th scope="col">Opened</th><th scope="col">Kind</th><th scope="col">Location</th><th scope="col">Item</th><th scope="col">Difference</th><th scope="col">Status</th><th scope="col">Assigned to</th></tr></thead>
+  <thead><tr><th scope="col">Opened</th><th scope="col">Kind</th><th scope="col">Location</th><th scope="col">Item</th><th scope="col" class="stock-number">Difference</th><th scope="col">Status</th><th scope="col">Assigned to</th></tr></thead>
   <tbody>
   {% for row in rows %}
   <tr>
@@ -21,7 +21,7 @@
     <td>{{ row.kind_label }}</td>
     <td>{{ row.location.name }}</td>
     <td>{% if row.item %}{{ row|inventory_label }}{% else %}—{% endif %}</td>
-    <td>{% if row.quantity %}{{ row.quantity }}{% if row.item %} {{ row.item.base_unit }}{% endif %}{% else %}—{% endif %}</td>
+    <td class="stock-number tabular">{% if row.quantity %}{{ row.quantity }}{% if row.item %} {{ row.item.base_unit }}{% endif %}{% else %}—{% endif %}</td>
     <td>{{ row.status_label }}</td>
     <td>{% if row.assignee %}{{ row.assignee.display_name }}{% else %}Unassigned{% endif %}</td>
   </tr>

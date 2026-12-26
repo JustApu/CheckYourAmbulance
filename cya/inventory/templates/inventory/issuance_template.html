@@ -12,7 +12,7 @@
   <ul>
   {% for line in lines %}
     <li>
-      <form class="admin-form" method="post">
+      <form class="admin-form inventory-form" method="post">
         {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="change_line"><input type="hidden" name="revision" value="{{ template.revision }}"><input type="hidden" name="line_number" value="{{ line.line_number }}">
         <fieldset><legend>{{ line.subject }}: {{ line.quantity }} {% if line.required %}required{% else %}optional{% endif %}</legend>
         {% include "inventory/issuance_line_fields.html" with number=line.line_number %}
@@ -32,7 +32,7 @@
 <section aria-labelledby="add-line-heading">
   <h2 id="add-line-heading">Add an item</h2>
   {% if items %}
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add_line"><input type="hidden" name="revision" value="{{ template.revision }}">
     <p><label for="line-item">Item</label>
     <select id="line-item" name="item" required><option value="">Choose an item</option>{% for value, label in items %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
@@ -45,7 +45,7 @@
 </section>
 <section aria-labelledby="edit-template-heading">
   <h2 id="edit-template-heading">Template details</h2>
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="save"><input type="hidden" name="revision" value="{{ template.revision }}">
     <p><label for="template-name">Name</label>
     <input id="template-name" name="name" maxlength="{{ max_name }}" required value="{{ template.name }}"></p>

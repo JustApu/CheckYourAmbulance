@@ -24,7 +24,7 @@
 {% endif %}
 <section class="panel" aria-labelledby="schedule-set">
 <h2 id="schedule-set">Set a schedule</h2>
-<form class="admin-form" method="post" aria-labelledby="schedule-set">
+<form class="admin-form inventory-form" method="post" aria-labelledby="schedule-set">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="set">
   <p><label for="schedule-title">Title (optional)</label> <input id="schedule-title" name="title" maxlength="200"></p>
   {% include "inventory/_property_audit_scope.html" %}

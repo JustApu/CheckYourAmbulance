@@ -44,7 +44,7 @@
 </section>
 {% endif %}
 {% if editing %}
-<form class="admin-form" method="post" aria-label="Return stock">
+<form class="admin-form inventory-form" method="post" aria-label="Return stock">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="row_count" value="{{ row_count }}"><input type="hidden" name="withdrawal_id" value="{{ header.withdrawal_id|default:'' }}">
   {% if withdrawal %}<p class="hint">Returning stock from <a href="{% url 'inventory-withdrawal' withdrawal.pk %}">a posted withdrawal</a>. Each line returns stock a group gave up, with its lot and expiry, or stock taken beyond the record, up to what is left to return. Clear a quantity, or enter 0, to leave a line out. The withdrawal itself is not changed.</p>{% endif %}
   <section class="panel" aria-labelledby="return-header">

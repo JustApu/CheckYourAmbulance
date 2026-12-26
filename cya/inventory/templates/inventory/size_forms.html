@@ -1,6 +1,6 @@
 {% load inventory_labels %}
 {% for entry in sizes %}
-<form class="admin-form" method="post">
+<form class="admin-form inventory-form" method="post">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="size"><input type="hidden" name="item_id" value="{{ entry.item.pk }}"><input type="hidden" name="revision" value="{{ entry.preference.revision|default:"0" }}">
   <fieldset><legend>{{ entry.item|inventory_label }}</legend>
   {% if entry.variants %}<p><label for="variant-{{ forloop.counter }}">Variant</label>

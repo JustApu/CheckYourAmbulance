@@ -8,7 +8,7 @@
 {% if saved %}<p class="banner" role="status">{% if saved == "posted" %}The disposition was posted.{% elif saved == "discarded" %}The draft was discarded.{% else %}The disposition was saved.{% endif %}</p>{% endif %}
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if editing %}
-<form method="post" class="admin-form panel" aria-labelledby="disposition-edit">
+<form method="post" class="admin-form inventory-form panel" aria-labelledby="disposition-edit">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="revision" value="{{ row.revision|default:1 }}">
@@ -58,9 +58,9 @@
   {% endwith %}
   {% endfor %}
   {% if row %}{% include "inventory/effective_fields.html" with prefix="disposition-post" own_reason=True %}{% endif %}
-  <p><button type="submit" name="action" value="save">Save draft</button>
-     {% if row %}<button type="submit" name="action" value="post">Post disposition</button>
-     <button type="submit" name="action" value="discard">Discard draft</button>{% endif %}</p>
+  <p><button class="button" type="submit" name="action" value="save">Save draft</button>
+     {% if row %}<button class="button" type="submit" name="action" value="post">Post disposition</button>
+     <button class="button" type="submit" name="action" value="discard">Discard draft</button>{% endif %}</p>
 </form>
 {% else %}
 <section class="panel" aria-labelledby="disposition-summary">

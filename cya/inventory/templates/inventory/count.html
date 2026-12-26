@@ -27,7 +27,7 @@
   <p class="hint">Counting changes no balance, and stock keeps moving while a session is open. A finished count awaits review of its differences.</p>
 </section>
 {% if row.kind == "SESSION" %}
-<form class="admin-form" method="post" aria-label="Count sheet">
+<form class="admin-form inventory-form" method="post" aria-label="Count sheet">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="record">{% if may_record %}<input type="hidden" name="extra_count" value="{{ extra_count }}">{% endif %}
   <section class="panel" aria-labelledby="count-sheet">
     <h2 id="count-sheet">Count sheet</h2>
@@ -121,7 +121,7 @@
     {% csrf_token %}<input type="hidden" name="action" value="finish"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><button type="submit" class="button">Finish the count</button></p>
   </form>
-  <form class="admin-form" method="post" aria-label="Cancel the count">
+  <form class="admin-form inventory-form" method="post" aria-label="Cancel the count">
     {% csrf_token %}<input type="hidden" name="action" value="cancel"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label for="count-cancel-reason">Reason for cancelling</label>
     <textarea id="count-cancel-reason" name="reason" maxlength="2000" required></textarea></p>
@@ -168,7 +168,7 @@
   {% if review %}
   <div class="table-scroll" role="region" tabindex="0" aria-label="Lines and their differences, in base units"><table>
     <caption class="visually-hidden">Lines and their differences, in base units</caption>
-    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Counted</th><th scope="col">Expected</th><th scope="col">Difference</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col" class="stock-number">Counted</th><th scope="col" class="stock-number">Expected</th><th scope="col" class="stock-number">Difference</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
     <tbody>
     {% for item in review %}
     <tr>
@@ -176,9 +176,9 @@
       <td>{{ item.line.target_label }}</td>
       <td>{{ item.line.location.name }}</td>
       <td>{{ item.line.group_label }}</td>
-      <td>{{ item.line.counted_quantity }} {{ item.line.item.base_unit }}</td>
-      <td>{% if item.result %}{{ item.result.expected_quantity }}{% else %}Not reconciled{% endif %}</td>
-      <td>{% if item.result %}{{ item.result.difference }}{% else %}—{% endif %}</td>
+      <td class="stock-number tabular">{{ item.line.counted_quantity }} {{ item.line.item.base_unit }}</td>
+      <td class="stock-number tabular">{% if item.result %}{{ item.result.expected_quantity }}{% else %}Not reconciled{% endif %}</td>
+      <td class="stock-number tabular">{% if item.result %}{{ item.result.difference }}{% else %}—{% endif %}</td>
       <td><ul class="plain">
         {% if item.needs_review %}<li>Needs review: the ledger at this count has changed since it was reconciled (expected now {{ item.expected_now }}).</li>{% endif %}
         {% if item.conflict %}<li>Conflict: another finished count of this stock disagrees by more than the ledger moved between them.</li>{% endif %}
@@ -189,7 +189,7 @@
       </ul></td>
       <td>
         {% if item.adjustable %}
-        <form class="admin-form" method="post" aria-label="Adjust line {{ item.line.shown_number }}">
+        <form class="admin-form inventory-form" method="post" aria-label="Adjust line {{ item.line.shown_number }}">
           {% csrf_token %}<input type="hidden" name="action" value="adjust"><input type="hidden" name="line_id" value="{{ item.line.pk }}"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
           <p><label for="adjust-{{ item.line.pk }}-reason">Reason for adjusting line {{ item.line.shown_number }} by {{ item.result.difference }}</label>
           <textarea id="adjust-{{ item.line.pk }}-reason" name="reason" maxlength="2000" required></textarea></p>
@@ -197,7 +197,7 @@
         </form>
         {% endif %}
         {% if item.recountable %}
-        <form class="admin-form" method="post" aria-label="Mark line {{ item.line.shown_number }} for recount">
+        <form class="admin-form inventory-form" method="post" aria-label="Mark line {{ item.line.shown_number }} for recount">
           {% csrf_token %}<input type="hidden" name="action" value="recount"><input type="hidden" name="line_id" value="{{ item.line.pk }}"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
           <p><label for="recount-{{ item.line.pk }}-reason">Reason for recounting line {{ item.line.shown_number }}</label>
           <textarea id="recount-{{ item.line.pk }}-reason" name="reason" maxlength="2000" required></textarea></p>

@@ -4,7 +4,7 @@
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p><a href="{% url 'inventory-counts' %}">All counts</a></p>
-<form class="admin-form" method="post" aria-label="Open a count session">
+<form class="admin-form inventory-form" method="post" aria-label="Open a count session">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="open">
   <section class="panel" aria-labelledby="count-scope">
     <h2 id="count-scope">What to count</h2>

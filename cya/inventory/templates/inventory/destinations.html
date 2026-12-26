@@ -17,7 +17,7 @@
         <td>{{ destination.sort_order }}</td>
         <td>{% if destination.active %}Active{% else %}Inactive{% endif %}</td>
         <td>
-          <form class="admin-form" method="post" aria-label="Change {{ destination.name }}">
+          <form class="admin-form inventory-form" method="post" aria-label="Change {{ destination.name }}">
             {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="destination_id" value="{{ destination.pk }}"><input type="hidden" name="revision" value="{{ destination.revision }}">
             <p><label for="destination-{{ destination.pk }}-name">Name</label>
             <input id="destination-{{ destination.pk }}-name" name="name" maxlength="100" required value="{{ destination.name }}"{% if failed_id == destination.pk|stringformat:"s" %} aria-invalid="true"{% endif %}></p>
@@ -38,7 +38,7 @@
 </section>
 <section aria-labelledby="destination-create-heading">
   <h2 id="destination-create-heading">Add a destination</h2>
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="create">
     <p><label for="destination-new-name">Name</label>
     <input id="destination-new-name" name="name" maxlength="100" required value="{{ form.name|default:'' }}"></p>

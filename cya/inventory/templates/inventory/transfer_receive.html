@@ -16,7 +16,7 @@
   </dl>
   <p class="hint">This stock is in transit to a location where you manage stock. Until it is received it is still the agency's stock, counted in its totals, but usable at neither location.</p>
 </section>
-<form class="admin-form" method="post" aria-label="Receive the delivery">
+<form class="admin-form inventory-form" method="post" aria-label="Receive the delivery">
   {% csrf_token %}<input type="hidden" name="action" value="receive"><input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="revision" value="{{ delivery.revision }}"><input type="hidden" name="group_count" value="{{ delivery.groups|length }}">
   <section class="panel" aria-labelledby="delivery-receive">
     <h2 id="delivery-receive">What arrived</h2>
@@ -52,7 +52,7 @@
     {% for group in delivery.groups %}<li>{{ group.name }}, {{ group.label }}: {{ group.remaining }} {{ group.base_unit }}</li>{% endfor %}
   </ul>
   <p class="hint">Receive what did arrive first. Closing cannot be undone here; stock found later is posted as a return against its group.</p>
-  <form class="admin-form" method="post" aria-label="Close the delivery short">
+  <form class="admin-form inventory-form" method="post" aria-label="Close the delivery short">
     {% csrf_token %}<input type="hidden" name="action" value="close"><input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="revision" value="{{ delivery.revision }}">
     <p><label for="delivery-reason">Why the rest will not arrive</label>
     <textarea id="delivery-reason" name="reason" maxlength="2000" required>{{ reason }}</textarea></p>

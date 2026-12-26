@@ -41,7 +41,7 @@
 
 <h2 id="add-mapping">Map to a catalog item</h2>
 {% if choices %}
-<form method="post" action="{% url 'inspection-item-catalog-map' item.pk %}" class="admin-form" aria-labelledby="add-mapping">
+<form method="post" action="{% url 'inspection-item-catalog-map' item.pk %}" class="admin-form inventory-form" aria-labelledby="add-mapping">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="action" value="map">

@@ -22,7 +22,7 @@
 </section>
 <section aria-labelledby="new-template-heading">
   <h2 id="new-template-heading">Add a template</h2>
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label for="template-name">Name</label>
     <input id="template-name" name="name" maxlength="{{ max_name }}" required value="{{ form.name }}"></p>

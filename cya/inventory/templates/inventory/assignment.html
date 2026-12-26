@@ -36,7 +36,7 @@
 {% if not assignment.returned %}
 <section aria-labelledby="assignment-return-heading">
   <h2 id="assignment-return-heading">Return</h2>
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="return"><input type="hidden" name="assignment_revision" value="{{ assignment.current.sequence }}">
     {% if assignment.is_quantity %}
     <p>Outstanding stock comes back first, then permanently issued stock. It comes back at the cost it left with.</p>
@@ -56,7 +56,7 @@
   <h2 id="assignment-convert-heading">Permanent issue</h2>
   <p>A permanent issue removes the stock from the outstanding value; no stock moves. Only an assignment to a person can be permanently issued. Permanently issued stock can still be returned.</p>
   {% if assignment.outstanding and assignment.assignee_kind == "RECIPIENT" %}
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="convert"><input type="hidden" name="assignment_revision" value="{{ assignment.current.sequence }}"><input type="hidden" name="kind" value="PERMANENT">
     <p><label for="issue-quantity">Quantity to issue permanently (empty for all {{ assignment.outstanding }})</label>
     <input id="issue-quantity" name="quantity" type="number" min="1" max="{{ assignment.outstanding }}" step="1"></p>
@@ -66,7 +66,7 @@
   </form>
   {% endif %}
   {% if assignment.issued %}
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="convert"><input type="hidden" name="assignment_revision" value="{{ assignment.current.sequence }}">
     <fieldset><legend>Convert permanently issued stock back to returnable</legend>
     <p><label for="unissue-quantity">Quantity (empty for all {{ assignment.issued }})</label>
@@ -84,7 +84,7 @@
 {% else %}
   <h2 id="assignment-convert-heading">{% if assignment.current.kind == "PERMANENT" %}Convert back to a returnable assignment{% else %}Convert to a permanent issue{% endif %}</h2>
   {% if assignment.current.kind == "PERMANENT" %}<p>The asset gets back the status it had before the permanent issue.</p>{% else %}<p>Only an assignment to a person who is the asset's custodian can become a permanent issue.</p>{% endif %}
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="convert"><input type="hidden" name="assignment_revision" value="{{ assignment.current.sequence }}">
     {% if assignment.current.kind == "PERMANENT" %}
     <p><label for="convert-kind">Kind</label>
@@ -101,7 +101,7 @@
 {% if assignment.current.kind != "PERMANENT" %}
 <section aria-labelledby="assignment-override-heading">
   <h2 id="assignment-override-heading">Override the return terms</h2>
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="override"><input type="hidden" name="assignment_revision" value="{{ assignment.current.sequence }}">
     <p><label for="override-kind">Kind</label>
     <select id="override-kind" name="kind"><option value="TEMPORARY"{% if assignment.current.kind == "TEMPORARY" %} selected{% endif %}>Temporary</option><option value="INDEFINITE"{% if assignment.current.kind == "INDEFINITE" %} selected{% endif %}>Indefinite</option></select></p>

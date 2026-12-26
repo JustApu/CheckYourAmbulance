@@ -62,13 +62,13 @@
   {% if receipts %}
   <div class="table-scroll" role="region" tabindex="0" aria-label="Receipts at the destination"><table>
     <caption class="visually-hidden">Receipts at the destination</caption>
-    <thead><tr><th scope="col">Receipt</th><th scope="col">Received</th><th scope="col">Quantity</th><th scope="col">Notes</th></tr></thead>
+    <thead><tr><th scope="col">Receipt</th><th scope="col">Received</th><th scope="col" class="stock-number">Quantity</th><th scope="col">Notes</th></tr></thead>
     <tbody>
     {% for receipt in receipts %}
     <tr>
       <td>{{ receipt.receipt_number }}</td>
       <td><time datetime="{{ receipt.ledger_transaction.recorded_at|utc_iso }}">{{ receipt.ledger_transaction.recorded_at|station_time }}</time> by {{ receipt.ledger_transaction.actor_user.display_name }}{% if receipt.ledger_transaction.effective_at != receipt.ledger_transaction.recorded_at %}; backdated, effective <time datetime="{{ receipt.ledger_transaction.effective_at|utc_iso }}">{{ receipt.ledger_transaction.effective_at|station_time }}</time>{% if receipt.ledger_transaction.reason %}: {{ receipt.ledger_transaction.reason }}{% endif %}{% endif %}{% if receipt.ledger_transaction_id in viewable %}. <a href="{% url 'inventory-transaction' receipt.ledger_transaction_id %}">View the transaction<span class="visually-hidden"> of receipt {{ receipt.receipt_number }}</span></a>{% endif %}</td>
-      <td>{{ receipt.quantity }}</td>
+      <td class="stock-number tabular">{{ receipt.quantity }}</td>
       <td>{{ receipt.notes|default:"—"|linebreaksbr }}</td>
     </tr>
     {% endfor %}
@@ -102,7 +102,7 @@
 {% endif %}
 {% endif %}
 {% if editing %}
-<form class="admin-form" method="post" aria-label="{% if new %}New transfer{% else %}Edit the draft{% endif %}">
+<form class="admin-form inventory-form" method="post" aria-label="{% if new %}New transfer{% else %}Edit the draft{% endif %}">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">{% if row %}<input type="hidden" name="revision" value="{{ row.revision }}">{% endif %}<input type="hidden" name="row_count" value="{{ row_count }}">
   <section class="panel" aria-labelledby="transfer-header">
     <h2 id="transfer-header">Locations</h2>
@@ -185,7 +185,7 @@
   {% if row.mode == "TWO_STAGE" %}
   <h2 id="transfer-finish">Dispatch or discard</h2>
   <p class="hint">Save your changes first. Dispatching takes the saved groups out of the source as one transaction, effective now{% if backdating_entry %} unless you give an earlier date and time{% endif %}, and puts them in transit until they are received at the destination; it cannot be undone here. If a group no longer holds what was confirmed, nothing moves and the transfer stays a draft. Discarding keeps the draft but it is never dispatched.</p>
-  <form class="admin-form" method="post" aria-label="Dispatch the transfer">
+  <form class="admin-form inventory-form" method="post" aria-label="Dispatch the transfer">
     {% csrf_token %}<input type="hidden" name="action" value="dispatch"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     {% include "inventory/effective_fields.html" with prefix="transfer-dispatch" %}
     <p><button type="submit" class="button">Dispatch the transfer</button></p>
@@ -193,7 +193,7 @@
   {% else %}
   <h2 id="transfer-finish">Post or discard</h2>
   <p class="hint">Save your changes first. Posting moves the saved groups from the source to the destination as one transaction, effective now{% if backdating_entry %} unless you give an earlier date and time{% endif %}, and cannot be undone here. If a group no longer holds what was confirmed, nothing moves and the transfer stays a draft. Discarding keeps the draft but it never posts.</p>
-  <form class="admin-form" method="post" aria-label="Post the transfer">
+  <form class="admin-form inventory-form" method="post" aria-label="Post the transfer">
     {% csrf_token %}<input type="hidden" name="action" value="post"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     {% include "inventory/effective_fields.html" with prefix="transfer-post" %}
     <p><button type="submit" class="button">Post the transfer</button></p>

@@ -13,13 +13,13 @@
   {% if can_place %}<p><a class="button" href="{% url 'inventory-hold-new' %}">Place a hold</a></p>{% endif %}
   <div class="table-scroll" role="region" tabindex="0" aria-label="Holds, newest first"><table>
     <caption>Holds, newest first</caption>
-    <thead><tr><th scope="col">Target</th><th scope="col">Scope</th><th scope="col">Quantity</th><th scope="col">Status</th><th scope="col">Placed</th><th scope="col">By</th></tr></thead>
+    <thead><tr><th scope="col">Target</th><th scope="col">Scope</th><th scope="col" class="stock-number">Quantity</th><th scope="col">Status</th><th scope="col">Placed</th><th scope="col">By</th></tr></thead>
     <tbody>
     {% for hold, state in states %}
       <tr>
         <td><a href="{% url 'inventory-hold' hold.pk %}">{{ hold|inventory_label }}{% if hold.target_kind == "LOT" %}, lot {{ hold.lot|default:"(blank)" }}{% endif %}{% if hold.target_kind == "QUANTITY" %}, {{ hold.lot|default:"(blank)" }}{% if hold.expiry %}, expires {{ hold.expiry.isoformat }}{% endif %}{% endif %}</a></td>
         <td>{% if hold.scope == "AGENCY" %}Agency{% else %}{{ hold.location.name }}{% endif %}</td>
-        <td>{% if hold.target_kind == "QUANTITY" %}{{ state.outstanding }} of {{ hold.quantity }}{% else %}Whole target{% endif %}</td>
+        <td class="stock-number tabular">{% if hold.target_kind == "QUANTITY" %}{{ state.outstanding }} of {{ hold.quantity }}{% else %}Whole target{% endif %}</td>
         <td>{% if state.active %}Active{% else %}Released or disposed{% endif %}</td>
         <td><time datetime="{{ hold.recorded_at|utc_iso }}">{{ hold.recorded_at|station_time }}</time></td>
         <td>{{ hold.actor_user.display_name|default:hold.actor_user.email }}</td>

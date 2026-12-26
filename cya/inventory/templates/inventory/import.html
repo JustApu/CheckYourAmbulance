@@ -28,11 +28,11 @@
   <h2 id="import-upload">Upload a file</h2>
   <p>Choose one Excel workbook (.xlsx), one CSV template, or one .zip containing named CSV templates. The preview writes nothing. The largest file is {{ max_megabytes }} MB.</p>
   <p><a href="{% url 'inventory-import-template' %}?format=xlsx">Download blank Excel templates</a> · <a href="{% url 'inventory-import-template' %}?format=csv">Download CSV templates</a></p>
-  <form class="admin-form" method="post" enctype="multipart/form-data" aria-label="Preview inventory import">
+  <form class="admin-form inventory-form" method="post" enctype="multipart/form-data" aria-label="Preview inventory import">
     {% csrf_token %}
     <input type="hidden" name="action" value="preview">
     <p><label>File <input type="file" name="file" accept=".xlsx,.csv,.zip" required></label></p>
-    <p><button type="submit">Preview</button></p>
+    <p><button class="button" type="submit">Preview</button></p>
   </form>
 </section>
 {% if action == "preview" %}
@@ -54,13 +54,13 @@
   <section class="import-confirm" aria-labelledby="import-confirm-heading">
     <h3 id="import-confirm-heading">Apply this preview</h3>
     <p>Choose the same file again to confirm. The import applies everything or nothing, and a changed file or inventory is refused.</p>
-    <form class="admin-form" method="post" enctype="multipart/form-data" aria-label="Confirm inventory import">
+    <form class="admin-form inventory-form" method="post" enctype="multipart/form-data" aria-label="Confirm inventory import">
       {% csrf_token %}
       <input type="hidden" name="action" value="confirm">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="operation_id" value="{{ operation_id }}">
       <p><label>Choose the same file to confirm <input type="file" name="file" accept=".xlsx,.csv,.zip" required></label></p>
-      <p><button type="submit">Apply all rows</button></p>
+      <p><button class="button" type="submit">Apply all rows</button></p>
     </form>
   </section>
   {% endif %}
@@ -83,7 +83,7 @@
         <option value="warning">Warnings only</option>
       </select>
     </label>
-    <button type="button" data-import-clear>Clear filters</button>
+    <button class="button" type="button" data-import-clear>Clear filters</button>
     <p id="import-filter-status" role="status" aria-live="polite" data-import-status></p>
   </form>
   {% for group in preview_groups %}
@@ -137,7 +137,7 @@
 .import-details dt { font-weight: 600; }
 .import-details dd { margin: 0; overflow-wrap: anywhere; }
 .import-changes { margin-top: .5rem; }
-.import-changes summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--accent); font-weight: 600; }
+.import-changes summary { min-height: 48px; display: flex; align-items: center; cursor: pointer; color: var(--accent); font-weight: 600; }
 [data-import-preview] [hidden] { display: none !important; }
 @media (max-width: 47.999rem) {
   .import-filters { grid-template-columns: minmax(0, 1fr); }

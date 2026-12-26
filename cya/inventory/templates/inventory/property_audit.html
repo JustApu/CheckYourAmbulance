@@ -23,7 +23,7 @@
 {% if expected %}
 <div class="table-scroll" role="region" tabindex="0" aria-label="Expected property"><table>
   <caption class="visually-hidden">Expected property</caption>
-  <thead><tr><th scope="col">#</th><th scope="col">Property</th><th scope="col">Recorded at</th><th scope="col">Recorded with</th><th scope="col">Outstanding</th><th scope="col">Found</th></tr></thead>
+  <thead><tr><th scope="col">#</th><th scope="col">Property</th><th scope="col">Recorded at</th><th scope="col">Recorded with</th><th scope="col" class="stock-number">Outstanding</th><th scope="col">Found</th></tr></thead>
   <tbody>
   {% for entry in expected %}
   <tr>
@@ -31,7 +31,7 @@
     <td>{% if entry.asset_id %}<a href="{% url 'inventory-property-asset' entry.asset_id %}">{{ entry.asset.asset_tag }}</a> {{ entry|inventory_label }}{% else %}<a href="{% url 'inventory-assignment' entry.assignment_id %}">{{ entry|inventory_label }}</a>{% endif %}</td>
     <td>{{ entry.location.name|default:"—" }}</td>
     <td>{{ entry.custodian.name|default:entry.vehicle_text|default:"—" }}</td>
-    <td>{% if entry.outstanding_quantity %}{{ entry.outstanding_quantity }} {{ entry.item.base_unit }}{% else %}—{% endif %}</td>
+    <td class="stock-number tabular">{% if entry.outstanding_quantity %}{{ entry.outstanding_quantity }} {{ entry.item.base_unit }}{% else %}—{% endif %}</td>
     <td>{% if entry.found %}Yes{% else %}Not yet{% endif %}</td>
   </tr>
   {% endfor %}
@@ -43,7 +43,7 @@
 {% if open_audit %}
 <section class="panel" aria-labelledby="audit-record">
 <h2 id="audit-record">Record a finding</h2>
-<form class="admin-form" method="post" aria-labelledby="audit-record">
+<form class="admin-form inventory-form" method="post" aria-labelledby="audit-record">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="record">
   <p><label for="finding-code">Asset tag, barcode or serial number</label> <input id="finding-code" name="asset_code" maxlength="128" autocomplete="off"></p>
   {% if quantity_entries %}
@@ -75,7 +75,7 @@
   <p class="hint">Finishing marks each expected item without a finding missing, and opens a discrepancy for each finding that needs attention.</p>
   <p><button type="submit" class="button">Finish the audit</button></p>
 </form>
-<form class="admin-form" method="post" aria-label="Cancel the audit">
+<form class="admin-form inventory-form" method="post" aria-label="Cancel the audit">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="cancel"><input type="hidden" name="revision" value="{{ row.revision }}">
   <p><label for="cancel-reason">Reason for cancelling</label> <textarea id="cancel-reason" name="reason" maxlength="2000" required></textarea></p>
   <p><button type="submit" class="button">Cancel the audit</button></p>
@@ -97,7 +97,7 @@
   {% for discrepancy_id in finding.discrepancy_ids %}<p><a href="{% url 'inventory-discrepancy' discrepancy_id %}">Discrepancy</a></p>{% endfor %}
   {% if finding.reconciled %}<p>Reconciled: {{ finding.outcome_label }}{% if finding.reconciled.reason %}: {{ finding.reconciled.reason }}{% endif %}</p>{% endif %}
   {% if finding.reconcilable %}
-  <form class="admin-form" method="post" aria-label="Reconcile finding {{ finding.finding_number }}">
+  <form class="admin-form inventory-form" method="post" aria-label="Reconcile finding {{ finding.finding_number }}">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="reconcile"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="finding_id" value="{{ finding.pk }}">
     <p><label for="outcome-{{ finding.pk }}">Outcome</label>
     <select id="outcome-{{ finding.pk }}" name="outcome"><option value="CONFIRMED_RECORD">The record was right</option><option value="RECORDS_CORRECTED">Records corrected</option><option value="NO_ACTION">No action</option></select></p>

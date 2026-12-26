@@ -13,7 +13,7 @@
   {% endif %}
   {% if assignments %}
   <div class="table-scroll" role="region" tabindex="0" aria-labelledby="recipient-property-heading"><table aria-labelledby="recipient-property-heading">
-    <thead><tr><th scope="col">Asset ID or quantity</th><th scope="col">Item</th><th scope="col">Kind</th><th scope="col">Expected return</th><th scope="col">Outstanding value</th></tr></thead>
+    <thead><tr><th scope="col">Asset ID or quantity</th><th scope="col">Item</th><th scope="col">Kind</th><th scope="col">Expected return</th><th scope="col" class="stock-number">Outstanding value</th></tr></thead>
     <tbody>
     {% for row in assignments %}
       <tr>
@@ -21,7 +21,7 @@
         <td>{% if row.is_quantity %}{{ row|inventory_label }}{% else %}{{ row.asset|inventory_label }}{% endif %}</td>
         <td>{{ row.kind_label }}</td>
         <td>{% if row.current.expected_return_on %}<time>{{ row.current.expected_return_on.isoformat }}</time>{% else %}None{% endif %}</td>
-        <td>{% if row.show_value %}{{ row.outstanding_value.rounded }}{% if not row.outstanding_value.complete %} (incomplete){% endif %}{% else %}Not shown{% endif %}</td>
+        <td class="stock-number tabular">{% if row.show_value %}{{ row.outstanding_value.rounded }}{% if not row.outstanding_value.complete %} (incomplete){% endif %}{% else %}Not shown{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
@@ -34,7 +34,7 @@
 <section aria-labelledby="start-recovery-heading">
   <h2 id="start-recovery-heading">Recover their property</h2>
   <p>Start this when they are leaving. It lists everything they must return.</p>
-  <form class="admin-form" method="post" action="{% url 'inventory-recoveries' %}">
+  <form class="admin-form inventory-form" method="post" action="{% url 'inventory-recoveries' %}">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="recipient_id" value="{{ recipient.pk }}">
     {% if recipient.active %}<p><label for="leaves-on">Date they leave (optional)</label>
     <input id="leaves-on" name="leaves_on" type="date" min="{{ today.isoformat }}"></p>{% endif %}

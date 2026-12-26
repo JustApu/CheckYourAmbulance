@@ -34,17 +34,17 @@
   {% if lines %}
   <div class="table-scroll" role="region" tabindex="0" aria-label="Receipt lines"><table>
     <caption class="visually-hidden">Receipt lines</caption>
-    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th>{% if any_cost_visible %}<th scope="col">Cost per unit</th>{% endif %}</tr></thead>
+    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col" class="stock-number">Quantity</th><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th>{% if any_cost_visible %}<th scope="col" class="stock-number">Cost per unit</th>{% endif %}</tr></thead>
     <tbody>
     {% for line in lines %}
     <tr>
       <td>{{ line.line_number }}</td>
       <td>{{ line|inventory_label }}</td>
-      <td>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }}{% else %}{{ line.item.base_unit }}{% endif %}</td>
+      <td class="stock-number tabular">{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }}{% else %}{{ line.item.base_unit }}{% endif %}</td>
       <td>{{ line.location.name }}</td>
       <td>{{ line.lot|default:"—" }}</td>
       <td>{% if line.expiry %}{{ line.expiry.isoformat }}{% else %}—{% endif %}</td>
-      {% if any_cost_visible %}<td>{% if not line.cost_visible %}—{% elif line.unit_cost is None %}Unknown{% else %}{{ line.unit_cost }}{% if line.cost_note %}<br><span class="hint">{{ line.cost_note }}</span>{% endif %}{% endif %}</td>{% endif %}
+      {% if any_cost_visible %}<td class="stock-number tabular">{% if not line.cost_visible %}—{% elif line.unit_cost is None %}Unknown{% else %}{{ line.unit_cost }}{% if line.cost_note %}<br><span class="hint">{{ line.cost_note }}</span>{% endif %}{% endif %}</td>{% endif %}
     </tr>
     {% endfor %}
     </tbody>
@@ -56,7 +56,7 @@
 {% endif %}
 {% endif %}
 {% if editing %}
-<form class="admin-form" method="post" aria-label="{% if new %}New receipt{% else %}Edit the draft{% endif %}">
+<form class="admin-form inventory-form" method="post" aria-label="{% if new %}New receipt{% else %}Edit the draft{% endif %}">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">{% if row %}<input type="hidden" name="revision" value="{{ row.revision }}">{% endif %}<input type="hidden" name="row_count" value="{{ row_count }}">
   <section class="panel" aria-labelledby="receipt-header">
     <h2 id="receipt-header">Details</h2>
@@ -116,7 +116,7 @@
 <section class="panel" aria-labelledby="receipt-finish">
   <h2 id="receipt-finish">Post or discard</h2>
   <p class="hint">Save your changes first. Posting adds the saved lines to stock as one transaction, effective now{% if backdating_entry %} unless you give an earlier date and time{% endif %}, and cannot be undone here; a mistake is corrected afterwards. Discarding keeps the draft but it never posts.</p>
-  <form class="admin-form" method="post" aria-label="Post the receipt">
+  <form class="admin-form inventory-form" method="post" aria-label="Post the receipt">
     {% csrf_token %}<input type="hidden" name="action" value="post"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     {% include "inventory/effective_fields.html" with prefix="receipt-post" %}
     <p><button type="submit" class="button">Post the receipt</button></p>
@@ -129,7 +129,7 @@
 {% if may_add_supplier %}
 <section class="panel" aria-labelledby="receipt-supplier-add">
   <h2 id="receipt-supplier-add">Add a supplier</h2>
-  <form class="admin-form" method="post" aria-label="Add a supplier">
+  <form class="admin-form inventory-form" method="post" aria-label="Add a supplier">
     {% csrf_token %}<input type="hidden" name="action" value="supplier"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     {% include "inventory/supplier_fields.html" with prefix="receipt-new-supplier" values=None %}
     <p><button type="submit" class="button">Add the supplier</button></p>
@@ -156,17 +156,17 @@
     {% if event.lines %}
     <div class="table-scroll" role="region" tabindex="0" aria-label="Lines after change {{ event.sequence }}"><table>
       <caption class="visually-hidden">Lines after change {{ event.sequence }}</caption>
-      <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th>{% if event.any_cost_visible %}<th scope="col">Cost per unit</th>{% endif %}</tr></thead>
+      <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col" class="stock-number">Quantity</th><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th>{% if event.any_cost_visible %}<th scope="col" class="stock-number">Cost per unit</th>{% endif %}</tr></thead>
       <tbody>
       {% for line in event.lines %}
       <tr>
         <td>{{ line.number }}</td>
         <td>{{ line.item }}{% if line.variant %} — {{ line.variant }}{% endif %}</td>
-        <td>{{ line.quantity }} {{ line.unit }}</td>
+        <td class="stock-number tabular">{{ line.quantity }} {{ line.unit }}</td>
         <td>{{ line.location }}</td>
         <td>{{ line.lot|default:"—" }}</td>
         <td>{{ line.expiry|default:"—" }}</td>
-        {% if event.any_cost_visible %}<td>{% if line.cost_visible %}{{ line.cost }}{% if line.cost_note %}<br><span class="hint">{{ line.cost_note }}</span>{% endif %}{% else %}—{% endif %}</td>{% endif %}
+        {% if event.any_cost_visible %}<td class="stock-number tabular">{% if line.cost_visible %}{{ line.cost }}{% if line.cost_note %}<br><span class="hint">{{ line.cost_note }}</span>{% endif %}{% else %}—{% endif %}</td>{% endif %}
       </tr>
       {% endfor %}
       </tbody>

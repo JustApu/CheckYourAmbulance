@@ -10,7 +10,7 @@
 <section class="panel" aria-labelledby="hold-form-title">
   <h2 id="hold-form-title">Hold target</h2>
   <p>Item and lot holds apply to matching stock now and in the future. A quantity hold is allocated once, in first-expiry/first-received order, to the stock groups in scope. Leave the lot and expiry blank to use every lot and date.</p>
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label>Hold kind
@@ -48,7 +48,7 @@
        <label>Expiry <input name="expiry" value="{{ form.expiry }}" placeholder="YYYY-MM-DD"></label>
        <label>Quantity <input name="quantity" value="{{ form.quantity }}" inputmode="numeric" placeholder="Required for quantity"></label></p>
     <p><label>Reason <textarea name="reason" required maxlength="1000">{{ form.reason }}</textarea></label></p>
-    <p><button type="submit">Place hold</button> <a href="{% url 'inventory-holds' %}">Cancel</a></p>
+    <p><button class="button" type="submit">Place hold</button> <a href="{% url 'inventory-holds' %}">Cancel</a></p>
   </form>
 </section>
 {% endif %}

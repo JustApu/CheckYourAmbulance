@@ -20,7 +20,7 @@
 <section aria-labelledby="incident-resolve-heading">
   <h2 id="incident-resolve-heading">Resolve</h2>
   {% if outcomes|length == 1 %}<p>This incident can only be recorded: the asset is permanently issued, retired or written off, or the report is about stock.</p>{% endif %}
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="resolve"><input type="hidden" name="revision" value="{{ incident.revision }}">
     <fieldset><legend>Outcome</legend>
     {% for value, label in outcomes %}
@@ -46,7 +46,7 @@
     {% for file in files %}
     <li>{{ file.kind_label }} {{ file.sequence }}, added <time datetime="{{ file.recorded_at|utc_iso }}">{{ file.recorded_at|station_time }}</time> by {{ file.actor_user.display_name }}{% if not troubleshooting %}: {% if file.stored_file.kind == "JPEG" %}<a href="{% url 'inventory-incident-file' incident.pk file.pk %}">view</a> or {% endif %}<a href="{% url 'inventory-incident-file' incident.pk file.pk %}?download=1">download</a>{% endif %}
     {% if file.may_remove %}
-      <form class="admin-form" method="post" action="{% url 'inventory-incident-file-remove' incident.pk file.pk %}">
+      <form class="admin-form inventory-form" method="post" action="{% url 'inventory-incident-file-remove' incident.pk file.pk %}">
         {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
         <p><label for="remove-reason-{{ file.pk }}">Reason for removing {{ file.kind_label|lower }} {{ file.sequence }}</label>
         <input id="remove-reason-{{ file.pk }}" name="reason" maxlength="{{ max_reason }}" required>
@@ -58,7 +58,7 @@
   </ul>
   {% else %}<p>No files.</p>{% endif %}
   {% if may_add_file %}
-  <form class="admin-form" method="post" enctype="multipart/form-data" action="{% url 'inventory-incident-files' incident.pk %}">
+  <form class="admin-form inventory-form" method="post" enctype="multipart/form-data" action="{% url 'inventory-incident-files' incident.pk %}">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p id="incident-file-limits">Add a photo (JPEG, PNG or HEIC) or a PDF document of up to 20 MB. An incident holds up to {{ max_files }} files; this one has {{ files|length }}.</p>
     <p id="incident-file-warning"><strong>{{ file_warning }}</strong></p>
@@ -76,7 +76,7 @@
       <li>{{ event.kind_label }} {{ event.file.sequence }}, added by {{ event.file.actor_user.display_name }}, removed <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {% if event.actor_user %}{{ event.actor_user.display_name }}{% else %}the restore process{% endif %}{% if not troubleshooting %}: {{ event.reason }}{% endif %}
       {% if event.purge %}<br>Purged <time datetime="{{ event.purge.recorded_at|utc_iso }}">{{ event.purge.recorded_at|station_time }}</time> by {% if event.purge.actor_user %}{{ event.purge.actor_user.display_name }}{% else %}the restore process{% endif %}{% if not troubleshooting %}: {{ event.purge.reason }}{% endif %}{% endif %}
       {% if event.may_purge %}
-        <form class="admin-form" method="post" action="{% url 'inventory-incident-file-purge' incident.pk event.file_id %}">
+        <form class="admin-form inventory-form" method="post" action="{% url 'inventory-incident-file-purge' incident.pk event.file_id %}">
           {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
           <p><label for="purge-reason-{{ event.file_id }}">Reason for purging {{ event.kind_label|lower }} {{ event.file.sequence }}</label>
           <input id="purge-reason-{{ event.file_id }}" name="reason" maxlength="{{ max_reason }}" required aria-describedby="purge-note-{{ event.file_id }}">
@@ -97,7 +97,7 @@
   <ul>
     {% for file in own_files %}
     <li>{{ file.kind_label }} {{ file.sequence }}, added <time datetime="{{ file.recorded_at|utc_iso }}">{{ file.recorded_at|station_time }}</time>
-      <form class="admin-form" method="post" action="{% url 'inventory-incident-file-remove' incident.pk file.pk %}">
+      <form class="admin-form inventory-form" method="post" action="{% url 'inventory-incident-file-remove' incident.pk file.pk %}">
         {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
         <p><label for="remove-reason-{{ file.pk }}">Reason for removing {{ file.kind_label|lower }} {{ file.sequence }}</label>
         <input id="remove-reason-{{ file.pk }}" name="reason" maxlength="{{ max_reason }}" required>

@@ -32,7 +32,7 @@
 {% if can_manage %}
 <section class="panel" aria-labelledby="discrepancy-manage">
   <h2 id="discrepancy-manage">Work on it</h2>
-  <form class="admin-form" method="post" aria-label="Change status">
+  <form class="admin-form inventory-form" method="post" aria-label="Change status">
     {% csrf_token %}<input type="hidden" name="action" value="status"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label for="discrepancy-status">Status</label>
     <select id="discrepancy-status" name="status">{% for value, label in statuses %}<option value="{{ value }}"{% if value == row.status %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
@@ -41,13 +41,13 @@
     <p id="discrepancy-reason-hint" class="hint">Required to dismiss. Kept with the change.</p>
     <p><button type="submit" class="button">Change status</button></p>
   </form>
-  <form class="admin-form" method="post" aria-label="Assign">
+  <form class="admin-form inventory-form" method="post" aria-label="Assign">
     {% csrf_token %}<input type="hidden" name="action" value="assign"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label for="discrepancy-assignee">Assign to</label>
     <select id="discrepancy-assignee" name="assignee"><option value="">Nobody</option>{% for person in users %}<option value="{{ person.pk }}"{% if row.assignee_id == person.pk %} selected{% endif %}>{{ person.display_name }}</option>{% endfor %}</select>
     <button type="submit" class="button">Assign</button></p>
   </form>
-  <form class="admin-form" method="post" aria-label="Add a note">
+  <form class="admin-form inventory-form" method="post" aria-label="Add a note">
     {% csrf_token %}<input type="hidden" name="action" value="note"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label for="discrepancy-note">Note</label>
     <textarea id="discrepancy-note" name="note" maxlength="2000" required></textarea></p>
@@ -56,7 +56,7 @@
   {% if row.kind == "PROPERTY_FINDING" %}
   <p class="hint">A property finding is reconciled from its audit, not by linking a stock correction.</p>
   {% else %}
-  <form class="admin-form" method="post" aria-label="Link a correction">
+  <form class="admin-form inventory-form" method="post" aria-label="Link a correction">
     {% csrf_token %}<input type="hidden" name="action" value="correction"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label for="discrepancy-correction">Correction transaction ID</label>
     <input id="discrepancy-correction" name="transaction_id" maxlength="36" autocomplete="off" spellcheck="false">

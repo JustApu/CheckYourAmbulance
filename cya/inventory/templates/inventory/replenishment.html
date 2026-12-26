@@ -8,13 +8,13 @@
   <p>For each threshold below its minimum, transfers from locations above their own target or maximum come first, then what is left to buy. The rows never offer the same stock twice and add up to what each threshold needs. Nothing is created until you save a transfer; only locations you may see and move stock between are shown.</p>
   <div class="table-scroll" role="region" tabindex="0" aria-label="Suggested transfers and purchases"><table>
     <caption>Suggested transfers and purchases</caption>
-    <thead><tr><th scope="col">Suggestion</th><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">From</th><th scope="col">To</th><th scope="col">For threshold</th></tr></thead>
+    <thead><tr><th scope="col">Suggestion</th><th scope="col">Item</th><th scope="col" class="stock-number">Quantity</th><th scope="col">From</th><th scope="col">To</th><th scope="col">For threshold</th></tr></thead>
     <tbody>
     {% for entry in rows %}{% with row=entry.row %}
       <tr>
         <td>{% if entry.link %}<a href="{{ entry.link }}">Transfer</a>{% else %}Buy{% endif %}</td>
         <td>{{ row|inventory_label }}{% if not row.variant and row.kind == "PURCHASE" %} · any variant{% endif %}</td>
-        <td>{{ row.quantity }} {{ row.item.base_unit }}</td>
+        <td class="stock-number tabular">{{ row.quantity }} {{ row.item.base_unit }}</td>
         <td>{% if row.source %}{{ row.source.name }}{% else %}—{% endif %}</td>
         <td>{% if row.destination %}{{ row.destination.name }}{% else %}The agency{% endif %}</td>
         <td><a href="{% url 'inventory-threshold' row.state.threshold.pk %}">{% if row.state.threshold.location %}{{ row.state.threshold.location.name }}{% if row.state.threshold.scope == "SUBTREE" %} and beneath{% endif %}{% else %}Whole agency{% endif %}: minimum {{ row.state.minimum }}, usable {{ row.state.usable }}</a></td>
@@ -32,14 +32,14 @@
   {% if demand %}
   <div class="table-scroll" role="region" tabindex="0" aria-label="Items people still need"><table>
     <caption>Items people still need</caption>
-    <thead><tr><th scope="col">Item</th><th scope="col">Needed</th><th scope="col">Usable stock</th><th scope="col">Short by</th></tr></thead>
+    <thead><tr><th scope="col">Item</th><th scope="col" class="stock-number">Needed</th><th scope="col" class="stock-number">Usable stock</th><th scope="col" class="stock-number">Short by</th></tr></thead>
     <tbody>
     {% for row in demand %}
       <tr>
         <td>{{ row|inventory_label }}{% if not row.variant %} · no variant chosen{% endif %}</td>
-        <td>{{ row.needed }} {{ row.item.base_unit }}</td>
-        <td>{% if row.usable is None %}Tracked as assets{% else %}{{ row.usable }}{% endif %}</td>
-        <td>{% if row.short is None %}—{% else %}{{ row.short }}{% endif %}</td>
+        <td class="stock-number tabular">{{ row.needed }} {{ row.item.base_unit }}</td>
+        <td class="stock-number tabular">{% if row.usable is None %}Tracked as assets{% else %}{{ row.usable }}{% endif %}</td>
+        <td class="stock-number tabular">{% if row.short is None %}—{% else %}{{ row.short }}{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>

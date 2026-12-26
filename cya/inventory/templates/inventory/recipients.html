@@ -10,7 +10,7 @@
   <ul>{% for other in similar %}<li><a href="{% url 'inventory-recipient' other.pk %}">{{ other.name }}</a>, {{ other.kind_label }}{% if other.email %}, {{ other.email }}{% endif %}{% if not other.active %} (inactive){% endif %}</li>{% endfor %}</ul>
 </section>
 {% endif %}
-<form class="admin-form" method="get" role="search" aria-label="Find recipients">
+<form class="admin-form inventory-form" method="get" role="search" aria-label="Find recipients">
   <p><label for="recipient-search">Find a recipient by name or email</label>
   <input id="recipient-search" name="q" type="search" maxlength="100" value="{{ query }}"></p>
   <p><input id="recipient-inactive" name="inactive" type="checkbox" value="1"{% if show_inactive %} checked{% endif %}> <label for="recipient-inactive">Include inactive recipients</label></p>
@@ -42,7 +42,7 @@
 <section aria-labelledby="recipient-user-heading">
   <h2 id="recipient-user-heading">Add an agency user</h2>
   {% if users %}
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add_user">
     <p><label for="user-choice">User</label><select id="user-choice" name="user_id" required>{% for member in users %}<option value="{{ member.pk }}"{% if form.user_id == member.pk|stringformat:'s' %} selected{% endif %}>{{ member.display_name }}</option>{% endfor %}</select></p>
     {% if similar and form.action == "add_user" %}<p><input id="user-confirm" name="confirm_similar" type="checkbox" value="1"> <label for="user-confirm">This is a different recipient from those with the same name</label></p>{% endif %}
@@ -54,7 +54,7 @@
 </section>
 <section aria-labelledby="recipient-create-heading">
   <h2 id="recipient-create-heading">Add a recipient without a user account</h2>
-  <form class="admin-form" method="post">
+  <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add">
     {% include "inventory/recipient_fields.html" with prefix="new" values=form kind_choice=form.kind %}
     {% if similar and form.action != "add_user" %}<p><input id="new-confirm" name="confirm_similar" type="checkbox" value="1"> <label for="new-confirm">This is a different recipient from those with the same name</label></p>{% endif %}

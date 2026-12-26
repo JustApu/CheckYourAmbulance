@@ -177,7 +177,7 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .role-history-scroll:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .role-history-table { border-collapse: collapse; min-width: 48rem; width: 100%; }
 .role-history-table th, .role-history-table td { padding: .5rem .75rem; border-bottom: 1px solid var(--line-soft); text-align: left; white-space: nowrap; }
-.table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
+.table-scroll { position: relative; max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
 .location-management form { max-width: 100%; }
 .location-management .form-row { margin-block: .75rem; }
 .location-management label { display: block; }
@@ -194,6 +194,11 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 /* In a scrolling table a full-width field would shrink to its cell; keep it readable and let the table scroll. */
 .table-scroll .admin-form input:not([size]):not([type="checkbox"]):not([type="radio"]), .table-scroll .form-fields input:not([size]):not([type="checkbox"]):not([type="radio"]), .table-scroll .admin-form select, .table-scroll .form-fields select { min-width: 10rem; }
 .admin-form .table-scroll input:not([size]):not([type="checkbox"]):not([type="radio"]), .admin-form .table-scroll select { min-width: 10rem; }
+/* Inventory forms put each label above its field, and never grow wider than the page (issue #797). */
+.inventory-form fieldset { min-width: 0; margin: 0 0 1rem; border: 1px solid var(--line); border-radius: var(--radius-card); }
+.inventory-form p > label[for]:not(.visually-hidden) { display: block; width: fit-content; }
+.inventory-form p > input[type="checkbox"] + label[for] { display: inline; }
+.inventory-form label:has(> input[type="radio"]) { margin-right: 1rem; }
 .admin-form input[type="checkbox"], .admin-form input[type="radio"], .form-fields input[type="checkbox"], .form-fields input[type="radio"] { width: 1.5rem; height: 1.5rem; margin: .25rem .5rem .25rem 0; vertical-align: middle; }
 /* Issue #235 D7: a choice's whole label is its target, at least 48 px tall like every control. */
 .admin-form label:has(> input[type="radio"]), .admin-form label:has(> input[type="checkbox"]), .form-fields label:has(> input[type="radio"]), .form-fields label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; min-height: 48px; }
@@ -301,7 +306,7 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .stock-item-warnings { font-weight: 600; }
 .stock-table { width: 100%; }
 .stock-table th, .stock-table td { padding: .5rem .75rem; text-align: left; vertical-align: middle; }
-.stock-table .stock-number { text-align: right; white-space: nowrap; }
+.table-scroll .stock-number { text-align: right; white-space: nowrap; }
 .stock-table td a { display: inline-flex; align-items: center; min-height: 48px; margin-right: .5rem; }
 .stock-more { display: inline-block; vertical-align: middle; }
 .stock-more summary { min-height: 48px; box-sizing: border-box; padding: .625rem .25rem; cursor: pointer; }

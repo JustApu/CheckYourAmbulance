@@ -32,16 +32,16 @@
   {% if lines %}
   <div class="table-scroll" role="region" tabindex="0" aria-label="Withdrawal lines"><table>
     <caption class="visually-hidden">Withdrawal lines</caption>
-    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Taken</th><th scope="col">Location</th><th scope="col">Stock groups</th><th scope="col">Removed</th><th scope="col">Overdrawn</th></tr></thead>
+    <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col" class="stock-number">Taken</th><th scope="col">Location</th><th scope="col">Stock groups</th><th scope="col" class="stock-number">Removed</th><th scope="col">Overdrawn</th></tr></thead>
     <tbody>
     {% for line in lines %}
     <tr>
       <td>{{ line.line_number }}</td>
       <td>{{ line|inventory_label }}</td>
-      <td>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% else %}{{ line.item.base_unit }}{% endif %}</td>
+      <td class="stock-number tabular">{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% else %}{{ line.item.base_unit }}{% endif %}</td>
       <td>{{ line.location.name }}</td>
       <td>{% if line.ordered_picks %}<ul>{% for pick in line.ordered_picks %}<li>{{ pick.label }}: {{ pick.quantity }} {{ line.item.base_unit }}{% if pick.removed is not None %}, {{ pick.removed }} removed{% endif %}</li>{% endfor %}</ul>{% else %}None{% endif %}{% if line.physical_override %}<p class="hint">Differs from the suggestion.</p>{% endif %}</td>
-      <td>{% if line.removed is None %}—{% else %}{{ line.removed }} {{ line.item.base_unit }}{% endif %}</td>
+      <td class="stock-number tabular">{% if line.removed is None %}—{% else %}{{ line.removed }} {{ line.item.base_unit }}{% endif %}</td>
       <td>{% if line.overdrawn is None %}—{% else %}{{ line.overdrawn }} {{ line.item.base_unit }}{% if line.overdraw_discrepancy_id %} <a href="{% url 'inventory-discrepancy' line.overdraw_discrepancy_id %}">Overdraw discrepancy<span class="visually-hidden">, line {{ line.line_number }}</span></a>{% endif %}{% endif %}</td>
     </tr>
     {% endfor %}
@@ -88,7 +88,7 @@
 </section>
 {% endif %}
 {% if editing %}
-<form class="admin-form" method="post" aria-label="{% if new %}New withdrawal{% else %}Edit the draft{% endif %}">
+<form class="admin-form inventory-form" method="post" aria-label="{% if new %}New withdrawal{% else %}Edit the draft{% endif %}">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">{% if row %}<input type="hidden" name="revision" value="{{ row.revision }}">{% endif %}<input type="hidden" name="row_count" value="{{ row_count }}">
   <section class="panel" aria-labelledby="withdrawal-header">
     <h2 id="withdrawal-header">Destination</h2>
@@ -195,7 +195,7 @@
 <section class="panel" aria-labelledby="withdrawal-finish">
   <h2 id="withdrawal-finish">Post or discard</h2>
   <p class="hint">Save your changes first. Posting removes the saved groups from stock as one transaction, effective now, and cannot be undone here. A group that holds less than confirmed gives up what it holds, and the rest is recorded as an overdraw with a discrepancy.{% if backdating_entry %} A withdrawal effective earlier is refused instead when it would take more than was recorded then or since.{% endif %} Discarding keeps the draft but it never posts.</p>
-  <form class="admin-form" method="post" aria-label="Post the withdrawal">
+  <form class="admin-form inventory-form" method="post" aria-label="Post the withdrawal">
     {% csrf_token %}<input type="hidden" name="action" value="post"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     {% include "inventory/effective_fields.html" with prefix="withdrawal-post" %}
     <p><button type="submit" class="button">Post the withdrawal</button></p>
@@ -221,16 +221,16 @@
     {% if event.lines %}
     <div class="table-scroll" role="region" tabindex="0" aria-label="Lines after change {{ event.sequence }}"><table>
       <caption class="visually-hidden">Lines after change {{ event.sequence }}</caption>
-      <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Taken</th><th scope="col">Location</th><th scope="col">Stock groups</th><th scope="col">Removed</th><th scope="col">Overdrawn</th></tr></thead>
+      <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col" class="stock-number">Taken</th><th scope="col">Location</th><th scope="col">Stock groups</th><th scope="col" class="stock-number">Removed</th><th scope="col">Overdrawn</th></tr></thead>
       <tbody>
       {% for line in event.lines %}
       <tr>
         <td>{{ line.number }}</td>
         <td>{{ line.item }}{% if line.variant %} — {{ line.variant }}{% endif %}</td>
-        <td>{{ line.quantity }} {{ line.unit }}{% if line.unit != line.base_unit %} ({{ line.base_quantity }} {{ line.base_unit }}){% endif %}</td>
+        <td class="stock-number tabular">{{ line.quantity }} {{ line.unit }}{% if line.unit != line.base_unit %} ({{ line.base_quantity }} {{ line.base_unit }}){% endif %}</td>
         <td>{{ line.location }}</td>
         <td>{% if line.picks %}<ul>{% for pick in line.picks %}<li>{{ pick.label }}: {{ pick.quantity }} {{ line.base_unit }}{% if pick.removed is not None %}, {{ pick.removed }} removed{% endif %}</li>{% endfor %}</ul>{% else %}None{% endif %}{% if line.override %}<p class="hint">Differs from the suggestion.</p>{% endif %}</td>
-        <td>{% if line.removed is None %}—{% else %}{{ line.removed }}{% endif %}</td>
+        <td class="stock-number tabular">{% if line.removed is None %}—{% else %}{{ line.removed }}{% endif %}</td>
         <td>{% if line.overdrawn is None %}—{% else %}{{ line.overdrawn }}{% if line.discrepancy_id %} <a href="{% url 'inventory-discrepancy' line.discrepancy_id %}">Overdraw discrepancy<span class="visually-hidden">, line {{ line.number }}, change {{ event.sequence }}</span></a>{% endif %}{% endif %}</td>
       </tr>
       {% endfor %}
