@@ -20,5 +20,6 @@ class VehicleMaintenanceRegistryTests(SimpleTestCase):
                 modules.VEHICLE_RECORDS,
                 modules.METER_READINGS,
                 modules.SUPPLIER_DIRECTORY,
+                modules.MAINTENANCE,
             },
         )

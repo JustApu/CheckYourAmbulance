@@ -21,6 +21,12 @@ def installed(module_key):
     return module_key in _INSTALLED
 
 
+def _usable(module_key):
+    """Whether tests of the module can run here. A maintenance module's run keeps every app
+    installed, but its test agency has that module only (cya.testing.scoped_settings)."""
+    return installed(module_key) and _ALONE in (None, module_key)
+
+
 def test_modules_default():
     """What a test agency subscribes to unless a test says otherwise: Ambulance checks, or in an
     module-alone run, that module. No agency has a module that is not installed."""
@@ -28,8 +34,8 @@ def test_modules_default():
 
 
 def requires_module(module_key):
-    """Skip a test class or method when the module is not installed."""
-    return unittest.skipUnless(installed(module_key), f"needs the {module_key} module installed")
+    """Skip a test class or method when the test agency cannot have the module."""
+    return unittest.skipUnless(_usable(module_key), f"needs the {module_key} module")
 
 
 _EVERY_MODULE = frozenset(MODULE_KEYS)
@@ -49,5 +55,5 @@ def require_full_install_for_tests():
 
 def require_module_for_tests(module_key):
     """Call before a test module's imports that need the other module; skips the whole module."""
-    if not installed(module_key):
-        raise unittest.SkipTest(f"needs the {module_key} module installed")
+    if not _usable(module_key):
+        raise unittest.SkipTest(f"needs the {module_key} module")

@@ -19,5 +19,6 @@ class EquipmentMaintenanceRegistryTests(SimpleTestCase):
                 "equipment_maintenance",
                 modules.VEHICLE_RECORDS,
                 modules.SUPPLIER_DIRECTORY,
+                modules.MAINTENANCE,
             },
         )

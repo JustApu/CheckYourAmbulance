@@ -399,6 +399,7 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
             request, None, (), {}
         )
 
+    @requires_module("vehicle_checks")
     def test_routes_answer_404_like_an_unknown_page(self):
         with modules.test_agency_modules(NONE):
             for name in ("inspection", "deficiencies", "status", "api-checks"):
@@ -520,6 +521,7 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
         self.assertEqual(record_request.call_args.kwargs["outcome"], "REFUSED")
         audit_refusal.assert_called_once()
 
+    @requires_module("vehicle_checks")
     def test_actions_are_denied_before_roles(self):
         self.assertTrue(permitted("record_check", ACTOR, ["ADMINISTRATOR"]))
         with modules.test_agency_modules(NONE):
@@ -530,6 +532,7 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
         # Inventory is defined later: no agency has it, so its action is denied everywhere.
         self.assertFalse(permitted("manage_inventory_catalog_orders", ACTOR, ["ADMINISTRATOR"]))
 
+    @requires_module("vehicle_checks")
     def test_navigation_and_administration_links_leave_the_module_out(self):
         with modules.test_agency_modules(NONE):
             self.assertFalse(navigation.route_available("inspection"))
