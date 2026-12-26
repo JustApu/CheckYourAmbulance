@@ -19,7 +19,7 @@
     <dt>Permanently issued value</dt><dd>{{ assignment.issued_value.rounded }}{% if not assignment.issued_value.complete %} (incomplete: {{ assignment.issued_value.unknown_quantity }} with an unknown cost){% endif %}</dd>
     {% endif %}
     {% else %}
-    <dt>Asset</dt><dd><a href="{% url 'inventory-property-asset' assignment.asset_id %}">{{ assignment.asset.asset_tag }}</a>, {{ assignment.asset.item.name }}</dd>
+    <dt>Asset</dt><dd><a href="{% url 'inventory-property-asset' assignment.asset_id %}">{{ assignment.asset.asset_tag }}</a>, {{ assignment.asset|inventory_label }}</dd>
     {% endif %}
     <dt>Assigned to</dt><dd>{{ assignee_label }}: {% if assignment.assignee_kind == "ASSET" and target_visible %}<a href="{% url 'inventory-property-asset' assignment.target_asset_id %}">{{ assignee }}</a>{% elif recipient_page %}<a href="{% url 'inventory-recipient-property' assignment.recipient_id %}">{{ assignee }}</a>{% else %}{{ assignee }}{% endif %}</dd>
     <dt>Kind</dt><dd>{{ assignment.kind_label }}</dd>

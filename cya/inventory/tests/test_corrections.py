@@ -426,6 +426,15 @@ class CorrectionPageTests(CorrectionCase):
         with test_agency_modules({INVENTORY}):
             return transaction_detail(request, transaction_id=transaction_id)
 
+    def test_transaction_lines_use_human_variant_labels(self):
+        variant_id = self.add_variant(self.item_id, "SYN-GLOVE-L", {"Size": "Large"})
+        receipt = self.post("RECEIPT", [self.line(self.shelf, 1, variant_id=variant_id)])
+
+        page = self.call(self.admin, receipt)
+
+        self.assertContains(page, "Size: Large")
+        self.assertNotContains(page, "SYN-GLOVE-L")
+
     def test_the_page_corrects_and_shows_the_link(self):
         receipt = self.post("RECEIPT", [self.line(self.shelf, 10)])
         response = self.call(self.admin, receipt)

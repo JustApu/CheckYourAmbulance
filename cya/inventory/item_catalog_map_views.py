@@ -106,9 +106,11 @@ def _choices(organization_id):
         ).order_by("name", "internal_id", "id")[:CHOICE_LIMIT]
     )
     variants = {}
-    for variant in CatalogVariant.objects.filter(
-        organization_id=organization_id, active=True, item__in=items
-    ).select_related("item").order_by("internal_id", "id"):
+    for variant in (
+        CatalogVariant.objects.filter(organization_id=organization_id, active=True, item__in=items)
+        .select_related("item")
+        .order_by("internal_id", "id")
+    ):
         variants.setdefault(variant.item_id, []).append(variant)
     choice_rows = []
     for row in items:

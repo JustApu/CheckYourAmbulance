@@ -65,7 +65,7 @@
   <fieldset>
     <legend>Take back (base units)</legend>
     {% for line in lines %}
-    <p><label>Line {{ line.line_number }}: {{ line.item.name }} at {{ line.location.name }} (up to {{ line.remaining }})
+    <p><label>Line {{ line.line_number }}: {{ line|inventory_label }} at {{ line.location.name }} (up to {{ line.remaining }})
       <input name="reverse-{{ line.pk }}" inputmode="numeric" {% if not line.remaining %}disabled{% endif %}></label></p>
     {% endfor %}
   </fieldset>
@@ -100,7 +100,7 @@
   <h2 id="transaction-reconcile">Record for reconciliation</h2>
   <p>This opens a discrepancy for the quantity that cannot be taken back. It changes no stock.</p>
   <p><label>Line
-    <select name="line_id">{% for line in lines %}{% if line.remaining %}<option value="{{ line.pk }}">Line {{ line.line_number }}: {{ line.item.name }} at {{ line.location.name }}</option>{% endif %}{% endfor %}</select></label>
+    <select name="line_id">{% for line in lines %}{% if line.remaining %}<option value="{{ line.pk }}">Line {{ line.line_number }}: {{ line|inventory_label }} at {{ line.location.name }}</option>{% endif %}{% endfor %}</select></label>
     <label>Quantity (base units) <input name="quantity" inputmode="numeric" required></label></p>
   <p><label>Reason <textarea name="reason" rows="3" maxlength="2000" required></textarea></label></p>
   <p><button type="submit" name="action" value="reconcile">Record for reconciliation</button></p>

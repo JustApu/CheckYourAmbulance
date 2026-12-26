@@ -966,6 +966,17 @@ class PropertyPageTests(PropertyCase):
             return self.post(property_detail, user, data, path=path, asset_id=asset_id)
         return self.get(property_detail, user, path=path, data=data, asset_id=asset_id)
 
+    def test_property_list_uses_human_variant_labels(self):
+        item_id = self.create_item(**{**MONITOR, "internal_id": "SYN-MONITOR"})
+        variant_id = self.add_variant(item_id, "SYN-MONITOR-L", {"Size": "Large"})
+        self.add(item_id=item_id, variant_id=variant_id)
+
+        page = self.get(property_list, self.admin)
+
+        self.assertContains(page, "Synthetic cardiac monitor")
+        self.assertContains(page, "Size: Large")
+        self.assertNotContains(page, "SYN-MONITOR-L")
+
     def test_pages_without_property_are_denied_and_audited(self):
         asset_id = self.add()
         self.assertEqual(self.get(property_list, self.crew).status_code, 403)

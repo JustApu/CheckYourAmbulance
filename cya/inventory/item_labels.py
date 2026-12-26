@@ -79,8 +79,7 @@ def _choice_labels(choices):
     """
     choices = list(choices)
     labels = {
-        choice.key: item_label(choice.item, choice.variant, unit=choice.unit)
-        for choice in choices
+        choice.key: item_label(choice.item, choice.variant, unit=choice.unit) for choice in choices
     }
     labels = {
         choice.key: labels[choice.key] + (f"{SEPARATOR}{choice.suffix}" if choice.suffix else "")
@@ -127,24 +126,25 @@ def safe_choice_options(choices):
 
 
 def preserve_ambiguous_draft_choices(rows, lines, labels):
-    """Keep an ambiguous target only when it is still the saved target on that same draft row."""
+    """Keep an ambiguous target only when some line of this draft already names it.
+
+    Some draft forms replace their lines on each save and do not post stable line IDs. The target
+    itself remains server-bound, so preserving it anywhere in the existing draft does not add a
+    new selectable choice.
+    """
     shown = [dict(row) for row in rows]
-    lines_by_id = {
-        str(line.get("id")): line
-        for line in lines
-        if isinstance(line, dict) and line.get("id")
-    }
-    lines_by_id.update(
-        {str(line.pk): line for line in lines if getattr(line, "pk", None) is not None}
-    )
+    saved_targets = set()
+    for line in lines:
+        item_id = _get(line, "item_id")
+        variant_id = _get(line, "variant_id")
+        if item_id:
+            saved_targets.add(str(item_id) + (f"/{variant_id}" if variant_id else ""))
     for row in shown:
-        line = lines_by_id.get(str(row.get("id", "")))
-        if line is None:
-            continue
-        item_id = line.get("item_id") if isinstance(line, dict) else line.item_id
-        variant_id = line.get("variant_id") if isinstance(line, dict) else line.variant_id
-        key = str(item_id) + (f"/{variant_id}" if variant_id else "")
-        if key in labels and row.get("target") == key:
+        key = row.get("target")
+        if key is None and row.get("item_id"):
+            variant_id = row.get("variant_id")
+            key = str(row["item_id"]) + (f"/{variant_id}" if variant_id else "")
+        if key in saved_targets and key in labels:
             row["preserved_target_label"] = (
                 f"{labels[key]} (current draft item with an ambiguous label)"
             )

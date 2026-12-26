@@ -31,6 +31,7 @@
   {% for row in rows %}
   <fieldset>
     <legend>Line {{ forloop.counter }}</legend>
+    {% if row.preserved_target_label %}<p>{{ row.preserved_target_label }}</p>{% endif %}
     <p><label>Item id <input name="line-{{ forloop.counter0 }}-item" value="{{ row.item_id }}"></label>
        <label>Variant id <input name="line-{{ forloop.counter0 }}-variant" value="{{ row.variant_id }}"></label>
        <label>Unit id <input name="line-{{ forloop.counter0 }}-unit" value="{{ row.unit_conversion_id }}"></label></p>

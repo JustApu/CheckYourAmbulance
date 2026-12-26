@@ -638,6 +638,17 @@ class ThresholdPageTests(ThresholdCase):
         with self.assertRaises(Http404):
             self.call(threshold_detail, self.supervisor, threshold_id=threshold_id)
 
+    def test_an_ambiguous_item_filter_stays_applied_and_visible(self):
+        duplicate = self.create_item(internal_id="GLV-2")
+        first = self.put(item_id=self.item_id)["threshold_id"]
+        second = self.put(item_id=duplicate)["threshold_id"]
+
+        response = self.call(threshold_list, self.admin, data={"item": self.item_id})
+
+        self.assertContains(response, reverse("inventory-threshold", args=[first]))
+        self.assertNotContains(response, reverse("inventory-threshold", args=[second]))
+        self.assertContains(response, "current filter; ambiguous label")
+
     def test_set_and_clear_from_the_pages(self):
         response = self.call(
             threshold_new,

@@ -29,7 +29,11 @@ from cya.inventory import (
     units,
 )
 from cya.inventory.catalog_views import _context, _operation_id, _run
-from cya.inventory.item_labels import ItemChoice, safe_choice_options
+from cya.inventory.item_labels import (
+    ItemChoice,
+    choice_options,
+    preserve_ambiguous_draft_choices,
+)
 from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
@@ -334,7 +338,7 @@ def _choices(user, lines=()):
                     target_choices.append(ItemChoice(f"{item.pk}/{variant.pk}", item, variant))
         else:
             target_choices.append(ItemChoice(str(item.pk), item))
-    targets, ambiguous_targets = safe_choice_options(target_choices)
+    targets, ambiguous_targets, ambiguous_target_labels = choice_options(target_choices)
     unit_choices = [
         (
             str(found.pk),
@@ -354,6 +358,7 @@ def _choices(user, lines=()):
     return {
         "targets": targets,
         "ambiguous_targets": ambiguous_targets,
+        "ambiguous_target_labels": ambiguous_target_labels,
         "units": unit_choices,
         "locations": locations,
     }
@@ -400,7 +405,8 @@ def _candidate_groups(user, access, line):
             {
                 "balance_id": str(row.pk),
                 "label": (
-                    f"{row.lot or 'No lot'} / {row.expiry.isoformat() if row.expiry else 'No expiry'}"
+                    f"{row.lot or 'No lot'} / "
+                    f"{row.expiry.isoformat() if row.expiry else 'No expiry'}"
                     f" — {row.quantity} {item.base_unit}"
                     f"{', ' if labels else ''}{labels}"
                 ),
@@ -451,19 +457,22 @@ def _line_values(rows):
 
 
 def _editor(user, access, rows, lines=(), *, reason=None, supplier=None):
+    choices = _choices(user, _line_values(lines))
     shown = []
     for line in rows:
         row = dict(line)
         row["candidates"] = _candidate_groups(user, access, line)
         shown.append(row)
     candidates = [row["candidates"] for row in shown]
-    shown = _pad_rows(shown)
+    shown = preserve_ambiguous_draft_choices(
+        _pad_rows(shown), lines, choices["ambiguous_target_labels"]
+    )
     return {
         "rows": shown,
         "reason_choices": _reasons(user.organization_id, reason),
         "supplier_choices": _suppliers(user.organization_id, supplier),
         "candidates": candidates,
-        **_choices(user, _line_values(lines)),
+        **choices,
     }
 
 

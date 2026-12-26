@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
@@ -24,7 +25,7 @@
     {% for asset in found.assets %}
       <tr>
         <th scope="row"><a href="{% url 'inventory-property-asset' asset.pk %}">{{ asset.asset_tag }}</a></th>
-        <td>{{ asset.item.name }}{% if asset.variant %}, {{ asset.variant.internal_id }}{% endif %}</td>
+        <td>{{ asset|inventory_label }}</td>
         <td>{{ asset.status_label }}</td>
         <td>{{ asset.holder|default:"No one" }}</td>
         <td>{{ asset.place|default:"Not recorded" }}</td>

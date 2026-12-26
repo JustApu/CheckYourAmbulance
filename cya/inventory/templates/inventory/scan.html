@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
@@ -20,7 +21,7 @@
   {% if result %}
   <p>Read from {{ source_label }}.</p>
   <dl>{% for name, value in facts %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
-  {% if result.item and can_use_catalog %}<p><a href="{% url 'inventory-catalog-item' result.item.pk %}">Open {{ result.item.name }} in the catalog</a></p>{% endif %}
+  {% if result.item and can_use_catalog %}<p><a href="{% url 'inventory-catalog-item' result.item.pk %}">Open {{ result|inventory_label }} in the catalog</a></p>{% endif %}
   {% elif unknown %}
   <p>No record you can see has this code. Nothing was guessed. Find the record by name{% if can_use_catalog %} in the <a href="{% url 'inventory-catalog' %}">catalog</a>{% endif %}, or ask someone with catalog access to add the barcode.</p>
   {% endif %}
