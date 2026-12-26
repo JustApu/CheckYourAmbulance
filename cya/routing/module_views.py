@@ -53,10 +53,10 @@ EFFECTS = {
     ),
     "inventory": ("Catalog, suppliers, station stock, accountable property and their history"),
     "vehicle_maintenance": (
-        "Vehicle maintenance rules, due dates, work history, costs, warranties and contracts"
+        "The Vehicle maintenance page and its permissions, vehicles and suppliers"
     ),
     "equipment_maintenance": (
-        "Equipment, its maintenance rules, due dates, work history, costs, warranties and contracts"
+        "The Equipment maintenance page and its permissions, vehicles and suppliers"
     ),
 }
 

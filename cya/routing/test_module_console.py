@@ -125,26 +125,52 @@ class ModuleChangeServiceTests(ModuleChangeCase):
     def test_a_maintenance_module_starts_with_its_grants_and_a_retry_adds_none(self):
         from cya.maintenance.models import MaintenanceGrant
 
-        with ALL_AVAILABLE:
-            self.change(MODULE_VEHICLE_MAINTENANCE, True)
-            grants = MaintenanceGrant.objects.filter(organization_id=TEST_AGENCY_ID)
-            self.assertEqual(
-                sorted(grants.values_list("module", "built_in_role").distinct()),
-                [
-                    (MODULE_VEHICLE_MAINTENANCE, "ADMINISTRATOR"),
-                    (MODULE_VEHICLE_MAINTENANCE, "SUPERVISOR"),
-                    (MODULE_VEHICLE_MAINTENANCE, "VEHICLE_OFFICER"),
-                ],
-            )
-            count = grants.count()
-            self.change(MODULE_VEHICLE_MAINTENANCE, False)
-            self.change(MODULE_VEHICLE_MAINTENANCE, True)
-            self.assertEqual(grants.count(), count)
-            self.change(MODULE_EQUIPMENT_MAINTENANCE, True)
-            self.assertEqual(
-                set(grants.values_list("module", flat=True)),
-                {MODULE_VEHICLE_MAINTENANCE, MODULE_EQUIPMENT_MAINTENANCE},
-            )
+        self.change(MODULE_VEHICLE_MAINTENANCE, True)
+        grants = MaintenanceGrant.objects.filter(organization_id=TEST_AGENCY_ID)
+        self.assertEqual(
+            sorted(grants.values_list("module", "built_in_role").distinct()),
+            [
+                (MODULE_VEHICLE_MAINTENANCE, "ADMINISTRATOR"),
+                (MODULE_VEHICLE_MAINTENANCE, "SUPERVISOR"),
+                (MODULE_VEHICLE_MAINTENANCE, "VEHICLE_OFFICER"),
+            ],
+        )
+        recorded = set(grants.values_list("pk", flat=True))
+        # MNT-11: ending keeps the data, and subscribing again finds it unchanged.
+        self.change(MODULE_VEHICLE_MAINTENANCE, False)
+        self.assertEqual(set(grants.values_list("pk", flat=True)), recorded)
+        self.change(MODULE_VEHICLE_MAINTENANCE, True)
+        self.assertEqual(set(grants.values_list("pk", flat=True)), recorded)
+        self.change(MODULE_EQUIPMENT_MAINTENANCE, True)
+        self.assertEqual(
+            set(grants.values_list("module", flat=True)),
+            {MODULE_VEHICLE_MAINTENANCE, MODULE_EQUIPMENT_MAINTENANCE},
+        )
+
+    @requires_module("inventory")
+    def test_an_agency_reaches_every_combination_of_the_modules(self):
+        """SPEC 19.0.0 TEN-7: 15 combinations, each reached by one change from the one before."""
+        keys = sorted(MODULE_KEYS)
+        now = {MODULE_VEHICLE_CHECKS}
+        reached = {frozenset(now)}
+        # A Gray code changes one module at a time; the empty set is skipped (at least one).
+        codes = [number ^ (number >> 1) for number in range(16)]
+        sets = [{key for bit, key in enumerate(keys) if code >> bit & 1} for code in codes]
+        start = sets.index(now)
+        for wanted in sets[start + 1 :] + sets[1:start]:
+            for key in sorted(wanted - now) + sorted(now - wanted):
+                result = self.change(key, key in wanted)
+                now ^= {key}
+                self.assertEqual(result.modules, now)
+                self.assertEqual(subscribed_modules(TEST_AGENCY_ID), now)
+                reached.add(frozenset(now))
+        self.assertEqual(len(reached), 15)
+
+    def test_a_module_that_is_not_available_is_refused(self):
+        with mock.patch.object(
+            module_changes, "SUBSCRIBABLE_MODULES", frozenset({MODULE_VEHICLE_CHECKS})
+        ):
+            self.refused("module_not_available", MODULE_VEHICLE_MAINTENANCE, True)
 
     @requires_module("inventory")
     def test_inventory_and_maintenance_may_be_subscribed_in_either_order(self):
@@ -165,11 +191,8 @@ class ModuleChangeServiceTests(ModuleChangeCase):
         self.assertEqual(set(grants.values_list("revision", flat=True)), {1})
 
     def test_no_subscription_is_recorded_when_the_starting_grants_fail(self):
-        with (
-            ALL_AVAILABLE,
-            mock.patch(
-                "cya.maintenance.bootstrap.bootstrap_maintenance_access", side_effect=OSError
-            ),
+        with mock.patch(
+            "cya.maintenance.bootstrap.bootstrap_maintenance_access", side_effect=OSError
         ):
             self.refused("maintenance_access_bootstrap_failed", MODULE_VEHICLE_MAINTENANCE, True)
 

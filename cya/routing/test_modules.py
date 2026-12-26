@@ -371,14 +371,25 @@ class SharedRecordMarkTests(SimpleTestCase):
 
 
 class MaintenanceModulesTests(SimpleTestCase):
-    def test_they_are_known_but_not_yet_offered(self):
-        # They open with their workspaces (issues #810 and #812).
-        for key in ("vehicle_maintenance", "equipment_maintenance"):
-            with self.subTest(module=key):
-                self.assertIn(key, MODULE_KEYS)
-                self.assertNotIn(key, provisioning.SUBSCRIBABLE_MODULES)
-                with self.assertRaises(provisioning.ProvisioningRefused):
-                    provisioning.check_modules([key])
+    def test_a_new_agency_may_have_any_combination_of_the_modules(self):
+        """SPEC 19.0.0 TEN-7: 15 combinations of one to four modules."""
+        keys = sorted(MODULE_KEYS)
+        choices = [
+            chosen for size in range(1, len(keys) + 1) for chosen in combinations(keys, size)
+        ]
+        self.assertEqual(len(choices), 15)
+        for chosen in choices:
+            with self.subTest(modules=chosen):
+                self.assertEqual(provisioning.check_modules(chosen), chosen)
+                self.assertRegex(",".join(chosen), MODULES_FIELD_PATTERN)
+
+    def test_a_module_that_is_not_available_is_refused_at_setup(self):
+        with (
+            mock.patch.object(provisioning, "SUBSCRIBABLE_MODULES", frozenset({"inventory"})),
+            self.assertRaises(provisioning.ProvisioningRefused) as caught,
+        ):
+            provisioning.check_modules(["vehicle_maintenance"])
+        self.assertEqual(caught.exception.code, "module_not_available")
 
     def test_the_columns_hold_every_module(self):
         field = AgencyModuleChange._meta.get_field("module")

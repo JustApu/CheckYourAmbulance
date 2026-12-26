@@ -293,12 +293,7 @@ class ProvisioningTests(RoutingAuditCleanup, TransactionTestCase):
         """SPEC 19.0.0 MAZ-2: also when the module is chosen at setup, not only later."""
         from cya.maintenance.models import MaintenanceGrant
 
-        with mock.patch.object(
-            provisioning,
-            "SUBSCRIBABLE_MODULES",
-            provisioning.SUBSCRIBABLE_MODULES | {"vehicle_maintenance"},
-        ):
-            self.provision(modules=("vehicle_checks", "vehicle_maintenance"))
+        self.provision(modules=("vehicle_checks", "vehicle_maintenance"))
         with use_agency(self.agency_id):
             grants = set(MaintenanceGrant.objects.values_list("module", "effect"))
         self.assertEqual(grants, {("vehicle_maintenance", "ALLOW")})
