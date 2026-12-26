@@ -977,6 +977,19 @@ class PropertyPageTests(PropertyCase):
         self.assertContains(page, "Size: Large")
         self.assertNotContains(page, "SYN-MONITOR-L")
 
+    def test_items_that_look_the_same_are_withheld_with_a_notice(self):
+        self.assertNotContains(self.get(property_list, self.admin), "indistinguishable")
+        first = self.create_item(**{**MONITOR, "internal_id": "SYN-TWIN-1", "name": "Twin monitor"})
+        second = self.create_item(
+            **{**MONITOR, "internal_id": "SYN-TWIN-2", "name": "Twin monitor"}
+        )
+
+        page = self.get(property_list, self.admin)
+
+        self.assertContains(page, "indistinguishable")
+        self.assertNotContains(page, first)
+        self.assertNotContains(page, second)
+
     def test_pages_without_property_are_denied_and_audited(self):
         asset_id = self.add()
         self.assertEqual(self.get(property_list, self.crew).status_code, 403)
