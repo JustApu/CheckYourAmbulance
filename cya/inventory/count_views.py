@@ -36,6 +36,7 @@ from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import counts, reconciliation, stock
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import ItemChoice, item_label, safe_choice_options
 from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
@@ -173,9 +174,7 @@ def _may_count(user, access):
 
 
 def _target_label(item, variant):
-    if variant is not None:
-        return f"{item.name} — {variant.internal_id}"
-    return f"{item.name} ({item.internal_id})"
+    return item_label(item, variant)
 
 
 def _group_text(lot, expiry):
@@ -282,16 +281,16 @@ def _targets(user, *, scope=None, whole_items=False):
         if scope is not None and scope.variant_id and variant.pk != scope.variant_id:
             continue
         variants.setdefault(variant.item_id, []).append(variant)
-    targets = []
+    target_choices = []
     for item in items:
         if item.pk in variants:
             if whole_items:
-                targets.append((str(item.pk), f"{item.name} (all variants)"))
+                target_choices.append(ItemChoice(str(item.pk), item, suffix="all variants"))
             for variant in variants[item.pk]:
-                targets.append((f"{item.pk}/{variant.pk}", _target_label(item, variant)))
+                target_choices.append(ItemChoice(f"{item.pk}/{variant.pk}", item, variant))
         elif not (scope is not None and scope.variant_id):
-            targets.append((str(item.pk), _target_label(item, None)))
-    return targets
+            target_choices.append(ItemChoice(str(item.pk), item))
+    return safe_choice_options(target_choices)
 
 
 def _categories(user):
@@ -377,10 +376,12 @@ def count_new(request):
                 return HttpResponseRedirect(target + "?saved=opened")
             status = refused
     try:
+        targets, ambiguous_targets = _targets(user, whole_items=True)
         choices = {
             "locations": _countable_locations(user, access),
             "categories": _categories(user),
-            "targets": _targets(user, whole_items=True),
+            "targets": targets,
+            "ambiguous_targets": ambiguous_targets,
         }
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("count form unavailable")
@@ -448,9 +449,11 @@ def spot_new(request):
                 return HttpResponseRedirect(target + "?saved=spot")
             status = refused
     try:
+        targets, ambiguous_targets = _targets(user)
         choices = {
             "locations": _countable_locations(user, access),
-            "targets": _targets(user),
+            "targets": targets,
+            "ambiguous_targets": ambiguous_targets,
         }
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("spot count form unavailable")
@@ -824,7 +827,7 @@ def count_detail(request, count_id):
             context["extra_rows"] = range(EXTRA_ROWS)
             context["extra_count"] = EXTRA_ROWS
             context["extra_locations"] = _countable_locations(user, access, row.location_id)
-            context["extra_targets"] = _targets(user, scope=row)
+            context["extra_targets"], context["ambiguous_targets"] = _targets(user, scope=row)
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("count page unavailable")
         return _unavailable(request, "inventory/count.html")

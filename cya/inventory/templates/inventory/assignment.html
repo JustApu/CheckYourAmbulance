@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block content %}
 {% if not unavailable %}<p>{% if assignment.is_quantity %}<a href="{% url 'inventory-property' %}">Back to property</a>{% else %}<a href="{% url 'inventory-property-asset' assignment.asset_id %}">Back to the asset</a>{% endif %}</p>{% endif %}
@@ -9,7 +10,7 @@
   <h2 id="assignment-summary-heading">Assignment of {{ subject }}</h2>
   <dl>
     {% if assignment.is_quantity %}
-    <dt>Item</dt><dd>{{ assignment.item.name }}{% if assignment.variant %}, {{ assignment.variant.internal_id }}{% endif %}</dd>
+    <dt>Item</dt><dd>{{ assignment|inventory_label }}</dd>
     <dt>Quantity assigned</dt><dd>{{ assignment.quantity }}</dd>
     <dt>Outstanding</dt><dd>{{ assignment.outstanding }}</dd>
     <dt>Permanently issued</dt><dd>{{ assignment.issued }}</dd>

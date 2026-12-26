@@ -1,6 +1,8 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block content %}
+{% if ambiguous_choices %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 <p><a href="{% url 'administration' %}">Administration</a> · <a href="{% url 'item-alternate-names' %}">Item alternate names</a>{% if item %} · <a href="{% url 'item-alternate-name-detail' item.pk %}">{{ item.label }}</a> · Catalog items{% endif %}</p>
 {% if saved %}<p class="save-state save-state-saved" role="status" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#10003;</span> <span class="save-state-text">{{ saved }}</span></p>{% endif %}
 {% if error %}<div class="banner banner-error" role="alert" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><p>{{ error }}</p></div></div>{% endif %}
@@ -15,7 +17,7 @@
   <tbody>
   {% for row in mappings %}
     <tr>
-      <td>{{ row.mapping.catalog_item.name }} ({{ row.mapping.catalog_item.internal_id }})</td>
+      <td>{{ row.mapping.catalog_item|inventory_label }}</td>
       <td>{% if row.variant_label %}{{ row.variant_label }}{% else %}Whole item{% endif %}</td>
       <td><time datetime="{{ row.mapping.recorded_at|utc_iso }}">{{ row.mapping.recorded_at|station_time }}</time></td>
       <td>
@@ -46,12 +48,12 @@
   <p><label for="map-catalog-item">Catalog item (consumable items only)</label><br>
   <select id="map-catalog-item" name="catalog_item_id" required>
     <option value="">Choose a catalog item</option>
-    {% for choice in choices %}<option value="{{ choice.pk }}">{{ choice.name }} ({{ choice.internal_id }})</option>{% endfor %}
+    {% for choice in choices %}{% if choice.choice_label %}<option value="{{ choice.pk }}">{{ choice.choice_label }}</option>{% endif %}{% endfor %}
   </select></p>
   <p><label for="map-variant">Variant (optional)</label><br>
   <select id="map-variant" name="variant_id" aria-describedby="map-variant-help">
     <option value="">Whole item</option>
-    {% for choice in choices %}{% if choice.variant_options %}<optgroup label="{{ choice.name }} ({{ choice.internal_id }})">{% for value, label in choice.variant_options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</optgroup>{% endif %}{% endfor %}
+    {% for choice in choices %}{% if choice.variant_options %}<optgroup label="{{ choice.choice_label }}">{% for value, label in choice.variant_options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</optgroup>{% endif %}{% endfor %}
   </select><br>
   <span id="map-variant-help">Choose a variant only to map one variant of the chosen catalog item; it must be a variant of that item.</span></p>
   <p><button type="submit" class="button primary">Map</button></p>
@@ -71,7 +73,7 @@
     <tr>
       <td><time datetime="{{ change.recorded_at|utc_iso }}">{{ change.recorded_at|station_time }}</time></td>
       <td>{% if change.effect == "MAPPED" %}Mapped{% else %}Removed{% endif %}</td>
-      <td>{{ change.catalog_item.name }} ({{ change.catalog_item.internal_id }})</td>
+      <td>{{ change.catalog_item|inventory_label }}</td>
       <td>{% if change.variant_label %}{{ change.variant_label }}{% else %}Whole item{% endif %}</td>
       <td>{{ change.actor_user.display_name|default:change.actor_user.email }}</td>
     </tr>

@@ -32,6 +32,7 @@ from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import backdating_entry, receipt_types, receiving, stock, suppliers
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import ItemChoice, item_label, safe_choice_options
 from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
@@ -212,13 +213,14 @@ def _choices(user, access, lines=(), kept_type_id=None):
         organization_id=org_id, item__in=items, active=True
     ).order_by("internal_id"):
         variants.setdefault(variant.item_id, []).append(variant)
-    targets = []
+    target_choices = []
     for item in items:
         if item.pk in variants:
             for variant in variants[item.pk]:
-                targets.append((f"{item.pk}/{variant.pk}", f"{item.name} — {variant.internal_id}"))
+                target_choices.append(ItemChoice(f"{item.pk}/{variant.pk}", item, variant))
         else:
-            targets.append((str(item.pk), f"{item.name} ({item.internal_id})"))
+            target_choices.append(ItemChoice(str(item.pk), item))
+    targets, ambiguous_targets = safe_choice_options(target_choices)
     units = [
         (str(row.pk), f"{row.item.name}: {row.unit} ({row.base_quantity} {row.base_unit})")
         for row in UnitConversion.objects.filter(organization_id=org_id)
@@ -239,6 +241,7 @@ def _choices(user, access, lines=(), kept_type_id=None):
     ]
     return {
         "targets": targets,
+        "ambiguous_targets": ambiguous_targets,
         "units": units,
         "locations": locations,
         "suppliers": list(
@@ -585,14 +588,16 @@ def _history(access, row):
 
     def names(model, key, label):
         rows = model.objects.filter(organization_id=org_id, pk__in=ids[key])
+        if model is CatalogVariant:
+            rows = rows.select_related("item")
         return {str(found.pk): label(found) for found in rows}
 
-    items = names(CatalogItem, "item", lambda found: found.name)
+    items = names(CatalogItem, "item", item_label)
     bases = {
         str(found.pk): found.base_unit
         for found in CatalogItem.objects.filter(organization_id=org_id, pk__in=ids["item"])
     }
-    variants = names(CatalogVariant, "variant", lambda found: found.internal_id)
+    variants = names(CatalogVariant, "variant", item_label)
     units = names(UnitConversion, "unit", lambda found: found.unit)
     locations = names(StorageLocation, "location", lambda found: found.name)
     people = names(User, "user", _author_label)
@@ -616,8 +621,9 @@ def _history(access, row):
             lines.append(
                 {
                     "number": line["line_number"],
-                    "item": items.get(line["item_id"], ""),
-                    "variant": variants.get(line["variant_id"] or "", ""),
+                    "item": variants.get(line["variant_id"] or "")
+                    or items.get(line["item_id"], ""),
+                    "variant": "",
                     "quantity": line["quantity"],
                     "unit": units.get(line["unit_conversion_id"] or "")
                     or bases.get(line["item_id"], ""),

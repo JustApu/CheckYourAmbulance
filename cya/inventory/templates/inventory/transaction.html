@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block page_heading %}<h1>{{ title }}</h1>{% endblock %}
 {% block content %}
@@ -23,7 +24,7 @@
     {% for line in lines %}
       <tr>
         <td>{{ line.line_number }}</td>
-        <td>{{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</td>
+      <td>{{ line|inventory_label }}</td>
         <td>{{ line.location.name }}{% if line.counterpart_location %} ({% if line.base_quantity < 0 %}to{% else %}from{% endif %} {{ line.counterpart_location.name }}){% endif %}</td>
         <td>{{ line.lot|default:"—" }}{% if line.expiry %}, expires {{ line.expiry.isoformat }}{% endif %}</td>
         <td>{{ line.base_quantity }} {{ line.item.base_unit }}</td>
@@ -78,7 +79,7 @@
       <label>Destination details <input name="replace-destination-text" value="{{ row.destination_text }}" maxlength="200"></label></p>
     {% endif %}
     {% for line in lines %}{% if row.transaction_type != "TRANSFER" or line.base_quantity < 0 %}
-    <p>Line {{ line.line_number }}: {{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}
+    <p>Line {{ line.line_number }}: {{ line|inventory_label }}
       <label>Quantity (base units, blank for none) <input name="replace-{{ line.pk }}-quantity" inputmode="numeric"></label>
       <label>Location id <input name="replace-{{ line.pk }}-location" value="{{ line.location_id }}"></label>
       {% if row.transaction_type == "TRANSFER" %}<label>Destination location id <input name="replace-{{ line.pk }}-destination" value="{{ line.counterpart_location_id }}"></label>{% endif %}

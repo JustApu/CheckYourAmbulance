@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% block page_heading %}<h1>Replenishment</h1>{% endblock %}
 {% block content %}
 {% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
@@ -12,7 +13,7 @@
     {% for entry in rows %}{% with row=entry.row %}
       <tr>
         <td>{% if entry.link %}<a href="{{ entry.link }}">Transfer</a>{% else %}Buy{% endif %}</td>
-        <td>{{ row.item.name }}{% if row.variant %} — {{ row.variant.internal_id }}{% else %} ({{ row.item.internal_id }}{% if not row.state.threshold.variant and row.kind == "PURCHASE" %}, any variant{% endif %}){% endif %}</td>
+        <td>{{ row|inventory_label }}{% if not row.variant and row.kind == "PURCHASE" %} · any variant{% endif %}</td>
         <td>{{ row.quantity }} {{ row.item.base_unit }}</td>
         <td>{% if row.source %}{{ row.source.name }}{% else %}—{% endif %}</td>
         <td>{% if row.destination %}{{ row.destination.name }}{% else %}The agency{% endif %}</td>
@@ -35,7 +36,7 @@
     <tbody>
     {% for row in demand %}
       <tr>
-        <td>{{ row.item.name }}{% if row.variant %}, {{ row.variant.internal_id }}{% else %} (no variant chosen){% endif %}</td>
+        <td>{{ row|inventory_label }}{% if not row.variant %} · no variant chosen{% endif %}</td>
         <td>{{ row.needed }} {{ row.item.base_unit }}</td>
         <td>{% if row.usable is None %}Tracked as assets{% else %}{{ row.usable }}{% endif %}</td>
         <td>{% if row.short is None %}—{% else %}{{ row.short }}{% endif %}</td>

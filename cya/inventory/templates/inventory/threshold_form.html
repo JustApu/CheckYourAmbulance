@@ -1,6 +1,8 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% block page_heading %}<h1>New stock threshold</h1>{% endblock %}
 {% block content %}
+{% if ambiguous_choices %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 <section class="panel" aria-labelledby="threshold-form-title">
@@ -25,13 +27,13 @@
     <p><label>Item
       <select name="item_id" required>
         <option value="">Choose an item</option>
-        {% for item in items %}<option value="{{ item.pk }}" {% if form.item_id == item.pk|stringformat:"s" %}selected{% endif %}>{{ item.name }} ({{ item.internal_id }})</option>{% endfor %}
+        {% for item in items %}<option value="{{ item.pk }}" {% if form.item_id == item.pk|stringformat:"s" %}selected{% endif %}>{{ item.choice_label }}</option>{% endfor %}
       </select>
     </label>
     <label>Variant
       <select name="variant_id">
         <option value="">Whole item (all its variants)</option>
-        {% for variant in variants %}<option value="{{ variant.pk }}" {% if form.variant_id == variant.pk|stringformat:"s" %}selected{% endif %}>{{ variant.item.name }} — {{ variant.internal_id }}</option>{% endfor %}
+        {% for variant in variants %}<option value="{{ variant.pk }}" {% if form.variant_id == variant.pk|stringformat:"s" %}selected{% endif %}>{{ variant.choice_label }}</option>{% endfor %}
       </select>
     </label></p>
     <p><label>Minimum <input name="minimum" value="{{ form.minimum }}" inputmode="numeric"></label>

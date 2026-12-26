@@ -34,6 +34,7 @@ from cya.inventory import assignment as assignments
 from cya.inventory import conditions, confirmation_views, costs, recovery, stock
 from cya.inventory import property as assets
 from cya.inventory.catalog_views import _context, _operation_id, _run, history_offset, history_page
+from cya.inventory.item_labels import item_label
 from cya.inventory.models import (
     MAX_RETURN_POLICY_DAYS,
     CatalogItem,
@@ -205,10 +206,7 @@ def subject_text(assignment):
     """What was assigned, in words: an asset's ID, or a quantity of an item."""
     if assignment.asset_id is not None:
         return assignment.asset.asset_tag
-    name = assignment.item.name
-    if assignment.variant_id is not None:
-        name = f"{name}, {assignment.variant.internal_id}"
-    return f"{assignment.quantity:,} of {name}"
+    return f"{assignment.quantity:,} of {item_label(assignment)}"
 
 
 def with_value(assignment, access, cache):

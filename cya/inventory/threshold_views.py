@@ -22,6 +22,7 @@ from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import entitlements, thresholds
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import ItemChoice, safe_choice_options
 from cya.inventory.models import CatalogItem, CatalogVariant, StockThreshold, StorageLocation
 from cya.routing.modules import INVENTORY, require_module
 
@@ -111,6 +112,20 @@ def _form_context(user, visibility):
         .select_related("item")
         .order_by("item__name", "internal_id", "id")[:2000]
     )
+    item_options, ambiguous_items = safe_choice_options(
+        [ItemChoice(str(item.pk), item) for item in items]
+    )
+    variant_options, ambiguous_variants = safe_choice_options(
+        [ItemChoice(str(variant.pk), variant.item, variant) for variant in variants]
+    )
+    item_labels = dict(item_options)
+    variant_labels = dict(variant_options)
+    items = [item for item in items if str(item.pk) in item_labels]
+    variants = [variant for variant in variants if str(variant.pk) in variant_labels]
+    for item in items:
+        item.choice_label = item_labels[str(item.pk)]
+    for variant in variants:
+        variant.choice_label = variant_labels[str(variant.pk)]
     locations = [
         row
         for row in StorageLocation.objects.filter(
@@ -121,6 +136,7 @@ def _form_context(user, visibility):
     return {
         "items": items,
         "variants": variants,
+        "ambiguous_choices": ambiguous_items or ambiguous_variants,
         "locations": locations,
         "can_agency": visibility.root_manage,
         "operation_id": str(uuid4()),
@@ -152,6 +168,15 @@ def threshold_list(request):
             {state.threshold.item for state in states},
             key=lambda row: (row.name, row.internal_id, str(row.pk)),
         )
+        item_options, ambiguous_items = safe_choice_options(
+            [ItemChoice(str(item.pk), item) for item in items]
+        )
+        item_labels = dict(item_options)
+        if item_id is not None and item_id not in item_labels:
+            item_id = None
+        items = [item for item in items if str(item.pk) in item_labels]
+        for item in items:
+            item.choice_label = item_labels[str(item.pk)]
         if location_id:
             states = [state for state in states if str(state.threshold.location_id) == location_id]
         if item_id:
@@ -170,6 +195,7 @@ def threshold_list(request):
             "states": states,
             "locations": locations,
             "items": items,
+            "ambiguous_choices": ambiguous_items,
             "location_id": location_id,
             "item_id": item_id,
             "status": status,

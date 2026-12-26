@@ -1,6 +1,8 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block content %}
+{% if ambiguous_targets %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if message %}<p class="banner" role="status">{{ message }}</p>{% endif %}
 {% if saved == "posted" %}<p class="banner" role="status">The withdrawal was posted.</p>
@@ -34,7 +36,7 @@
     {% for line in lines %}
     <tr>
       <td>{{ line.line_number }}</td>
-      <td>{{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</td>
+      <td>{{ line|inventory_label }}</td>
       <td>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% else %}{{ line.item.base_unit }}{% endif %}</td>
       <td>{{ line.location.name }}</td>
       <td>{% if line.ordered_picks %}<ul>{% for pick in line.ordered_picks %}<li>{{ pick.label }}: {{ pick.quantity }} {{ line.item.base_unit }}{% if pick.removed is not None %}, {{ pick.removed }} removed{% endif %}</li>{% endfor %}</ul>{% else %}None{% endif %}{% if line.physical_override %}<p class="hint">Differs from the suggestion.</p>{% endif %}</td>
