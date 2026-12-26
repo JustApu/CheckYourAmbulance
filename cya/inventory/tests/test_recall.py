@@ -142,6 +142,15 @@ class RecallPageTests(AllocationCase):
         self.assertContains(response, "Unit 2")
         self.assertContains(response, "Historical movements")
 
+    def test_recall_keeps_an_exact_ambiguous_item_filter_selected(self):
+        duplicate = self.create_item(internal_id="GLV-2")
+
+        response = self.call(self.admin, {"item_id": self.item_id, "lot": "RCL"})
+
+        self.assertContains(response, "current filter; ambiguous label")
+        self.assertContains(response, f'value="{self.item_id}" selected')
+        self.assertNotContains(response, f'value="{duplicate}"')
+
 
 class TwoStageRecallTests(TwoStagePageCase):
     """Recall through a two-stage transfer's in-transit location (MOV-8, IAZ-5; 7797907525)."""
