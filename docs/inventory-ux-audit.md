@@ -144,6 +144,10 @@ The route sweep of `cya/view_as/test_routes.py` opened every readable Inventory 
 | Raw transaction identifiers on documents and discrepancies | A link to the transaction, only where the viewer may open it |
 | Stock and dashboard disclosures under 48 px | 48 px |
 
-No overflow, small control, missing label or low contrast remains in those 78 pages. The transaction page still shows its own identifier, because linking a correction to a discrepancy asks for it. The browser smoke test keeps a synthetic Overview and Stock page under check in CI.
+No overflow, small control, missing label or low contrast remains in those 78 pages. Pressing Tab through each page at 375 and 1440 pixels reached every control, and each showed its focus outline.
 
-The measurement covers pages as first opened with a few records. It does not cover error states, very long lists, or a screen reader session.
+The same measurement passed on 44 refusal pages and 12 pages with a refused or failed form, all captured from existing tests, except that the location page's plain 404 and 503 answers have no heading.
+
+Record identifiers stay in three places: the transaction page, because linking a correction to a discrepancy asks for it; the backdating window's history; and the recorded values in the catalog's history. The browser smoke test keeps a synthetic Overview and Stock page under check in CI.
+
+Not covered: form errors on every page, very long lists, and a screen reader session.

@@ -186,6 +186,10 @@ class LinkTests(ActionCase):
             self.receive(self.shelf, 3, item_id=gown, variant_id=variant, lot=lot)
         page = self.open(reverse("inventory-stock"))
         self.assertContains(page, 'aria-label="Issue Synthetic twin gown · Size: L · each from ')
+        self.assertContains(
+            page,
+            'aria-label="Count Synthetic twin gown · Size: L · each from Synthetic supply shelf, lot LARGE"',
+        )
         for lot in ("TWIN-A", "TWIN-B"):
             self.assertEqual(self.links(lot), {})
         self.assertIn("Issue", self.links("LARGE"))
