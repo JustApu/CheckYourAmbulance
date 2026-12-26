@@ -100,7 +100,7 @@ def stock_list(request):
         except stock_workspace.TooMuchStock:
             page, status = None, 400
             error = (
-                "There is too much stock to sort by whether it is usable. "
+                "There is too much stock to count on one page. "
                 "Choose a location or a category as well."
             )
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:

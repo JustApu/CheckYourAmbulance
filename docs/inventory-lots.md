@@ -65,16 +65,6 @@ A stock group is **usable** unless it is in one of these states:
 
 `stock.usable_quantity(organization, item_id=…, variant_id=…)` is the agency's usable stock of one target, in base units. It counts groups that are not expired and are in ordinary locations. Thresholds (RPL-1, #600) and allocation (MOV-2, #588) use it, never total stock. Unlike the stock view, it is not filtered by user.
 
-## The stock page
-
-`/inventory/stock/` (`inventory-stock`) lists stock groups with stock. Each group shows its location, lot, expiration date, quantity in the base unit and status: *Usable*, or *Not usable* with the reasons. Each item or variant shows its usable quantity against the total shown.
-
-- **Access:** the page needs *view stock* at one location or more (IAZ-1). A refused page is audited as `VIEW_INVENTORY_STOCK`.
-- **What it shows:** only groups at locations where the user may view stock. Other locations are absent, not redacted (IAZ-5). A location filter naming a location the user may not view is ignored.
-- **Size:** at most 2,000 groups are shown, with a note to narrow the list by location when there are more.
-- **Auditing:** reading stock is not audited, because it changes nothing.
-- **View-as and offboarding:** the page is readable as the target user, and while the agency is offboarding.
-
 ## Failure behavior
 
 - **Refused postings:** a refused posting changes nothing and returns its reason, such as `LOT_REQUIRED`, `EXPIRY_REQUIRED`, `LOT_NOT_TRACKED`, `EXPIRY_NOT_TRACKED`, `STOCK_EXPIRED` or `LOCATION_QUARANTINED`.

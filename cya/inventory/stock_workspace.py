@@ -303,7 +303,10 @@ def _by_location(user, filters, rows, today, access):
 
 
 def _groups_of(rows):
-    return rows.select_related("item", "variant", "location").order_by(
+    """The stock groups of one page, in the order they are listed. The totals need every group, so
+    a page with more than MAX_JUDGED is refused rather than counted in part."""
+    found = list(
+        rows.select_related("item", "variant", "location").order_by(
         "item_id",
         F("variant__internal_id").asc(nulls_first=True),
         "location__name",
@@ -311,7 +314,11 @@ def _groups_of(rows):
         F("expiry").asc(nulls_last=True),
         "lot",
         "id",
+        )[: MAX_JUDGED + 1]
     )
+    if len(found) > MAX_JUDGED:
+        raise TooMuchStock
+    return found
 
 
 def _rows(user, units, today, access):
@@ -348,6 +355,8 @@ def _row(item, groups, states, access):
     expiring = sum(group.quantity for group in groups if group.warning_days)
     if expiring:
         warnings.append(f"{expiring:,} expiring soon")
+    if any(state.status == thresholds.BELOW_MINIMUM for state in states):
+        warnings.append("below minimum")
     return ItemRow(
         item=item,
         variants=variants,

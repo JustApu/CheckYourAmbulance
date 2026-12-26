@@ -137,6 +137,8 @@ class FilterTests(WorkspaceCase):
         name = CatalogItem.objects.get(pk=self.item_id).name
         self.assertEqual(self.names(threshold="OUT_OF_STOCK"), [name])
         self.assertEqual(self.names(threshold="BELOW_MINIMUM"), [name])
+        self.receive(self.shelf, 1)
+        self.assertEqual(self.build().sections[0].items[0].warnings, ("below minimum",))
         self.receive(self.shelf, 6)
         self.assertEqual(self.names(threshold="BELOW_MINIMUM"), [])
 
@@ -163,14 +165,15 @@ class UsabilityFilterTests(HoldCase):
 
     def test_too_much_stock_to_judge_asks_for_a_narrower_filter(self):
         self.post("RECEIPT", [self.line(self.shelf, 4), self.line(self.shelf, 6, lot="L2")])
-        request = RequestFactory().get("/inventory/stock/", {"availability": "usable"})
-        request.cya_user = self.admin
-        with (
-            test_agency_modules({INVENTORY}),
-            mock.patch.object(stock_workspace, "MAX_JUDGED", 1),
-        ):
-            response = stock_list(request)
-        self.assertContains(response, "Choose a location or a category", status_code=400)
+        for query in ({}, {"availability": "usable"}, {"view": "location"}):
+            request = RequestFactory().get("/inventory/stock/", query)
+            request.cya_user = self.admin
+            with (
+                test_agency_modules({INVENTORY}),
+                mock.patch.object(stock_workspace, "MAX_JUDGED", 1),
+            ):
+                response = stock_list(request)
+            self.assertContains(response, "Choose a location or a category", status_code=400)
 
 
 class ScopeTests(WorkspaceCase):
