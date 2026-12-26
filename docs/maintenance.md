@@ -7,7 +7,7 @@ Equipment maintenance (SPEC 19.0.0 §11.3, §11.4). Equipment gets rules with it
 
 Code, all in `cya/maintenance/`: `rules.py` (commands), `due_state.py` (the calculation),
 `due_list.py` (reading what is due), `rule_pages.py` and `rule_forms.py` (pages). The two module
-packages hold only their routes. Vehicles and readings come from Ambulance checks through the
+packages hold their routes and first page. Vehicles and readings come from Ambulance checks through the
 `VEHICLE_RECORDS` hooks (`vehicles.py`), and `cya_module_links` holds a rule's key to its vehicle
 ([modules](modules.md)). Tables: [data model contracts](data-model-contracts.md).
 

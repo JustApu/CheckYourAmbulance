@@ -4,12 +4,13 @@ from django.urls import path
 
 from cya.maintenance import rule_pages as pages
 from cya.routing.modules import VEHICLE_MAINTENANCE
+from cya.vehicle_maintenance import views
 
 MODULE = {"module": VEHICLE_MAINTENANCE}
 SETUP = "vehicle-maintenance/setup/"
 
 urlpatterns = [
-    path("vehicle-maintenance/", pages.due_list, name="vehicle-maintenance"),
+    path("vehicle-maintenance/", views.home, name="vehicle-maintenance"),
     path("vehicle-maintenance/vehicles/", pages.vehicles, name="vehicle-maintenance-vehicles"),
     path(
         "vehicle-maintenance/vehicles/<uuid:vehicle_id>/",
