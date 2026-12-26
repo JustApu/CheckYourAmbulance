@@ -55,7 +55,6 @@ from cya.inventory.item_labels import (
     choice_options,
     item_label,
     preserve_ambiguous_draft_choices,
-    safe_choice_options,
 )
 from cya.inventory.models import (
     CatalogItem,
@@ -636,9 +635,7 @@ def _editor(user, access, header, rows, lines=(), row=None, as_of=None):
         "rows": _decorate(
             user,
             access,
-            preserve_ambiguous_draft_choices(
-                rows, lines, choices["ambiguous_target_labels"]
-            ),
+            preserve_ambiguous_draft_choices(rows, lines, choices["ambiguous_target_labels"]),
             choices["base_units"],
             as_of,
         ),

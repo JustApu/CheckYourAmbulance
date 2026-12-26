@@ -37,7 +37,6 @@ from cya.inventory.item_labels import (
     choice_options,
     item_label,
     preserve_ambiguous_draft_choices,
-    safe_choice_options,
 )
 from cya.inventory.models import (
     CatalogItem,
@@ -411,9 +410,7 @@ def _editor(user, access, header, rows, lines=(), kept_type_id=None):
     choices = _choices(user, access, lines, kept_type_id)
     return {
         "header": header,
-        "rows": preserve_ambiguous_draft_choices(
-            rows, lines, choices["ambiguous_target_labels"]
-        ),
+        "rows": preserve_ambiguous_draft_choices(rows, lines, choices["ambiguous_target_labels"]),
         "row_count": len(rows),
         "cost_rows": any(row["cost_shown"] == "1" or row.get("cost_text") for row in rows),
         **choices,

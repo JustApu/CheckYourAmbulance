@@ -79,8 +79,7 @@ def _choice_labels(choices):
     """
     choices = list(choices)
     labels = {
-        choice.key: item_label(choice.item, choice.variant, unit=choice.unit)
-        for choice in choices
+        choice.key: item_label(choice.item, choice.variant, unit=choice.unit) for choice in choices
     }
     labels = {
         choice.key: labels[choice.key] + (f"{SEPARATOR}{choice.suffix}" if choice.suffix else "")
