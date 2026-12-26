@@ -20,6 +20,7 @@ from cya.inventory.tests.test_catalog import CatalogCase
 from cya.inventory.urls import urlpatterns
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.agency_case import AgencyCase
+from cya.testing.installed import requires_module
 
 PROPERTY_FOR_ALL = ["My property", "Property incidents"]
 
@@ -311,8 +312,12 @@ class NavigationPageTests(AgencyCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.nav(response), "")
 
+    @requires_module("vehicle_checks")
+    def test_the_agency_home_page_has_no_inventory_navigation(self):
+        self.assertEqual(self.nav(self.client_get(self.admin, "/")), "")
+
     def test_other_pages_have_no_inventory_navigation(self):
-        for path in ("/", "/administration/", "/contact/"):
+        for path in ("/administration/", "/contact/"):
             with self.subTest(path=path):
                 self.assertEqual(self.nav(self.client_get(self.admin, path)), "")
 
