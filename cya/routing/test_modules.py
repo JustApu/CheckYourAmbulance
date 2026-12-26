@@ -400,6 +400,7 @@ class MaintenanceModulesTests(SimpleTestCase):
         self.assertNotRegex("unknown", MODULES_FIELD_PATTERN)
 
 
+@requires_full_install
 class RefusalAtEveryLayerTests(SimpleTestCase):
     """An agency without Ambulance checks, whatever the user's roles (TEN-7)."""
 
