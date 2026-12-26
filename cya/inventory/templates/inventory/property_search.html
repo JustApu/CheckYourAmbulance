@@ -18,7 +18,7 @@
 {% if found.assets %}
 <section aria-labelledby="found-assets-heading">
   <h2 id="found-assets-heading">Assets</h2>
-  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="found-assets-heading"><table>
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="found-assets-heading"><table aria-labelledby="found-assets-heading">
     <thead><tr><th scope="col">Asset ID</th><th scope="col">Item</th><th scope="col">Status</th><th scope="col">Assigned to</th><th scope="col">Where it is</th><th scope="col">Custodian</th><th scope="col">Responsible</th></tr></thead>
     <tbody>
     {% for asset in found.assets %}
@@ -39,7 +39,7 @@
 {% if found.accountable %}
 <section aria-labelledby="found-accountable-heading">
   <h2 id="found-accountable-heading">To be returned</h2>
-  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="found-accountable-heading"><table>
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="found-accountable-heading"><table aria-labelledby="found-accountable-heading">
     <thead><tr><th scope="col">Property</th><th scope="col">Assigned to</th><th scope="col">Still out</th><th scope="col">Kind</th><th scope="col">Assigned</th><th scope="col">Expected return</th></tr></thead>
     <tbody>
     {% for fact in found.accountable %}
@@ -59,7 +59,7 @@
 <section aria-labelledby="found-issued-heading">
   <h2 id="found-issued-heading">Permanently issued</h2>
   <p>Issued for good and not expected back.</p>
-  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="found-issued-heading"><table>
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="found-issued-heading"><table aria-labelledby="found-issued-heading">
     <thead><tr><th scope="col">Property</th><th scope="col">Issued to</th><th scope="col">Issued</th><th scope="col">When</th></tr></thead>
     <tbody>
     {% for fact in found.issued %}
@@ -77,7 +77,7 @@
 <section aria-labelledby="found-returned-heading">
   <h2 id="found-returned-heading">No longer out</h2>
   <p>Returned, or the asset was retired or written off.</p>
-  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="found-returned-heading"><table>
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="found-returned-heading"><table aria-labelledby="found-returned-heading">
     <thead><tr><th scope="col">Property</th><th scope="col">Was assigned to</th><th scope="col">Assigned</th><th scope="col">Returned</th></tr></thead>
     <tbody>
     {% for fact in found.returned %}
