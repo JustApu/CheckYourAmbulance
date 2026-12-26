@@ -24,6 +24,7 @@ from cya.inventory import stock
 from cya.inventory.assignment_views import subject_text
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import MAX_RECOVERY_REASON, PropertyRecovery
+from cya.inventory.person_links import person_links
 from cya.inventory.property_views import _forbidden, _require
 from cya.routing.modules import INVENTORY, require_module
 
@@ -217,6 +218,7 @@ def recovery_detail(request, recovery_id):
                 row, lines = load()
         ending = recoveries.ending_of(row)
         today = stock.agency_today(user.organization)
+        links = person_links(user, access, row.recipient, "inventory-recovery")
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("property recovery unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template)
@@ -239,6 +241,7 @@ def recovery_detail(request, recovery_id):
         template,
         {
             "title": f"Property recovery: {row.recipient.name}",
+            "person_links": links,
             "recovery": row,
             "lines": lines,
             "overdue": ending is None

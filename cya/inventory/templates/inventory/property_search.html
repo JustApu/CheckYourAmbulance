@@ -4,7 +4,6 @@
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
-<p><a href="{% url 'inventory-property' %}">Back to property</a> · <a href="{% url 'inventory-reports' %}">Reports</a></p>
 <p>Search for an asset or item to see who has it, or for a person, organization, vehicle or place to see what they have and what they had before. Inactive and outside people are included. Only property at locations where you may manage property is shown.</p>
 <form method="get" role="search" aria-label="Find property or who has it">
   <p><label for="property-find">Asset ID, serial number, barcode, item, person, organization, vehicle or place</label>

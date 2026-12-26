@@ -30,6 +30,7 @@
     {% if prior_label %}<dt>Status before the permanent issue</dt><dd>{{ prior_label }}</dd>{% endif %}
     <dt>{% if assignment.is_quantity %}Taken from{% else %}Home location when assigned{% endif %}</dt><dd>{{ assignment.home_location.name }}</dd>
   </dl>
+  {% if not assignment.returned %}<p><a href="{% url 'inventory-incident-new' %}?assignment={{ assignment.pk }}">Report a problem with it</a></p>{% endif %}
 </section>
 {% if not assignment.returned %}
 <section aria-labelledby="assignment-return-heading">

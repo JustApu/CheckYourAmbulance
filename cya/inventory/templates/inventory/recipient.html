@@ -14,7 +14,7 @@
     {% if recipient.address %}<dt>Address</dt><dd>{{ recipient.address|linebreaksbr }}</dd>{% endif %}
     <dt>Status</dt><dd>{% if recipient.active %}Active{% else %}Inactive: their history and any property still assigned to them are kept.{% endif %}</dd>
   </dl>
-  {% if property_link %}<p><a href="{% url 'inventory-recipient-property' recipient.pk %}">What {{ recipient.name }} has</a></p>{% endif %}
+  {% include "inventory/_person_links.html" with person=recipient %}
   <form method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="set_active"><input type="hidden" name="revision" value="{{ recipient.revision }}">
     <input type="hidden" name="active" value="{% if recipient.active %}0{% else %}1{% endif %}">

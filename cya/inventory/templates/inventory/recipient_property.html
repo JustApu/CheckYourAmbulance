@@ -6,10 +6,8 @@
 <section aria-labelledby="recipient-property-heading">
   <h2 id="recipient-property-heading">What {{ recipient.name }} has</h2>
   <p>Open assignments to {{ recipient.name }} of assets and quantities at the locations where you may manage property.{% if not recipient.active %} The recipient is inactive; property still assigned to them is kept.{% endif %}</p>
-  <p><a href="{% url 'inventory-recipient-entitlements' recipient.pk %}">What they should have</a></p>
-  {% if recovery %}
-  <p>A property recovery is open for them. <a href="{% url 'inventory-recovery' recovery.pk %}">Open the recovery</a></p>
-  {% endif %}
+  {% include "inventory/_person_links.html" with person=recipient %}
+  {% if recovery %}<p>A property recovery is open for them.</p>{% endif %}
   {% if total %}
   <p>Outstanding value: <strong>{{ total.rounded }}</strong>{% if not total.complete %}. <strong>Incomplete:</strong> {{ total.unknown_quantity }} with an unknown cost{% endif %}.{% if partial_total %} The value covers only the assignments whose costs you may view.{% endif %}</p>
   {% endif %}

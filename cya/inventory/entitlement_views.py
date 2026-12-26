@@ -44,6 +44,7 @@ from cya.inventory.models import (
     Recipient,
     SizePreference,
 )
+from cya.inventory.person_links import person_links
 from cya.inventory.property_views import _forbidden, _require
 from cya.routing.modules import INVENTORY, require_module
 
@@ -762,6 +763,7 @@ def recipient_entitlements(request, recipient_id):
             row.revoked = getattr(row, "revocation", None)
             row.ended = row.ends_on is not None and row.ends_on < today
         sizes = _sizes(org_id, recipient, [row.line.item for row in rows])
+        links = person_links(user, access, recipient, "inventory-recipient-entitlements")
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("recipient entitlements unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template)
@@ -770,6 +772,7 @@ def recipient_entitlements(request, recipient_id):
         template,
         {
             "title": f"Entitlements of {recipient.name}",
+            "person_links": links,
             "recipient": recipient,
             "rows": rows,
             "exceptions": exceptions,

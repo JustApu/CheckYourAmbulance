@@ -1,0 +1,1 @@
+{% if person_links %}<nav aria-label="More about {{ person.name }}"><p>{% for link in person_links %}<a href="{{ link.url }}">{{ link.label }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p></nav>{% endif %}

@@ -1,7 +1,6 @@
 {% extends "shell/base.html" %}
 {% load station_time %}
 {% block content %}
-{% if not unavailable %}<p><a href="{% url 'inventory-property' %}">Back to property</a></p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p>What active people have, against the issuance templates that apply to them. Only property at locations where you may manage property is counted, so something may read as missing here that another location issued. Nothing is issued, bought or recovered automatically.</p>

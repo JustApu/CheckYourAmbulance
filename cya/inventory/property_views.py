@@ -310,6 +310,9 @@ def property_list(request):
             "quantity": request.GET.get("quantity", ""),
             "recipient_id": request.GET.get("recipient", ""),
         }
+        open_form = "quantity" if form["item"] or form["recipient_id"] else ""
+    else:
+        open_form = "quantity" if form.get("action") == "assign_quantity" else "asset"
     query = request.GET.get("q", "").strip()[:100]
     show_closed = request.GET.get("closed") == "1"
     try:
@@ -362,6 +365,7 @@ def property_list(request):
             "error": error,
             "form": form,
             "items": items,
+            "open_form": open_form,
             "ambiguous_choices": ambiguous_choices,
             "homes": homes,
             "locations": locations,

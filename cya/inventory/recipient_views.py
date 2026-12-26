@@ -30,6 +30,7 @@ from cya.inventory.catalog_views import (
     history_page,
 )
 from cya.inventory.models import Recipient, RecipientEvent
+from cya.inventory.person_links import person_links
 from cya.routing.modules import INVENTORY, require_module
 
 logger = logging.getLogger(__name__)
@@ -391,11 +392,9 @@ def recipient_detail(request, recipient_id):
                 user.organization_id, row.name, exclude=row.pk
             )[:20]
         ]
-        # What they have (#613) is linked only for a user with property somewhere; others would
-        # get "not found" there (IAZ-5).
         from cya.inventory.property import Access
 
-        property_link = Access(user).anywhere("property")
+        links = person_links(user, Access(user), row, "inventory-recipient")
     except (DatabaseError, AuthorizationUnavailable, ValueError):
         logger.error("recipient history unavailable")
         return _unavailable(request)
@@ -414,7 +413,7 @@ def recipient_detail(request, recipient_id):
             **history,
             "users": users,
             "similar": similar,
-            "property_link": property_link,
+            "person_links": links,
             "error": error,
             "operation_id": str(uuid.uuid4()),
         },
