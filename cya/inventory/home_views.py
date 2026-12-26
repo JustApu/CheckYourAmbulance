@@ -34,6 +34,42 @@ def save_dashboard(request):
     return _home(request)
 
 
+def _blocks(user, permissions, widgets):
+    """The dashboard's blocks in the viewer's order, and whether any figure could not be read.
+
+    Widgets with figures that follow one another share one grid of cards, so the page stays short.
+    """
+    from cya.inventory import dashboard_data
+
+    blocks, unavailable = [], False
+    for widget in widgets:
+        try:
+            if widget.key == "quick_actions":
+                blocks.append({"kind": "quick_actions", "widget": widget})
+                continue
+            if widget.key == "recent_activity":
+                text = dashboard_data.recent_activity(user, permissions)
+                blocks.append({"kind": "recent_activity", "widget": widget, "text": text})
+                continue
+            cards = dashboard_data.widget_cards(user, permissions, widget.key)
+        except (AuthorizationUnavailable, CommandRefused, DatabaseError, ValueError) as exc:
+            logger.error(
+                "inventory dashboard summary unavailable for %s (%s)",
+                widget.key,
+                type(exc).__name__,
+            )
+            unavailable = True
+            # The list behind the figure stays reachable.
+            url = reverse(widget.url_name)
+            if widget.url_query:
+                url += f"?{widget.url_query}"
+            cards = (dashboard_data.Card("Unavailable", widget.label, url),)
+        if not blocks or blocks[-1]["kind"] != "cards":
+            blocks.append({"kind": "cards", "cards": []})
+        blocks[-1]["cards"].extend(cards)
+    return blocks, unavailable
+
+
 def _home(request):
     """Render the permission-filtered Inventory dashboard."""
     user = request.cya_user
@@ -42,7 +78,7 @@ def _home(request):
     roles = navigation.roles_for(user)
     if not roles and not navigation.has_custom_inventory_role(user):
         return deny_section(request, user, roles, "VIEW_INVENTORY")
-    from cya.inventory import dashboard, dashboard_data, dashboard_preferences
+    from cya.inventory import dashboard, dashboard_preferences
     from cya.inventory import navigation as inventory_navigation
 
     audits_due = 0
@@ -117,28 +153,9 @@ def _home(request):
     widgets = dashboard.ordered_widgets(permissions, saved_layout)
     layout_controls = dashboard.layout_controls(permissions, saved_layout)
     quick_actions = dashboard.available_quick_actions(permissions)
-    summaries = {}
-    summary_unavailable = False
-    for widget in widgets:
-        try:
-            summaries.update(
-                dashboard_data.widget_summaries(user, permissions, widget_keys=(widget.key,))
-            )
-        except (AuthorizationUnavailable, CommandRefused, DatabaseError, ValueError):
-            logger.error("inventory dashboard summary unavailable for %s", widget.key)
-            summary_unavailable = True
+    blocks, summary_unavailable = _blocks(user, permissions, widgets)
     if summary_unavailable:
         error = error or "Some dashboard summaries are temporarily unavailable."
-    widgets = tuple(
-        {
-            "key": widget.key,
-            "label": widget.label,
-            "url_name": widget.url_name,
-            "url_query": widget.url_query,
-            "summary": summaries.get(widget.key),
-        }
-        for widget in widgets
-    )
     if request.method == "POST":
         layout_controls = tuple(
             {
@@ -154,10 +171,10 @@ def _home(request):
         {
             "title": "Inventory",
             "audits_due": audits_due,
-            "widgets": widgets,
-            "summaries": summaries,
+            "blocks": blocks,
             "layout_controls": layout_controls,
-            "quick_actions": quick_actions,
+            "quick_actions": quick_actions[: dashboard.QUICK_ACTIONS_SHOWN],
+            "more_actions": quick_actions[dashboard.QUICK_ACTIONS_SHOWN :],
             "operation_id": operation_id,
             "error": error,
             **permissions,

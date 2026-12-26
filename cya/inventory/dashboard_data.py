@@ -1,88 +1,156 @@
-"""Permission-filtered summaries for Inventory dashboard widgets (IRP-2, issue #603)."""
+"""Permission-filtered figures for the Inventory dashboard (IRP-2, issues #603 and #791).
+
+Each widget gives cards: a figure, what it counts and the list behind it. A figure is a full
+count of what the viewer may see, never the length of a bounded list. An unknown cost is said to
+be unknown, never shown as zero (CST-4).
+"""
+
+from dataclasses import dataclass
+
+from django.urls import reverse
 
 from cya.inventory import costs, counts, discrepancies, holds, reports, stock, thresholds, transfers
-from cya.inventory.models import StockHold
-from cya.inventory.receiving import Access
 
 
-def _count_text(count, more=False):
-    return f"At least {count}" if more else str(count)
+@dataclass(frozen=True)
+class Card:
+    value: str
+    label: str
+    url: str
+    note: str = ""
 
 
-def widget_summaries(user, permissions, widget_keys=None):
-    """Return small summaries from the same visibility services as the linked pages."""
-    selected = set(widget_keys) if widget_keys is not None else None
+def _card(count, singular, plural, url_name, query="", note=""):
+    url = reverse(url_name) + (f"?{query}" if query else "")
+    return Card(f"{count:,}", singular if count == 1 else plural, url, note)
 
-    def wanted(key):
-        return selected is None or key in selected
 
-    result = {}
-    if permissions.get("can_view_stock") and (wanted("stock_levels") or wanted("expiry")):
-        if wanted("stock_levels"):
-            groups, more = stock.stock_groups(user, limit=200)
-            result["stock_levels"] = (
-                f"{_count_text(len(groups), more)} visible stock groups; "
-                f"{sum(group.quantity for group in groups)} units in the displayed groups."
-            )
-        if wanted("expiry"):
-            attention, more_attention = stock.stock_groups(user, limit=200, attention_only=True)
-            result["expiry"] = (
-                f"{_count_text(len(attention), more_attention)} expiring or expired stock groups."
-            )
+def _stock_levels(user):
+    items = stock.count_items(user)
+    return (_card(items, "item in stock", "items in stock", "inventory-stock"),)
 
-    if wanted("discrepancies") and permissions.get("can_view_discrepancies"):
-        active_discrepancies = discrepancies.visible_discrepancies(
-            user, statuses=("OPEN", "INVESTIGATING"), show_archived=False
+
+def _expiry(user):
+    return tuple(
+        _card(
+            stock.count_groups(user, expiry=kind),
+            f"{words} stock group",
+            f"{words} stock groups",
+            "inventory-stock",
+            f"expiry={kind}",
         )
-        result["discrepancies"] = f"{active_discrepancies.count()} active discrepancies."
+        for kind, words in (("expired", "expired"), ("expiring", "soon-to-expire"))
+    )
 
-    if wanted("transfers") and permissions.get("can_transfer"):
-        in_transit, more = transfers.visible_transfers(user, "IN_TRANSIT", show_archived=False)
-        incoming, more_incoming = transfers.incoming_transfers(user)
-        result["transfers"] = (
-            f"{_count_text(len(in_transit), more)} transfers in transit; "
-            f"{_count_text(len(incoming), more_incoming)} awaiting your receipt."
-        )
 
-    if wanted("counts") and permissions.get("can_count"):
-        open_counts, more = counts.visible_counts(user, ("OPEN",), show_archived=False)
-        result["counts"] = f"{_count_text(len(open_counts), more)} open counts."
+def _discrepancies(user):
+    active = discrepancies.visible_discrepancies(
+        user, statuses=("OPEN", "INVESTIGATING"), show_archived=False
+    ).count()
+    return (_card(active, "open discrepancy", "open discrepancies", "inventory-discrepancies"),)
 
-    if wanted("replenishment") and permissions.get("can_view_thresholds"):
-        states, _visibility = thresholds.states_for(user)
-        below_minimum = sum(state.status == thresholds.BELOW_MINIMUM for state in states)
-        below_target = sum(state.status == thresholds.BELOW_TARGET for state in states)
-        result["replenishment"] = f"{below_minimum} below minimum; {below_target} below target."
 
-    if wanted("quarantine_holds") and permissions.get("can_hold"):
-        quarantined, more_quarantined = stock.stock_groups(user, limit=200, quarantine_only=True)
-        access = Access(user)
-        rows = list(
-            StockHold.objects.filter(organization_id=user.organization_id)
-            .select_related("location")
-            .order_by("-recorded_at", "-id")[:2000]
-        )
-        visible = [row for row in rows if holds.may_view(access, row)]
-        active = sum(state.active for state in holds.hold_states(visible))
-        result["quarantine_holds"] = (
-            f"{_count_text(len(quarantined), more_quarantined)} stock groups in quarantine; "
-            f"{_count_text(active, len(rows) == 2000)} active holds in visible history."
-        )
+def _transfers(user):
+    moving, receivable = transfers.in_transit_totals(user)
+    query = "show=in_transit"
+    return (
+        _card(moving, "transfer in transit", "transfers in transit", "inventory-transfers", query),
+        _card(
+            receivable,
+            "delivery for you to receive",
+            "deliveries for you to receive",
+            "inventory-transfers",
+            query,
+        ),
+    )
 
-    if wanted("finance") and permissions.get("can_view_value"):
-        value = costs.valuation(user)
-        completeness = (
-            "complete" if value.complete else f"{value.unknown_quantity} units have unknown cost"
-        )
-        result["finance"] = f"Known stock value {value.rounded}; valuation {completeness}."
 
-    if wanted("recent_activity") and permissions.get("can_manage_destinations"):
-        events = reports.latest_user_activity(user, limit=3)
-        if events:
-            recent = "; ".join(
-                f"{event['action']} by {event['actor']} ({event['outcome']})" for event in events
-            )
-            result["recent_activity"] = f"Recent activity: {recent}."
-        else:
-            result["recent_activity"] = "No recent inventory activity."
-    return result
+def _counts(user):
+    total = counts.open_total(user)
+    return (_card(total, "open count", "open counts", "inventory-counts", "show=open"),)
+
+
+def _replenishment(user):
+    states, _visibility = thresholds.states_for(user)
+
+    def short(status):
+        return sum(state.status == status for state in states)
+
+    return (
+        _card(
+            sum(state.usable == 0 for state in states),
+            "threshold out of stock",
+            "thresholds out of stock",
+            "inventory-thresholds",
+            "status=OUT_OF_STOCK",
+        ),
+        # The suggestions page lists exactly these thresholds, with what would refill each.
+        _card(
+            short(thresholds.BELOW_MINIMUM),
+            "threshold below minimum",
+            "thresholds below minimum",
+            "inventory-replenishment",
+        ),
+        _card(
+            short(thresholds.BELOW_TARGET),
+            "threshold below target",
+            "thresholds below target",
+            "inventory-thresholds",
+            f"status={thresholds.BELOW_TARGET}",
+        ),
+    )
+
+
+def _quarantine_holds(user):
+    return (
+        _card(
+            stock.count_groups(user, quarantine_only=True),
+            "stock group in quarantine",
+            "stock groups in quarantine",
+            "inventory-stock",
+            "quarantine=only",
+        ),
+        _card(holds.active_total(user), "active hold", "active holds", "inventory-holds"),
+    )
+
+
+def _finance(user):
+    value = costs.valuation(user)
+    unknown = value.unknown_quantity
+    note = f"{unknown:,} unit{'' if unknown == 1 else 's'} with an unknown cost" if unknown else ""
+    url = reverse("inventory-value")
+    if unknown and not value.known_quantity:
+        return (Card("Unknown", "stock value", url, note),)
+    return (Card(f"{value.rounded:,}", "known stock value" if note else "stock value", url, note),)
+
+
+# Each widget's figures and the flag that allows them; the dashboard asks only for shown widgets.
+_CARDS = {
+    "stock_levels": ("can_view_stock", _stock_levels),
+    "expiry": ("can_view_stock", _expiry),
+    "discrepancies": ("can_view_discrepancies", _discrepancies),
+    "transfers": ("can_transfer", _transfers),
+    "counts": ("can_count", _counts),
+    "replenishment": ("can_view_thresholds", _replenishment),
+    "quarantine_holds": ("can_hold", _quarantine_holds),
+    "finance": ("can_view_value", _finance),
+}
+
+
+def widget_cards(user, permissions, key):
+    """The cards of widget ``key``, or () when it has none or the viewer may not see it."""
+    flag, build = _CARDS.get(key, (None, None))
+    return build(user) if build and permissions.get(flag) else ()
+
+
+def recent_activity(user, permissions):
+    """One line on the latest activity, for viewers of the user-activity report."""
+    if not permissions.get("can_manage_destinations"):
+        return ""
+    events = reports.latest_user_activity(user, limit=3)
+    if not events:
+        return "No recent inventory activity."
+    recent = "; ".join(
+        f"{event['action']} by {event['actor']} ({event['outcome']})" for event in events
+    )
+    return f"{recent}."

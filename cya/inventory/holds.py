@@ -17,6 +17,8 @@ ledger so all three agree on what is held; it is not a reservation and writes no
 import datetime
 from dataclasses import dataclass
 
+from django.db.models import Q
+
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids, digest
@@ -149,6 +151,21 @@ def hold_states(holds):
         released = any(event.event_type == "RELEASED" for event in history)
         states.append(HoldState(hold, not released, None))
     return states
+
+
+def active_total(user):
+    """How many active holds ``user`` may see, in full."""
+    from cya.inventory.receiving import Access
+
+    access = Access(user)
+    released = StockHoldEvent.objects.filter(event_type="RELEASED").values("hold_id")
+    # A quantity hold may be released in part, so its events decide.
+    rows = (
+        StockHold.objects.filter(organization_id=user.organization_id)
+        .filter(Q(target_kind="QUANTITY") | ~Q(pk__in=released))
+        .select_related("balance")
+    )
+    return sum(state.active and may_view(access, state.hold) for state in hold_states(rows))
 
 
 def _location_parents(organization_id):
