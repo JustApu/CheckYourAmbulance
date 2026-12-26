@@ -307,13 +307,13 @@ def _groups_of(rows):
     a page with more than MAX_JUDGED is refused rather than counted in part."""
     found = list(
         rows.select_related("item", "variant", "location").order_by(
-        "item_id",
-        F("variant__internal_id").asc(nulls_first=True),
-        "location__name",
-        "location_id",
-        F("expiry").asc(nulls_last=True),
-        "lot",
-        "id",
+            "item_id",
+            F("variant__internal_id").asc(nulls_first=True),
+            "location__name",
+            "location_id",
+            F("expiry").asc(nulls_last=True),
+            "lot",
+            "id",
         )[: MAX_JUDGED + 1]
     )
     if len(found) > MAX_JUDGED:

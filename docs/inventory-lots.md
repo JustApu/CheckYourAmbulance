@@ -3,7 +3,7 @@
 SPEC 10.7 LOT-1 to LOT-4 and STO-3; [issue #585](https://github.com/JustApu/CheckYourAmbulance/issues/585). Code:
 - `cya/inventory/ledger.py`: rules at posting;
 - `cya/inventory/stock.py`: usability and the stock view;
-- `cya/inventory/stock_views.py`: the stock page.
+- `cya/inventory/stock_workspace.py` and `cya/inventory/stock_views.py`: the stock page.
 
 ## Policies (LOT-1)
 
@@ -64,6 +64,21 @@ A stock group is **usable** unless it is in one of these states:
 `stock.unusable_reasons` gives the reasons in a fixed order; a group with no reasons is usable.
 
 `stock.usable_quantity(organization, item_id=…, variant_id=…)` is the agency's usable stock of one target, in base units. It counts groups that are not expired and are in ordinary locations. Thresholds (RPL-1, #600) and allocation (MOV-2, #588) use it, never total stock. Unlike the stock view, it is not filtered by user.
+
+## The stock page
+
+`/inventory/stock/` (`inventory-stock`) lists items, each once, under their category; `cya/inventory/stock_workspace.py` builds it (issue #792). An item opens to show its variants, and under each variant its stock groups: location, lot, expiration date, quantity, status, the thresholds of that location, and what the viewer may do there. An item without variants has no variant level.
+
+- **Access:** the page needs *view stock* at one location or more (IAZ-1). A refused page is audited as `VIEW_INVENTORY_STOCK`.
+- **What it shows:** only groups at locations where the user may view stock. Other locations are absent, not redacted, from the rows, totals, item count and location choices (IAZ-5). A location filter naming a location the user may not view is ignored.
+- **Grouping:** by category (free text, with uncategorized items last) or by location, where an item is listed once at each location.
+- **Filters:** search, category, location with the locations beneath it, availability, expiration, threshold status and quarantine. They combine, and stay in the address with the page number. Search covers the name, category, description, alternate names and lot. It covers the internal ID only for someone with catalog access (IAZ-2).
+- **Items without stock:** *Not in stock* and *All items* list active catalog items with nothing at the locations the viewer may see. A threshold filter lists them too, because a threshold is most often short when nothing is left.
+- **Totals:** *in stock* is everything physically there and *usable* leaves out expired, held, quarantined and in-transit stock. Both count only the groups that match the filters. Threshold states always compare all the usable stock they cover (RPL-1). An item has one base unit, so quantities of different units are never added.
+- **Actions:** Issue, Transfer, Dispose and Hold, each only where the viewer has its permission at that location. Issue and Transfer are left out for stock that is not usable. Each link carries `target`, `source` and `group`; the page it opens still checks everything.
+- **Size:** 50 items a page. An item lists its first 200 groups and says how many more its totals include. A page that would read more than 20,000 groups answers 400 and asks for a narrower filter, never a partial total.
+- **Auditing:** reading stock is not audited, because it changes nothing.
+- **View-as and offboarding:** the page is readable as the target user, and while the agency is offboarding.
 
 ## Failure behavior
 
