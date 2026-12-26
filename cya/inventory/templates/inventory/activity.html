@@ -1,0 +1,27 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>Recent operational activity visible under your current Inventory access. Audit history is unchanged.</p>
+<form method="get" role="search" aria-label="Filter inventory activity">
+  <label for="activity-query">Search activity</label>
+  <input id="activity-query" name="q" type="search" maxlength="200" value="{{ query }}">
+  <button type="submit" class="button">Search</button>
+</form>
+{% if events %}
+<ol class="activity-feed">
+  {% for event in events %}
+  <li class="panel">
+    <p><strong>{{ event.description }}</strong> <span>{{ event.result }}</span></p>
+    <p>{{ event.actor }} · <time>{{ event.at }}</time></p>
+    {% if event.details %}<ul>{% for detail in event.details %}<li>{{ detail }}</li>{% endfor %}</ul>{% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% else %}<p role="status">No activity matches this filter.</p>{% endif %}
+{% if has_previous or has_next %}<nav aria-label="Activity pages"><p>
+  {% if has_previous %}<a class="button" rel="prev" href="?q={{ query|urlencode }}&amp;page={{ page|add:"-1" }}">Previous page</a>{% endif %}
+  {% if has_next %}<a class="button" rel="next" href="?q={{ query|urlencode }}&amp;page={{ page|add:"1" }}">Next page</a>{% endif %}
+</p></nav>{% endif %}
+{% endif %}
+{% endblock %}

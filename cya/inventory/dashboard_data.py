@@ -144,13 +144,10 @@ def widget_cards(user, permissions, key):
 
 
 def recent_activity(user, permissions):
-    """One line on the latest activity, for viewers of the user-activity report."""
+    """A small current-permission-filtered preview for viewers of the activity feed."""
     if not permissions.get("can_manage_destinations"):
-        return ""
-    events = reports.latest_user_activity(user, limit=3)
-    if not events:
-        return "No recent inventory activity."
-    recent = "; ".join(
-        f"{event['action']} by {event['actor']} ({event['outcome']})" for event in events
-    )
-    return f"{recent}."
+        return ()
+    from cya.inventory.activity_feed import events_for
+
+    events, _has_more = events_for(user, preview=True)
+    return events

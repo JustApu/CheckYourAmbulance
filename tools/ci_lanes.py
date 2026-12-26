@@ -167,6 +167,7 @@ CORE_UI_TESTS = {
 # shell's leaf pages use its focused suite; an unmapped shell template also fails closed below.
 SHELL_FULL_TEMPLATES = frozenset(
     {
+        "cya/shell/templates/shell/reorder.js",  # included by cross-module reorder pages
         "cya/shell/templates/shell/base.html",
         "cya/shell/templates/shell/save_state.html",
         "cya/shell/templates/shell/brand_mark.html",  # in every page header (issue #194)
@@ -187,6 +188,7 @@ CORE_BROWSER_CSS = frozenset({"cya/shell/templates/shell/shell.css"})
 
 # Core client scripts with an offline Node harness that reads their source.
 CORE_SCRIPT_HARNESSES = {
+    "cya/shell/templates/shell/reorder.js": "cya/inventory/tests/dashboard_reorder_harness.js",
     # Routing has no focused UI suite, so a change here runs the full suite as well (#438).
     "cya/routing/templates/routing/console_copy.js": "cya/routing/tests/console_copy_harness.js",
     "cya/routing/templates/routing/troubleshoot_scope.js": (
@@ -506,6 +508,11 @@ def _classify(paths, contract):
             if path in contract.browser_css:
                 browser = True
                 reasons.append(f"{path}: CSS; browser smoke")
+            elif path in SHELL_FULL_TEMPLATES:
+                full = True
+                client = client or path in contract.script_harnesses
+                browser = True
+                reasons.append(f"{path}: shared shell template; full suite and applicable UI checks")
             elif path in contract.script_harnesses:
                 client = True
                 if app_labels is None:
@@ -522,10 +529,6 @@ def _classify(paths, contract):
                 else:
                     labels.extend(app_labels)
                     reasons.append(f"{path}: shared shell script; focused tests and browser smoke")
-            elif path in SHELL_FULL_TEMPLATES:
-                full = True
-                browser = True
-                reasons.append(f"{path}: shared shell template; full suite and browser smoke")
             elif path in SHELL_FOCUSED_TEMPLATES:
                 labels.extend(contract.ui_tests["shell"])
                 browser = True

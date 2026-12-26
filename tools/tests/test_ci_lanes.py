@@ -124,11 +124,17 @@ class RoutingTests(unittest.TestCase):
                 app = path.split("/")[1]
                 owner = CONTRACT.owner(path)
                 expected = (
-                    "focused" if app in CONTRACT.ui_tests or owner in CONTRACT.modules else "full"
+                    "full"
+                    if path in ci_lanes.SHELL_FULL_TEMPLATES
+                    else "focused"
+                    if app in CONTRACT.ui_tests or owner in CONTRACT.modules
+                    else "full"
                 )
                 self.assertEqual(decision["django-mode"], expected)
                 self.assertTrue(decision["run-client-scripts"])
-                self.assertFalse(decision["run-browser-smoke"])
+                self.assertEqual(
+                    decision["run-browser-smoke"], path in ci_lanes.SHELL_FULL_TEMPLATES
+                )
 
     def test_shared_shell_script_uses_shell_tests_and_browser(self):
         decision = classify(["cya/shell/templates/shell/shell.js"])
@@ -1002,6 +1008,7 @@ class CoverageMapTests(unittest.TestCase):
                     "shell/save_state.html",
                     "shell/empty_state.html",
                     "shell/brand_mark.html",
+                    "shell/reorder.js",
                 }:
                     source_path = f"cya/shell/templates/{used_path}"
                     with self.subTest(template=str(template.relative_to(ROOT)), uses=used_path):
