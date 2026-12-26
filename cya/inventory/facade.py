@@ -8,6 +8,11 @@ from cya.inventory.disposition_reasons import (
 )
 from cya.inventory.grants import removes_last_active_root_access_manager
 from cya.inventory.models import INVENTORY_GRANT_PERMISSIONS, InventoryGrant
+from cya.inventory.navigation import (
+    administration_groups,
+    offers_administration,
+    workspace_navigation,
+)
 from cya.inventory.notices import still_visible
 from cya.inventory.receipt_types import (
     ensure_default_receipt_types as _ensure_default_receipt_types,
@@ -32,6 +37,9 @@ def inventory_access_grant_definition():
 
 
 __all__ = (
+    "administration_groups",
+    "offers_administration",
+    "workspace_navigation",
     "effective_access",
     "current_role_ids",
     "removes_last_active_root_access_manager",

@@ -1,8 +1,8 @@
 # Inventory dashboard
 
-The Inventory home page is a permission-aware dashboard (SPEC §10.12 IRP-2, issue #603). It offers quick actions and widgets for stock levels, expiring and expired stock, discrepancies, transfers, counts, replenishment, quarantine and holds, stock value, and recent activity. The page also keeps the grouped Inventory directory available under “Browse all Inventory pages.”
+The Inventory home page is a permission-aware dashboard (SPEC §10.12 IRP-2, issue #603). It offers quick actions and widgets for stock levels, expiring and expired stock, discrepancies, transfers, counts, replenishment, quarantine and holds, stock value, and recent activity. Every other page is reached from the workspace navigation above it (see [Inventory workspaces](application-shell.md#inventory-workspaces-issues-717-and-789)).
 
-When property audits are due or overdue, their count remains visible on the dashboard above the collapsed page directory.
+When property audits are due or overdue, their count remains visible at the top of the dashboard.
 
 ## Permissions and links
 

@@ -1,7 +1,6 @@
 {% extends "shell/base.html" %}
 {% load station_time %}
 {% block content %}
-{% if not unavailable %}<p><a href="{% url 'inventory-home' %}">Back to inventory</a></p>{% endif %}
 {% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The change was saved.</p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}

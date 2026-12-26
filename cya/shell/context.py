@@ -18,7 +18,13 @@ def shell(request):
         ),
         None,
     )
-    nav = navigation.app_navigation(user, request.path) if user is not None else None
+    module_nav = navigation.module_navigation(user, name)
+    administering = bool(module_nav and module_nav.get("administration"))
+    nav = (
+        navigation.app_navigation(user, request.path, administering=administering)
+        if user is not None
+        else None
+    )
     if nav:
         _problems_badge(user, nav)
     more = nav["more"] if nav else ()
@@ -27,10 +33,14 @@ def shell(request):
         "cya_user": user,
         "cya_menu": navigation.menu(user, current),
         "cya_nav": nav,
+        "cya_module_nav": module_nav if not administering else None,
+        # A module's configuration page leads back to Administration (issue #789).
+        "cya_administration_back": administering
+        and any(item["key"] == "administration" for item in more),
         # Empty lists point people who can set things up to Administration (issue #194).
         # Development pages mark <html data-cya-debug>: shared scripts fail loudly there (issue #314).
         "cya_debug": settings.DEBUG,
-        "cya_admin_url": next((m["url"] for m in more if m["key"] == "administration"), None),
+        "cya_admin_url": next((m["url"] for m in more if m.get("agency")), None),
         # The agency zone's offsets under the server's rules, for page scripts (TIME-6, #482).
         "cya_zone_rules": page_zone_rules(_station_zone(user)),
     }

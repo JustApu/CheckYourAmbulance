@@ -129,6 +129,22 @@ a.button { display: inline-flex; align-items: center; text-decoration: none; }
 .app-nav-more-list a[aria-current="page"] { color: var(--accent); font-weight: 700; border-left-color: var(--accent); }
 .app-nav-settings { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; padding: .75rem 1rem; border-top: 1px solid var(--line-soft); }
 .app-nav-settings form { margin: 0; }
+/* A module's navigation (issue #789): workspaces, then the current one's pages. The rows wrap on a
+   wide screen. On a phone each scrolls sideways inside itself, and the next name shows cut off. */
+.module-nav { min-width: 0; padding: 0 1rem; background: var(--bg); border-bottom: 1px solid var(--line-soft); }
+.module-nav-row { display: flex; flex-wrap: wrap; gap: 0 .25rem; list-style: none; margin: 0; padding: 0; }
+.module-nav-row a { display: flex; align-items: center; min-height: 48px; padding: 0 .75rem; color: var(--fg); font-weight: 600; white-space: nowrap; text-decoration: none; border-bottom: 3px solid transparent; }
+.module-nav-row a:hover { background: var(--info-bg); }
+.module-nav-row a:focus-visible { outline-offset: -3px; }
+.module-nav-row a[aria-current] { color: var(--accent); font-weight: 800; border-bottom-color: var(--accent); }
+.module-nav-pages { border-top: 1px solid var(--line-soft); }
+.module-nav-pages a { font-size: .9375rem; }
+.module-nav-settings { margin-left: auto; }
+.module-nav-settings a { color: var(--accent); text-decoration: underline; }
+@media (max-width: 47.999rem) {
+  .module-nav { padding: 0; }
+  .module-nav-row { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-inline: contain; }
+}
 main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
 /* Dashboards and admin tables use more of a wide screen, still capped so lines stay readable (#194). */
 main.main-wide { max-width: 90rem; }
@@ -300,13 +316,14 @@ th[aria-sort="descending"] .sort-button::after { content: "\25BC" / ""; color: v
   main { padding: 1.5rem 2rem; }
   h1 { font-size: 2rem; }
   /* Tablet rail: the header spans the top; the rail sits left of the banner and page. */
-  .has-app-nav { display: grid; grid-template-columns: 6rem minmax(0, 1fr); grid-template-rows: auto auto 1fr; min-height: 100vh; }
+  .has-app-nav { display: grid; grid-template-columns: 6rem minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; min-height: 100vh; }
   .has-app-nav > .site-header { grid-column: 1 / -1; }
-  .has-app-nav > .app-nav { grid-column: 1; grid-row: 2 / span 2; align-self: start; position: sticky; top: 0; z-index: 20; border-bottom: 0; border-right: 1px solid var(--line-soft); min-height: 100%; }
+  .has-app-nav > .app-nav { grid-column: 1; grid-row: 2 / span 3; align-self: start; position: sticky; top: 0; z-index: 20; border-bottom: 0; border-right: 1px solid var(--line-soft); min-height: 100%; }
   /* PR #253 CI: the rail's own z-index lifts its pop-out More panel above positioned page content
      (such as a vehicle card), which otherwise painted over the panel and took its taps. */
   .has-app-nav > .banner { grid-column: 2; grid-row: 2; }
-  .has-app-nav > main { grid-column: 2; grid-row: 3; width: 100%; }
+  .has-app-nav > .module-nav { grid-column: 2; grid-row: 3; padding: 0 2rem; }
+  .has-app-nav > main { grid-column: 2; grid-row: 4; width: 100%; }
   .app-nav-tabs { grid-auto-flow: row; grid-auto-columns: auto; padding: .5rem 0; }
   .app-nav-link { min-height: 64px; border-top: 0; border-left: 4px solid transparent; }
   .app-nav-link[aria-current="page"], .app-nav-more.is-current { border-left-color: var(--accent); }
@@ -385,7 +402,7 @@ kbd { display: inline-block; min-width: 1.4em; padding: .05rem .35rem; font: inh
 .toast-icon { font-size: 1.25rem; line-height: 1; }
 @media (max-width: 47.999rem) { .js .has-app-nav .toast { bottom: calc(57px + 1rem + env(safe-area-inset-bottom)); } }
 @media (forced-colors: active) { .toast { color: CanvasText; background: Canvas; border: 2px solid CanvasText; } }
-@media print { .toast { display: none; } }
+@media print { .toast, .module-nav { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
 /* Safe areas (owner iPhone check, #194). viewport-fit=cover makes env() report the notch, the
    rounded corners and the home indicator (without it iOS reports 0 and the tab bar ran into the

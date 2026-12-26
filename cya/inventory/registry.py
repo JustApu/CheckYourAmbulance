@@ -673,7 +673,10 @@ ROLE_GUARDS = {
 ROLE_BOOTSTRAP = {
     "inventory_access_grant_definition": "cya.inventory.facade.inventory_access_grant_definition",
 }
-NAVIGATION_ACCESS = "cya.inventory.facade.effective_access"
+# The navigation of the module's own pages, and its pages in the shared Administration (#789).
+WORKSPACE_NAVIGATION = "cya.inventory.facade.workspace_navigation"
+ADMINISTRATION_OFFERED = "cya.inventory.facade.offers_administration"
+ADMINISTRATION_PAGES = "cya.inventory.facade.administration_groups"
 APPS = frozenset({"cya.inventory"})
 # SPEC IRP-1, NOT-6, IAZ-5 (issue #602): core asks the owner of an event whether a held row is still
 # visible to its recipient before a digest includes it.

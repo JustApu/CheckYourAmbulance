@@ -44,19 +44,5 @@
     <button type="submit" class="button">Save dashboard layout</button>
   </form>
 </details>
-<details>
-  <summary>Browse all Inventory pages</summary>
-  {% for group in groups %}
-  <section class="admin-group" aria-labelledby="admin-group-{{ group.key }}">
-    <h2 id="admin-group-{{ group.key }}">{{ group.label }}</h2>
-    <p class="muted">{{ group.summary }}</p>
-    <ul class="admin-cards">
-    {% for link in group.links %}
-      <li><a href="{% url link.url_name %}" class="admin-card"><span class="admin-card-title">{{ link.label }}</span> <span class="admin-card-text">{{ link.description|capfirst }}</span></a></li>
-    {% endfor %}
-    </ul>
-  </section>
-  {% endfor %}
-</details>
 {% endif %}
 {% endblock %}

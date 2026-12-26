@@ -12,11 +12,10 @@ from django.test import RequestFactory
 from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
-from cya.inventory import catalog
+from cya.inventory import catalog, navigation
 from cya.inventory.catalog_views import catalog_item as item_page
 from cya.inventory.catalog_views import catalog_list as list_page
 from cya.inventory.grants import set_inventory_grant
-from cya.inventory.home_views import home as inventory_home
 from cya.inventory.models import CatalogBarcode, CatalogEvent, CatalogItem, CatalogVariant
 from cya.routing.modules import INVENTORY, test_agency_modules
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
@@ -545,10 +544,8 @@ class CatalogPageTests(CatalogCase):
             ).count(),
             2,
         )
-        home = RequestFactory().get("/inventory/")
-        home.cya_user = self.admin
         with test_agency_modules({INVENTORY}):
-            self.assertContains(inventory_home(home), "/inventory/catalog/")
+            self.assertIn("inventory-catalog", navigation.available_links(self.admin))
 
     def test_creating_an_item_from_the_page_opens_it(self):
         response = self.post(

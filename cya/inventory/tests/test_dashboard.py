@@ -555,7 +555,7 @@ class DashboardPreferenceCommandTests(CatalogCase):
         self.assertContains(response, "Some dashboard summaries are temporarily unavailable.")
         self.assertNotContains(response, "finance is available")
 
-    def test_due_audit_count_is_visible_above_the_collapsed_page_directory(self):
+    def test_due_audit_count_is_visible_on_the_overview(self):
         request = RequestFactory().get("/inventory/")
         request.cya_user = self.admin
         schedules = (SimpleNamespace(state="due"), SimpleNamespace(state="overdue"))
@@ -566,10 +566,6 @@ class DashboardPreferenceCommandTests(CatalogCase):
             response = home(request)
 
         self.assertContains(response, "2 property audits due.")
-        html = response.content.decode()
-        self.assertLess(
-            html.index("2 property audits due."), html.index("Browse all Inventory pages")
-        )
 
     def test_read_route_does_not_accept_dashboard_changes(self):
         request = RequestFactory().post("/inventory/", {"operation_id": str(uuid4())})
@@ -583,12 +579,12 @@ class DashboardPreferenceCommandTests(CatalogCase):
         self.assertNotIn("inventory-dashboard-save", VIEW_AS_READABLE)
         self.assertNotIn("inventory-dashboard-save", READABLE_WHILE_OFFBOARDING)
 
-    def test_home_page_shows_default_widgets_and_keeps_all_page_links(self):
+    def test_home_page_shows_default_widgets_and_no_page_directory(self):
         request = RequestFactory().get("/inventory/")
         request.cya_user = self.admin
         with test_agency_modules({INVENTORY}):
             response = home(request)
         self.assertContains(response, "Arrange or hide dashboard widgets")
-        self.assertContains(response, "Browse all Inventory pages")
+        self.assertNotContains(response, "Browse all Inventory pages")
         self.assertContains(response, "Stock levels")
         self.assertContains(response, "Recent activity")
