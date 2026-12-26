@@ -3,6 +3,7 @@
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
+{% if ambiguous_choices or ambiguous_returnable_items %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 <p>Individually tracked property at the home locations where you may manage property. Each asset records separately where it is, who has it and who is accountable for it.</p>
 <section aria-labelledby="property-outstanding-heading" class="panel">
   <h2 id="property-outstanding-heading">Outstanding property</h2>
