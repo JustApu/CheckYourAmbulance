@@ -32,7 +32,9 @@ if PaperHistoryCase is not None:
 # PageTests is defined in test_crew_ui.py alongside CrewUiCase
 # We need to re-export it - let's add it dynamically
 import sys
+
 _module = sys.modules[__name__]
 from cya.inspections.tests.test_crew_ui import PageTests
+
 setattr(_module, "PageTests", PageTests)
 __all__ = __all__ + ("PageTests",)
