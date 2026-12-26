@@ -15,10 +15,9 @@ from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent
 from cya.inventory import assignment as assignments
-from cya.inventory import catalog, recipients
+from cya.inventory import catalog, navigation, recipients
 from cya.inventory import property as assets
 from cya.inventory.assignment_views import assignment_detail, my_property, return_policies
-from cya.inventory.home_views import home as inventory_home
 from cya.inventory.models import (
     PropertyAsset,
     PropertyAssetEvent,
@@ -781,9 +780,6 @@ class AssignmentPageTests(AssignmentCase):
         page = self.call(return_policies, self.admin, "/inventory/return-policies/")
         self.assertContains(page, "Return within 5 days")
         self.assertContains(page, MONITOR["name"])
-        home = RequestFactory().get("/inventory/")
-        home.cya_user = self.admin
         with test_agency_modules({INVENTORY}):
-            home_page = inventory_home(home)
-        self.assertContains(home_page, "/inventory/return-policies/")
-        self.assertContains(home_page, "/inventory/my-property/")
+            offered = navigation.available_links(self.admin)
+        self.assertLessEqual({"inventory-return-policies", "inventory-my-property"}, offered)

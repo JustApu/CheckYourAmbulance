@@ -16,7 +16,7 @@ from cya.accounts.models import Organization
 from cya.core.audit_commands import CommandDenied
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent
-from cya.inventory import catalog, counts
+from cya.inventory import catalog, counts, navigation
 from cya.inventory.commands import (
     create_location,
     move_location,
@@ -1283,6 +1283,8 @@ class CountPageTests(CountCase):
         self.set_grant("view_stock", self.shelf, "DENY")
         self.allow("manage_stock", self.shelf)
         self.assertNotContains(self.home(self.supervisor), "/inventory/counts/")
+        with test_agency_modules({INVENTORY}):
+            self.assertNotIn("inventory-counts", navigation.available_links(self.supervisor))
         self.assertEqual(self.call(count_list, self.supervisor).status_code, 403)
         self.assertEqual(self.call(count_new, self.supervisor).status_code, 403)
         self.assertEqual(self.call(spot_new, self.supervisor).status_code, 403)

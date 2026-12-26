@@ -163,28 +163,16 @@ def viewable_location_ids(user):
     return _Locations(user).viewable()
 
 
-def stock_groups(
-    user,
-    *,
-    item_id=None,
-    location_id=None,
-    today=None,
-    limit=MAX_GROUPS,
-    attention_only=False,
-    quarantine_only=False,
-):
-    """The stock groups a user may see, with stock, in display order (IAZ-5).
+EXPIRY_FILTERS = ("attention", "expired", "expiring")
 
-    Ordered by item, variant, location name, expiration date (soonest first, none last) and lot.
-    Returns at most ``limit`` groups and whether more exist. ``attention_only`` filters expired or
-    warning-classified stock before applying the bound, using each item's active warning window.
-    ``quarantine_only`` limits the visible groups to quarantine locations before applying the bound.
-    """
-    locations = _Locations(user)
-    allowed = locations.viewable()
+
+def _visible_balances(
+    user, *, item_id=None, location_id=None, today, expiry=None, quarantine_only=False
+):
+    """The stock groups with stock that ``user`` may see (IAZ-5), before any bound."""
+    allowed = _Locations(user).viewable()
     if location_id is not None:
         allowed = [pk for pk in allowed if str(pk) == str(location_id)]
-    today = today or agency_today(user.organization)
     rows = StockBalance.objects.filter(
         organization_id=user.organization_id, quantity__gt=0, location_id__in=allowed
     )
@@ -192,7 +180,7 @@ def stock_groups(
         rows = rows.filter(item_id=item_id)
     if quarantine_only:
         rows = rows.filter(location__kind="QUARANTINE")
-    if attention_only:
+    if expiry in ("attention", "expiring"):
         # Filter before paging by each item's exact longest warning interval. Grouping the
         # intervals keeps the query bounded by the configured 1..365-day range, not item count.
         default_days = warning_intervals(user.organization_id)
@@ -201,19 +189,66 @@ def stock_groups(
         )
         if item_id is not None:
             candidates = candidates.filter(pk=item_id)
-        item_days = candidates.values_list("pk", "expiry_warning_days")
         by_maximum = {}
-        for catalog_id, override in item_days:
+        for catalog_id, override in candidates.values_list("pk", "expiry_warning_days"):
             effective = default_days if override is None else override
             if effective:
                 by_maximum.setdefault(max(effective), []).append(catalog_id)
-        attention = Q(expiry__lt=today)
+        wanted = Q(expiry__lt=today) if expiry == "attention" else Q(pk__in=[])
         for maximum, catalog_ids in by_maximum.items():
-            attention |= Q(
+            wanted |= Q(
                 item_id__in=catalog_ids,
                 expiry__range=(today, today + datetime.timedelta(days=maximum)),
             )
-        rows = rows.filter(attention)
+        rows = rows.filter(wanted)
+    elif expiry == "expired":
+        rows = rows.filter(expiry__lt=today)
+    return rows
+
+
+def count_groups(user, *, expiry=None, quarantine_only=False, today=None):
+    """How many stock groups ``user`` may see, in full rather than up to a page's bound."""
+    return _visible_balances(
+        user,
+        today=today or agency_today(user.organization),
+        expiry=expiry,
+        quarantine_only=quarantine_only,
+    ).count()
+
+
+def count_items(user, *, today=None):
+    """How many different items ``user`` may see stock of."""
+    rows = _visible_balances(user, today=today or agency_today(user.organization))
+    return rows.values("item_id").distinct().count()
+
+
+def stock_groups(
+    user,
+    *,
+    item_id=None,
+    location_id=None,
+    today=None,
+    limit=MAX_GROUPS,
+    expiry=None,
+    quarantine_only=False,
+):
+    """The stock groups a user may see, with stock, in display order (IAZ-5).
+
+    Ordered by item, variant, location name, expiration date (soonest first, none last) and lot.
+    Returns at most ``limit`` groups and whether more exist. ``expiry`` (one of
+    EXPIRY_FILTERS) keeps expired stock, stock in its item's active warning window, or both, before
+    applying the bound.
+    ``quarantine_only`` limits the visible groups to quarantine locations before applying the bound.
+    """
+    today = today or agency_today(user.organization)
+    rows = _visible_balances(
+        user,
+        item_id=item_id,
+        location_id=location_id,
+        today=today,
+        expiry=expiry,
+        quarantine_only=quarantine_only,
+    )
     rows = list(
         rows.select_related("item", "variant", "location").order_by(
             "item__name",

@@ -53,9 +53,15 @@ These tables are marked: vehicle administration, checklist templates, kit defini
   - a **Vehicles** table: status, checks done, overdue, problems.
 - **Progress means task completion only.** There are no scores, rankings or comparisons between people.
 
-## Inventory landing (issue #717)
+## Inventory workspaces (issues #717 and #789)
 
-`/inventory/` uses the Administration landing page's `admin-group` and `admin-cards` pattern in the wide layout. `INVENTORY_LINKS` and `INVENTORY_GROUPS` in `cya/inventory/home_views.py` order the cards by task: stock and movement, stock control and safety, replenishment, reporting, accountable property, then administration. A card appears only when the user's current grants allow that destination, and a group with no available cards is omitted. **My property** and **Property incidents** remain available to everyone who may open Inventory. **Scan a code** and **Labels** follow their separate page permissions, so a user who may scan but may not open Labels does not get a dead link. Operational movement, count and threshold cards follow the active-location or root gates of their pages; **Stock**, **Holds**, **Recall trace** and **Discrepancies** intentionally retain historical visibility at retired locations. Each destination keeps its own server-side authorization.
+Every routine Inventory page shows the module's own navigation under the header: the workspaces **Overview**, **Stock**, **Transactions**, **Stock control**, **Replenishment**, **Property** and **Reports**, then the pages of the current workspace. A workspace link opens the first of its pages the user may open. On a phone each row scrolls sideways inside itself and starts with the current place in view. There is no separate page directory.
+
+Configuration pages belong to **Administration** instead, in the groups **Inventory catalog**, **Inventory settings**, **Property rules** and **Inventory access and records**. They link back to Administration, and the main navigation marks Administration while one is open. Their URLs are unchanged. A user with an Inventory configuration grant (for example *catalog* or *manage storage*) reaches Administration without an administration role and sees only the pages they may open. A routine page links to its own settings for people who may change them.
+
+`cya/inventory/navigation.py` holds all of it: `LINKS` names each page and the permission flag that offers it, `WORKSPACES` and `ADMINISTRATION` group them, and `SUBPAGES` places the pages reached from another page. A new Inventory route must be placed there; a test fails otherwise. `permissions(user)` works out every flag from one read of the user's grants and the agency's locations. Movement, count and threshold pages follow the active-location or root gates of their pages; **Stock**, **Holds**, **Recall trace** and **Discrepancies** also keep history at retired locations. **My property** and **Property incidents** are offered to everyone who may open Inventory. Links are a convenience only: each page keeps its own server-side authorization.
+
+The shell asks modules through three registry names: `WORKSPACE_NAVIGATION` (the navigation of a module's page), `ADMINISTRATION_OFFERED` (whether the user may configure the module) and `ADMINISTRATION_PAGES` (its groups on the Administration page). If the lookup fails, the links are left out; the Administration page says so.
 
 ## Roles and enforcement
 

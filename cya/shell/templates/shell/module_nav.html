@@ -1,0 +1,16 @@
+{# A module's own navigation (issue #789): its workspaces, then the pages of the current one. #}
+<nav class="module-nav" aria-label="{{ nav.label }}">
+  <ul class="module-nav-row">
+  {% for item in nav.workspaces %}
+    <li><a href="{{ item.url }}"{% if item.exact %} aria-current="page"{% elif item.current %} aria-current="true"{% endif %}>{{ item.label }}</a></li>
+  {% endfor %}
+  </ul>
+  {% if nav.pages %}
+  <ul class="module-nav-row module-nav-pages">
+  {% for item in nav.pages %}
+    <li><a href="{{ item.url }}"{% if item.exact %} aria-current="page"{% elif item.current %} aria-current="true"{% endif %}>{{ item.label }}</a></li>
+  {% endfor %}
+  {% if nav.settings %}<li class="module-nav-settings"><a href="{{ nav.settings.url }}">Settings: {{ nav.settings.label }}</a></li>{% endif %}
+  </ul>
+  {% endif %}
+</nav>

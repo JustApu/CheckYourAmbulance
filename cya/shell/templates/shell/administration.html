@@ -1,5 +1,6 @@
 {% extends "shell/base.html" %}
 {% block content %}
+{% if unavailable %}<p class="banner banner-error" role="alert">Some administration pages could not be listed. Reload the page to try again.</p>{% endif %}
 {% for group in groups %}
 <section class="admin-group" aria-labelledby="admin-group-{{ group.key }}">
   <h2 id="admin-group-{{ group.key }}">{{ group.label }}</h2>

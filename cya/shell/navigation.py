@@ -135,15 +135,31 @@ def _owns(paths, path):
     return any(path == prefix if prefix == "/" else path.startswith(prefix) for prefix in paths)
 
 
-def _has_root_inventory_access(user):
-    try:
-        from cya.routing.registries import registered_objects
+def module_administration_offered(user):
+    """Whether a module lets the user configure it without an administration role (issue #789)."""
+    from cya.routing.registries import registered_objects
 
-        _key, effective_access = registered_objects("NAVIGATION_ACCESS")[0]
-        return effective_access(user=user, permission="manage_access", location_id=None).allowed
+    try:
+        return any(offered(user) for _key, offered in registered_objects("ADMINISTRATION_OFFERED"))
     except Exception as exc:
-        logger.error("Inventory access navigation unavailable (%s)", type(exc).__name__)
+        logger.error("module administration unavailable (%s)", type(exc).__name__)
         return False
+
+
+def module_navigation(user, url_name):
+    """The navigation of the module page ``url_name``, from the module that owns it, or None."""
+    from cya.routing.registries import registered_objects
+
+    if user is None or not url_name:
+        return None
+    try:
+        for _key, build in registered_objects("WORKSPACE_NAVIGATION"):
+            found = build(user, url_name)
+            if found:
+                return found
+    except Exception as exc:
+        logger.error("module navigation unavailable (%s)", type(exc).__name__)
+    return None
 
 
 # Keyboard shortcuts (issue #194): "G" then this letter goes to the place. Letters are unique.
@@ -157,21 +173,23 @@ SHORTCUTS = {
 }
 
 
-def app_navigation(user, path):
-    """Tabs and More entries; custom-only roles expose Inventory navigation only."""
+def app_navigation(user, path, *, administering=False):
+    """Tabs and More entries; custom-only roles expose Inventory navigation only.
+
+    ``administering`` marks a module's configuration page, which belongs to Administration.
+    """
     roles = roles_for(user)
     tabs = [tab for tab in TABS if tab.roles & roles and route_available(tab.url_name)]
     if has_custom_inventory_role(user) and route_available("inventory-home"):
         inventory_tab = next(tab for tab in TABS if tab.key == "inventory")
         if inventory_tab not in tabs:
             tabs.append(inventory_tab)
-    inventory_access_only = not route_available("inventory-home") and _has_root_inventory_access(
-        user
-    )
-    if not tabs and not inventory_access_only:
+    agency_administration = bool(section_by_key("administration").roles & roles)
+    offers_administration = agency_administration or module_administration_offered(user)
+    if not tabs and not offers_administration:
         return None
     more = []
-    if section_by_key("administration").roles & roles:
+    if offers_administration:
         more.append(
             {
                 "key": "administration",
@@ -179,18 +197,8 @@ def app_navigation(user, path):
                 "shortcut": SHORTCUTS["administration"],
                 "icon": "administration",
                 "url": reverse("administration"),
-                "current": _owns(("/administration/",), path),
-            }
-        )
-    if inventory_access_only:
-        more.append(
-            {
-                "key": "inventory-access",
-                "label": "Inventory access",
-                "shortcut": None,
-                "icon": "administration",
-                "url": reverse("inventory-access"),
-                "current": _owns(("/inventory/access/",), path),
+                "current": administering or _owns(("/administration/",), path),
+                "agency": agency_administration,
             }
         )
     # Issue #539 (TEN-16): every signed-in role can write to CheckYour. During view-as access the
@@ -213,7 +221,7 @@ def app_navigation(user, path):
                 "shortcut": SHORTCUTS.get(tab.key),
                 "icon": tab.icon,
                 "url": reverse(tab.url_name),
-                "current": _owns(tab.paths, path),
+                "current": not administering and _owns(tab.paths, path),
             }
             for tab in tabs
         ],

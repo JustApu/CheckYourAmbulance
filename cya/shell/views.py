@@ -5,6 +5,9 @@ sign-in, and a signed-in user without a permitted role gets 403 (SPEC 3.2),
 whatever the navigation shows.
 """
 
+import logging
+
+from django.db import DatabaseError
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
@@ -14,7 +17,10 @@ from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, get_backend
 from cya.authorization.guard import AuditUnavailable, Denial, PermissionDenied, record_denial
 from cya.authorization.policy import permitted
+from cya.routing.registries import registered_objects
 from cya.shell import navigation
+
+logger = logging.getLogger(__name__)
 
 
 def deny_section(request, user, roles, action):
@@ -222,6 +228,18 @@ def administration_link_names(user, roles):
     }
 
 
+def _module_administration(user):
+    """The configuration pages of the modules, and whether they could not be read (issue #789)."""
+    groups = []
+    try:
+        for _key, pages in registered_objects("ADMINISTRATION_PAGES"):
+            groups.extend(pages(user))
+    except (AuthorizationUnavailable, DatabaseError, ValueError) as exc:
+        logger.error("module administration unavailable (%s)", type(exc).__name__)
+        return [], True
+    return groups, False
+
+
 @never_cache
 @require_GET
 def administration(request):
@@ -230,7 +248,8 @@ def administration(request):
         return sign_in_redirect(request)
     section = navigation.section_by_key("administration")
     roles = navigation.roles_for(user)
-    if not section.roles & roles:
+    module_groups, unavailable = _module_administration(user)
+    if not section.roles & roles and not module_groups:
         return deny_section(request, user, roles, "VIEW_ADMINISTRATION")
     allowed = administration_link_names(user, roles)
     links = {
@@ -247,8 +266,12 @@ def administration(request):
         }
         for key, label, summary, names in ADMINISTRATION_GROUPS
     ]
-    groups = [group for group in groups if group["links"]]
-    return render(request, "shell/administration.html", {"title": section.label, "groups": groups})
+    groups = [group for group in groups if group["links"]] + module_groups
+    return render(
+        request,
+        "shell/administration.html",
+        {"title": section.label, "groups": groups, "unavailable": unavailable},
+    )
 
 
 @never_cache

@@ -89,19 +89,14 @@ class LocationManagementViewTests(AgencyCase):
         self.assertEqual(response.status_code, 200)
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
-    def test_visible_in_inventory_navigation(self):
-        """The location management link appears in Inventory navigation for authorized users."""
-        response = self.client_get(self.admin, reverse("inventory-home"))
-        self.assertEqual(response.status_code, 200)
+    def test_listed_under_administration_for_those_who_may_use_it(self):
+        response = self.client_get(self.admin, reverse("administration"))
+        self.assertContains(response, "Storage locations")
+        self.assertContains(response, reverse("location-manage"))
 
-        # Check that the location management link is present
-        content = response.content.decode("utf-8")
-        self.assertIn("Storage locations", content)
-        self.assertIn(reverse("location-manage"), content)
-
-        response = self.client_get(self.crew, reverse("inventory-home"))
-        self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, reverse("location-manage"))
+        response = self.client_get(self.crew, reverse("administration"))
+        self.assertEqual(response.status_code, 403)
+        self.assertNotContains(response, reverse("location-manage"), status_code=403)
 
     @override_settings(NUKE_EVERYTHING_ON_SETUP=False)
     def test_unsubscribed_inventory_route_returns_not_found(self):
