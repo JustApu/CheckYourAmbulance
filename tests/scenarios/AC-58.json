@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "AC-58",
+  "criterion": "AC-58",
+  "requirements": [
+    "MAZ-1",
+    "MAZ-2",
+    "MAZ-3",
+    "MAZ-4",
+    "MAZ-5"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "an agency with both maintenance modules and the starting grants",
+    "a user without costs, and a custom role with only record work for equipment"
+  ],
+  "when": [
+    "a Vehicle Officer and a Supervisor open pages and submit commands of both modules",
+    "the user without costs opens every page, search, email, report and export",
+    "the custom role holder acts on a vehicle and on an asset",
+    "a change would leave a module with no active user holding every group"
+  ],
+  "then": [
+    "the Vehicle Officer records work and changes rules for vehicles and sees no cost, contract or equipment page; the Supervisor sees both due lists and cannot record work",
+    "no amount and no invoice is shown",
+    "the vehicle action is refused and audited, and the asset work is recorded",
+    "the change is refused"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 19.0.0 (issue #802). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

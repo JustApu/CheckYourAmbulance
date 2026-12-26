@@ -60,6 +60,12 @@ Authoritative mappings: `contracts/step-catalog.json` (`cases[*].requirements`);
 | AC-54 | [AC-54.json](scenarios/AC-54.json) | EXW-1, EXW-2, EXW-3, EXW-4, EXW-5, AEX-1, AEX-2, AEX-3, AEX-4 | Partly covered by direct tests in `cya/seals/tests/test_expiry.py`: the Ambulance checks half of (1) (default 30 and 7, override 14), (2) (warnings with Inventory absent) and (3) (no seal, obligation or readiness change); the Inventory half waits for issue #601; scenario stays symbolic |
 | AC-55 | [AC-55.json](scenarios/AC-55.json) | INT-1, INT-2, INT-3, INT-4 | Covered by direct tests: the mapping half of (1) in `cya/inventory/tests/test_item_catalog_map.py` and `cya/routing/test_modules.py` (with one module no mapping is offered: the page answers 404 and the command is refused); the stock panel half of (1) in `cya/inventory/tests/test_restocking.py` (`VisibilityTests.test_no_panel_with_one_module`, `PanelTests`, `SuggestionTests`) and `cya/inspections/tests/test_deficiency_restocking.py` (the problem page shows the panel only with both modules); the linked withdrawal in `cya/inventory/tests/test_withdrawals.py` (`LinkedWithdrawalTests`, `LinkedPageTests`, `LinkedVariantTests`, `LinkedBoxUnitTests`, `LinkedUnmatchedUnitTests`, `LinkedWithdrawalDatabaseTests`); (2) in `LinkedWithdrawalTests.test_int4_posting_a_linked_withdrawal_leaves_the_problem_unchanged`; scenario stays symbolic |
 | AC-56 | [AC-56.json](scenarios/AC-56.json) | IRP-4, IRP-5, IRP-6 | Symbolic; unimplemented |
+| AC-57 | [AC-57.json](scenarios/AC-57.json) | MNT-7, MNT-8, MNT-9, MNT-10, MNT-11, MNT-12 | Symbolic; unimplemented |
+| AC-58 | [AC-58.json](scenarios/AC-58.json) | MAZ-1, MAZ-2, MAZ-3, MAZ-4, MAZ-5 | Symbolic; unimplemented |
+| AC-59 | [AC-59.json](scenarios/AC-59.json) | MRL-1, MRL-2, MRL-3, MRL-4, MRL-5, MRL-6, MRL-7, MRL-8, MDUE-1, MDUE-2, MDUE-3, MDUE-4, MDUE-5, MDUE-6, MDUE-7, MTR-1, MTR-2, MTR-3 | Symbolic; unimplemented |
+| AC-60 | [AC-60.json](scenarios/AC-60.json) | MWK-1, MWK-2, MWK-3, MWK-4, MWK-5, MWK-6, MWK-7, MCS-1, MCS-2, MCS-3, MVN-1, PHO-11 | Symbolic; unimplemented |
+| AC-61 | [AC-61.json](scenarios/AC-61.json) | EQA-1, EQA-2, EQA-3, EQA-4, EQA-5, EQA-6, EQA-7, EQA-8, PROP-3 | Symbolic; unimplemented |
+| AC-62 | [AC-62.json](scenarios/AC-62.json) | MCO-1, MCO-2, MCO-3, MCO-4, MCO-5, MCO-6, MAL-1, MAL-2, MAL-3, MAL-4 | Symbolic; unimplemented |
 
 ## Supplemental coverage
 
