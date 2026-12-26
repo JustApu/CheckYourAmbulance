@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "id": "AC-57",
+  "criterion": "AC-57",
+  "requirements": [
+    "MNT-7",
+    "MNT-8",
+    "MNT-9",
+    "MNT-10",
+    "MNT-11",
+    "MNT-12"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "an agency with only Vehicle maintenance and an agency with only Equipment maintenance",
+    "agencies with every combination of the four modules",
+    "a problem, an obligation, an operational status and stock in an agency with all modules"
+  ],
+  "when": [
+    "each single-module agency adds subjects, writes rules, records work and reads what is due",
+    "every route, action, command and job of a maintenance module is tried in an agency without it",
+    "every maintenance command is run in the agency with all modules",
+    "a module is ended, time passes, and it is subscribed again"
+  ],
+  "then": [
+    "both work with no checklist, problem, Inventory record or record of the other maintenance module",
+    "each answers 404 or is refused or skipped",
+    "no check, obligation, seal, problem, operational status or stock changes",
+    "the data reads as before and nothing is alerted for the time the module was off"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 19.0.0 (issue #802). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

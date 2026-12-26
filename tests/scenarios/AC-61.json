@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "AC-61",
+  "criterion": "AC-61",
+  "requirements": [
+    "EQA-1",
+    "EQA-2",
+    "EQA-3",
+    "EQA-4",
+    "EQA-5",
+    "EQA-6",
+    "EQA-7",
+    "EQA-8",
+    "PROP-3"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "an asset in Inventory assigned to a person, and an asset added in Equipment maintenance",
+    "an agency that has both modules and later ends Inventory"
+  ],
+  "when": [
+    "each asset is moved from each module",
+    "a user with property manage adds the second asset to Inventory",
+    "Inventory is ended, the assigned asset is moved in Equipment maintenance, and Inventory is subscribed again"
+  ],
+  "then": [
+    "each asset has one place and one history of places; the one in Inventory is moved only by Inventory commands",
+    "it keeps its identity, places and maintenance history, and choosing a different home location records no move",
+    "the person still has it on record and its place is the last recorded",
+    "Equipment maintenance never records a person as having an asset"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 19.0.0 (issue #802). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}
