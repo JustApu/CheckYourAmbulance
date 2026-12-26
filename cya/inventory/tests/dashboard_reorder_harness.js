@@ -102,5 +102,3 @@ assert.equal(rows[1].querySelector('input[type="checkbox"]').checked, false);
 assert.equal(list.children[1].querySelector("input[type=number]").value, "2");
 console.log("dashboard reorder harness passed");
 })().catch(error => { console.error(error); process.exitCode = 1; });
-
-
