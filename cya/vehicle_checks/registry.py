@@ -631,7 +631,9 @@ ROLE_GUARDS = MappingProxyType({})
 # Role bootstrap hooks for the module.
 ROLE_BOOTSTRAP = MappingProxyType({})
 
-# Navigation access ----------------------------------------------------------------------------
+# Navigation -----------------------------------------------------------------------------------
 
-# Navigation access for the module.
-NAVIGATION_ACCESS = MappingProxyType({})
+# The shell itself lists this module's pages.
+WORKSPACE_NAVIGATION = ()
+ADMINISTRATION_OFFERED = ()
+ADMINISTRATION_PAGES = ()

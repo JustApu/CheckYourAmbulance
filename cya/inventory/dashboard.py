@@ -29,19 +29,22 @@ class QuickAction:
     permission: str
 
 
+# In order of everyday use: the first QUICK_ACTIONS_SHOWN a viewer may use are buttons, and the
+# rest are under "More actions".
 QUICK_ACTIONS = (
     QuickAction("Receive stock", "inventory-receipt-new", "can_manage_stock"),
-    QuickAction("Spot count", "inventory-count-spot", "can_count_workflow"),
-    QuickAction("Start a transfer", "inventory-transfer-new", "can_manage_stock"),
     QuickAction("Issue stock", "inventory-withdrawal-new", "can_start_withdrawal"),
+    QuickAction("Start a transfer", "inventory-transfer-new", "can_manage_stock"),
+    QuickAction("Scan a code", "inventory-scan", "can_scan"),
+    QuickAction("Spot count", "inventory-count-spot", "can_count_workflow"),
     QuickAction("Return stock", "inventory-return-new", "can_manage_stock"),
     QuickAction("Record a disposition", "inventory-disposition-new", "can_adjust"),
     QuickAction("Place a hold", "inventory-hold-new", "can_adjust"),
     QuickAction(
         "Start a property audit", "inventory-property-audit-new", "can_use_property_audits"
     ),
-    QuickAction("Scan a code", "inventory-scan", "can_scan"),
 )
+QUICK_ACTIONS_SHOWN = 5
 
 
 # Order is the default order for each viewer. Availability is evaluated on every request from

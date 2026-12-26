@@ -1,0 +1,2 @@
+<th scope="row"><a href="{% url 'inventory-assignment' fact.assignment.pk %}">{% if fact.assignment.asset %}{{ fact.assignment.asset.asset_tag }}, {% endif %}{{ fact.subject.item.name }}{% if fact.subject.variant %}, {{ fact.subject.variant.internal_id }}{% endif %}</a></th>
+<td>{{ fact.holder }}{% if fact.assignment.recipient and not fact.assignment.recipient.active %} (inactive){% endif %}{% if fact.assignment.recipient.external %} (outside the agency){% endif %}</td>

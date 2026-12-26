@@ -24,6 +24,7 @@ from cya.inventory import incident_file_views as inventory_incident_file_views
 from cya.inventory import incident_views as inventory_incident_views
 from cya.inventory import location_management as inventory_location_management
 from cya.inventory import property_audit_views as inventory_property_audit_views
+from cya.inventory import property_search_views as inventory_property_search_views
 from cya.inventory import property_views as inventory_property_views
 from cya.inventory import recall_views as inventory_recall_views
 from cya.inventory import receipt_type_views as inventory_receipt_type_views
@@ -250,6 +251,11 @@ urlpatterns = [
         name="inventory-recipient",
     ),
     path("property/", inventory_property_views.property_list, name="inventory-property"),
+    path(
+        "property/search/",
+        inventory_property_search_views.property_search,
+        name="inventory-property-search",
+    ),
     path(
         "property/<str:asset_id>/",
         inventory_property_views.property_detail,

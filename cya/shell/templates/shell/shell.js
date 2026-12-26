@@ -11,6 +11,13 @@
   window.addEventListener("online", showConnection);
   window.addEventListener("offline", function () { if (banner) { banner.hidden = false; } });
   if (navigator.onLine === false && banner) { banner.hidden = false; }
+  // A module's navigation (issue #789) scrolls sideways on a phone: start with the current place in view.
+  Array.prototype.forEach.call(document.querySelectorAll(".module-nav-row"), function (row) {
+    var current = row.querySelector("[aria-current]");
+    if (current && row.scrollWidth > row.clientWidth) {
+      row.scrollLeft = current.offsetLeft - row.offsetLeft - (row.clientWidth - current.offsetWidth) / 2;
+    }
+  });
   // Navigation (issue #194): a bottom tab bar on phones, a rail on tablets and a sidebar on
   // laptops and desktops. Below 64rem, More (hamburger icon) opens a panel with its places,
   // the theme and Sign out; at 64rem and wider that panel is always shown.

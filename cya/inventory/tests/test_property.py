@@ -15,11 +15,10 @@ from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.inventory import catalog, conditions, incidents, ledger, recipients
+from cya.inventory import catalog, conditions, incidents, ledger, navigation, recipients
 from cya.inventory import property as assets
 from cya.inventory.commands import create_location, retire_location
 from cya.inventory.grants import set_inventory_grant
-from cya.inventory.home_views import home as inventory_home
 from cya.inventory.models import (
     CatalogItem,
     PropertyAsset,
@@ -988,10 +987,8 @@ class PropertyPageTests(PropertyCase):
             ).count(),
             2,
         )
-        home = RequestFactory().get("/inventory/")
-        home.cya_user = self.admin
         with test_agency_modules({INVENTORY}):
-            self.assertContains(inventory_home(home), "/inventory/property/")
+            self.assertIn("inventory-property", navigation.available_links(self.admin))
 
     def test_adding_an_asset_from_the_page_opens_it(self):
         response = self.post(

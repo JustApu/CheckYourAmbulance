@@ -78,6 +78,7 @@ ROUTES = frozenset(
         "inventory-recipient",
         "inventory-property",
         "inventory-property-asset",
+        "inventory-property-search",
         "inventory-recipient-property",
         "inventory-recoveries",
         "inventory-recovery",
@@ -137,6 +138,7 @@ VIEW_AS_READABLE = frozenset(
         # changes are POSTs, refused under view-as by the middleware.
         "inventory-property",
         "inventory-property-asset",
+        "inventory-property-search",
         # Property assignments (SPEC 10.13 PROP-5, PROP-6, issue #613): an assignment shows only
         # where the target user has property at its asset's home or its quantity's source; My
         # property shows only the target user's own assignments; what a recipient has shows only
@@ -286,6 +288,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-recipient",
         "inventory-property",
         "inventory-property-asset",
+        "inventory-property-search",
         "inventory-recipient-property",
         "inventory-recoveries",
         "inventory-recovery",
@@ -673,7 +676,10 @@ ROLE_GUARDS = {
 ROLE_BOOTSTRAP = {
     "inventory_access_grant_definition": "cya.inventory.facade.inventory_access_grant_definition",
 }
-NAVIGATION_ACCESS = "cya.inventory.facade.effective_access"
+# The navigation of the module's own pages, and its pages in the shared Administration (#789).
+WORKSPACE_NAVIGATION = "cya.inventory.facade.workspace_navigation"
+ADMINISTRATION_OFFERED = "cya.inventory.facade.offers_administration"
+ADMINISTRATION_PAGES = "cya.inventory.facade.administration_groups"
 APPS = frozenset({"cya.inventory"})
 # SPEC IRP-1, NOT-6, IAZ-5 (issue #602): core asks the owner of an event whether a held row is still
 # visible to its recipient before a digest includes it.

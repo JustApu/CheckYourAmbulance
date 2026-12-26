@@ -14,6 +14,8 @@
   <select id="stock-expiry" name="expiry">
     <option value=""{% if not expiry_filter %} selected{% endif %}>All expiration dates</option>
     <option value="attention"{% if expiry_filter == "attention" %} selected{% endif %}>Expired or expiring</option>
+    <option value="expired"{% if expiry_filter == "expired" %} selected{% endif %}>Expired</option>
+    <option value="expiring"{% if expiry_filter == "expiring" %} selected{% endif %}>Expiring soon</option>
   </select>
   <label for="stock-quarantine">Location type</label>
   <select id="stock-quarantine" name="quarantine">

@@ -44,7 +44,8 @@ REFUSALS = {
     "THRESHOLD_NOT_SET": "That threshold is already cleared.",
 }
 INVALID_REQUEST = "The request was not valid. Reload the page and try again."
-STATUSES = tuple(thresholds.STATUS_LABELS)
+OUT_OF_STOCK = "OUT_OF_STOCK"
+FILTERS = {OUT_OF_STOCK: "Out of stock", **thresholds.STATUS_LABELS}
 LEVEL_FIELDS = ("minimum", "target", "maximum")
 
 
@@ -153,7 +154,7 @@ def threshold_list(request):
     location_id = _id(request.GET.get("location"))
     item_id = _id(request.GET.get("item"))
     status = request.GET.get("status", "")
-    if status not in STATUSES:
+    if status not in FILTERS:
         status = ""
     try:
         visibility = thresholds.Visibility(user)
@@ -183,7 +184,9 @@ def threshold_list(request):
             states = [state for state in states if str(state.threshold.location_id) == location_id]
         if item_id:
             states = [state for state in states if str(state.threshold.item_id) == item_id]
-        if status:
+        if status == OUT_OF_STOCK:
+            states = [state for state in states if state.usable == 0]
+        elif status:
             states = [state for state in states if state.status == status]
         can_set = thresholds.may_manage_any(user, visibility.access)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
@@ -201,7 +204,7 @@ def threshold_list(request):
             "location_id": location_id,
             "item_id": item_id,
             "status": status,
-            "statuses": thresholds.STATUS_LABELS.items(),
+            "statuses": FILTERS.items(),
             "can_set": can_set,
             "cleared": request.GET.get("cleared"),
         },

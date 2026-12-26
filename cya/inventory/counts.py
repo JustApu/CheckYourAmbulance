@@ -958,6 +958,13 @@ def visible_counts(user, statuses, *, limit=200, show_archived=True):
     return shown[:limit], len(shown) > limit or len(rows) == LIST_SCAN
 
 
+def open_total(user):
+    """How many open counts ``user`` may see, in full."""
+    access = Access(user)
+    rows = InventoryCount.objects.filter(organization_id=user.organization_id, status="OPEN")
+    return sum(may_view(access, row) for row in rows.iterator())
+
+
 def current_lines(lines):
     """The lines not replaced by a later line."""
     replaced = {str(line.replaces_id) for line in lines if line.replaces_id}
@@ -973,6 +980,7 @@ __all__ = [
     "may_manage",
     "may_view",
     "open_count",
+    "open_total",
     "record_event",
     "record_lines",
     "snapshot",
