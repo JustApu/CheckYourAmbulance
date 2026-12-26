@@ -2,6 +2,7 @@
 {% load inventory_labels %}
 {% block page_heading %}<h1>{{ title }}</h1>{% endblock %}
 {% block content %}
+{% include "inventory/_stock_return.html" %}
 {% if ambiguous_targets %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
 {% if saved %}<p class="banner" role="status">{% if saved == "posted" %}The disposition was posted.{% elif saved == "discarded" %}The draft was discarded.{% else %}The disposition was saved.{% endif %}</p>{% endif %}
@@ -26,22 +27,35 @@
   </label></p>
   <p><label>Notes <textarea name="notes" rows="3">{{ header.notes }}</textarea></label></p>
   <h2>Lines</h2>
-  <p>Enter the item, optional variant and unit, quantity and location. To choose groups, enter one <code>balance id quantity</code> per line in the groups box. The groups available for each saved line are listed below it.</p>
+  <p>Choose the item, quantity and location of each line. Empty lines are ignored. When a line is first saved, or changes, its stock groups are filled from the suggestion. Change them to match what is physically disposed of.</p>
   <input type="hidden" name="line_count" value="{{ line_count|default:5 }}">
-  {% for row in rows %}
+  {% for line in rows %}
+  {% with index=forloop.counter0 %}
   <fieldset>
     <legend>Line {{ forloop.counter }}</legend>
-    {% if row.preserved_target_label %}<p>{{ row.preserved_target_label }}</p>{% endif %}
-    <p><label>Item id <input name="line-{{ forloop.counter0 }}-item" value="{{ row.item_id }}"></label>
-       <label>Variant id <input name="line-{{ forloop.counter0 }}-variant" value="{{ row.variant_id }}"></label>
-       <label>Unit id <input name="line-{{ forloop.counter0 }}-unit" value="{{ row.unit_conversion_id }}"></label></p>
-    <p><label>Quantity <input name="line-{{ forloop.counter0 }}-quantity" value="{{ row.quantity }}" inputmode="numeric"></label>
-       <label>Location id <input name="line-{{ forloop.counter0 }}-location" value="{{ row.location_id }}"></label></p>
-    <p><label>Groups (balance id and base-unit quantity, one per line)
-      <textarea name="line-{{ forloop.counter0 }}-picks" rows="3">{{ row.picks }}</textarea>
-    </label></p>
-    {% if row.candidates %}<ul>{% for group in row.candidates %}<li><code>{{ group.balance_id }}</code> — {{ group.label }}</li>{% endfor %}</ul>{% endif %}
+    <p><label for="line-{{ index }}-target">Item</label>
+    <select id="line-{{ index }}-target" name="line-{{ index }}-target"><option value="">Choose an item</option>{% if line.preserved_target_label %}<option value="{{ line.target }}" selected>{{ line.preserved_target_label }}</option>{% endif %}{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="line-{{ index }}-quantity">Quantity</label>
+    <input id="line-{{ index }}-quantity" name="line-{{ index }}-quantity" value="{{ line.quantity }}" inputmode="numeric" size="8">
+    <label for="line-{{ index }}-unit">Unit</label>
+    <select id="line-{{ index }}-unit" name="line-{{ index }}-unit"><option value="">Base unit</option>{% for value, label in units %}<option value="{{ value }}"{% if line.unit_conversion_id == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="line-{{ index }}-location">Location</label>
+    <select id="line-{{ index }}-location" name="line-{{ index }}-location"><option value="">Choose a location</option>{% for value, label in locations %}<option value="{{ value }}"{% if line.location_id == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    {% if not line.basis %}{% include "inventory/_chosen_group.html" %}{% endif %}
+    {% if line.basis %}
+    <input type="hidden" name="line-{{ index }}-basis" value="{{ line.basis }}"><input type="hidden" name="line-{{ index }}-pick_count" value="{{ line.candidates|length }}">
+    <fieldset><legend>Stock groups of line {{ forloop.counter }}</legend>
+    <p class="hint" id="line-{{ index }}-picks-hint">Quantities are in the base unit. Leave a group empty to take none of it.</p>
+    {% for group in line.candidates %}
+    <p><input type="hidden" name="line-{{ index }}-pick-{{ forloop.counter0 }}-balance" value="{{ group.balance_id }}">
+    <label for="line-{{ index }}-pick-{{ forloop.counter0 }}-quantity">{{ group.label }}</label>
+    <input id="line-{{ index }}-pick-{{ forloop.counter0 }}-quantity" name="line-{{ index }}-pick-{{ forloop.counter0 }}-quantity" inputmode="numeric" size="6" value="{{ group.taken }}" aria-describedby="line-{{ index }}-picks-hint"></p>
+    {% endfor %}
+    <p><input id="line-{{ index }}-resuggest" name="line-{{ index }}-resuggest" type="checkbox" value="1"> <label for="line-{{ index }}-resuggest">Use the suggestion again when saving</label></p>
+    </fieldset>
+    {% endif %}
   </fieldset>
+  {% endwith %}
   {% endfor %}
   {% if row %}{% include "inventory/effective_fields.html" with prefix="disposition-post" own_reason=True %}{% endif %}
   <p><button type="submit" name="action" value="save">Save draft</button>

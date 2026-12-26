@@ -11,12 +11,14 @@ stock permission see item names without catalog access. "No stock" always means 
 locations the viewer may see.
 """
 
+from collections import namedtuple
 from dataclasses import dataclass, field, fields
 from urllib.parse import urlencode
 
 from django.db.models import F, Q
 from django.db.models.functions import Lower
 from django.urls import reverse
+from django.utils.text import slugify
 
 from cya.inventory import stock, thresholds
 from cya.inventory.models import CatalogItem, StorageLocation
@@ -99,6 +101,8 @@ class ItemRow:
     location_count: int = 0
     warnings: tuple = ()
     thresholds: tuple = ()
+    actions: tuple = ()
+    key: str = ""  # names the row on the page, to open it again later
 
     @property
     def hidden_groups(self):
@@ -108,6 +112,7 @@ class ItemRow:
 @dataclass
 class Section:
     label: str
+    key: str = ""
     items: list = field(default_factory=list)
 
 
@@ -269,7 +274,7 @@ def _by_category(user, filters, rows, items, today, access):
     for item, row in zip(ordered, _rows(user, units, today, access), strict=True):
         label = item.category or "Uncategorized"
         if not sections or sections[-1].label != label:
-            sections.append(Section(label))
+            sections.append(Section(label, slugify(label) or "section"))
         sections[-1].items.append(row)
     return Page(sections, count, number, pages)
 
@@ -296,8 +301,9 @@ def _by_location(user, filters, rows, today, access):
     for (_item, balances), row in zip(units, _rows(user, units, today, access), strict=True):
         location = balances[0].location
         if location.pk != last:
-            sections.append(Section(location.name))
+            sections.append(Section(location.name, str(location.pk)))
             last = location.pk
+        row.key = f"{location.pk}-{row.item.pk}"
         sections[-1].items.append(row)
     return Page(sections, count, number, pages)
 
@@ -366,6 +372,8 @@ def _row(item, groups, states, access):
         location_count=len({group.location.pk for group in groups}),
         warnings=tuple(warnings),
         thresholds=tuple(states),
+        actions=() if groups else tuple(item_actions(access, item)),
+        key=str(item.pk),
     )
 
 
@@ -380,38 +388,70 @@ def _here(group, states):
     ]
 
 
-# What may be done with one stock group: the page it starts on and the permission it needs there.
+# What may be done with one stock group: its name, the page it starts on, the permission it needs
+# there, and when it is left out. Each page still decides for itself what is allowed.
+Action = namedtuple("Action", "label url")
+_USABLE, _LOT, _CONSUMABLE, _RETURNABLE = "usable", "lot", "CONSUMABLE", "RETURNABLE"
 _ACTIONS = (
-    ("Issue", "inventory-withdrawal-new", "withdraw"),
-    ("Transfer", "inventory-transfer-new", "manage_stock"),
-    ("Dispose", "inventory-disposition-new", "adjust"),
-    ("Hold", "inventory-hold-new", "adjust"),
+    ("Issue", "inventory-withdrawal-new", "withdraw", {_USABLE, _CONSUMABLE}),
+    # A returnable item is assigned to someone who must give it back, not used up (PROP-1).
+    ("Assign", "inventory-property", "property", {_USABLE, _RETURNABLE}),
+    ("Transfer", "inventory-transfer-new", "manage_stock", {_USABLE}),
+    ("Receive more", "inventory-receipt-new", "manage_stock", set()),
+    ("Return", "inventory-return-new", "manage_stock", {_CONSUMABLE}),
+    ("Dispose", "inventory-disposition-new", "adjust", set()),
+    ("Count", "inventory-count-spot", "manage_stock", set()),
+    ("Hold", "inventory-hold-new", "adjust", set()),
+    ("Label", "inventory-labels", "view_stock", set()),
+    ("Lot history", "inventory-recall", "view_stock", {_LOT}),
 )
 
 
 def actions(access, group):
-    """``(label, address)`` of what the viewer may start with ``group``.
+    """What the viewer may start with ``group``, in the order of _ACTIONS.
 
     The address names the exact item, variant, location and stock group, for the page to start
-    from. The page still decides for itself what is allowed. Stock that is not usable is not
-    issued or transferred for use (LOT-3, LOT-4).
+    from. Stock that is not usable is not issued, assigned or transferred for use (LOT-3, LOT-4).
     """
     location = group.location
     if location.state != "ACTIVE" or location.kind == "IN_TRANSIT":
         return []
-    context = {"target": str(group.item.pk), "source": str(location.pk), "group": group.balance_id}
-    if group.variant is not None:
-        context["target"] += f"/{group.variant.pk}"
-    query = urlencode(context)
+    holds_true = {group.item.tracking_mode}
+    if group.available_quantity:
+        holds_true.add(_USABLE)
+    if group.lot:
+        holds_true.add(_LOT)
     return [
-        (label, f"{reverse(name)}?{query}")
-        for label, name, permission in _ACTIONS
-        if access.may(permission, location.pk)
-        and (group.available_quantity or name not in _FOR_USE)
+        Action(label, f"{reverse(name)}?{urlencode(_context(name, group))}")
+        for label, name, permission, needs in _ACTIONS
+        if needs <= holds_true and access.may(permission, location.pk)
     ]
 
 
-_FOR_USE = frozenset({"inventory-withdrawal-new", "inventory-transfer-new"})
+def _context(name, group):
+    item_id, location_id = str(group.item.pk), str(group.location.pk)
+    variant_id = str(group.variant.pk) if group.variant is not None else ""
+    target = f"{item_id}/{variant_id}" if variant_id else item_id
+    lot = {"lot": group.lot, "expiry": group.expiry.isoformat() if group.expiry else ""}
+    if name == "inventory-labels":
+        found = {"kind": "STOCK_GROUP", "item": item_id, "variant": variant_id}
+        found |= {"location": location_id, **lot}
+    elif name == "inventory-recall":
+        found = {"item_id": item_id, "variant_id": variant_id, **lot}
+    elif name == "inventory-property":
+        found = {"item": target, "source": location_id}
+    else:
+        found = {"target": target, "source": location_id, "group": group.balance_id}
+    return {key: value for key, value in found.items() if value}
+
+
+def item_actions(access, item):
+    """What the viewer may start with an item that has no stock to choose from."""
+    if not item.active or not access.anywhere("manage_stock"):
+        return []
+    return [
+        Action("Receive", f"{reverse('inventory-receipt-new')}?{urlencode({'target': item.pk})}")
+    ]
 
 
 def locations(user):

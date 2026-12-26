@@ -36,7 +36,16 @@ from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
-from cya.inventory import allocation, backdating_entry, ledger, scanning, stock, transfers, units
+from cya.inventory import (
+    allocation,
+    backdating_entry,
+    ledger,
+    scanning,
+    stock,
+    stock_context,
+    transfers,
+    units,
+)
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.item_labels import (
     ItemChoice,
@@ -410,6 +419,7 @@ def _posted_rows(post):
         row = {
             field: post.get(prefix + field, "") for field in ("target", "quantity", "unit", "basis")
         }
+        row.update(stock_context.posted_group(post, prefix))
         row["resuggest"] = post.get(prefix + "resuggest") == "1"
         row["add_group"] = post.get(prefix + "add_group", "")
         row["add_quantity"] = post.get(prefix + "add_quantity", "")
@@ -520,7 +530,9 @@ def _line_values(user, header, rows, as_of=None):
                 )
             line["picks"] = picks
         else:
-            line["picks"] = _suggested_picks(user, header, line, as_of)
+            line["picks"] = stock_context.chosen_picks(user, line, row, source)
+            if line["picks"] is None:
+                line["picks"] = _suggested_picks(user, header, line, as_of)
         lines.append(line)
     return lines
 
@@ -577,6 +589,13 @@ def _prefill(query):
     return header, _blank_rows(rows, EMPTY_ROWS - len(rows))
 
 
+def _started_rows(started, rows):
+    """``rows`` with the first filled with what the user chose on the stock page (issue #796)."""
+    if not started.item_id:
+        return rows
+    return [{**_blank(), "target": started.target, **started.group_fields()}, *rows[1:]]
+
+
 def _group_text(lot, expiry):
     return f"Lot {lot or 'none'}, expires {expiry.isoformat() if expiry else 'unknown'}"
 
@@ -587,6 +606,7 @@ def _decorate(user, access, header, rows, base_units, as_of=None):
 
     Only groups at a location where the user may view stock are described (IAZ-5).
     """
+    stock_context.describe_groups(user, rows)
     source = header.get("source_location_id") or ""
     destination = header.get("destination_location_id") or ""
     ids = set()
@@ -774,6 +794,12 @@ def transfer_new(request):
                     status = refused
     else:
         header, rows = _prefill(request.GET)
+        if not request.GET.get("quantity"):
+            try:
+                rows = _started_rows(stock_context.from_query(user, request.GET), rows)
+            except (DatabaseError, AuthorizationUnavailable, ValueError):
+                logger.error("transfer form unavailable")
+                return _unavailable(request, "inventory/transfer.html")
     fields = request.POST if request.method == "POST" else request.GET
     try:
         editor = _editor(user, access, header, rows, as_of=backdating_entry.shown_as_of(fields))

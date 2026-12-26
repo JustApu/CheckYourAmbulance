@@ -2,6 +2,7 @@
 {% load inventory_labels %}
 {% load station_time %}
 {% block content %}
+{% include "inventory/_stock_return.html" %}
 {% if ambiguous_targets %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if message %}<p class="banner" role="status">{{ message }}</p>{% endif %}
@@ -140,6 +141,12 @@
         <td><label class="visually-hidden" for="line-{{ index }}-unit">Unit, row {{ number }}</label>
           <select id="line-{{ index }}-unit" name="line-{{ index }}-unit"><option value="">Base unit</option>{% for value, label in units %}<option value="{{ value }}"{% if line.unit == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
       </tr>
+      {% if line.group and not line.basis %}
+      <tr>
+        <td></td>
+        <td colspan="3">{% include "inventory/_chosen_group.html" %}</td>
+      </tr>
+      {% endif %}
       {% if line.basis %}
       <tr>
         <td></td>

@@ -34,7 +34,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import counts, reconciliation, stock
+from cya.inventory import counts, reconciliation, stock, stock_context
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.item_labels import ItemChoice, item_label, safe_choice_options
 from cya.inventory.models import (
@@ -449,6 +449,14 @@ def spot_new(request):
                 return HttpResponseRedirect(target + "?saved=spot")
             status = refused
     try:
+        if request.method != "POST":
+            started = stock_context.from_query(user, request.GET)
+            form = {
+                "location_id": started.location_id,
+                "target": started.target,
+                "lot": started.lot,
+                "expiry": started.expiry,
+            }
         targets, ambiguous_targets = _targets(user)
         choices = {
             "locations": _countable_locations(user, access),

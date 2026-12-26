@@ -1,6 +1,7 @@
 {% extends "shell/base.html" %}
 {% load station_time %}
 {% block content %}
+{% include "inventory/_stock_return.html" %}
 {% if ambiguous_targets %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if saved == "opened" %}<p class="banner" role="status">The count session is open.</p>

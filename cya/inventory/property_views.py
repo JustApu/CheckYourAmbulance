@@ -307,6 +307,7 @@ def property_list(request):
         # sent (PROP-13, issue #618).
         form = {
             "item": request.GET.get("item", ""),
+            "source_location_id": request.GET.get("source", ""),
             "quantity": request.GET.get("quantity", ""),
             "recipient_id": request.GET.get("recipient", ""),
         }

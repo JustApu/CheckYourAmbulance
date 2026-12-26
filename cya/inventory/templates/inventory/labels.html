@@ -11,6 +11,7 @@
 }
 </style>{% endblock %}
 {% block content %}
+{% include "inventory/_stock_return.html" %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p>A label carries a short code that names one item, variant, packaging unit, storage location or stock group. Labels are optional; a code is never reassigned, so a printed label always names the same record.</p>

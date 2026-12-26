@@ -2,6 +2,7 @@
 {% load inventory_labels %}
 {% load station_time %}
 {% block content %}
+{% include "inventory/_stock_return.html" %}
 {% if ambiguous_targets %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if message %}<p class="banner" role="status">{{ message }}</p>{% endif %}
@@ -149,6 +150,12 @@
       <tr>
         <td></td>
         <td colspan="4"><p class="hint" id="line-{{ index }}-seed">Not saved yet: started from the problem's mapped item {{ line.mapped }}.{% if line.suggestion %} {{ line.suggestion }}, in the inspection item's unit.{% endif %} Enter the quantity actually taken{% if line.choices %}, choose the variant{% endif %} and save.</p></td>
+      </tr>
+      {% endif %}
+      {% if line.group and not line.basis %}
+      <tr>
+        <td></td>
+        <td colspan="4">{% include "inventory/_chosen_group.html" %}</td>
       </tr>
       {% endif %}
       {% if line.basis %}

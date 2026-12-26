@@ -30,7 +30,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import backdating_entry, returns, stock, transfers, withdrawals
+from cya.inventory import backdating_entry, returns, stock, stock_context, transfers, withdrawals
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.item_labels import item_label
 from cya.inventory.models import (
@@ -533,6 +533,18 @@ def return_new(request):
     else:
         header = {"source": "AMBULANCE", "withdrawal_id": ""}
         rows = [_blank() for _ in range(EMPTY_ROWS)]
+        try:
+            started = stock_context.from_query(user, request.GET)
+        except (DatabaseError, AuthorizationUnavailable, ValueError):
+            logger.error("return form unavailable")
+            return _unavailable(request, "inventory/return.html")
+        if started.item_id:
+            rows[0].update(
+                target=started.target,
+                location=started.location_id,
+                lot=started.lot,
+                expiry=started.expiry,
+            )
     try:
         choices = _choices_for(user, access, withdrawal)
         if rows is None:

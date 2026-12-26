@@ -2,6 +2,7 @@
 {% load inventory_labels %}
 {% block page_heading %}<h1>Place a stock hold</h1>{% endblock %}
 {% block content %}
+{% include "inventory/_stock_return.html" %}
 {% if ambiguous_choices %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
 {% if saved %}<p class="banner" role="status">The hold was placed.</p>{% endif %}

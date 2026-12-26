@@ -3,6 +3,7 @@
 {% load station_time %}
 {% block page_heading %}<h1>Recall trace</h1>{% endblock %}
 {% block content %}
+{% include "inventory/_stock_return.html" %}
 {% if ambiguous_choices %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
 <section class="panel" aria-labelledby="recall-title">

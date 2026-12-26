@@ -56,13 +56,14 @@
 </form>
 {% if item %}<p>Showing {{ item|inventory_label }} only. <a href="{{ without_item_url }}">Show all items</a></p>{% endif %}
 {% if by_category_only %}<p>Items without stock have no location, so this list is grouped by category.</p>{% endif %}
+<div data-stock-page>
 {% if page %}
 <p role="status">{{ page.count }} {% if filters.view == "location" %}item{{ page.count|pluralize }}, counted once at each location{% else %}item{{ page.count|pluralize }}{% endif %}{% if page.pages > 1 %}. Page {{ page.number }} of {{ page.pages }}{% endif %}.</p>
 {% for section in page.sections %}
-<details class="stock-section panel" open>
+<details class="stock-section panel" id="section-{{ section.key }}-{{ forloop.counter }}" open>
   <summary><h2>{{ section.label }}</h2></summary>
   {% for row in section.items %}
-  <details class="stock-item"{% if page.count == 1 %} open{% endif %}>
+  <details class="stock-item" id="stock-{{ row.key }}"{% if page.count == 1 %} open{% endif %}>
     <summary>
       <span class="stock-item-name">{{ row.item|inventory_label }}</span>
       <span class="stock-item-figure tabular">{{ row.usable }} usable of {{ row.total }} {{ row.item.base_unit }} in stock</span>
@@ -73,6 +74,7 @@
     {% if row.thresholds %}
     <p>Thresholds: {% for state in row.thresholds %}<a href="{% url 'inventory-threshold' state.threshold.pk %}">{% if state.threshold.location %}{{ state.threshold.location.name }}{% if state.threshold.scope == "SUBTREE" %} and beneath{% endif %}{% else %}Whole agency{% endif %}{% if state.threshold.variant %} ({{ state.threshold.variant|inventory_label }}){% endif %}: {{ state.status_label }}</a>{% if not forloop.last %}; {% endif %}{% endfor %}</p>
     {% endif %}
+    {% if row.actions %}<p>{% for action in row.actions %}<a class="button" data-stock-action href="{{ action.url }}" aria-label="{{ action.label }} {{ row.item.name }}">{{ action.label }}</a>{% endfor %}</p>{% endif %}
     {% for variant in row.variants %}
     {% if variant.variant %}<h3>{{ variant.variant|inventory_label }}</h3>{% endif %}
     <div class="table-scroll" tabindex="0" role="region" aria-label="Stock of {% if variant.variant %}{{ variant.variant|inventory_label }}{% else %}{{ row.item|inventory_label }}{% endif %}">
@@ -88,7 +90,7 @@
         <td class="stock-number tabular">{{ group.quantity }} {{ row.item.base_unit }}</td>
         <td>{% if group.usable %}Usable{% elif group.available_quantity %}{{ group.available_quantity }} of {{ group.quantity }} usable ({{ group.held_quantity }} held){% else %}Not usable: {{ group.reason_labels|join:", " }}{% endif %}{% if group.warning_days %}; expiring within {{ group.warning_days }} day{{ group.warning_days|pluralize }}{% endif %}</td>
         <td>{% for state in here %}<a href="{% url 'inventory-threshold' state.threshold.pk %}">{% if state.threshold.variant %}Variant{% else %}Whole item{% endif %}: {{ state.status_label }}</a>{% if not forloop.last %}; {% endif %}{% empty %}None{% endfor %}</td>
-        <td>{% for label, url in actions %}<a href="{{ url }}" aria-label="{{ label }} {{ row.item.name }} from {{ group.location.name }}{% if group.lot %}, lot {{ group.lot }}{% endif %}">{{ label }}</a>{% if not forloop.last %} {% endif %}{% empty %}None{% endfor %}</td>
+        <td>{% include "inventory/_stock_actions.html" %}</td>
       </tr>
       {% endfor %}
       </tbody>
@@ -104,5 +106,7 @@
 {% endfor %}
 {% if previous_url or next_url %}<nav aria-label="Stock pages"><p>{% if previous_url %}<a class="button" rel="prev" href="{{ previous_url }}">Previous page</a>{% endif %} {% if next_url %}<a class="button" rel="next" href="{{ next_url }}">Next page</a>{% endif %}</p></nav>{% endif %}
 {% endif %}
+</div>
 {% endif %}
 {% endblock %}
+{% block scripts %}<script>{% include "inventory/stock_return.js" %}</script>{% endblock %}

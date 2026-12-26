@@ -46,6 +46,7 @@ from cya.inventory import (
     restocking,
     scanning,
     stock,
+    stock_context,
     units,
     withdrawals,
 )
@@ -452,6 +453,7 @@ def _posted_rows(post):
             field: post.get(prefix + field, "")
             for field in ("target", "quantity", "unit", "location", "basis")
         }
+        row.update(stock_context.posted_group(post, prefix))
         row["resuggest"] = post.get(prefix + "resuggest") == "1"
         row["add_group"] = post.get(prefix + "add_group", "")
         row["add_quantity"] = post.get(prefix + "add_quantity", "")
@@ -544,7 +546,9 @@ def _line_values(user, rows, as_of=None):
                 )
             line["picks"] = picks
         else:
-            line["picks"] = _suggested_picks(user, line, as_of)
+            line["picks"] = stock_context.chosen_picks(user, line, row, line["location_id"])
+            if line["picks"] is None:
+                line["picks"] = _suggested_picks(user, line, as_of)
         lines.append(line)
     return lines
 
@@ -572,6 +576,14 @@ def _blank_rows(rows, count):
     return [*rows, *(_blank() for _ in range(count))]
 
 
+def _started_rows(started):
+    """Empty rows, the first filled with what the user chose on the stock page (issue #796)."""
+    if not started.item_id:
+        return _blank_rows([], EMPTY_ROWS)
+    row = {**_blank(), "target": started.target, "location": started.location_id}
+    return _blank_rows([{**row, **started.group_fields()}], EMPTY_ROWS - 1)
+
+
 def _group_text(lot, expiry):
     return f"Lot {lot or 'none'}, expires {expiry.isoformat() if expiry else 'unknown'}"
 
@@ -582,6 +594,7 @@ def _decorate(user, access, rows, base_units, as_of=None):
 
     Only groups at a location where the user may view stock are described (IAZ-5).
     """
+    stock_context.describe_groups(user, rows)
     ids = set()
     for row in rows:
         for pick in row["picks"]:
@@ -822,7 +835,11 @@ def withdrawal_new(request):
                 status = refused
     else:
         header = {"destination": "AMBULANCE"}
-        rows = _blank_rows([], EMPTY_ROWS)
+        try:
+            rows = _started_rows(stock_context.from_query(user, request.GET))
+        except (DatabaseError, AuthorizationUnavailable, ValueError):
+            logger.error("withdrawal form unavailable")
+            return _unavailable(request, "inventory/withdrawal.html")
     fields = request.POST if request.method == "POST" else request.GET
     try:
         editor = _editor(user, access, header, rows, as_of=backdating_entry.shown_as_of(fields))

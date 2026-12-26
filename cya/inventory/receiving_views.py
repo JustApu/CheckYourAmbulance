@@ -30,7 +30,14 @@ from cya.accounts.models import User
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import backdating_entry, receipt_types, receiving, stock, suppliers
+from cya.inventory import (
+    backdating_entry,
+    receipt_types,
+    receiving,
+    stock,
+    stock_context,
+    suppliers,
+)
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.item_labels import (
     ItemChoice,
@@ -473,6 +480,14 @@ def receipt_new(request):
             "receiver_id": str(user.pk),
         }
         rows = _blank_rows([], EMPTY_ROWS, access)
+        try:
+            started = stock_context.from_query(user, request.GET)
+        except (DatabaseError, AuthorizationUnavailable, ValueError):
+            logger.error("receipt form unavailable")
+            return _unavailable(request, "inventory/receipt.html")
+        if started.item_id:
+            # What arrives now may be another lot, so only the item and place are filled in.
+            rows[0].update(target=started.target, location=started.location_id)
     try:
         editor = _editor(user, access, header, rows)
         if not header.get("receipt_type") and editor["receipt_types"]:
