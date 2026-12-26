@@ -226,20 +226,24 @@ class WithdrawalActivityTests(FeedMixin, WithdrawalCase):
         self.withdraw(self.wline(1, [self.pick(group, 1)]))
         self.wdraft([self.wline(1, [self.pick(group, 1)])])
         event = AuditEvent.objects.get(action="INVENTORY_WITHDRAWAL_POST")
-        for job_key, service in (("synthetic-job", "synthetic-worker"), (None, "synthetic-worker")):
+        # A task that moved or held stock is stock work; a housekeeping job is not.
+        for action in ("STOCK_HOLD_PLACE", "INVENTORY_SYNTHETIC_JOB"):
             AuditEvent.objects.create(
                 organization=self.org,
                 request_attempt_id=uuid4(),
                 correlation_id=uuid4(),
-                service_identity=service,
-                job_key=job_key,
-                action="STOCK_HOLD_PLACE",
+                service_identity="synthetic.worker",
+                job_key="synthetic-job",
+                action=action,
                 recorded_at=event.recorded_at - timedelta(minutes=1),
                 outcome="SUCCEEDED",
                 new_snapshot=snapshot(location_id=self.shelf),
             )
         found = activity_feed.preview(self.admin).events
         self.assertEqual(found[1].actor, "Automated task")
+        everything = [event.description for event in activity_feed.page(self.admin).events]
+        self.assertIn("Withdrawal draft started", everything)
+        self.assertEqual(everything.count(activity_feed.UNKNOWN_ACTION), 1)
         self.assertEqual(
             [event.description for event in found],
             ["Stock issued for training", "Stock put on hold"],

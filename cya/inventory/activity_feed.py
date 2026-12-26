@@ -57,6 +57,18 @@ ACTION_LABELS = {
     "STOCK_HOLD_PLACE": "Stock put on hold",
     "STOCK_HOLD_RELEASE": "Stock hold released",
 }
+# Work on a document before it moves any stock: on the full page, not on the dashboard.
+DRAFT_LABELS = {
+    f"INVENTORY_{code}_{verb}": f"{name} draft {done}"
+    for code, name in (
+        ("RECEIPT", "Receipt"),
+        ("WITHDRAWAL", "Withdrawal"),
+        ("TRANSFER", "Transfer"),
+        ("DISPOSITION", "Disposition"),
+    )
+    for verb, done in (("CREATE", "started"), ("UPDATE", "changed"), ("DISCARD", "discarded"))
+}
+LABELS = ACTION_LABELS | DRAFT_LABELS
 UNKNOWN_ACTION = "Inventory activity recorded"
 RESULT_LABELS = {
     "SUCCEEDED": "Completed",
@@ -262,8 +274,8 @@ def describe(event, visible, known, zone):
         return None
     place, details = placed
     details = [text for text in details if text]
-    description = ACTION_LABELS.get(event.action, UNKNOWN_ACTION)
-    if event.outcome != "SUCCEEDED" and event.action in ACTION_LABELS:
+    description = LABELS.get(event.action, UNKNOWN_ACTION)
+    if event.outcome != "SUCCEEDED" and event.action in LABELS:
         description = f"Attempted: {description[0].lower()}{description[1:]}"
     if event.action == "INVENTORY_WITHDRAWAL_POST":
         description += _outcome_of(values, known)
@@ -344,12 +356,12 @@ def page(user, *, query="", start=0, until=None):
 def preview(user):
     """The latest completed stock work, for the dashboard, as a Page.
 
-    Drafts, settings, refused attempts and scheduled jobs stay on the full page. ``next_start``
+    Drafts, settings, refused attempts and housekeeping jobs stay on the full page. ``next_start``
     says that older work exists that was not looked at.
     """
     if "user_activity" not in reports.available_reports(user):
         return Page()
     queryset = reports._user_activity_queryset(user.organization_id).filter(
-        action__in=ACTION_LABELS, outcome="SUCCEEDED", job_key__isnull=True
+        action__in=ACTION_LABELS, outcome="SUCCEEDED"
     )
     return _scan(user, queryset, start=0, size=PREVIEW_SIZE, limit=PREVIEW_SCAN_EVENTS)
