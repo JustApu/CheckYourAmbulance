@@ -10,12 +10,20 @@ for module discovery. The testing module is only for test code.
 
 from datetime import timedelta
 
+from cya.inspections import workflow_views
 from cya.inspections.tests.test_activity import ActivityCase
 from cya.inspections.tests.test_crew_ui import CrewUiCase, PageTests
 from cya.inspections.tests.test_paper_entry_ui import PaperUiCase
 from cya.inspections.tests.test_session_deadline import DeadlineCase
-from cya.inspections import workflow_views
 
 HOUR = timedelta(hours=1)
 
-__all__ = ("CrewUiCase", "PageTests", "PaperUiCase", "ActivityCase", "DeadlineCase", "HOUR", "workflow_views")
+__all__ = (
+    "CrewUiCase",
+    "PageTests",
+    "PaperUiCase",
+    "ActivityCase",
+    "DeadlineCase",
+    "HOUR",
+    "workflow_views",
+)

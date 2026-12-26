@@ -8,7 +8,7 @@ For production code, use cya.checks.facade for public APIs and cya.checks.regist
 for module discovery. The testing module is only for test code.
 """
 
-from cya.checks.tests.support import CheckCase
 from cya.checks import models
+from cya.checks.tests.support import CheckCase
 
 __all__ = ("CheckCase", "models")

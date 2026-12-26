@@ -8,7 +8,7 @@ For production code, use cya.obligations.facade for public APIs and cya.obligati
 for module discovery. The testing module is only for test code.
 """
 
-from cya.obligations.tests.support import Clock, ObligationCase
 from cya.obligations import models
+from cya.obligations.tests.support import Clock, ObligationCase
 
 __all__ = ("Clock", "ObligationCase", "models")

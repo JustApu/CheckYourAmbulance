@@ -8,8 +8,7 @@ For production code, use cya.deficiencies.facade for public APIs and cya.deficie
 for module discovery. The testing module is only for test code.
 """
 
-from cya.deficiencies.tests.support import DeficiencyCase
-from cya.deficiencies import models, closure
+from cya.deficiencies import closure, models
 from cya.deficiencies.tests.support import DeficiencyCase
 
 __all__ = ("DeficiencyCase", "models", "closure")

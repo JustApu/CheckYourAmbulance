@@ -13,7 +13,10 @@ from cya.testing.installed import require_module_for_tests
 
 require_module_for_tests("vehicle_checks")
 
+from cya.inventory.incident_file_lifecycle import (
+    remove_expired_incident_copies,
+    restore_incident_copies,
+)
 from cya.inventory.tests.test_restocking import RestockingCase
-from cya.inventory.incident_file_lifecycle import incident_file_lifecycle
 
-__all__ = ("RestockingCase", "incident_file_lifecycle")
+__all__ = ("RestockingCase", "remove_expired_incident_copies", "restore_incident_copies")

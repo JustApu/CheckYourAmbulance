@@ -8,13 +8,13 @@ For production code, use cya.checklists.facade for public APIs and cya.checklist
 for module discovery. The testing module is only for test code.
 """
 
+from cya.checklists import models
 from cya.checklists.tests.support import (
     ALL_OUTCOMES,
     ChecklistCase,
     InventoryAuditCleanup,
     ids,
 )
-from cya.checklists import models
 
 __all__ = (
     "ALL_OUTCOMES",

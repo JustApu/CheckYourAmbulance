@@ -8,7 +8,7 @@ For production code, use cya.kits.facade for public APIs and cya.kits.registry
 for module discovery. The testing module is only for test code.
 """
 
-from cya.kits.tests.support import KitCase
 from cya.kits import item_alias_views
+from cya.kits.tests.support import KitCase
 
 __all__ = ("KitCase", "item_alias_views")
