@@ -4,7 +4,7 @@
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p>The agency's suppliers. Suppliers are never deleted; an inactive supplier stays on the records that name it.</p>
-<form method="get" role="search" aria-label="Find suppliers">
+<form class="admin-form" method="get" role="search" aria-label="Find suppliers">
   <p><label for="supplier-search">Find a supplier by name, type or contact person</label>
   <input id="supplier-search" name="q" type="search" maxlength="100" value="{{ query }}"></p>
   <p><input id="supplier-inactive" name="inactive" type="checkbox" value="1"{% if show_inactive %} checked{% endif %}> <label for="supplier-inactive">Include inactive suppliers</label></p>
@@ -13,7 +13,7 @@
 <section aria-labelledby="suppliers-heading">
   <h2 id="suppliers-heading">Suppliers</h2>
   {% if suppliers %}
-  <table aria-labelledby="suppliers-heading">
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="suppliers-heading"><table aria-labelledby="suppliers-heading">
     <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Contact person</th><th scope="col">Phone</th><th scope="col">Status</th></tr></thead>
     <tbody>
     {% for supplier in suppliers %}
@@ -26,7 +26,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p role="status">{% if query %}No supplier matches that search.{% else %}No supplier has been added yet.{% endif %}</p>
   {% endif %}
@@ -35,7 +35,7 @@
 </section>
 <section aria-labelledby="supplier-create-heading">
   <h2 id="supplier-create-heading">Add a supplier</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
     {% include "inventory/supplier_fields.html" with prefix="new" values=form %}
     <button type="submit" class="button primary">Add supplier</button>

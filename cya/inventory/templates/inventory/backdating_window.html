@@ -16,7 +16,7 @@
 </section>
 <section class="panel" aria-labelledby="backdating-change">
   <h2 id="backdating-change">Change the window</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="revision" value="{{ revision }}">

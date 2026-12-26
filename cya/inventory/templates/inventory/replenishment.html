@@ -6,7 +6,7 @@
 <section class="panel" aria-labelledby="replenishment-title">
   <h2 id="replenishment-title">Suggestions</h2>
   <p>For each threshold below its minimum, transfers from locations above their own target or maximum come first, then what is left to buy. The rows never offer the same stock twice and add up to what each threshold needs. Nothing is created until you save a transfer; only locations you may see and move stock between are shown.</p>
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Suggested transfers and purchases"><table>
     <caption>Suggested transfers and purchases</caption>
     <thead><tr><th scope="col">Suggestion</th><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">From</th><th scope="col">To</th><th scope="col">For threshold</th></tr></thead>
     <tbody>
@@ -23,14 +23,14 @@
       <tr><td colspan="6">Nothing to suggest: no threshold you may see is below its minimum{% if short %}, or what they need is already covered{% endif %}.</td></tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% if show_demand %}
 <section class="panel" aria-labelledby="demand-title">
   <h2 id="demand-title">Needed for people</h2>
   <p>Required items on the issuance templates that active people do not have, or may replace. They are not added to the suggestions above. Nothing is bought or issued automatically.</p>
   {% if demand %}
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Items people still need"><table>
     <caption>Items people still need</caption>
     <thead><tr><th scope="col">Item</th><th scope="col">Needed</th><th scope="col">Usable stock</th><th scope="col">Short by</th></tr></thead>
     <tbody>
@@ -43,7 +43,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p>Nobody is missing a required item.</p>
   {% endif %}

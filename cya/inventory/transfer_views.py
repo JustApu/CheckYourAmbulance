@@ -43,6 +43,7 @@ from cya.inventory import (
     scanning,
     stock,
     stock_context,
+    transaction_views,
     transfers,
     units,
 )
@@ -1146,6 +1147,12 @@ def transfer_detail(request, transfer_id):
         if context["dispatched"]:
             context["receipts"] = _receipts(row)
             context["shortfalls"] = _shortfalls(row)
+            context["viewable"] = transaction_views.viewable(
+                user,
+                access,
+                [row.dispatch_transaction_id]
+                + [receipt.ledger_transaction_id for receipt in context["receipts"]],
+            )
         if can_edit:
             if rows is None:
                 rows = _blank_rows(_saved_rows(row, lines), EMPTY_ROWS)

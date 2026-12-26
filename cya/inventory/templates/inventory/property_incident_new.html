@@ -4,7 +4,7 @@
 {% if not unavailable %}
 <section aria-labelledby="incident-new-heading">
   <h2 id="incident-new-heading">Report a problem with {{ subject }}</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
     {% if assignment %}<input type="hidden" name="assignment_id" value="{{ assignment.pk }}">{% else %}<input type="hidden" name="asset_id" value="{{ asset.pk }}">{% endif %}
     <fieldset><legend>What happened</legend>

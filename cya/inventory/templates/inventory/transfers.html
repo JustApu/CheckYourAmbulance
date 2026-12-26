@@ -11,7 +11,7 @@
 <section class="panel" aria-labelledby="incoming-deliveries">
   <h2 id="incoming-deliveries">Incoming deliveries</h2>
   <p class="hint">Stock in transit to a location where you manage stock. Receive what arrived, in whole or in part, or close a delivery when the rest will not arrive.</p>
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Incoming deliveries"><table>
     <caption class="visually-hidden">Incoming deliveries</caption>
     <thead><tr><th scope="col">Delivery</th><th scope="col">Dispatched</th><th scope="col">From</th><th scope="col">To</th></tr></thead>
     <tbody>
@@ -24,7 +24,7 @@
     </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% if more_deliveries %}<p role="status">Only the oldest deliveries in transit are listed.</p>{% endif %}
 </section>
 {% endif %}
@@ -37,7 +37,7 @@
   {% if shown == "discarded" %}<strong aria-current="page">Discarded</strong>{% else %}<a href="?show=discarded">Discarded</a>{% endif %}
 </p></nav>
 {% if rows %}
-<table>
+<div class="table-scroll" role="region" tabindex="0" aria-label="Transfers"><table>
   <caption class="visually-hidden">Transfers</caption>
   <thead><tr><th scope="col">Created</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Created by</th><th scope="col">Posted or dispatched</th><th scope="col">Status</th></tr></thead>
   <tbody>
@@ -52,7 +52,7 @@
   </tr>
   {% endfor %}
   </tbody>
-</table>
+</table></div>
 {% if more %}<p role="status">Only the newest transfers are listed.</p>{% endif %}
 {% else %}
 <p>No transfers to show.</p>

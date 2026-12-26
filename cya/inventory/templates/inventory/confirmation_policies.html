@@ -13,7 +13,7 @@
   <ul>
   {% for row in need.categories %}
     <li>
-      <form method="post">
+      <form class="admin-form" method="post">
         {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="need" value="{{ need.need }}"><input type="hidden" name="scope" value="CATEGORY"><input type="hidden" name="category" value="{{ row.name }}"><input type="hidden" name="revision" value="{{ row.revision }}">
         <fieldset><legend>{{ row.name }}{% if row.orphaned %} (no property item has this category now){% endif %}: {{ row.label }}</legend>
         {% include "inventory/confirmation_policy_fields.html" with number=forloop.counter kind="category" current=row.policy %}
@@ -30,7 +30,7 @@
   <ul>
   {% for row in need.items %}
     <li>
-      <form method="post">
+      <form class="admin-form" method="post">
         {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="need" value="{{ need.need }}"><input type="hidden" name="scope" value="ITEM"><input type="hidden" name="item_id" value="{{ row.item.pk }}"><input type="hidden" name="revision" value="{{ row.revision }}">
         <fieldset><legend>{{ row.name }}{% if row.item.category %} ({{ row.item.category }}){% endif %}: {{ row.label }}</legend>
         {% include "inventory/confirmation_policy_fields.html" with number=forloop.counter kind="item" current=row.policy %}

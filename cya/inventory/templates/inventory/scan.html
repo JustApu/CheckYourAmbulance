@@ -4,7 +4,7 @@
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p>Scan a label or a product barcode with a camera or a scanner, or type the code. Scanning is never required: every record can also be found by name.</p>
-<form id="scan-form" method="post" aria-label="Scan a code">
+<form class="admin-form" id="scan-form" method="post" aria-label="Scan a code">
   {% csrf_token %}
   <p><label for="scan-code">Code</label>
   <input id="scan-code" name="code" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus required aria-describedby="scan-code-hint"></p>

@@ -12,7 +12,7 @@
   <p>Outstanding value: <strong>{{ total.rounded }}</strong>{% if not total.complete %}. <strong>Incomplete:</strong> {{ total.unknown_quantity }} with an unknown cost{% endif %}.{% if partial_total %} The value covers only the assignments whose costs you may view.{% endif %}</p>
   {% endif %}
   {% if assignments %}
-  <table aria-labelledby="recipient-property-heading">
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="recipient-property-heading"><table aria-labelledby="recipient-property-heading">
     <thead><tr><th scope="col">Asset ID or quantity</th><th scope="col">Item</th><th scope="col">Kind</th><th scope="col">Expected return</th><th scope="col">Outstanding value</th></tr></thead>
     <tbody>
     {% for row in assignments %}
@@ -25,7 +25,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p role="status">No open assignment to {{ recipient.name }} is at a location where you may manage property.</p>
   {% endif %}
@@ -34,7 +34,7 @@
 <section aria-labelledby="start-recovery-heading">
   <h2 id="start-recovery-heading">Recover their property</h2>
   <p>Start this when they are leaving. It lists everything they must return.</p>
-  <form method="post" action="{% url 'inventory-recoveries' %}">
+  <form class="admin-form" method="post" action="{% url 'inventory-recoveries' %}">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="recipient_id" value="{{ recipient.pk }}">
     {% if recipient.active %}<p><label for="leaves-on">Date they leave (optional)</label>
     <input id="leaves-on" name="leaves_on" type="date" min="{{ today.isoformat }}"></p>{% endif %}

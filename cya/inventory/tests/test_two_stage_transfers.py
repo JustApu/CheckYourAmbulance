@@ -1212,3 +1212,6 @@ class TwoStagePageTests(TwoStagePageCase):
         self.assertContains(page, "Synthetic loss in transit")
         self.assertContains(page, "Synthetic first box")
         self.assertContains(page, f"?shortfall={shortfall.pk}")
+        row = InventoryTransfer.objects.get(pk=transfer_id)
+        self.assertContains(page, f"/inventory/transactions/{row.dispatch_transaction_id}/")
+        self.assertContains(page, "View the transaction<span", count=1)

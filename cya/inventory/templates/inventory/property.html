@@ -24,7 +24,7 @@
 <details class="panel property-action"{% if open_form == "asset" %} open{% endif %}>
   <summary><h2>Add an asset</h2></summary>
   {% if items and homes %}
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label for="new-item">Catalog item</label>
     <select id="new-item" name="item" required>{% for value, label in items %}<option value="{{ value }}"{% if form.item == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
@@ -51,7 +51,7 @@
   <summary><h2>Assign a quantity</h2></summary>
   {% if returnable_items and sources %}
   <p>The stock is taken first expiring first, then first received first, from usable stock only. The default return policy is the one the person's issuance template gives the item, else the item's own. Choosing other terms needs a reason.</p>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="assign_quantity">
     <p><label for="quantity-item">Returnable item</label>
     <select id="quantity-item" name="item" required>{% for value, label in returnable_items %}<option value="{{ value }}"{% if form.item == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
@@ -89,7 +89,7 @@
   <p>No active storage location grants you property.</p>
   {% endif %}
 </details>
-<form method="get" role="search" aria-label="Filter the assets">
+<form class="admin-form" method="get" role="search" aria-label="Filter the assets">
   <p><label for="property-search">Find an asset by asset ID, serial number, make, model, item or barcode</label>
   <input id="property-search" name="q" type="search" maxlength="100" value="{{ query }}"></p>
   <p><input id="property-closed" name="closed" type="checkbox" value="1"{% if show_closed %} checked{% endif %}> <label for="property-closed">Include retired and written-off assets</label></p>
@@ -98,7 +98,7 @@
 <section aria-labelledby="property-heading">
   <h2 id="property-heading">Assets</h2>
   {% if assets %}
-  <table aria-labelledby="property-heading">
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="property-heading"><table aria-labelledby="property-heading">
     <thead><tr><th scope="col">Asset ID</th><th scope="col">Item</th><th scope="col">Serial number</th><th scope="col">Home location</th><th scope="col">Where it is</th><th scope="col">Custodian</th><th scope="col">Status</th></tr></thead>
     <tbody>
     {% for asset in assets %}
@@ -113,7 +113,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p role="status">{% if query %}No asset matches that search.{% else %}No asset has been added yet.{% endif %}</p>
   {% endif %}
@@ -124,7 +124,7 @@
   <h2 id="property-quantities-heading">Assigned quantities</h2>
   <p>Returnable stock assigned out of the locations where you may manage property. It stays accountable until it is returned or permanently issued.</p>
   {% if quantity_assignments %}
-  <table aria-labelledby="property-quantities-heading">
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="property-quantities-heading"><table aria-labelledby="property-quantities-heading">
     <thead><tr><th scope="col">Item</th><th scope="col">Outstanding</th><th scope="col">Permanently issued</th><th scope="col">Assigned to</th><th scope="col">Kind</th><th scope="col">Expected return</th><th scope="col">Taken from</th><th scope="col">Outstanding value</th></tr></thead>
     <tbody>
     {% for row in quantity_assignments %}
@@ -140,7 +140,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p role="status">No returnable quantity is assigned out.</p>
   {% endif %}

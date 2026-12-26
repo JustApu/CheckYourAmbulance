@@ -21,9 +21,9 @@
     <dt>To</dt><dd>{{ row.destination_location.name }}</dd>
     <dt>Created</dt><dd><time datetime="{{ row.created_at|utc_iso }}">{{ row.created_at|station_time }}</time> by {{ row.created_by.display_name }}</dd>
     <dt>How</dt><dd>{% if row.mode == "TWO_STAGE" %}Sent in two stages{% else %}Moved in one step{% endif %}</dd>
-    {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>; transaction <a href="{% url 'inventory-transaction' row.posted_transaction_id %}"><code>{{ row.posted_transaction_id }}</code></a></dd>{% endif %}
+    {% if row.posted_at %}<dt>Posted</dt><dd><time datetime="{{ row.posted_at|utc_iso }}">{{ row.posted_at|station_time }}</time>. <a href="{% url 'inventory-transaction' row.posted_transaction_id %}">View the transaction</a></dd>{% endif %}
     {% include "inventory/backdated_fields.html" with transaction=row.posted_transaction %}
-    {% if row.dispatched_at %}<dt>Dispatched</dt><dd><time datetime="{{ row.dispatched_at|utc_iso }}">{{ row.dispatched_at|station_time }}</time>; transaction <code>{{ row.dispatch_transaction_id }}</code></dd>{% endif %}
+    {% if row.dispatched_at %}<dt>Dispatched</dt><dd><time datetime="{{ row.dispatched_at|utc_iso }}">{{ row.dispatched_at|station_time }}</time>{% if row.dispatch_transaction_id in viewable %}. <a href="{% url 'inventory-transaction' row.dispatch_transaction_id %}">View the transaction</a>{% endif %}</dd>{% endif %}
     {% include "inventory/backdated_fields.html" with transaction=row.dispatch_transaction label="Dispatch backdated" %}
     {% if row.closed_at %}<dt>{% if row.status == "CLOSED" %}Closed short{% else %}Received in full{% endif %}</dt><dd><time datetime="{{ row.closed_at|utc_iso }}">{{ row.closed_at|station_time }}</time>{% if row.status == "CLOSED" and shortfalls %}{% with effective=shortfalls.0.ledger_line.effective_at %}{% if effective != row.closed_at %}; backdated, effective <time datetime="{{ effective|utc_iso }}">{{ effective|station_time }}</time>{% endif %}{% endwith %}{% endif %}</dd>{% endif %}
     {% if row.close_reason %}<dt>Why the rest did not arrive</dt><dd>{{ row.close_reason|linebreaksbr }}</dd>{% endif %}
@@ -38,7 +38,7 @@
 <section class="panel" aria-labelledby="transfer-lines">
   <h2 id="transfer-lines">Lines</h2>
   {% if lines %}
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Transfer lines"><table>
     <caption class="visually-hidden">Transfer lines</caption>
     <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">{% if dispatched %}Dispatched{% else %}Moved{% endif %}</th><th scope="col">Stock groups</th></tr></thead>
     <tbody>
@@ -51,7 +51,7 @@
     </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p>No lines to show.</p>
   {% endif %}
@@ -60,20 +60,20 @@
 <section class="panel" aria-labelledby="transfer-receipts">
   <h2 id="transfer-receipts">Receipts</h2>
   {% if receipts %}
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Receipts at the destination"><table>
     <caption class="visually-hidden">Receipts at the destination</caption>
     <thead><tr><th scope="col">Receipt</th><th scope="col">Received</th><th scope="col">Quantity</th><th scope="col">Notes</th></tr></thead>
     <tbody>
     {% for receipt in receipts %}
     <tr>
       <td>{{ receipt.receipt_number }}</td>
-      <td><time datetime="{{ receipt.ledger_transaction.recorded_at|utc_iso }}">{{ receipt.ledger_transaction.recorded_at|station_time }}</time> by {{ receipt.ledger_transaction.actor_user.display_name }}; transaction <code>{{ receipt.ledger_transaction_id }}</code>{% if receipt.ledger_transaction.effective_at != receipt.ledger_transaction.recorded_at %}; backdated, effective <time datetime="{{ receipt.ledger_transaction.effective_at|utc_iso }}">{{ receipt.ledger_transaction.effective_at|station_time }}</time>{% if receipt.ledger_transaction.reason %}: {{ receipt.ledger_transaction.reason }}{% endif %}{% endif %}</td>
+      <td><time datetime="{{ receipt.ledger_transaction.recorded_at|utc_iso }}">{{ receipt.ledger_transaction.recorded_at|station_time }}</time> by {{ receipt.ledger_transaction.actor_user.display_name }}{% if receipt.ledger_transaction.effective_at != receipt.ledger_transaction.recorded_at %}; backdated, effective <time datetime="{{ receipt.ledger_transaction.effective_at|utc_iso }}">{{ receipt.ledger_transaction.effective_at|station_time }}</time>{% if receipt.ledger_transaction.reason %}: {{ receipt.ledger_transaction.reason }}{% endif %}{% endif %}{% if receipt.ledger_transaction_id in viewable %}. <a href="{% url 'inventory-transaction' receipt.ledger_transaction_id %}">View the transaction<span class="visually-hidden"> of receipt {{ receipt.receipt_number }}</span></a>{% endif %}</td>
       <td>{{ receipt.quantity }}</td>
       <td>{{ receipt.notes|default:"—"|linebreaksbr }}</td>
     </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p>Nothing has been received yet.</p>
   {% endif %}
@@ -82,7 +82,7 @@
 <section class="panel" aria-labelledby="transfer-shortfalls">
   <h2 id="transfer-shortfalls">Written off as never arriving</h2>
   <p class="hint">Closing the transfer took what never arrived out of transit and opened a discrepancy at the destination for each group. Stock found later is posted as a return against its group.</p>
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Transit shortfalls"><table>
     <caption class="visually-hidden">Transit shortfalls</caption>
     <thead><tr><th scope="col">Item</th><th scope="col">Lot and expiry</th><th scope="col">Written off</th><th scope="col">Follow up</th></tr></thead>
     <tbody>
@@ -95,14 +95,14 @@
     </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% endif %}
 {% endif %}
 {% endif %}
 {% endif %}
 {% if editing %}
-<form method="post" aria-label="{% if new %}New transfer{% else %}Edit the draft{% endif %}">
+<form class="admin-form" method="post" aria-label="{% if new %}New transfer{% else %}Edit the draft{% endif %}">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">{% if row %}<input type="hidden" name="revision" value="{{ row.revision }}">{% endif %}<input type="hidden" name="row_count" value="{{ row_count }}">
   <section class="panel" aria-labelledby="transfer-header">
     <h2 id="transfer-header">Locations</h2>
@@ -126,7 +126,7 @@
     <button type="submit" class="button" name="action" value="scan">Add by code</button></p>
     <p id="transfer-scan-hint" class="hint">An item code fills the next empty row; a location code fills From, then To, when it is empty. Nothing is saved until you save the draft.</p>
     <p class="hint">Fill one row per item with the quantity moved. Empty rows are ignored. When a row is saved for the first time, or its item, quantity, unit or the From location changes, its stock groups are filled from the suggestion: first expiring first, then first received first. Change them to match what was physically moved; together they must make up the whole quantity.</p>
-    <table>
+    <div class="table-scroll" role="region" tabindex="0" aria-label="Transfer lines"><table>
       <caption class="visually-hidden">Transfer lines</caption>
       <thead><tr><th scope="col">Row</th><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Unit</th></tr></thead>
       <tbody>
@@ -175,7 +175,7 @@
       {% endwith %}
       {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     <p><button type="submit" class="button" name="action" value="more">Add 5 more rows</button></p>
   </section>
   <p><button type="submit" class="button" name="action" value="save">{% if new %}Create the draft{% else %}Save the draft{% endif %}</button></p>
@@ -185,7 +185,7 @@
   {% if row.mode == "TWO_STAGE" %}
   <h2 id="transfer-finish">Dispatch or discard</h2>
   <p class="hint">Save your changes first. Dispatching takes the saved groups out of the source as one transaction, effective now{% if backdating_entry %} unless you give an earlier date and time{% endif %}, and puts them in transit until they are received at the destination; it cannot be undone here. If a group no longer holds what was confirmed, nothing moves and the transfer stays a draft. Discarding keeps the draft but it is never dispatched.</p>
-  <form method="post" aria-label="Dispatch the transfer">
+  <form class="admin-form" method="post" aria-label="Dispatch the transfer">
     {% csrf_token %}<input type="hidden" name="action" value="dispatch"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     {% include "inventory/effective_fields.html" with prefix="transfer-dispatch" %}
     <p><button type="submit" class="button">Dispatch the transfer</button></p>
@@ -193,7 +193,7 @@
   {% else %}
   <h2 id="transfer-finish">Post or discard</h2>
   <p class="hint">Save your changes first. Posting moves the saved groups from the source to the destination as one transaction, effective now{% if backdating_entry %} unless you give an earlier date and time{% endif %}, and cannot be undone here. If a group no longer holds what was confirmed, nothing moves and the transfer stays a draft. Discarding keeps the draft but it never posts.</p>
-  <form method="post" aria-label="Post the transfer">
+  <form class="admin-form" method="post" aria-label="Post the transfer">
     {% csrf_token %}<input type="hidden" name="action" value="post"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     {% include "inventory/effective_fields.html" with prefix="transfer-post" %}
     <p><button type="submit" class="button">Post the transfer</button></p>
@@ -221,7 +221,7 @@
       {% if event.close_reason %}<dt>Why the rest did not arrive</dt><dd>{{ event.close_reason|linebreaksbr }}</dd>{% endif %}
     </dl>
     {% if event.lines %}
-    <table>
+    <div class="table-scroll" role="region" tabindex="0" aria-label="Lines after change {{ forloop.counter }}"><table>
       <caption class="visually-hidden">Lines after change {{ forloop.counter }}</caption>
       <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Moved</th><th scope="col">Stock groups</th></tr></thead>
       <tbody>
@@ -234,7 +234,7 @@
       </tr>
       {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% else %}
     <p>No lines to show.</p>
     {% endif %}

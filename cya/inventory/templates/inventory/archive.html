@@ -9,7 +9,7 @@
   <h2 id="archive-rules">When finished records are archived</h2>
   <p>Records are kept indefinitely. Archiving only takes a finished record off the day-to-day lists: it stays readable, reportable and exportable, and nothing is deleted.</p>
   {% for type in types %}
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="rule">
@@ -26,7 +26,7 @@
   <h2 id="archive-holds">Legal holds</h2>
   <p>A held record cannot be archived. A hold does not restore a record that is already archived.</p>
   {% for hold in holds %}
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="release">
@@ -38,7 +38,7 @@
   </form>
   {% empty %}<p>No legal hold is in force.</p>{% endfor %}
   <h3>Place a hold</h3>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="hold">
@@ -54,7 +54,7 @@
 <section class="panel" aria-labelledby="archive-records">
   <h2 id="archive-records">Archived records</h2>
   {% for event in archived %}
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="restore">
@@ -68,7 +68,7 @@
   {% empty %}<p>Nothing is archived.</p>{% endfor %}
   {% if more %}<p role="status">Only the most recently archived records are listed.</p>{% endif %}
   <h3>Archive a record now</h3>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="archive">

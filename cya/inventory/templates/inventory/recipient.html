@@ -31,7 +31,7 @@
 <section aria-labelledby="recipient-link-heading">
   <h2 id="recipient-link-heading">Link to a user account</h2>
   <p>Once linked, the entry stays linked to that account.</p>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="link_user"><input type="hidden" name="revision" value="{{ recipient.revision }}">
     <p><label for="link-user">User</label><select id="link-user" name="user_id" required>{% for member in users %}<option value="{{ member.pk }}">{{ member.display_name }}</option>{% endfor %}</select></p>
     <button type="submit" class="button">Link user account</button>
@@ -40,7 +40,7 @@
 {% endif %}
 <section aria-labelledby="recipient-edit-heading">
   <h2 id="recipient-edit-heading">Change the recipient</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="revision" value="{{ recipient.revision }}">
     {% include "inventory/recipient_fields.html" with prefix="edit" values=recipient %}
     <button type="submit" class="button primary">Save changes</button>

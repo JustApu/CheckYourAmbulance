@@ -16,7 +16,7 @@
      <strong>Usable now:</strong> {{ state.usable }} {{ threshold.item.base_unit }}<br>{% endif %}
      <strong>Status:</strong> {{ state.status_label }}</p>
   {% if can_manage %}
-  <form method="post" aria-label="Set levels">
+  <form class="admin-form" method="post" aria-label="Set levels">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="revision" value="{{ state.revision }}">
@@ -28,7 +28,7 @@
     <p><button type="submit">{% if state.active %}Change levels{% else %}Set again{% endif %}</button></p>
   </form>
   {% if state.active %}
-  <form method="post" aria-label="Clear threshold">
+  <form class="admin-form" method="post" aria-label="Clear threshold">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="revision" value="{{ state.revision }}">

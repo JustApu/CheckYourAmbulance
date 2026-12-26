@@ -8,7 +8,7 @@
 {% if saved %}<p class="banner" role="status">{% if saved == "posted" %}The disposition was posted.{% elif saved == "discarded" %}The draft was discarded.{% else %}The disposition was saved.{% endif %}</p>{% endif %}
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if editing %}
-<form method="post" class="panel" aria-labelledby="disposition-edit">
+<form method="post" class="admin-form panel" aria-labelledby="disposition-edit">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="revision" value="{{ row.revision|default:1 }}">

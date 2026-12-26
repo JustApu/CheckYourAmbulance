@@ -8,7 +8,7 @@
 <section class="panel" aria-labelledby="threshold-form-title">
   <h2 id="threshold-form-title">Threshold</h2>
   <p>Levels are whole base units of usable stock. Set at least one, with minimum ≤ target ≤ maximum. A threshold never blocks a receipt.</p>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label>Applies to

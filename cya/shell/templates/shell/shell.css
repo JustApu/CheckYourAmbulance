@@ -193,6 +193,7 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .admin-form input[size]:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), .form-fields input[size]:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]) { width: auto; }
 /* In a scrolling table a full-width field would shrink to its cell; keep it readable and let the table scroll. */
 .table-scroll .admin-form input:not([size]):not([type="checkbox"]):not([type="radio"]), .table-scroll .form-fields input:not([size]):not([type="checkbox"]):not([type="radio"]), .table-scroll .admin-form select, .table-scroll .form-fields select { min-width: 10rem; }
+.admin-form .table-scroll input:not([size]):not([type="checkbox"]):not([type="radio"]), .admin-form .table-scroll select { min-width: 10rem; }
 .admin-form input[type="checkbox"], .admin-form input[type="radio"], .form-fields input[type="checkbox"], .form-fields input[type="radio"] { width: 1.5rem; height: 1.5rem; margin: .25rem .5rem .25rem 0; vertical-align: middle; }
 /* Issue #235 D7: a choice's whole label is its target, at least 48 px tall like every control. */
 .admin-form label:has(> input[type="radio"]), .admin-form label:has(> input[type="checkbox"]), .form-fields label:has(> input[type="radio"]), .form-fields label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; min-height: 48px; }

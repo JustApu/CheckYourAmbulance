@@ -11,7 +11,7 @@
   {% if shown == "all" %}<strong aria-current="page">All</strong>{% else %}<a href="?show=all">All</a>{% endif %}
 </p></nav>
 {% if rows %}
-<table>
+<div class="table-scroll" role="region" tabindex="0" aria-label="Discrepancies"><table>
   <caption class="visually-hidden">Discrepancies</caption>
   <thead><tr><th scope="col">Opened</th><th scope="col">Kind</th><th scope="col">Location</th><th scope="col">Item</th><th scope="col">Difference</th><th scope="col">Status</th><th scope="col">Assigned to</th></tr></thead>
   <tbody>
@@ -27,7 +27,7 @@
   </tr>
   {% endfor %}
   </tbody>
-</table>
+</table></div>
 {% if more %}<p role="status">More discrepancies exist than this page shows.</p>{% endif %}
 {% else %}
 <p>No discrepancies to show.</p>

@@ -10,7 +10,7 @@
 <section class="panel" aria-labelledby="hold-form-title">
   <h2 id="hold-form-title">Hold target</h2>
   <p>Item and lot holds apply to matching stock now and in the future. A quantity hold is allocated once, in first-expiry/first-received order, to the stock groups in scope. Leave the lot and expiry blank to use every lot and date.</p>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label>Hold kind

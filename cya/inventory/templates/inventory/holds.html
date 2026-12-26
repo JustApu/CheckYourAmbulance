@@ -11,7 +11,7 @@
   <h2 id="holds-title">Holds and quarantine control</h2>
   <p>Held stock is not usable. Item and lot holds apply to current and future matching stock in their scope; a quantity hold covers the stock groups chosen when it was placed.</p>
   {% if can_place %}<p><a class="button" href="{% url 'inventory-hold-new' %}">Place a hold</a></p>{% endif %}
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Holds, newest first"><table>
     <caption>Holds, newest first</caption>
     <thead><tr><th scope="col">Target</th><th scope="col">Scope</th><th scope="col">Quantity</th><th scope="col">Status</th><th scope="col">Placed</th><th scope="col">By</th></tr></thead>
     <tbody>
@@ -28,7 +28,7 @@
       <tr><td>No holds are visible.</td></tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% endif %}
 {% endblock %}

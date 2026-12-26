@@ -8,7 +8,7 @@
 <section aria-labelledby="destinations-heading">
   <h2 id="destinations-heading">Destinations</h2>
   {% if rows %}
-  <table aria-labelledby="destinations-heading">
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="destinations-heading"><table aria-labelledby="destinations-heading">
     <thead><tr><th scope="col">Name</th><th scope="col">Sort order</th><th scope="col">Status</th><th scope="col">Change</th></tr></thead>
     <tbody>
     {% for destination in rows %}
@@ -17,7 +17,7 @@
         <td>{{ destination.sort_order }}</td>
         <td>{% if destination.active %}Active{% else %}Inactive{% endif %}</td>
         <td>
-          <form method="post" aria-label="Change {{ destination.name }}">
+          <form class="admin-form" method="post" aria-label="Change {{ destination.name }}">
             {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="destination_id" value="{{ destination.pk }}"><input type="hidden" name="revision" value="{{ destination.revision }}">
             <p><label for="destination-{{ destination.pk }}-name">Name</label>
             <input id="destination-{{ destination.pk }}-name" name="name" maxlength="100" required value="{{ destination.name }}"{% if failed_id == destination.pk|stringformat:"s" %} aria-invalid="true"{% endif %}></p>
@@ -31,14 +31,14 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p role="status">No destination has been added yet.</p>
   {% endif %}
 </section>
 <section aria-labelledby="destination-create-heading">
   <h2 id="destination-create-heading">Add a destination</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="create">
     <p><label for="destination-new-name">Name</label>
     <input id="destination-new-name" name="name" maxlength="100" required value="{{ form.name|default:'' }}"></p>

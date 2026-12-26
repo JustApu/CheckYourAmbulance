@@ -28,7 +28,7 @@
   <h2 id="import-upload">Upload a file</h2>
   <p>Choose one Excel workbook (.xlsx), one CSV template, or one .zip containing named CSV templates. The preview writes nothing. The largest file is {{ max_megabytes }} MB.</p>
   <p><a href="{% url 'inventory-import-template' %}?format=xlsx">Download blank Excel templates</a> · <a href="{% url 'inventory-import-template' %}?format=csv">Download CSV templates</a></p>
-  <form method="post" enctype="multipart/form-data" aria-label="Preview inventory import">
+  <form class="admin-form" method="post" enctype="multipart/form-data" aria-label="Preview inventory import">
     {% csrf_token %}
     <input type="hidden" name="action" value="preview">
     <p><label>File <input type="file" name="file" accept=".xlsx,.csv,.zip" required></label></p>
@@ -54,7 +54,7 @@
   <section class="import-confirm" aria-labelledby="import-confirm-heading">
     <h3 id="import-confirm-heading">Apply this preview</h3>
     <p>Choose the same file again to confirm. The import applies everything or nothing, and a changed file or inventory is refused.</p>
-    <form method="post" enctype="multipart/form-data" aria-label="Confirm inventory import">
+    <form class="admin-form" method="post" enctype="multipart/form-data" aria-label="Confirm inventory import">
       {% csrf_token %}
       <input type="hidden" name="action" value="confirm">
       <input type="hidden" name="token" value="{{ token }}">

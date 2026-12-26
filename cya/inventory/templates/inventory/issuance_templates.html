@@ -8,21 +8,21 @@
 <section aria-labelledby="templates-heading">
   <h2 id="templates-heading">Templates</h2>
   {% if templates %}
-  <table aria-labelledby="templates-heading">
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="templates-heading"><table aria-labelledby="templates-heading">
     <thead><tr><th scope="col">Template</th><th scope="col">For</th><th scope="col">Items</th><th scope="col">State</th></tr></thead>
     <tbody>
     {% for row in templates %}
       <tr><th scope="row"><a href="{% url 'inventory-issuance-template' row.key %}">{{ row.name }}</a></th><td>{{ row.group_name }}</td><td>{{ row.count }}</td><td>{% if row.active %}Active{% else %}Inactive{% endif %}</td></tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p>No template yet.</p>
   {% endif %}
 </section>
 <section aria-labelledby="new-template-heading">
   <h2 id="new-template-heading">Add a template</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label for="template-name">Name</label>
     <input id="template-name" name="name" maxlength="{{ max_name }}" required value="{{ form.name }}"></p>

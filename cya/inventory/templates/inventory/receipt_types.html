@@ -8,14 +8,14 @@
 <section aria-labelledby="receipt-types-heading">
   <h2 id="receipt-types-heading">Receipt types</h2>
   {% if types %}
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Receipt types"><table>
     <caption class="visually-hidden">Receipt types</caption>
     <thead><tr><th scope="col">Name and order</th><th scope="col">Status</th><th scope="col">Active</th></tr></thead>
     <tbody>
     {% for type in types %}
       <tr>
         <td>
-          <form method="post" aria-label="Change {{ type.name }}">
+          <form class="admin-form" method="post" aria-label="Change {{ type.name }}">
             {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="receipt_type_id" value="{{ type.pk }}"><input type="hidden" name="revision" value="{{ type.revision }}">
             <label for="type-{{ type.pk }}-name">Name</label>
             <input id="type-{{ type.pk }}-name" name="name" maxlength="100" required value="{{ type.name }}">
@@ -35,14 +35,14 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p role="status">This agency has no receipt types.</p>
   {% endif %}
 </section>
 <section aria-labelledby="receipt-type-add-heading">
   <h2 id="receipt-type-add-heading">Add a receipt type</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add">
     <p><label for="receipt-type-new-name">Name</label>
     <input id="receipt-type-new-name" name="name" maxlength="100" required value="{{ form.name|default:'' }}"></p>

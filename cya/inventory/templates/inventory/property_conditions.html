@@ -7,7 +7,7 @@
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 <section class="panel" aria-labelledby="condition-add">
   <h2 id="condition-add">Add a condition</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="add">
@@ -19,7 +19,7 @@
 <section class="panel" aria-labelledby="condition-list">
   <h2 id="condition-list">Conditions</h2>
   {% for row in rows %}
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="update">

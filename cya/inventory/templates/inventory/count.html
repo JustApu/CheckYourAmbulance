@@ -27,13 +27,13 @@
   <p class="hint">Counting changes no balance, and stock keeps moving while a session is open. A finished count awaits review of its differences.</p>
 </section>
 {% if row.kind == "SESSION" %}
-<form method="post" aria-label="Count sheet">
+<form class="admin-form" method="post" aria-label="Count sheet">
   {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="record">{% if may_record %}<input type="hidden" name="extra_count" value="{{ extra_count }}">{% endif %}
   <section class="panel" aria-labelledby="count-sheet">
     <h2 id="count-sheet">Count sheet</h2>
     <p class="hint">The stock groups listed when the session opened. Quantities on record are not shown: count what is there.{% if may_record %} Enter the quantity found in the base unit, or mark a group not found. Entering a group that is already counted records a correction that replaces its count.{% endif %}</p>
     {% if groups %}
-    <table>
+    <div class="table-scroll" role="region" tabindex="0" aria-label="Stock groups to count"><table>
       <caption class="visually-hidden">Stock groups to count</caption>
       <thead><tr><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Recorded count</th>{% if may_record %}<th scope="col">Quantity found</th><th scope="col">Not found</th>{% endif %}</tr></thead>
       <tbody>
@@ -55,7 +55,7 @@
       </tr>
       {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% else %}
     <p>No listed stock groups to show.</p>
     {% endif %}
@@ -64,7 +64,7 @@
   <section class="panel" aria-labelledby="count-unexpected">
     <h2 id="count-unexpected">Stock not on the sheet</h2>
     <p class="hint">Record stock you found that is not listed above. Empty rows are ignored.</p>
-    <table>
+    <div class="table-scroll" role="region" tabindex="0" aria-label="Unexpected stock"><table>
       <caption class="visually-hidden">Unexpected stock</caption>
       <thead><tr><th scope="col">Row</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expiration date</th><th scope="col">Quantity found</th></tr></thead>
       <tbody>
@@ -84,13 +84,13 @@
       </tr>
       {% endfor %}
       </tbody>
-    </table>
+    </table></div>
   </section>
   {% endif %}
   {% if lines %}
   <section class="panel" aria-labelledby="count-lines">
     <h2 id="count-lines">Recorded counts</h2>
-    <table>
+    <div class="table-scroll" role="region" tabindex="0" aria-label="Recorded counts, oldest first"><table>
       <caption class="visually-hidden">Recorded counts, oldest first</caption>
       <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Found</th><th scope="col">Finding</th><th scope="col">Counted</th><th scope="col">Status</th></tr></thead>
       <tbody>
@@ -108,7 +108,7 @@
       </tr>
       {% endfor %}
       </tbody>
-    </table>
+    </table></div>
   </section>
   {% endif %}
   {% if may_record %}<p><button type="submit" class="button">Save counts</button></p>{% endif %}
@@ -121,7 +121,7 @@
     {% csrf_token %}<input type="hidden" name="action" value="finish"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><button type="submit" class="button">Finish the count</button></p>
   </form>
-  <form method="post" aria-label="Cancel the count">
+  <form class="admin-form" method="post" aria-label="Cancel the count">
     {% csrf_token %}<input type="hidden" name="action" value="cancel"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
     <p><label for="count-cancel-reason">Reason for cancelling</label>
     <textarea id="count-cancel-reason" name="reason" maxlength="2000" required></textarea></p>
@@ -133,7 +133,7 @@
 <section class="panel" aria-labelledby="count-lines">
   <h2 id="count-lines">Recorded count</h2>
   {% if lines %}
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Recorded count"><table>
     <caption class="visually-hidden">Recorded count</caption>
     <thead><tr><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Found</th><th scope="col">Finding</th><th scope="col">Counted</th></tr></thead>
     <tbody>
@@ -148,7 +148,7 @@
     </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p>No lines to show.</p>
   {% endif %}
@@ -166,7 +166,7 @@
   </form>
   {% endif %}
   {% if review %}
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Lines and their differences, in base units"><table>
     <caption class="visually-hidden">Lines and their differences, in base units</caption>
     <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Counted</th><th scope="col">Expected</th><th scope="col">Difference</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
     <tbody>
@@ -189,7 +189,7 @@
       </ul></td>
       <td>
         {% if item.adjustable %}
-        <form method="post" aria-label="Adjust line {{ item.line.shown_number }}">
+        <form class="admin-form" method="post" aria-label="Adjust line {{ item.line.shown_number }}">
           {% csrf_token %}<input type="hidden" name="action" value="adjust"><input type="hidden" name="line_id" value="{{ item.line.pk }}"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
           <p><label for="adjust-{{ item.line.pk }}-reason">Reason for adjusting line {{ item.line.shown_number }} by {{ item.result.difference }}</label>
           <textarea id="adjust-{{ item.line.pk }}-reason" name="reason" maxlength="2000" required></textarea></p>
@@ -197,7 +197,7 @@
         </form>
         {% endif %}
         {% if item.recountable %}
-        <form method="post" aria-label="Mark line {{ item.line.shown_number }} for recount">
+        <form class="admin-form" method="post" aria-label="Mark line {{ item.line.shown_number }} for recount">
           {% csrf_token %}<input type="hidden" name="action" value="recount"><input type="hidden" name="line_id" value="{{ item.line.pk }}"><input type="hidden" name="revision" value="{{ row.revision }}"><input type="hidden" name="operation_id" value="{{ operation_id }}">
           <p><label for="recount-{{ item.line.pk }}-reason">Reason for recounting line {{ item.line.shown_number }}</label>
           <textarea id="recount-{{ item.line.pk }}-reason" name="reason" maxlength="2000" required></textarea></p>
@@ -209,7 +209,7 @@
     </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% endif %}
 </section>
 {% endif %}
@@ -224,7 +224,7 @@
     {% if event.reconciled is not None %}<p>{{ event.reconciled }} line{{ event.reconciled|pluralize }} reconciled at locations where you may view stock; {{ event.differences }} with a difference.</p>{% endif %}
     {% if event.subject %}<p>Line {{ event.subject }}.</p>{% endif %}
     {% if event.lines %}
-    <table>
+    <div class="table-scroll" role="region" tabindex="0" aria-label="Lines recorded by change {{ forloop.parentloop.counter }}"><table>
       <caption class="visually-hidden">Lines recorded by change {{ forloop.parentloop.counter }}</caption>
       <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Found</th><th scope="col">Finding</th></tr></thead>
       <tbody>
@@ -239,7 +239,7 @@
       </tr>
       {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% endif %}
   </details>
   {% endfor %}

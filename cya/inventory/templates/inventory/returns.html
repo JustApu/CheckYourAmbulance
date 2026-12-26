@@ -6,7 +6,7 @@
 <p>Stock brought back into a location, for example from an ambulance, an event or training. A return is posted when it is recorded; returned stock starts again as new stock of unknown cost.</p>
 {% if may_return %}<p><a class="button" href="{% url 'inventory-return-new' %}">Return stock</a></p>{% endif %}
 {% if rows %}
-<table>
+<div class="table-scroll" role="region" tabindex="0" aria-label="Returns"><table>
   <caption class="visually-hidden">Returns</caption>
   <thead><tr><th scope="col">Posted</th><th scope="col">Came back from</th><th scope="col">Posted by</th><th scope="col">Withdrawal</th></tr></thead>
   <tbody>
@@ -19,7 +19,7 @@
   </tr>
   {% endfor %}
   </tbody>
-</table>
+</table></div>
 {% if more %}<p role="status">Only the newest returns are listed.</p>{% endif %}
 {% else %}
 <p>No returns to show.</p>

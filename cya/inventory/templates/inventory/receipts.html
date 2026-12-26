@@ -11,7 +11,7 @@
   {% if shown == "discarded" %}<strong aria-current="page">Discarded</strong>{% else %}<a href="?show=discarded">Discarded</a>{% endif %}
 </p></nav>
 {% if rows %}
-<table>
+<div class="table-scroll" role="region" tabindex="0" aria-label="Receipts"><table>
   <caption class="visually-hidden">Receipts</caption>
   <thead><tr><th scope="col">Created</th><th scope="col">Source</th><th scope="col">Type</th><th scope="col">Received on</th><th scope="col">Reference</th><th scope="col">Receiver</th><th scope="col">Status</th></tr></thead>
   <tbody>
@@ -27,7 +27,7 @@
   </tr>
   {% endfor %}
   </tbody>
-</table>
+</table></div>
 {% if more %}<p role="status">Only the newest receipts are listed.</p>{% endif %}
 {% else %}
 <p>No receipts to show.</p>

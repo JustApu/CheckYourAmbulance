@@ -12,7 +12,7 @@
 <section class="panel" aria-labelledby="report-heading">
   <h2 id="report-heading">{{ label }}</h2>
   <p>{{ description }}</p>
-  <form method="get" action="" aria-label="Report filters">
+  <form class="admin-form" method="get" action="" aria-label="Report filters">
     <input type="hidden" name="report" value="{{ kind }}">
     <input type="hidden" name="run" value="1">
     <div class="report-filters">
@@ -83,7 +83,7 @@
   {% else %}<p>No saved definitions yet.</p>{% endif %}
   {% if not saved or is_owner %}
   <h3>{% if saved %}Update this definition{% else %}Save this definition{% endif %}</h3>
-  <form method="post" action="{% url 'inventory-reports-save' %}" aria-label="Save report definition">
+  <form class="admin-form" method="post" action="{% url 'inventory-reports-save' %}" aria-label="Save report definition">
     {% csrf_token %}
     <input type="hidden" name="report" value="{{ kind }}">
     <input type="hidden" name="operation_id" value="{{ operation_id }}">

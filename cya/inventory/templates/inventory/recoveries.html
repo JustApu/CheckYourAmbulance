@@ -7,7 +7,7 @@
 <section aria-labelledby="open-recoveries-heading">
   <h2 id="open-recoveries-heading">Open</h2>
   {% if open_recoveries %}
-  <table aria-labelledby="open-recoveries-heading">
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="open-recoveries-heading"><table aria-labelledby="open-recoveries-heading">
     <thead><tr><th scope="col">Recipient</th><th scope="col">Why</th><th scope="col">Leaves on</th><th scope="col">Started</th><th scope="col">Lines to settle</th></tr></thead>
     <tbody>
     {% for row in open_recoveries %}
@@ -20,7 +20,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p role="status">No open recovery.</p>
   {% endif %}

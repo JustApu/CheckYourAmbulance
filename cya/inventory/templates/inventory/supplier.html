@@ -25,7 +25,7 @@
 </section>
 <section aria-labelledby="supplier-edit-heading">
   <h2 id="supplier-edit-heading">Change the supplier</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="revision" value="{{ supplier.revision }}">
     {% include "inventory/supplier_fields.html" with prefix="edit" values=supplier %}
     <button type="submit" class="button primary">Save changes</button>

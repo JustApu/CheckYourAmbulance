@@ -6,7 +6,7 @@
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 <section class="panel" aria-labelledby="reason-add">
   <h2 id="reason-add">Add a reason</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="add">
@@ -18,7 +18,7 @@
 <section class="panel" aria-labelledby="reason-list">
   <h2 id="reason-list">Reasons</h2>
   {% for row in rows %}
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <input type="hidden" name="action" value="update">

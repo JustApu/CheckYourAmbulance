@@ -10,7 +10,7 @@
   {% include "inventory/_person_links.html" with person=recipient %}
   <p>Only property at locations where you may manage property is counted. These are suggestions: nothing is issued until you assign it.{% if not recipient.active %} This recipient is inactive, so nothing can be issued to them.{% endif %}</p>
   {% if rows %}
-  <table aria-labelledby="entitlements-heading">
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="entitlements-heading"><table aria-labelledby="entitlements-heading">
     <thead><tr><th scope="col">Item</th><th scope="col">Template</th><th scope="col">Needed</th><th scope="col">Limit</th><th scope="col">Has</th><th scope="col">State</th><th scope="col">Suggestion</th></tr></thead>
     <tbody>
     {% for row in rows %}
@@ -25,7 +25,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p>No active issuance template lists anything for {{ recipient.name }}.</p>
   {% endif %}
@@ -44,7 +44,7 @@
       {% if row.revoked %}Ended by {{ row.revoked.actor_user.display_name }}, <time datetime="{{ row.revoked.recorded_at|utc_iso }}">{{ row.revoked.recorded_at|station_time }}</time>: {{ row.revoked.reason }}
       {% elif row.ended %}It has run out.
       {% else %}
-      <form method="post">
+      <form class="admin-form" method="post">
         {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="revoke"><input type="hidden" name="exception_id" value="{{ row.pk }}">
         <p><label for="revoke-{{ forloop.counter }}">Reason to end it</label>
         <input id="revoke-{{ forloop.counter }}" name="reason" maxlength="{{ max_text }}" required></p>
@@ -58,7 +58,7 @@
   <p>No exception.</p>
   {% endif %}
   {% if rows %}
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="grant">
     <fieldset><legend>Allow an exception</legend>
     <p><label for="exception-line">Item</label>

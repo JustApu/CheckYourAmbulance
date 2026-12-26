@@ -4,7 +4,7 @@
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p>What active people have, against the issuance templates that apply to them. Only property at locations where you may manage property is counted, so something may read as missing here that another location issued. Nothing is issued, bought or recovered automatically.</p>
-<form method="get">
+<form class="admin-form" method="get">
   <p><label for="entitlement-search">Name</label>
   <input id="entitlement-search" name="q" type="search" maxlength="100" value="{{ query }}">
   <button type="submit" class="button">Search</button></p>
@@ -13,14 +13,14 @@
   <h2 id="people-heading">People</h2>
   {% if not any_template %}<p>No issuance template is active yet.</p>{% endif %}
   {% if rows %}
-  <table aria-labelledby="people-heading">
+  <div class="table-scroll" role="region" tabindex="0" aria-labelledby="people-heading"><table aria-labelledby="people-heading">
     <thead><tr><th scope="col">Person</th><th scope="col">Templates</th><th scope="col">Has everything required</th>{% for column in columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
     <tbody>
     {% for row in rows %}
       <tr><th scope="row"><a href="{% url 'inventory-recipient-entitlements' row.recipient.pk %}">{{ row.recipient.name }}</a></th><td>{{ row.templates|join:", "|default:"None" }}</td><td>{% if not row.templates %}No template{% elif row.complies %}Yes{% else %}No{% endif %}</td>{% for label, count in row.counts %}<td>{{ count }}</td>{% endfor %}</tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p role="status">No active person was found.</p>
   {% endif %}

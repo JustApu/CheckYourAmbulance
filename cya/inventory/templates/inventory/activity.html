@@ -3,7 +3,7 @@
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p>What people and automated tasks did in Inventory, newest first, at the locations where you may see stock.</p>
-<form method="get" role="search" aria-label="Search inventory activity">
+<form class="admin-form" method="get" role="search" aria-label="Search inventory activity">
   <p><label for="activity-query">Search by person, item, location or action</label>
   <input id="activity-query" name="q" type="search" maxlength="200" value="{{ query }}">
   <button type="submit" class="button">Search</button></p>

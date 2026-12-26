@@ -35,7 +35,7 @@
 {% else %}
 <section aria-labelledby="asset-place-heading">
   <h2 id="asset-place-heading">Where it is, who has it and who is accountable</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="move"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <p><label for="move-location">Where it is</label>
     <select id="move-location" name="location_id"><option value="">Not recorded</option>{% for location in locations %}<option value="{{ location.pk }}"{% if asset.location_id == location.pk %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
@@ -43,19 +43,19 @@
     <select id="move-condition" name="condition_id"><option value="">Leave as it is</option>{% for value in conditions %}<option value="{{ value.pk }}">{{ value.name }}</option>{% endfor %}</select></p>
     <button type="submit" class="button">Record where it is</button>
   </form>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="condition"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <p><label for="condition">Condition</label>
     <select id="condition" name="condition_id" required><option value="">Choose a condition</option>{% for value in conditions %}<option value="{{ value.pk }}"{% if asset.condition_id == value.pk %} selected{% endif %}>{{ value.name }}</option>{% endfor %}</select></p>
     <button type="submit" class="button">Record the condition</button>
   </form>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="custodian"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <p><label for="custodian">Custodian</label>
     <select id="custodian" name="recipient_id"><option value="">No one</option>{% for person in recipients %}<option value="{{ person.pk }}"{% if asset.custodian_id == person.pk %} selected{% endif %}>{{ person.name }}{% if not person.active %} (inactive){% endif %}</option>{% endfor %}</select></p>
     <button type="submit" class="button">Record the custodian</button>
   </form>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="responsible"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <p><label for="responsible">Responsible party</label>
     <select id="responsible" name="recipient_id"><option value="">No one</option>{% for person in recipients %}<option value="{{ person.pk }}"{% if asset.responsible_id == person.pk %} selected{% endif %}>{{ person.name }}{% if not person.active %} (inactive){% endif %}</option>{% endfor %}</select></p>
@@ -70,7 +70,7 @@
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="return"><input type="hidden" name="revision" value="{{ asset.revision }}"><input type="hidden" name="assignment_id" value="{{ open_assignment.pk }}"><input type="hidden" name="assignment_revision" value="{{ open_assignment.current.sequence }}">
     <button type="submit" class="button">Record the return</button>
   </form>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="convert"><input type="hidden" name="revision" value="{{ asset.revision }}"><input type="hidden" name="assignment_id" value="{{ open_assignment.pk }}"><input type="hidden" name="assignment_revision" value="{{ open_assignment.current.sequence }}">
     <fieldset><legend>{% if open_assignment.current.kind == "PERMANENT" %}Convert back to a returnable assignment{% else %}Convert to a permanent issue{% endif %}</legend>
     {% if open_assignment.current.kind == "PERMANENT" %}
@@ -87,7 +87,7 @@
   <p>This asset was permanently issued before assignments were recorded. It cannot be assigned again here.</p>
   {% else %}
   <p>{{ policy_text }} If the person's issuance template sets another one for this item, that applies instead. Choosing other terms needs a reason. Assigning to a person makes them the custodian; where the asset is and who is accountable do not change.</p>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="assign"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <fieldset><legend>Assign to</legend>
     <p><input type="radio" id="assignee-recipient" name="assignee_kind" value="RECIPIENT" checked> <label for="assignee-recipient">A person</label>
@@ -123,7 +123,7 @@
   <p>This asset is permanently issued. Its status changes back when its assignment is returned or converted back.</p>
   {% else %}
   <p>A permanent issue is made by assigning. Retiring and writing off are outcomes of an incident: report a problem below, then resolve it.</p>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="status"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <p><label for="status">Status</label>
     <select id="status" name="status">{% for value, label in statuses %}<option value="{{ value }}"{% if asset.status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
@@ -135,7 +135,7 @@
 </section>
 <section aria-labelledby="asset-attach-heading">
   <h2 id="asset-attach-heading">Attachment</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="attach"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <p><label for="parent-tag">Attach to the asset with asset ID</label>
     <input id="parent-tag" name="parent_tag" maxlength="64" required></p>
@@ -150,7 +150,7 @@
 </section>
 <section aria-labelledby="asset-edit-heading">
   <h2 id="asset-edit-heading">Change the details</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update"><input type="hidden" name="revision" value="{{ asset.revision }}">
     {% include "inventory/property_fields.html" with prefix="edit" values=asset %}
     <button type="submit" class="button primary">Save changes</button>
@@ -173,7 +173,7 @@
 <section aria-labelledby="asset-home-heading">
   <h2 id="asset-home-heading">Home location</h2>
   <p>The home location decides who may manage the asset and view its cost. Moving it needs property at both locations.</p>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="rehome"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <p><label for="home">Home location</label>
     <select id="home" name="home_location_id" required>{% for location in homes %}<option value="{{ location.pk }}"{% if asset.home_location_id == location.pk %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
@@ -183,7 +183,7 @@
 {% if may_correct_cost %}
 <section aria-labelledby="asset-cost-heading">
   <h2 id="asset-cost-heading">Correct the acquisition cost</h2>
-  <form method="post">
+  <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="cost"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <p><label for="cost">Acquisition cost (empty if unknown)</label>
     <input id="cost" name="acquisition_cost" inputmode="decimal"></p>

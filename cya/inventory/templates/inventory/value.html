@@ -26,7 +26,7 @@
     {{ group.balance.quantity }} {{ group.balance.item.base_unit }}. Known value {{ group.value.rounded }} for {{ group.value.known_quantity }}; <strong>{{ group.value.unknown_quantity }} with unknown cost</strong>.
     {% endif %}
   </p>
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Cost layers, oldest first"><table>
     <caption class="visually-hidden">Cost layers, oldest first</caption>
     <thead><tr><th scope="col">Received</th><th scope="col">From</th><th scope="col">Quantity left</th><th scope="col">Cost per base unit</th><th scope="col">Correct</th></tr></thead>
     <tbody>
@@ -38,7 +38,7 @@
       <td>{% if layer.unit_cost is None %}Unknown{% else %}{{ layer.unit_cost|floatformat:4 }}{% endif %}</td>
       <td>
         {% if layer.correctable %}
-        <form method="post">
+        <form class="admin-form" method="post">
           {% csrf_token %}
           <input type="hidden" name="operation_id" value="{{ operation_id }}">
           <input type="hidden" name="action" value="correct">
@@ -54,7 +54,7 @@
     </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% endfor %}
 {% if more %}<p role="status">More stock groups exist than this page shows; the total includes them all.</p>{% endif %}

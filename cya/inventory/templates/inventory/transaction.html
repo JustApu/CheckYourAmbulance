@@ -14,10 +14,10 @@
     {% if destination_label %}<dt>Destination</dt><dd>{{ destination_label }}</dd>{% endif %}
     {% if row.reason %}<dt>Reason</dt><dd>{{ row.reason }}</dd>{% endif %}
     {% if row.count_line_id %}<dt>Count</dt><dd>{% if adjusted_count %}Count adjustment of a line of <a href="{% url 'inventory-count' adjusted_count.pk %}">{{ adjusted_count.title|default:"this count" }}</a>{% else %}Count adjustment of a counted line{% endif %}</dd>{% endif %}
-    {% if row.corrects %}<dt>Corrects</dt><dd><a href="{% url 'inventory-transaction' row.corrects_id %}">{{ row.corrects.type_label }} <code>{{ row.corrects_id }}</code></a></dd>{% endif %}
-    <dt>Transaction</dt><dd><code>{{ row.pk }}</code></dd>
+    {% if row.corrects %}<dt>Corrects</dt><dd><a href="{% url 'inventory-transaction' row.corrects_id %}">{{ row.corrects.type_label }}, {{ row.corrects.recorded_at|station_time }}</a></dd>{% endif %}
+    <dt>Transaction ID</dt><dd><code>{{ row.pk }}</code></dd>
   </dl>
-  <table>
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Lines, in base units"><table>
     <caption>Lines, in base units</caption>
     <thead><tr><th scope="col">Line</th><th scope="col">Item</th><th scope="col">Location</th><th scope="col">Lot and expiry</th><th scope="col">Change</th><th scope="col">Taken back</th></tr></thead>
     <tbody>
@@ -32,7 +32,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% if corrected_by %}
 <section class="panel" aria-labelledby="transaction-corrections">
@@ -55,7 +55,7 @@
   <p>A correction takes this transaction's effective date, which is earlier than the agency's backdating window allows. Correcting it needs the <em>backdate beyond the configured window</em> permission at each location the correction touches, and you do not have it at any location this transaction touched.</p>
 </section>
 {% elif can_correct %}
-<form method="post" class="panel" aria-labelledby="transaction-correct">
+<form method="post" class="admin-form panel" aria-labelledby="transaction-correct">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="revision" value="{{ revision }}">
@@ -94,7 +94,7 @@
   <p><button type="submit" name="action" value="correct">Post correction</button></p>
 </form>
 {% if offer_reconcile %}
-<form method="post" class="panel" aria-labelledby="transaction-reconcile">
+<form method="post" class="admin-form panel" aria-labelledby="transaction-reconcile">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <h2 id="transaction-reconcile">Record for reconciliation</h2>
