@@ -166,13 +166,27 @@ def viewable_location_ids(user):
 EXPIRY_FILTERS = ("attention", "expired", "expiring")
 
 
-def _visible_balances(
-    user, *, item_id=None, location_id=None, today, expiry=None, quarantine_only=False
+def visible_balances(
+    user,
+    *,
+    item_id=None,
+    location_id=None,
+    beneath=False,
+    today,
+    expiry=None,
+    quarantine_only=False,
 ):
-    """The stock groups with stock that ``user`` may see (IAZ-5), before any bound."""
-    allowed = _Locations(user).viewable()
+    """The stock groups with stock that ``user`` may see (IAZ-5), before any bound.
+
+    ``location_id`` keeps one location, or with ``beneath`` also every location under it.
+    """
+    locations = _Locations(user)
+    allowed = locations.viewable()
     if location_id is not None:
-        allowed = [pk for pk in allowed if str(pk) == str(location_id)]
+        wanted = str(location_id)
+        allowed = [
+            pk for pk in allowed if str(pk) == wanted or (beneath and wanted in locations.path(pk))
+        ]
     rows = StockBalance.objects.filter(
         organization_id=user.organization_id, quantity__gt=0, location_id__in=allowed
     )
@@ -208,7 +222,7 @@ def _visible_balances(
 
 def count_groups(user, *, expiry=None, quarantine_only=False, today=None):
     """How many stock groups ``user`` may see, in full rather than up to a page's bound."""
-    return _visible_balances(
+    return visible_balances(
         user,
         today=today or agency_today(user.organization),
         expiry=expiry,
@@ -218,7 +232,7 @@ def count_groups(user, *, expiry=None, quarantine_only=False, today=None):
 
 def count_items(user, *, today=None):
     """How many different items ``user`` may see stock of."""
-    rows = _visible_balances(user, today=today or agency_today(user.organization))
+    rows = visible_balances(user, today=today or agency_today(user.organization))
     return rows.values("item_id").distinct().count()
 
 
@@ -241,7 +255,7 @@ def stock_groups(
     ``quarantine_only`` limits the visible groups to quarantine locations before applying the bound.
     """
     today = today or agency_today(user.organization)
-    rows = _visible_balances(
+    rows = visible_balances(
         user,
         item_id=item_id,
         location_id=location_id,
@@ -260,12 +274,17 @@ def stock_groups(
             "lot",
         )[: limit + 1]
     )
-    inventory_days = warning_intervals(user.organization_id)
-    shown = rows[:limit]
+    return build_groups(user.organization_id, rows[:limit], today), len(rows) > limit
+
+
+def build_groups(organization_id, shown, today):
+    """A StockGroup for each of the balances ``shown``, with why it is not usable (LOT-4)."""
+    shown = list(shown)
+    inventory_days = warning_intervals(organization_id)
     from cya.inventory import holds
 
     held = holds.held_quantities(shown)
-    groups = [
+    return [
         StockGroup(
             balance_id=str(row.pk),
             item=row.item,
@@ -287,7 +306,6 @@ def stock_groups(
         )
         for row in shown
     ]
-    return groups, len(rows) > limit
 
 
 def usable_quantity(organization, *, item_id, variant_id=None, today=None):
