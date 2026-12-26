@@ -191,8 +191,8 @@ def interval_text(text):
     """ "Every 6 months or 5,000 mi, whichever comes first" (MRL-2)."""
     parts = []
     if text.time_amount is not None:
-        unit = text.time_unit if text.time_amount != 1 else text.time_unit[:-1]
-        parts.append(f"{text.time_amount} {unit}")
+        one = text.time_amount == 1
+        parts.append(text.time_unit[:-1] if one else f"{text.time_amount} {text.time_unit}")
     if text.distance_amount is not None:
         parts.append(amount_text(text.distance_amount, text.distance_unit))
     if text.hours_amount is not None:
@@ -202,10 +202,28 @@ def interval_text(text):
     return f"Every {', '.join(parts[:-1])} or {parts[-1]}, whichever comes first"
 
 
+def detail_text(text):
+    """What a rule says besides its interval: its own warnings and planned dates."""
+    warnings = []
+    if text.time_margin_days is not None:
+        days = text.time_margin_days
+        warnings.append(f"{days} day{'' if days == 1 else 's'}")
+    if text.distance_margin is not None:
+        warnings.append(amount_text(text.distance_margin, text.distance_unit))
+    if text.hours_margin is not None:
+        warnings.append(amount_text(text.hours_margin, "engine_hours"))
+    details = [f"Own warning: {', '.join(warnings)} before."] if warnings else []
+    if text.fixed_calendar:
+        details.append("Kept to planned dates.")
+    return " ".join(details)
+
+
 def part_rows(result):
     """Each part of a rule for the page: its state, what it is due at, and the reading used."""
     rows = []
-    for part in result.parts:
+    order = list(STATE_LABELS)
+    # The part that decides comes first (MDUE-2).
+    for part in sorted(result.parts, key=lambda part: order.index(part.state)):
         label, tone = STATE_LABELS[part.state]
         row = {"label": label, "tone": tone, "due_on": part.due_on, "reading_on": part.reading_on}
         if part.kind == "usage":

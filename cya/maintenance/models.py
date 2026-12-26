@@ -5,9 +5,8 @@ from datetime import date
 from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
-from cya.checklists.models import non_blank
-from cya.odometer.models import READING_DIGITS, READING_LIMIT
-from cya.operations.models import MAX_TEXT
+from cya.core.evidence import MAX_TEXT
+from cya.core.fields import non_blank
 
 GRANT_MODULES = ("vehicle_maintenance", "equipment_maintenance")
 GRANT_ROLES = ("CREW", "SUPERVISOR", "SUPPLY_OFFICER", "VEHICLE_OFFICER", "ADMINISTRATOR")
@@ -20,6 +19,9 @@ GRANT_GROUPS = (
     "manage_equipment",
 )
 GRANT_EFFECTS = ("ALLOW", "NONE")
+# As the readings of Ambulance checks, which core does not import; a test compares them.
+READING_DIGITS = 10
+READING_LIMIT = 10_000_000
 
 
 class MaintenanceGrant(models.Model):
@@ -234,9 +236,8 @@ class MaintenanceRule(models.Model):
     organization = models.ForeignKey(
         "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
     )
-    vehicle = models.ForeignKey(
-        "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
-    )
+    # Another module's row: cya_module_links holds the key (docs/modules.md).
+    vehicle_id = IdentityIDField()
     command = models.ForeignKey(
         "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
     )

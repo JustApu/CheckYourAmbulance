@@ -21,8 +21,7 @@ from cya.maintenance.due_state import (
 )
 from cya.maintenance.models import MaintenanceRuleVersion
 from cya.maintenance.rules import current_margins
-from cya.odometer.models import EngineHoursEntry, OdometerEntry
-from cya.odometer.readings import latest_readings
+from cya.maintenance.vehicles import latest_readings, vehicles
 from cya.routing.modules import VEHICLE_MAINTENANCE
 
 # MDUE-7: due and overdue first. Unknown comes before not due, as it needs someone to act.
@@ -34,11 +33,8 @@ class DueItem:
     """One rule with what it is due for. ``result`` is None for an ended rule."""
 
     version: MaintenanceRuleVersion
+    vehicle: object
     result: RuleResult | None
-
-    @property
-    def vehicle(self):
-        return self.version.rule.vehicle
 
     @property
     def state(self):
@@ -84,7 +80,7 @@ def completed_work(organization_id, rule_ids) -> dict[str, tuple[CompletedWork, 
 
 
 def current_versions(organization_id):
-    """The newest version of every rule of the agency, with its vehicle."""
+    """The newest version of every rule of the agency."""
     newer = MaintenanceRuleVersion.objects.filter(
         organization_id=organization_id,
         rule_id=OuterRef("rule_id"),
@@ -93,27 +89,37 @@ def current_versions(organization_id):
     return (
         MaintenanceRuleVersion.objects.filter(organization_id=organization_id)
         .filter(~Exists(newer))
-        .select_related("rule__vehicle")
+        .select_related("rule")
     )
 
 
-def _items(organization, versions, at):
+def _items(organization, versions, at, *, active_only=False):
     organization_id = str(organization.pk)
     zone = ZoneInfo(organization.station_zone)
     today = (at or timezone.now()).astimezone(zone).date()
     versions = list(versions)
-    vehicle_ids = {version.rule.vehicle_id for version in versions}
+    subjects = {
+        str(vehicle.pk): vehicle
+        for vehicle in vehicles(
+            organization_id,
+            {version.rule.vehicle_id for version in versions},
+            active_only=active_only,
+        )
+    }
+    versions = [version for version in versions if version.rule.vehicle_id in subjects]
     _revision, margins = current_margins(organization_id, VEHICLE_MAINTENANCE)
-    readings = {vehicle_id: {} for vehicle_id in vehicle_ids}
-    for model in (OdometerEntry, EngineHoursEntry):
-        for vehicle_id, row in latest_readings(model, organization_id, vehicle_ids).items():
-            unit = row.unit if model is OdometerEntry else "engine_hours"
-            taken_on = row.seq_at.astimezone(zone).date()
-            readings[vehicle_id][unit] = MeterReading(row.value, unit, taken_on)
+    readings = {
+        vehicle_id: {
+            row.unit: MeterReading(row.value, row.unit, row.at.astimezone(zone).date())
+            for row in latest.values()
+        }
+        for vehicle_id, latest in latest_readings(organization_id, list(subjects)).items()
+    }
     work = completed_work(organization_id, [version.rule_id for version in versions])
     items = [
         DueItem(
             version,
+            subjects[version.rule.vehicle_id],
             calculate_due_state(
                 calculator_rule(version),
                 work.get(version.rule_id, ()),
@@ -146,10 +152,8 @@ def due_items(organization, *, at=None):
 
     A vehicle that is Out of Service is active, so it stays listed.
     """
-    versions = current_versions(str(organization.pk)).filter(
-        active=True, rule__vehicle__active=True
-    )
-    return _items(organization, versions, at)
+    versions = current_versions(str(organization.pk)).filter(active=True)
+    return _items(organization, versions, at, active_only=True)
 
 
 def vehicle_items(organization, vehicle_id, *, at=None):

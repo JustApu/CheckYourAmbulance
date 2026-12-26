@@ -4,6 +4,7 @@ import threading
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from unittest import skipUnless
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, connections, transaction
@@ -30,6 +31,7 @@ from cya.routing.modules import (
     VEHICLE_MAINTENANCE,
     test_agency_modules,
 )
+from cya.testing.installed import installed
 
 OIL = RuleText(
     name="Oil and filter",
@@ -42,6 +44,8 @@ YEARLY = RuleText(name="Annual service", time_amount=1, time_unit="years")
 START = Start(date(2026, 1, 31))
 
 
+# A run of Ambulance checks alone has no maintenance module and no key to the vehicle.
+@skipUnless(installed(VEHICLE_MAINTENANCE), "needs the vehicle_maintenance module")
 class RuleCase(GrantCase):
     def setUp(self):
         super().setUp()
@@ -706,3 +710,20 @@ class DueListTests(RuleCase):
             {v: previous_reading(OdometerEntry, str(self.org.pk), v).pk for v in ids},
         )
         self.assertEqual(found[ids[0]].value, Decimal("1100"))
+
+    def test_the_limits_of_a_reading_are_those_of_ambulance_checks(self):
+        from cya.maintenance import models
+        from cya.odometer import models as odometer
+
+        self.assertEqual(
+            (models.READING_DIGITS, models.READING_LIMIT),
+            (odometer.READING_DIGITS, odometer.READING_LIMIT),
+        )
+
+    def test_the_database_refuses_a_vehicle_of_another_agency(self):
+        """The key is in cya_module_links, as neither module's tables need the other's."""
+        rule = MaintenanceRule.objects.get(pk=self.rule())
+        other = Organization.objects.create(name="Other Agency", station_zone="UTC")
+        rule.pk, rule.vehicle_id = str(uuid4()), str(self.vehicle("Foreign", other).pk)
+        with self.assertRaisesRegex(DatabaseError, "foreign key"), transaction.atomic():
+            rule.save(force_insert=True)

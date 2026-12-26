@@ -17,8 +17,8 @@ from cya.authorization.backend import canonical_id, load_state
 from cya.authorization.locking import locked_identities
 from cya.authorization.persistence import DatabaseRoleBackend, current_custom_role_ids, digest
 from cya.authorization.policy import Role
-from cya.checklists.models import Vehicle
 from cya.core.audit_commands import Actor, CommandDenied, CommandRefused, Plan, run_command
+from cya.core.evidence import MAX_TEXT
 from cya.maintenance.access import has_group
 from cya.maintenance.due_state import (
     DEFAULT_AGENCY_TIME_MARGIN_DAYS,
@@ -34,14 +34,13 @@ from cya.maintenance.models import (
     LAST_START,
     MAX_NAME,
     MAX_TIME_AMOUNT,
+    READING_LIMIT,
     MaintenanceRule,
     MaintenanceRuleVersion,
     MaintenanceSetting,
     MaintenanceTemplate,
 )
-from cya.odometer.models import READING_LIMIT, OdometerEntry
-from cya.odometer.readings import previous_reading
-from cya.operations.models import MAX_TEXT
+from cya.maintenance.vehicles import latest_readings, vehicles
 from cya.routing.modules import VEHICLE_MAINTENANCE
 
 GROUP = "manage_rules"
@@ -428,7 +427,7 @@ def set_template_active(*, module, template_id, expected_revision, active, reaso
 
 def vehicle_distance_unit(organization_id, vehicle_id):
     """The unit of the vehicle's odometer readings, or None before the first one (MRL-3)."""
-    latest = previous_reading(OdometerEntry, organization_id, vehicle_id)
+    latest = latest_readings(organization_id, [vehicle_id])[vehicle_id].get("odometer")
     return latest.unit if latest else None
 
 
@@ -474,13 +473,8 @@ def _create_rules(command_type, request, context, targets, template_of=None):
     def prepare(actor):
         template = template_of() if template_of else None
         plans = targets(template) if callable(targets) else targets
-        ids = sorted(vehicle_id for vehicle_id, _text, _start in plans)
-        found = {
-            str(vehicle.pk)
-            for vehicle in Vehicle.objects.select_for_update()
-            .filter(organization_id=organization_id, pk__in=ids)
-            .order_by("pk")
-        }
+        ids = [vehicle_id for vehicle_id, _text, _start in plans]
+        found = {str(vehicle.pk) for vehicle in vehicles(organization_id, ids, lock=True)}
         refused = {}
         for vehicle_id, text, start in plans:
             code = (
@@ -616,7 +610,8 @@ def _next_version(command_type, event, context, rule_id, expected_revision, requ
         if rule is None:
             raise RuleRefused("RULE_NOT_FOUND")
         # The vehicle's row serializes the changes of its rules.
-        Vehicle.objects.select_for_update().get(organization_id=organization_id, pk=rule.vehicle_id)
+        if not vehicles(organization_id, [rule.vehicle_id], lock=True):
+            raise RuleRefused("VEHICLE_NOT_FOUND")
         prior = current_version(organization_id, rule_id)
         if prior.revision != expected_revision:
             raise RuleRefused("STALE_RULE")

@@ -66,7 +66,10 @@ class RulePageTests(RuleCase):
         )
         change = self.url("rule-change", version.rule_id)
         self.assertContains(self.client.get(change), 'value="41000.5"')
-        self.assertRedirects(self.post(change, {**FORM, "name": "Oil"}), f"{page}?saved=1")
+        changed = {**FORM, "name": "Oil", "distance_margin": "250", "fixed_calendar": "1"}
+        self.assertRedirects(self.post(change, changed), f"{page}?saved=1")
+        words = "Own warning: 250 mi before. Kept to planned dates."
+        self.assertContains(self.client.get(page), words, 2)
         self.assertRedirects(self.post(page, {"reason": "Sold"}), f"{page}?saved=1")
         ended = self.client.get(page)
         for words in ("Ended: Sold", "Restart", "Changed", "Added"):
@@ -121,7 +124,7 @@ class RulePageTests(RuleCase):
         self.rule(start=Start(date(2026, 1, 31), odometer=Decimal("41000")))
         self.rule(replace(YEARLY, name="<b>Yearly</b>", time_amount=90), vehicle=self.medic2)
         page = self.client.get(HOME)
-        self.assertContains(page, "due at 46,000 mi")
+        self.assertContains(page, "Overdue: due at 46,000 mi.")
         self.assertContains(page, "Latest reading 46,100 mi on")
         self.assertContains(page, "&lt;b&gt;Yearly&lt;/b&gt;")
         self.assertContains(page, "2 of 2 rules")
@@ -222,7 +225,7 @@ class RulePageTests(RuleCase):
         data = {"name": "Yearly check", "time_amount": "1", "time_unit": "years"}
         setup = self.url("setup", module="equipment")
         self.assertRedirects(self.post(new, data, client=admin), f"{setup}?saved=1")
-        self.assertContains(admin.get(setup), "Every 1 year")
+        self.assertContains(admin.get(setup), "Every year")
         row = MaintenanceTemplate.objects.get()
         self.assertEqual(row.module, EQUIPMENT_MAINTENANCE)
         # A template of one module is not found in the other.

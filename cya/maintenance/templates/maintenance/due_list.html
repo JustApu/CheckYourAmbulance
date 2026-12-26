@@ -11,16 +11,7 @@
 </form>
 <p role="status">{{ found }} of {{ total }} rule{{ total|pluralize }}, the most urgent first.</p>
 {% if found %}
-<div class="table-scroll" role="region" aria-label="What is due" tabindex="0">
-<table aria-label="What is due">
-  <thead><tr><th scope="col">State</th><th scope="col">Vehicle</th><th scope="col">Rule</th><th scope="col">Due</th></tr></thead>
-  <tbody>
-  {% for row in page %}
-    <tr><td><span class="pill pill-{{ row.tone }}">{{ row.label }}</span></td><td><a href="{% url 'vehicle-maintenance-vehicle' row.vehicle.pk %}">{{ row.vehicle.display_name }}</a></td><td><a href="{% url 'vehicle-maintenance-rule' row.rule_id %}">{{ row.name }}</a></td><td>{% include "maintenance/_due.html" %}</td></tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
+{% include "maintenance/_rows.html" with rows=page label="What is due" show_vehicle=True %}
 {% if page.has_other_pages %}<nav aria-label="Pages"><p>{% if page.has_previous %}<a class="button" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page.previous_page_number }}">Previous</a> {% endif %}Page {{ page.number }} of {{ page.paginator.num_pages }}{% if page.has_next %} <a class="button" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page.next_page_number }}">Next</a>{% endif %}</p></nav>{% endif %}
 {% else %}{% include "shell/empty_state.html" with message="No rule matches these filters." %}{% endif %}
 {% elif not any_vehicle %}

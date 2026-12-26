@@ -8,8 +8,8 @@ TABLES = {
     "maintenance_template": ("maint_tpl", ("id", "template_key"), _REVISION_KEYS),
     "maintenance_rule": (
         "maint_rule",
-        ("id",),
-        {**_REVISION_KEYS, "vehicle_id": "vehicle"},
+        ("id", "vehicle_id"),
+        _REVISION_KEYS,
     ),
     "maintenance_rule_version": (
         "maint_rule_v",

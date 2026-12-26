@@ -14,7 +14,6 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
-from cya.checklists.models import Vehicle
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, OperationConflict
 from cya.maintenance import rule_forms as forms
@@ -23,8 +22,8 @@ from cya.maintenance.access import user_groups
 from cya.maintenance.due_list import STATES, due_items, rule_history, vehicle_items
 from cya.maintenance.grants import ACTION as ACCESS_ACTION
 from cya.maintenance.models import MaintenanceTemplate
-from cya.odometer.models import EngineHoursEntry, OdometerEntry
-from cya.odometer.readings import latest_readings
+from cya.maintenance.vehicles import latest_readings
+from cya.maintenance.vehicles import vehicles as agency_vehicles
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE
 from cya.shell import navigation
 from cya.shell.views import deny_section
@@ -140,26 +139,21 @@ def _can_manage_access(user):
 
 
 def _vehicle(user, vehicle_id):
-    vehicle = Vehicle.objects.filter(
-        organization_id=user.organization_id, pk=str(vehicle_id)
-    ).first()
-    if vehicle is None:
+    found = agency_vehicles(str(user.organization_id), [str(vehicle_id)])
+    if not found:
         raise Http404
-    return vehicle
+    return found[0]
 
 
 def _latest(organization_id, vehicle_ids):
     """{vehicle id: its latest readings, for the hint beside a starting reading}."""
-    found = {vehicle_id: {} for vehicle_id in vehicle_ids}
-    for name, model in (("odometer", OdometerEntry), ("hours", EngineHoursEntry)):
-        for vehicle_id, row in latest_readings(model, organization_id, vehicle_ids).items():
-            unit = row.unit if name == "odometer" else "engine_hours"
-            found[vehicle_id][name] = {
-                "text": forms.amount_text(row.value, unit),
-                "at": row.seq_at,
-                "unit": unit,
-            }
-    return found
+    return {
+        vehicle_id: {
+            name: {"text": forms.amount_text(row.value, row.unit), "at": row.at, "unit": row.unit}
+            for name, row in latest.items()
+        }
+        for vehicle_id, latest in latest_readings(organization_id, vehicle_ids).items()
+    }
 
 
 # Daily work
@@ -219,7 +213,7 @@ def due_list(request):
         "names": names,
         "can_manage_access": _can_manage_access(user),
         "any_vehicle": bool(rows)
-        or Vehicle.objects.filter(organization_id=user.organization_id, active=True).exists(),
+        or bool(agency_vehicles(str(user.organization_id), active_only=True)),
         "can_manage_vehicles": admin_pages.can(user, navigation.roles_for(user), "manage_vehicles"),
     }
     return _page(request, "due_list", module, groups, context)
@@ -237,11 +231,9 @@ def vehicles(request):
         key = str(item.vehicle.pk)
         worst.setdefault(key, item.state)
         count[key] = count.get(key, 0) + 1
-    fleet = Vehicle.objects.filter(organization_id=user.organization_id).order_by(
-        "-active", "display_name", "pk"
-    )
+    fleet = agency_vehicles(str(user.organization_id))
     rows = []
-    for vehicle in fleet:
+    for vehicle in sorted(fleet, key=lambda vehicle: not vehicle.active):
         state = worst.get(str(vehicle.pk))
         label, tone = forms.STATE_LABELS[state] if state else ("No rules", "neutral")
         if not vehicle.active:
@@ -300,6 +292,7 @@ def _history_row(version):
         "event": label,
         "version": version,
         "interval": forms.interval_text(version),
+        "details": forms.detail_text(version),
         "who": version.actor_user.display_name or version.actor_user.email,
         "start_odometer": version.start_odometer is not None
         and forms.amount_text(version.start_odometer, version.start_odometer_unit),
@@ -345,6 +338,7 @@ def rule(request, rule_id):
         "vehicle": subject,
         "version": version,
         "row": _item_row(item),
+        "details": forms.detail_text(version),
         "history": [_history_row(row) for row in rule_history(user.organization_id, rule_id)],
         "error": error,
         "error_field": problem.field if problem else None,
@@ -645,9 +639,7 @@ def apply_template(request, template_id):
     chosen = (request.POST if posted else request.GET).getlist("vehicle")
     fleet = {
         str(vehicle.pk): vehicle
-        for vehicle in Vehicle.objects.filter(
-            organization_id=user.organization_id, active=True
-        ).order_by("display_name", "pk")
+        for vehicle in agency_vehicles(str(user.organization_id), active_only=True)
     }
     context = {
         "title": f"Apply {row.name}",

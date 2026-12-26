@@ -12,7 +12,6 @@ import cya.accounts.fields
 class Migration(migrations.Migration):
     dependencies = [
         ("cya_accounts", "0002_database_rules"),
-        ("cya_checklists", "0004_vehicle_officer_roles"),
         ("cya_core", "0005_inventory_expiry_scope"),
         ("cya_maintenance", "0002_database_rules"),
     ]
@@ -57,14 +56,7 @@ class Migration(migrations.Migration):
                         to="cya_accounts.organization",
                     ),
                 ),
-                (
-                    "vehicle",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.PROTECT,
-                        related_name="+",
-                        to="cya_checklists.vehicle",
-                    ),
-                ),
+                ("vehicle_id", cya.accounts.fields.IdentityIDField(max_length=36)),
             ],
             options={
                 "db_table": "maintenance_rule",
