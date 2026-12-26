@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 <p><a href="{{ back }}">{{ back_label }}</a>{% if vehicle and vehicle.display_name != back_label %} · {{ vehicle.display_name }}{% endif %}</p>
 {% include "maintenance/_messages.html" %}
@@ -36,8 +37,8 @@
   <h2>What it counts from</h2>
   <p>Enter when the work was last done. If that is not known, choose a date to count from.</p>
   <p><label for="start_on">Date</label><br><input id="start_on" type="date" name="start_on" value="{{ form.start_on }}" min="1900-01-01" max="2199-12-31" required{% if error_field == "start_on" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
-  <p><label for="start_odometer">Odometer then, if there is a distance</label><br><input id="start_odometer" name="start_odometer" value="{{ form.start_odometer }}" inputmode="decimal" size="12" aria-describedby="{% if error_field == "start_odometer" %}form-error {% endif %}odometer-help"{% if error_field == "start_odometer" %} aria-invalid="true"{% endif %}><br><span id="odometer-help">Without it, the distance is Unknown until the work is recorded with a reading.{% if latest.odometer %} Latest: {{ latest.odometer.text }}, {{ latest.odometer.at|date:"M j, Y" }}.{% endif %}</span></p>
-  <p><label for="start_hours">Engine hours then, if they are part of the rule</label><br><input id="start_hours" name="start_hours" value="{{ form.start_hours }}" inputmode="decimal" size="12"{% if latest.hours %} aria-describedby="{% if error_field == "start_hours" %}form-error {% endif %}hours-help"{% elif error_field == "start_hours" %} aria-describedby="form-error"{% endif %}{% if error_field == "start_hours" %} aria-invalid="true"{% endif %}>{% if latest.hours %}<br><span id="hours-help">Latest: {{ latest.hours.text }}, {{ latest.hours.at|date:"M j, Y" }}.</span>{% endif %}</p>
+  <p><label for="start_odometer">Odometer then, if there is a distance</label><br><input id="start_odometer" name="start_odometer" value="{{ form.start_odometer }}" inputmode="decimal" size="12" aria-describedby="{% if error_field == "start_odometer" %}form-error {% endif %}odometer-help"{% if error_field == "start_odometer" %} aria-invalid="true"{% endif %}><br><span id="odometer-help">Without it, the distance is Unknown until the work is recorded with a reading.{% if latest.odometer %} Latest: {{ latest.odometer.text }}, {{ latest.odometer.at|station_time }}.{% endif %}</span></p>
+  <p><label for="start_hours">Engine hours then, if they are part of the rule</label><br><input id="start_hours" name="start_hours" value="{{ form.start_hours }}" inputmode="decimal" size="12"{% if latest.hours %} aria-describedby="{% if error_field == "start_hours" %}form-error {% endif %}hours-help"{% elif error_field == "start_hours" %} aria-describedby="form-error"{% endif %}{% if error_field == "start_hours" %} aria-invalid="true"{% endif %}>{% if latest.hours %}<br><span id="hours-help">Latest: {{ latest.hours.text }}, {{ latest.hours.at|station_time }}.</span>{% endif %}</p>
   {% endif %}
   <p><button type="submit" class="button primary">{{ submit }}</button> <a class="button" href="{{ back }}">Cancel</a></p>
 </form>

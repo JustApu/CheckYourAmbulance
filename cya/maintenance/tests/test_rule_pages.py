@@ -183,6 +183,9 @@ class RulePageTests(RuleCase):
         self.assertNotContains(self.client.get(SETUP), apply)
         page = self.post(template, {**FORM, "revision": "1"})
         self.assertContains(page, "Someone else changed this template", status_code=409)
+        page = self.post(template, {"revision": "1"}, form=1)
+        self.assertContains(page, "Someone else changed this template", status_code=409)
+        self.assertContains(page, 'value="Oil and filter"', status_code=409)
 
     def post_to(self, page_url, url, data):
         page = self.client.get(page_url).content.decode()

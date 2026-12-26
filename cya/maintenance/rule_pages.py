@@ -366,7 +366,8 @@ def _rule_form(request, module, groups, context, failed=None, *, current):
         "operation_id": admin_pages.new_operation_id(),
         **context,
     }
-    if failed:
+    # Taking a template out of use sends no rule text, so the stored one stays in the form.
+    if failed and "name" in request.POST:
         context["form"] = forms.posted_values(request.POST)
     return _page(request, "rule_form", module, groups, context, status=status, current=current)
 

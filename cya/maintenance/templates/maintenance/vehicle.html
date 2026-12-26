@@ -1,10 +1,11 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 <p><a href="{% url 'vehicle-maintenance-vehicles' %}">All vehicles</a>{% if vehicle.number %} · Number {{ vehicle.number }}{% endif %}</p>
 {% if not vehicle.active %}<p>This vehicle is inactive, so its rules are not listed as due. They count again when it is active.</p>{% endif %}
 <dl>
-  <dt>Odometer</dt><dd>{% if latest.odometer %}{{ latest.odometer.text }}, {{ latest.odometer.at|date:"M j, Y" }}{% else %}No reading yet{% endif %}</dd>
-  <dt>Engine hours</dt><dd>{% if latest.hours %}{{ latest.hours.text }}, {{ latest.hours.at|date:"M j, Y" }}{% else %}No reading yet{% endif %}</dd>
+  <dt>Odometer</dt><dd>{% if latest.odometer %}{{ latest.odometer.text }}, {{ latest.odometer.at|station_time }}{% else %}No reading yet{% endif %}</dd>
+  <dt>Engine hours</dt><dd>{% if latest.hours %}{{ latest.hours.text }}, {{ latest.hours.at|station_time }}{% else %}No reading yet{% endif %}</dd>
 </dl>
 <h2>Rules</h2>
 {% if rows %}

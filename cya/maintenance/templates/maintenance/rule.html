@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 <p><a href="{% url 'vehicle-maintenance-vehicle' vehicle.pk %}">{{ vehicle.display_name }}</a></p>
 {% include "maintenance/_messages.html" %}
@@ -14,7 +15,7 @@
 <div class="table-scroll" role="region" aria-label="History" tabindex="0">
 <table aria-label="History">
   <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th><th scope="col">Said</th><th scope="col">Counted from</th></tr></thead>
-  <tbody>{% for entry in history %}<tr><td>{{ entry.version.recorded_at|date:"M j, Y H:i" }}</td><td>{{ entry.event }}{% if entry.version.reason %}: {{ entry.version.reason }}{% endif %}</td><td>{{ entry.who }}</td><td>{{ entry.version.name }}. {{ entry.interval }}.{% if entry.details %} {{ entry.details }}{% endif %}{% if entry.version.instructions %}<br>{{ entry.version.instructions|linebreaksbr }}{% endif %}</td><td>{{ entry.version.start_on|date:"M j, Y" }}{% if entry.start_odometer %}, {{ entry.start_odometer }}{% endif %}{% if entry.start_hours %}, {{ entry.start_hours }}{% endif %}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for entry in history %}<tr><td>{{ entry.version.recorded_at|station_time }}</td><td>{{ entry.event }}{% if entry.version.reason %}: {{ entry.version.reason }}{% endif %}</td><td>{{ entry.who }}</td><td>{{ entry.version.name }}. {{ entry.interval }}.{% if entry.details %} {{ entry.details }}{% endif %}{% if entry.version.instructions %}<br>{{ entry.version.instructions|linebreaksbr }}{% endif %}</td><td>{{ entry.version.start_on }}{% if entry.start_odometer %}, {{ entry.start_odometer }}{% endif %}{% if entry.start_hours %}, {{ entry.start_hours }}{% endif %}</td></tr>{% endfor %}</tbody>
 </table>
 </div>
 {% if can_manage_rules and version.active %}

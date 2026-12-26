@@ -22,9 +22,9 @@ import json
 import os
 import tempfile
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 from io import StringIO
-from unittest import mock
+from unittest import mock, skipUnless
 from uuid import uuid4
 
 from django.apps import apps
@@ -42,6 +42,7 @@ from cya.kits.definitions import create_kit_definition
 from cya.notifications.tests.test_mail_relay import KEY as RELAY_KEY
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import ServerRelay
+from cya.routing.modules import test_agency_modules
 from cya.routing.registries import registered_objects
 from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.agency_case import other_agency
@@ -62,6 +63,8 @@ else:  # Ambulance checks installed alone: there are no Inventory objects or rou
         def inventory_route_objects_of_a(self):
             return {}
 
+
+MAINTENANCE_MODULES = frozenset({"vehicle_maintenance", "equipment_maintenance"})
 
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
 LITERAL_PARAMETERS = {"fmt", "kind", "name", "action"}
@@ -400,12 +403,44 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
             "selection_id": self.agency_a_audit_selection(),
             # The inventory module's objects (cya/inventory/tests/route_fixtures.py; issue #692).
             **self.inventory_objects_of_a(),
+            **self.maintenance_objects_of_a(),
         }
 
     def agency_a_route_objects(self):
         """Ids for routes whose parameter name means another kind of object elsewhere, by route
-        name. Only inventory routes need any (cya/inventory/tests/route_fixtures.py)."""
-        return self.inventory_route_objects_of_a()
+        name (cya/inventory/tests/route_fixtures.py, and the maintenance templates below)."""
+        return {**self.inventory_route_objects_of_a(), **self.maintenance_templates}
+
+    def maintenance_objects_of_a(self):
+        """One rule, and one template of each maintenance module (issue #807)."""
+        self.maintenance_templates = {}
+        if not installed("vehicle_maintenance"):
+            return {}
+        from cya.maintenance import rules
+        from cya.maintenance.bootstrap import bootstrap_maintenance_access
+
+        text = rules.RuleText(name="Isolation service", time_amount=1, time_unit="years")
+        with (
+            test_agency_modules(MAINTENANCE_MODULES),
+            test_agency_modules(MAINTENANCE_MODULES, agency_id=str(self.org.pk)),
+        ):
+            for module in sorted(MAINTENANCE_MODULES):
+                bootstrap_maintenance_access(str(self.org.pk), module)
+                template = rules.create_template(
+                    module=module, text=text, **self.context(self.admin)
+                )
+                ids_of_it = {"template_id": template.body["template_id"]}
+                prefix = module.replace("_", "-")
+                self.maintenance_templates[f"{prefix}-template"] = ids_of_it
+                if module == "vehicle_maintenance":
+                    self.maintenance_templates[f"{prefix}-apply"] = ids_of_it
+            rule = rules.create_rule(
+                vehicle_id=str(self.vehicle.pk),
+                text=text,
+                start=rules.Start(date(2026, 1, 1)),
+                **self.context(self.admin),
+            )
+        return {"rule_id": rule.body["rules"][0]["rule_id"]}
 
     def agency_a_audit_selection(self):
         """One recorded kit audit selection (#608): a sealed kit and a RANDOM program."""
@@ -567,6 +602,36 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         # only that they disclose and change nothing; test_writes_with_real_bodies_are_not_found
         # proves their organization check with well-formed bodies.
         self.assertEqual(body_first, BODY_FIRST_WRITES)
+
+    @skipUnless(installed("vehicle_maintenance"), "needs the maintenance modules")
+    def test_a_maintenance_agency_finds_none_of_another_agencys_maintenance(self):
+        """B has both modules and every permission here, so only the agency check refuses."""
+        from cya.maintenance.bootstrap import bootstrap_maintenance_access
+
+        before = organization_rows(self.org.pk)
+        organization_id = str(self.foreign_user.organization_id)
+        with (
+            test_agency_modules(MAINTENANCE_MODULES),
+            test_agency_modules(MAINTENANCE_MODULES, agency_id=organization_id),
+        ):
+            for module in sorted(MAINTENANCE_MODULES):
+                bootstrap_maintenance_access(organization_id, module)
+            self.assertEqual(self.foreign.get("/vehicle-maintenance/setup/").status_code, 200)
+            visited = 0
+            for route, name, parameters in self.id_routes():
+                if not name.startswith(("vehicle-maintenance", "equipment-maintenance")):
+                    continue
+                visited += 1
+                path = self.path(route, parameters, name=name)
+                with self.subTest(route=name):
+                    self.assertEqual(self.foreign.get(path).status_code, 404)
+                    if name != "vehicle-maintenance-vehicle":  # read only
+                        data = {"csrfmiddlewaretoken": self.foreign_token}
+                        self.assertEqual(self.foreign.post(path, data).status_code, 404)
+            self.assertEqual(visited, 7)
+            page = self.foreign.get("/vehicle-maintenance/")
+            self.assertNotContains(page, "Isolation service")
+        self.assert_rows_unchanged(before)
 
     def test_writes_with_real_bodies_are_not_found(self):
         before = organization_rows(self.org.pk)

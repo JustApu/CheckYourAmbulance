@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 <p><a href="{{ form_url }}">Choose other vehicles</a> · {{ interval }}</p>
 {% include "maintenance/_messages.html" %}
@@ -18,8 +19,8 @@
     <p><label for="distance-{{ id }}">Every, in {{ row.other_unit_label }}</label><br><input id="distance-{{ id }}" name="distance-{{ id }}" value="{{ row.form.distance }}" inputmode="decimal" size="12" required></p>
     <p><label for="distance_margin-{{ id }}">Warn before, in {{ row.other_unit_label }} (optional)</label><br><input id="distance_margin-{{ id }}" name="distance_margin-{{ id }}" value="{{ row.form.distance_margin }}" inputmode="decimal" size="12"></p>
     {% endif %}
-    {% if template.distance_amount %}<p><label for="start_odometer-{{ id }}">Odometer then, if known</label><br><input id="start_odometer-{{ id }}" name="start_odometer-{{ id }}" value="{{ row.form.start_odometer }}" inputmode="decimal" size="12"{% if row.latest.odometer %} aria-describedby="odometer-help-{{ id }}"{% endif %}>{% if row.latest.odometer %}<br><span id="odometer-help-{{ id }}">Latest: {{ row.latest.odometer.text }}, {{ row.latest.odometer.at|date:"M j, Y" }}.</span>{% endif %}</p>{% endif %}
-    {% if template.hours_amount %}<p><label for="start_hours-{{ id }}">Engine hours then, if known</label><br><input id="start_hours-{{ id }}" name="start_hours-{{ id }}" value="{{ row.form.start_hours }}" inputmode="decimal" size="12"{% if row.latest.hours %} aria-describedby="hours-help-{{ id }}"{% endif %}>{% if row.latest.hours %}<br><span id="hours-help-{{ id }}">Latest: {{ row.latest.hours.text }}, {{ row.latest.hours.at|date:"M j, Y" }}.</span>{% endif %}</p>{% endif %}
+    {% if template.distance_amount %}<p><label for="start_odometer-{{ id }}">Odometer then, if known</label><br><input id="start_odometer-{{ id }}" name="start_odometer-{{ id }}" value="{{ row.form.start_odometer }}" inputmode="decimal" size="12"{% if row.latest.odometer %} aria-describedby="odometer-help-{{ id }}"{% endif %}>{% if row.latest.odometer %}<br><span id="odometer-help-{{ id }}">Latest: {{ row.latest.odometer.text }}, {{ row.latest.odometer.at|station_time }}.</span>{% endif %}</p>{% endif %}
+    {% if template.hours_amount %}<p><label for="start_hours-{{ id }}">Engine hours then, if known</label><br><input id="start_hours-{{ id }}" name="start_hours-{{ id }}" value="{{ row.form.start_hours }}" inputmode="decimal" size="12"{% if row.latest.hours %} aria-describedby="hours-help-{{ id }}"{% endif %}>{% if row.latest.hours %}<br><span id="hours-help-{{ id }}">Latest: {{ row.latest.hours.text }}, {{ row.latest.hours.at|station_time }}.</span>{% endif %}</p>{% endif %}
   </fieldset>
   {% endwith %}{% endfor %}
   <p><button type="submit" class="button primary">Add {{ rows|length }} rule{{ rows|length|pluralize }}</button> <a class="button" href="{{ back }}">Cancel</a></p>
