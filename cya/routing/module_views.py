@@ -49,6 +49,12 @@ EFFECTS = {
         "odometer, problems and their photos, vehicle status, crew assignment and readiness"
     ),
     "inventory": ("Catalog, suppliers, station stock, accountable property and their history"),
+    "vehicle_maintenance": (
+        "Vehicle maintenance rules, due dates, work history, costs, warranties and contracts"
+    ),
+    "equipment_maintenance": (
+        "Equipment, its maintenance rules, due dates, work history, costs, warranties and contracts"
+    ),
 }
 
 SOURCE_LABELS = {

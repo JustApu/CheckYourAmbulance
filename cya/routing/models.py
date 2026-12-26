@@ -8,9 +8,11 @@ only way to write it.
 from django.db import models
 
 from cya.accounts.fields import UUID_PATTERN, IdentityIDField, new_id, new_ordered_id
+from cya.routing.catalog import MODULE_EQUIPMENT_MAINTENANCE as MODULE_EQUIPMENT_MAINTENANCE
 from cya.routing.catalog import MODULE_INVENTORY as MODULE_INVENTORY
 from cya.routing.catalog import MODULE_KEYS as MODULE_KEYS
 from cya.routing.catalog import MODULE_VEHICLE_CHECKS as MODULE_VEHICLE_CHECKS
+from cya.routing.catalog import MODULE_VEHICLE_MAINTENANCE as MODULE_VEHICLE_MAINTENANCE
 from cya.routing.catalog import MODULES as MODULES
 
 # A synthetic agency holds only synthetic data and test accounts (SPEC 10.0.0 TEN-12), and its
@@ -21,8 +23,11 @@ SYNTHETIC_NAME_PREFIX = "Synthetic test agency"
 # the core, which every agency has. cya.routing.modules reads them.
 # A provisioning request's modules: one or more keys, sorted, comma-joined, none repeated (the
 # service sorts and checks them; the pattern keeps the column to known keys).
-MODULES_FIELD_MAX = 64
-MODULES_FIELD_PATTERN = r"^(inventory|vehicle_checks)(,(inventory|vehicle_checks))?$"
+MODULES_FIELD_MAX = 128
+MODULES_FIELD_PATTERN = (
+    r"^(equipment_maintenance|inventory|vehicle_checks|vehicle_maintenance)"
+    r"(,(equipment_maintenance|inventory|vehicle_checks|vehicle_maintenance)){0,3}$"
+)
 MODULE_REASON_MAX = 500
 
 
@@ -1473,7 +1478,7 @@ class AgencyModuleChange(AppendOnlyRow):
 
     id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
     agency = models.ForeignKey(Agency, on_delete=models.PROTECT, related_name="+")
-    module = models.CharField(max_length=20, choices=MODULES)
+    module = models.CharField(max_length=32, choices=MODULES)
     subscribed = models.BooleanField()
     source = models.CharField(max_length=12, choices=SOURCES)
     reason = models.CharField(max_length=MODULE_REASON_MAX)

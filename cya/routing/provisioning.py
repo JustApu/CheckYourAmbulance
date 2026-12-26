@@ -51,7 +51,9 @@ from cya.routing import capacity, context, launch_gate, names, schema
 from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS, physical_name, use_agency
 from cya.routing.models import (
+    MODULE_INVENTORY,
     MODULE_KEYS,
+    MODULE_VEHICLE_CHECKS,
     SYNTHETIC_NAME_PREFIX,
     Agency,
     AgencyModuleChange,
@@ -279,7 +281,8 @@ def _file_owner(service_user):
 
 
 # Modules available for new subscriptions (SPEC 16.0.0 TEN-7, SPEC 18.0.0 INVM-1).
-SUBSCRIBABLE_MODULES = frozenset(MODULE_KEYS)
+# The maintenance modules open when their pages exist (issues #810 and #812).
+SUBSCRIBABLE_MODULES = frozenset({MODULE_VEHICLE_CHECKS, MODULE_INVENTORY})
 SETUP_REASON = "Chosen at setup."
 
 

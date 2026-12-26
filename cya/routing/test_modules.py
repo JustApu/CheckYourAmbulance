@@ -8,6 +8,7 @@ import ast
 import io
 import re
 from contextlib import nullcontext
+from itertools import combinations
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -25,7 +26,14 @@ from cya.core import audit_commands
 from cya.routing import modules, provisioning
 from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS, no_agency, use_agency
-from cya.routing.models import Agency, AgencyModuleChange, RoutingAuditOutbox
+from cya.routing.models import (
+    MODULE_KEYS,
+    MODULES_FIELD_MAX,
+    MODULES_FIELD_PATTERN,
+    Agency,
+    AgencyModuleChange,
+    RoutingAuditOutbox,
+)
 from cya.routing.names import database_name
 from cya.routing.tests import RoutingAuditCleanup
 from cya.shell import navigation
@@ -307,6 +315,64 @@ class BothModulesMarkTests(SimpleTestCase):
 
 
 @requires_full_install
+class SharedRecordMarkTests(SimpleTestCase):
+    """SPEC 19.0.0 TEN-7, MNT-9, MNT-10 (issue #805): one of several modules is enough."""
+
+    EXPECTED = {
+        modules.VEHICLE_RECORDS: {"vehicle_checks", "vehicle_maintenance", "equipment_maintenance"},
+        modules.METER_READINGS: {"vehicle_checks", "vehicle_maintenance"},
+        modules.SUPPLIER_DIRECTORY: {"inventory", "vehicle_maintenance", "equipment_maintenance"},
+    }
+
+    def test_every_combination_of_modules(self):
+        self.assertEqual(set(self.EXPECTED), set(modules.SHARED))
+        for size in range(len(MODULE_KEYS) + 1):
+            for chosen in combinations(MODULE_KEYS, size):
+                for mark, users in self.EXPECTED.items():
+                    with self.subTest(modules=chosen, mark=mark):
+                        available = bool(users & set(chosen))
+                        self.assertEqual(modules.has_module(set(chosen), mark), available)
+                        with modules.test_agency_modules(chosen):
+                            self.assertEqual(modules.module_is_subscribed(mark), available)
+                            self.assertEqual(modules.available(mark), available)
+
+    def test_a_shared_mark_is_not_a_subscribable_module(self):
+        for mark in modules.SHARED:
+            with self.subTest(mark=mark):
+                self.assertIn(mark, modules.MARKS)
+                self.assertNotIn(mark, MODULE_KEYS)
+                self.assertNotIn(mark, provisioning.SUBSCRIBABLE_MODULES)
+                # A subscription named like the mark gives nothing.
+                self.assertFalse(modules.has_module({mark}, mark))
+
+    def test_a_shared_notification_follows_the_mark(self):
+        event = "synthetic.shared"
+        marks = {**modules.NOTIFICATION_MODULES, event: modules.VEHICLE_RECORDS}
+        with mock.patch.object(modules, "NOTIFICATION_MODULES", marks):
+            for chosen, visible in (({"equipment_maintenance"}, True), ({"inventory"}, False)):
+                with self.subTest(modules=chosen), modules.test_agency_modules(chosen):
+                    self.assertEqual(event in modules.current_notification_events(), visible)
+
+
+class MaintenanceModulesTests(SimpleTestCase):
+    def test_they_are_known_but_not_yet_offered(self):
+        # They open with their workspaces (issues #810 and #812).
+        for key in ("vehicle_maintenance", "equipment_maintenance"):
+            with self.subTest(module=key):
+                self.assertIn(key, MODULE_KEYS)
+                self.assertNotIn(key, provisioning.SUBSCRIBABLE_MODULES)
+                with self.assertRaises(provisioning.ProvisioningRefused):
+                    provisioning.check_modules([key])
+
+    def test_the_columns_hold_every_module(self):
+        field = AgencyModuleChange._meta.get_field("module")
+        self.assertGreaterEqual(field.max_length, max(map(len, MODULE_KEYS)))
+        every = ",".join(sorted(MODULE_KEYS))
+        self.assertLessEqual(len(every), MODULES_FIELD_MAX)
+        self.assertRegex(every, MODULES_FIELD_PATTERN)
+        self.assertNotRegex("unknown", MODULES_FIELD_PATTERN)
+
+
 class RefusalAtEveryLayerTests(SimpleTestCase):
     """An agency without Ambulance checks, whatever the user's roles (TEN-7)."""
 
