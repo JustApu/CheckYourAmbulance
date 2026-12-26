@@ -1212,6 +1212,11 @@ class TwoStagePageTests(TwoStagePageCase):
         self.assertContains(page, "Synthetic loss in transit")
         self.assertContains(page, "Synthetic first box")
         self.assertContains(page, f"?shortfall={shortfall.pk}")
-        row = InventoryTransfer.objects.get(pk=transfer_id)
-        self.assertContains(page, f"/inventory/transactions/{row.dispatch_transaction_id}/")
+        # The transactions also moved stock in transit, which this viewer may not view, so their
+        # pages would refuse them and nothing links there.
+        dispatch = InventoryTransfer.objects.get(pk=transfer_id).dispatch_transaction_id
+        self.assertNotContains(page, "/inventory/transactions/")
+        self.assertNotContains(page, str(dispatch))
+        page = self.call(transfer_detail, self.admin, transfer_id=transfer_id)
+        self.assertContains(page, f"/inventory/transactions/{dispatch}/")
         self.assertContains(page, "View the transaction<span", count=1)

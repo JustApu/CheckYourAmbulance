@@ -9,7 +9,7 @@ TEMPLATES = Path(__file__).parents[1] / "templates" / "inventory"
 # The one Inventory page whose template belongs to authorization.
 ACCESS = Path(__file__).parents[2] / "authorization/templates/authorization/inventory_access.html"
 # These forms have a layout of their own.
-OWN_LAYOUT = {"stock-filters", "import-filters"}
+OWN_LAYOUT = {"stock-filters", "import-filters", "dashboard-form"}
 
 
 class PageConventionTests(SimpleTestCase):
@@ -42,7 +42,7 @@ class PageConventionTests(SimpleTestCase):
         fields = re.compile(r'<select|<textarea|<input (?![^>]*type="hidden")')
         for name, source in self.sources().items():
             for form in re.finditer(r"<form([^>]*)>(.*?)</form>", source, re.DOTALL):
-                if name == "dashboard.html" or not fields.search(form[2]):
+                if not fields.search(form[2]):
                     continue
                 classes = re.search(r'class="([^"]*)"', form[1])
                 with self.subTest(template=name, form=form[1].strip()):

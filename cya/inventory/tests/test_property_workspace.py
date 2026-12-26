@@ -130,7 +130,9 @@ class PropertyWorkspaceTests(RecoveryMixin, AssignmentCase):
         self.assertNotContains(page, report)
 
     def test_the_property_page_opens_the_form_that_is_in_use(self):
-        opened = re.compile(r'<details class="panel property-action" open>\s*<summary><h2>([^<]+)')
+        opened = re.compile(
+            r'<details class="panel property-action" open>\s*<summary[^>]*><h2>([^<]+)'
+        )
 
         def forms(data=None):
             page = self.open_page(property_list, data=data)

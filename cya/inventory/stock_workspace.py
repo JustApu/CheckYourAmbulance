@@ -21,7 +21,8 @@ from django.urls import reverse
 from django.utils.text import slugify
 
 from cya.inventory import stock, thresholds
-from cya.inventory.models import CatalogItem, StorageLocation
+from cya.inventory.item_labels import ItemChoice, choice_options
+from cya.inventory.models import CatalogItem, CatalogVariant, StorageLocation
 from cya.inventory.receiving import Access
 
 PAGE_ITEMS = 50
@@ -88,6 +89,8 @@ class Filters:
 @dataclass
 class VariantRow:
     variant: object
+    label: str = ""
+    ambiguous: bool = False  # reads the same as another choice, so it has no actions (OQ-105)
     groups: list = field(default_factory=list)  # (StockGroup, thresholds here, actions)
 
 
@@ -95,6 +98,8 @@ class VariantRow:
 class ItemRow:
     item: object
     variants: list
+    label: str = ""
+    ambiguous: bool = False
     total: int = 0
     usable: int = 0
     group_count: int = 0
@@ -337,18 +342,58 @@ def _rows(user, units, today, access):
     states = {}
     for state in thresholds.item_states(user, {item.pk for item, _balances in units}):
         states.setdefault(state.threshold.item_id, []).append(state)
+    names = _names(user, units)
     return [
-        _row(item, [groups[str(row.pk)] for row in balances], states.get(item.pk, ()), access)
+        _row(
+            item,
+            [groups[str(row.pk)] for row in balances],
+            states.get(item.pk, ()),
+            access,
+            names,
+        )
         for item, balances in units
     ]
 
 
-def _row(item, groups, states, access):
+def _names(user, units):
+    """``(labels, ambiguous keys)`` of the listed items and variants, as a picker would show them.
+
+    An action names one exact record, so a record that reads the same as another has none: the
+    viewer could not tell which one they chose (OQ-105). The comparison takes in the
+    active items this page can list and whatever it lists now, not property or other records.
+    """
+    items = {item.pk: item for item, _balances in units}
+    variants = {
+        row.variant_id: row.variant for _item, balances in units for row in balances if row.variant
+    }
+    names = {item.name for item in items.values()}
+    for item in _stocked(user).filter(name__in=names, active=True):
+        items.setdefault(item.pk, item)
+    for variant in CatalogVariant.objects.filter(
+        organization_id=user.organization_id, item__in=items, active=True
+    ):
+        variants.setdefault(variant.pk, variant)
+    varied = {variant.item_id for variant in variants.values()}
+    whole = [ItemChoice(str(pk), item) for pk, item in items.items()]
+    exact = [ItemChoice(str(pk), item) for pk, item in items.items() if pk not in varied]
+    exact += [ItemChoice(str(pk), items[row.item_id], row) for pk, row in variants.items()]
+    labels, ambiguous = {}, set()
+    for choices in (whole, exact):
+        options, _any, omitted = choice_options(choices)
+        labels |= dict(options) | omitted
+        ambiguous |= set(omitted)
+    return labels, ambiguous
+
+
+def _row(item, groups, states, access, names):
+    labels, ambiguous = names
     variants = []
     for group in groups[:SHOWN_GROUPS]:
         if not variants or variants[-1].variant != group.variant:
-            variants.append(VariantRow(group.variant))
-        variants[-1].groups.append((group, _here(group, states), actions(access, group)))
+            key = str(group.variant.pk if group.variant else item.pk)
+            variants.append(VariantRow(group.variant, labels[key], key in ambiguous))
+        offered = [] if variants[-1].ambiguous else actions(access, group)
+        variants[-1].groups.append((group, _here(group, states), offered))
     warnings = []
     for reason, label in stock.REASON_LABELS.items():
         amount = sum(
@@ -366,13 +411,15 @@ def _row(item, groups, states, access):
     return ItemRow(
         item=item,
         variants=variants,
+        label=labels[str(item.pk)],
+        ambiguous=not groups and str(item.pk) in ambiguous,
         total=sum(group.quantity for group in groups),
         usable=sum(group.available_quantity for group in groups),
         group_count=len(groups),
         location_count=len({group.location.pk for group in groups}),
         warnings=tuple(warnings),
         thresholds=tuple(states),
-        actions=() if groups else tuple(item_actions(access, item)),
+        actions=() if groups or str(item.pk) in ambiguous else tuple(item_actions(access, item)),
         key=str(item.pk),
     )
 

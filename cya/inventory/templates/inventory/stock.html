@@ -65,7 +65,7 @@
   {% for row in section.items %}
   <details class="stock-item" id="stock-{{ row.key }}"{% if page.count == 1 %} open{% endif %}>
     <summary class="inventory-disclosure-summary">
-      <span class="stock-item-name">{{ row.item|inventory_label }}</span>
+      <span class="stock-item-name">{{ row.label }}</span>
       <span class="stock-item-figure tabular">{{ row.usable }} usable of {{ row.total }} {{ row.item.base_unit }} in stock</span>
       <span class="stock-item-where">{% if row.group_count %}{{ row.location_count }} location{{ row.location_count|pluralize }}{% else %}No stock at the locations you may view{% endif %}</span>
       {% if row.warnings %}<span class="stock-item-warnings">{{ row.warnings|join:", " }}</span>{% endif %}
@@ -74,12 +74,14 @@
     {% if row.thresholds %}
     <p>Thresholds: {% for state in row.thresholds %}<a href="{% url 'inventory-threshold' state.threshold.pk %}">{% if state.threshold.location %}{{ state.threshold.location.name }}{% if state.threshold.scope == "SUBTREE" %} and beneath{% endif %}{% else %}Whole agency{% endif %}{% if state.threshold.variant %} ({{ state.threshold.variant|inventory_label }}){% endif %}: {{ state.status_label }}</a>{% if not forloop.last %}; {% endif %}{% endfor %}</p>
     {% endif %}
-    {% if row.actions %}<p>{% for action in row.actions %}<a class="button" data-stock-action href="{{ action.url }}" aria-label="{{ action.label }} {{ row.item.name }}">{{ action.label }}</a>{% endfor %}</p>{% endif %}
+    {% if row.ambiguous %}<p class="banner">Another catalog choice reads the same as this one, so it has no actions here. A catalog manager can add a distinction.</p>{% endif %}
+    {% if row.actions %}<p>{% for action in row.actions %}<a class="button" data-stock-action href="{{ action.url }}" aria-label="{{ action.label }} {{ row.label }}">{{ action.label }}</a>{% endfor %}</p>{% endif %}
     {% for variant in row.variants %}
-    {% if variant.variant %}<h3>{{ variant.variant|inventory_label }}</h3>{% endif %}
-    <div class="table-scroll" tabindex="0" role="region" aria-label="Stock of {% if variant.variant %}{{ variant.variant|inventory_label }}{% else %}{{ row.item|inventory_label }}{% endif %}">
+    {% if variant.variant %}<h3>{{ variant.label }}</h3>{% endif %}
+    {% if variant.ambiguous %}<p class="banner">Another catalog choice reads the same as this one, so it has no actions here. A catalog manager can add a distinction.</p>{% endif %}
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Stock of {{ variant.label }}">
     <table class="stock-table">
-      <caption class="visually-hidden">Stock of {% if variant.variant %}{{ variant.variant|inventory_label }}{% else %}{{ row.item|inventory_label }}{% endif %} by location, lot and expiration date</caption>
+      <caption class="visually-hidden">Stock of {{ variant.label }} by location, lot and expiration date</caption>
       <thead><tr><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th><th scope="col" class="stock-number">Quantity</th><th scope="col">Status</th><th scope="col">Threshold here</th><th scope="col">Actions</th></tr></thead>
       <tbody>
       {% for group, here, actions in variant.groups %}

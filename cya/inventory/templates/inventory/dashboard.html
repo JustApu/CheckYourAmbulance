@@ -45,7 +45,7 @@
 {% if layout_controls %}
 <details>
   <summary class="inventory-disclosure-summary" id="dashboard-widget-preferences">Arrange or hide dashboard widgets</summary>
-  <form method="post" action="{% url 'inventory-dashboard-save' %}">
+  <form class="dashboard-form" method="post" action="{% url 'inventory-dashboard-save' %}">
     {% csrf_token %}
     <input type="hidden" name="operation_id" value="{{ operation_id }}">
     <fieldset id="dashboard-widget-order">

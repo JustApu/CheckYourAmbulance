@@ -177,7 +177,7 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .role-history-scroll:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .role-history-table { border-collapse: collapse; min-width: 48rem; width: 100%; }
 .role-history-table th, .role-history-table td { padding: .5rem .75rem; border-bottom: 1px solid var(--line-soft); text-align: left; white-space: nowrap; }
-.table-scroll { position: relative; max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
+.table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); position: relative; }
 .location-management form { max-width: 100%; }
 .location-management .form-row { margin-block: .75rem; }
 .location-management label { display: block; }

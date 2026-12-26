@@ -175,6 +175,52 @@ class LinkTests(ActionCase):
         )
         self.assertEqual(page.sections[0].items[0].actions, ())
 
+    def test_stock_that_reads_the_same_as_another_choice_has_no_actions(self):
+        gown = self.create_item(internal_id="GWN-1", name="Synthetic twin gown")
+        first = self.add_variant(gown, "GWN-1-A", {"Size": "S"})
+        second = self.add_variant(gown, "GWN-1-B", {"Size": "M"})
+        large = self.add_variant(gown, "GWN-1-C", {"Size": "L"})
+        # The catalog refuses this, but an older record may still have it.
+        CatalogVariant.objects.filter(pk=second).update(attributes={"Size": "S"})
+        for variant, lot in ((first, "TWIN-A"), (second, "TWIN-B"), (large, "LARGE")):
+            self.receive(self.shelf, 3, item_id=gown, variant_id=variant, lot=lot)
+        page = self.open(reverse("inventory-stock"))
+        self.assertContains(page, 'aria-label="Issue Synthetic twin gown · Size: L · each from ')
+        for lot in ("TWIN-A", "TWIN-B"):
+            self.assertEqual(self.links(lot), {})
+        self.assertIn("Issue", self.links("LARGE"))
+        notice = "Another catalog choice reads the same as this one"
+        page = self.open(reverse("inventory-stock"))
+        self.assertContains(page, notice, count=2)
+        CatalogVariant.objects.filter(pk=second).update(attributes={"Size": "M"})
+        self.assertIn("Issue", self.links("TWIN-A"))
+        self.assertIn("Issue", self.links("TWIN-B"))
+        self.assertNotContains(self.open(reverse("inventory-stock")), notice)
+
+    def test_items_with_the_same_name_need_a_distinction_people_can_read(self):
+        one = self.create_item(internal_id="TWN-1", name="Synthetic twin strap")
+        self.receive(self.shelf, 3, item_id=one, lot="STRAP")
+        self.assertIn("Issue", self.links("STRAP"))
+        # A property item is never listed here, so it neither blocks an action nor shows.
+        self.create_item(
+            internal_id="TWN-0",
+            name="Synthetic twin strap",
+            description="Synthetic property only",
+            tracking_mode="INDIVIDUAL",
+        )
+        self.assertIn("Issue", self.links("STRAP"))
+        self.assertNotContains(self.open(reverse("inventory-stock")), "Synthetic property only")
+        two = self.create_item(internal_id="TWN-2", name="Synthetic twin strap")
+        self.assertEqual(self.links("STRAP"), {})
+        empty = stock_workspace.Filters(availability="none", item=two)
+        self.assertEqual(stock_workspace.build(self.admin, empty).sections[0].items[0].actions, ())
+        CatalogItem.objects.filter(pk=two).update(description="Synthetic long strap")
+        self.assertIn("Issue", self.links("STRAP"))
+        row = stock_workspace.build(self.admin, empty).sections[0].items[0]
+        self.assertIn("description: Synthetic long strap", row.label)
+        self.assertEqual([action.label for action in row.actions], ["Receive"])
+        self.assertNotIn("TWN-", self.open(reverse("inventory-stock")).content.decode())
+
     def test_the_page_marks_its_actions_and_rows_for_the_way_back(self):
         request = RequestFactory().get("/inventory/stock/")
         request.cya_user = self.admin

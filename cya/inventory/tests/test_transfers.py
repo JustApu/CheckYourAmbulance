@@ -960,14 +960,14 @@ class TransferPageTests(TransferCase):
         self.assertContains(page, "Synthetic later destination")
         self.assertNotContains(page, StorageLocation.objects.get(pk=self.cabinet).name)
         self.assertEqual(
-            re.findall(r"<summary>(\d+)\. (Created|Saved|Posted)\b", page.content.decode()),
+            re.findall(r"<summary[^>]*>(\d+)\. (Created|Saved|Posted)\b", page.content.decode()),
             [("1", "Saved"), ("2", "Posted")],
         )
         # A viewer of every end sees all three versions.
         self.allow("view_stock", self.cabinet)
         page = self.call(transfer_detail, self.supervisor, transfer_id=draft)
         self.assertEqual(
-            re.findall(r"<summary>(\d+)\. (Created|Saved|Posted)\b", page.content.decode()),
+            re.findall(r"<summary[^>]*>(\d+)\. (Created|Saved|Posted)\b", page.content.decode()),
             [("1", "Created"), ("2", "Saved"), ("3", "Posted")],
         )
 
