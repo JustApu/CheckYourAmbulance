@@ -471,9 +471,10 @@ class ReadableRouteViewAsTests(ScopeCase):
         self._readable_route_setup_complete = False
         self.addCleanup(self._cleanup_incomplete_setup)
         super().setUp()
+        from cya.maintenance.bootstrap import STARTING_GRANTS, bootstrap_maintenance_access
         from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 
-        self.enterContext(test_agency_modules({VEHICLE_CHECKS, INVENTORY}))
+        self.enterContext(test_agency_modules({VEHICLE_CHECKS, INVENTORY, *STARTING_GRANTS}))
         from cya.authorization.inventory_bootstrap import (
             ensure_inventory_access_bootstrap,
         )
@@ -493,6 +494,8 @@ class ReadableRouteViewAsTests(ScopeCase):
         self.targets["SUPPLY_OFFICER"] = (client, user)
         self.targets["ADMINISTRATOR"] = (self.agency_admin_client, self.agency_admin)
         ensure_inventory_access_bootstrap(str(self.org.pk))
+        for module in STARTING_GRANTS:
+            bootstrap_maintenance_access(str(self.org.pk), module)
         self.route_values = self._seed_route_family_fixtures()
         self.routes = dict(_named_routes())
         if installed("inventory"):

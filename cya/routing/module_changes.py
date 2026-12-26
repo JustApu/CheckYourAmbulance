@@ -75,8 +75,8 @@ def _check_request(module, subscribed, reason):
         raise ModuleChangeRefused("module_not_available")
 
 
-def _starting_grants(module, agency_id):
-    """The grants a module starts with, in the agency's database. Each is recorded once."""
+def record_starting_grants(module, agency_id):
+    """The grants a module starts with, in the selected agency's database, each recorded once."""
     from cya.authorization.inventory_bootstrap import (
         bootstrap_inventory_access,
         bootstrap_supplier_access,
@@ -131,7 +131,7 @@ def change_module(*, agency_id, module, subscribed, reason, actor, operation_id)
         try:
             if not skip_bootstrap_for_conflict:
                 with use_agency(str(bootstrap_agency.pk), bootstrap_agency.database_name):
-                    _starting_grants(module, str(bootstrap_agency.pk))
+                    record_starting_grants(module, str(bootstrap_agency.pk))
         except Exception:
             # The tenant command has already recorded a sanitized failure when it reached its
             # audit boundary. Do not disclose database details to the system-administrator UI.

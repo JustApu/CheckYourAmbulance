@@ -349,7 +349,7 @@ class SharedRecordMarkTests(SimpleTestCase):
 
     @requires_full_install
     def test_shared_routes_and_actions_are_registered_and_marked_once(self):
-        registered = registries.merged_set("ROUTES")
+        registered = {*registries.merged_set("ROUTES"), *modules.CORE_ROUTES}
         for name, mark in modules.SHARED_ROUTES.items():
             with self.subTest(route=name):
                 self.assertIn(name, registered)

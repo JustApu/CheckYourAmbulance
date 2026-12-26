@@ -45,7 +45,7 @@
 {% if links %}<h2>Configuration</h2>
 <ul>{% for link in links %}<li><a href="{{ link.url }}">{{ link.label }}</a></li>{% endfor %}</ul>{% endif %}
 
-<h2>Activity and copies</h2>
+<h2>{% if checks %}Activity and copies{% else %}Activity{% endif %}</h2>
 {% if not changing %}
 <form method="post" action="{% url 'vehicle-admin' vehicle.pk %}">
   {% csrf_token %}
