@@ -391,13 +391,14 @@ def _here(group, states):
 # What may be done with one stock group: its name, the page it starts on, the permission it needs
 # there, and when it is left out. Each page still decides for itself what is allowed.
 Action = namedtuple("Action", "label url")
-_USABLE, _LOT, _CONSUMABLE, _RETURNABLE = "usable", "lot", "CONSUMABLE", "RETURNABLE"
+_USABLE, _LOT, _ACTIVE = "usable", "lot", "active"
+_CONSUMABLE, _RETURNABLE = "CONSUMABLE", "RETURNABLE"
 _ACTIONS = (
-    ("Issue", "inventory-withdrawal-new", "withdraw", {_USABLE, _CONSUMABLE}),
+    ("Issue", "inventory-withdrawal-new", "withdraw", {_ACTIVE, _USABLE, _CONSUMABLE}),
     # A returnable item is assigned to someone who must give it back, not used up (PROP-1).
-    ("Assign", "inventory-property", "property", {_USABLE, _RETURNABLE}),
+    ("Assign", "inventory-property", "property", {_ACTIVE, _USABLE, _RETURNABLE}),
     ("Transfer", "inventory-transfer-new", "manage_stock", {_USABLE}),
-    ("Receive more", "inventory-receipt-new", "manage_stock", set()),
+    ("Receive more", "inventory-receipt-new", "manage_stock", {_ACTIVE}),
     ("Return", "inventory-return-new", "manage_stock", {_CONSUMABLE}),
     ("Dispose", "inventory-disposition-new", "adjust", set()),
     ("Count", "inventory-count-spot", "manage_stock", set()),
@@ -412,11 +413,15 @@ def actions(access, group):
 
     The address names the exact item, variant, location and stock group, for the page to start
     from. Stock that is not usable is not issued, assigned or transferred for use (LOT-3, LOT-4).
+    An item or variant no longer in use is not issued, assigned or received; what is left of it can
+    still be moved, returned, counted, held or disposed of.
     """
     location = group.location
     if location.state != "ACTIVE" or location.kind == "IN_TRANSIT":
         return []
     holds_true = {group.item.tracking_mode}
+    if group.item.active and (group.variant is None or group.variant.active):
+        holds_true.add(_ACTIVE)
     if group.available_quantity:
         holds_true.add(_USABLE)
     if group.lot:

@@ -26,7 +26,8 @@ const content = template
   .replace('{{ config|json_script:"deficiency-configuration-config" }}',
     `<script id="deficiency-configuration-config" type="application/json">${JSON.stringify(config)}</script>`);
 assert.ok(!/\{[%{#]/.test(content), "configuration template still has template tags the smoke does not fill");
-const script = read("cya/deficiencies/templates/deficiencies/configuration.js");
+const script = read("cya/shell/templates/shell/reorder.js")
+  + "\n" + read("cya/deficiencies/templates/deficiencies/configuration.js");
 // localhost is a secure context, which crypto.randomUUID() (operation ids) requires; every request
 // is fulfilled by the routes below, so nothing listens on the port.
 const origin = "http://localhost:47538";
