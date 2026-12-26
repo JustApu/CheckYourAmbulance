@@ -17,18 +17,18 @@
   "fixture": "../fixtures/base.json",
   "synthetic": true,
   "given": [
-    "a contract covering a vehicle and an asset",
+    "a contract covering a vehicle and an asset, with coverage text for each and files about vehicles, equipment and both",
     "a user with contracts for vehicles only, and a user who turned email off",
     "a rule becoming due and a contract entering a warning interval"
   ],
   "when": [
-    "the user opens the contract",
+    "the user opens the contract, its history, search, reports, exports and each file by direct request, also with the modules exchanged and with the other module off",
     "the contract is renewed",
     "the daily job runs repeatedly over several days",
     "past work and readings are entered, and a module is off and on again"
   ],
   "then": [
-    "the vehicle is shown and the contract is said to cover others, unnamed",
+    "the vehicle, its coverage text and vehicle files are shown and the contract is said to cover others; the asset, equipment coverage text, and equipment and shared files are absent everywhere; costs need costs in both modules",
     "the earlier term is kept",
     "each person gets at most one email a day with each event once, none after turning it off, and none about something they may not see",
     "no alert is created for the past or for the time the module was off"

@@ -1543,7 +1543,8 @@
         "enter_lower_reading",
         "change_template",
         "correct_completion_and_reading",
-        "pass_end_of_due_day"
+        "pass_end_of_due_day",
+        "post_past_work_reading_after_live_reading"
       ],
       "assert": [
         "whichever_first_decides",
@@ -1552,7 +1553,8 @@
         "unknown_usage_never_not_due",
         "template_change_leaves_rules",
         "due_state_recomputed_from_history",
-        "due_day_in_agency_zone"
+        "due_day_in_agency_zone",
+        "readings_ordered_by_taken_at"
       ],
       "requirements": [
         "MRL-1",
@@ -1625,7 +1627,8 @@
         "inventory_asset_changed_only_there",
         "adding_to_inventory_keeps_history",
         "custody_kept_while_inventory_off",
-        "no_person_custody_in_maintenance"
+        "no_person_custody_in_maintenance",
+        "home_location_is_not_a_move"
       ],
       "requirements": [
         "EQA-1",
@@ -1653,6 +1656,7 @@
       ],
       "assert": [
         "other_subjects_unnamed",
+        "other_module_text_files_and_costs_withheld",
         "earlier_terms_kept",
         "one_email_per_day_each_event_once",
         "no_alert_for_past_or_time_off"

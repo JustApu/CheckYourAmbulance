@@ -26,7 +26,7 @@
   ],
   "then": [
     "each asset has one place and one history of places; the one in Inventory is moved only by Inventory commands",
-    "it keeps its identity, places and maintenance history",
+    "it keeps its identity, places and maintenance history, and choosing a different home location records no move",
     "the person still has it on record and its place is the last recorded",
     "Equipment maintenance never records a person as having an asset"
   ],
