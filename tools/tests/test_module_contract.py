@@ -708,17 +708,50 @@ class EdgeScannerTests(unittest.TestCase):
         )
     }
 
-    def test_a_module_test_needs_the_uses_declaration(self):
-        # Documented rule (docs/modules.md): a test import needs a declaration, not a facade.
-        path, source = (
-            "cya/inventory/tests/test_x.py",
+    def test_a_module_test_uses_the_public_faces_or_the_test_support(self):
+        # Documented rule (docs/modules.md, "Public test-support surface"; issue #759).
+        path = "cya/inventory/tests/test_x.py"
+        for source in (
+            "from cya.vehicle_checks.testing import Vehicle\n",
+            "import cya.vehicle_checks.testing\n",
+            "from cya.vehicle_checks.facade import vehicle\n",
+            "from importlib import import_module\nimport_module('cya.vehicle_checks.testing')\n",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.module_failures(source, path=path), ())
+                failures = self.module_failures(source, path=path, uses=False)
+                self.assertEqual(
+                    {reason for _edge, reason in failures},
+                    {"cross-owner dependency is not declared"},
+                )
+
+    def test_a_module_test_cannot_import_private_code_even_with_uses(self):
+        path = "cya/inventory/tests/test_x.py"
+        for source in (
             "from cya.checklists.models import Vehicle\n",
-        )
-        self.assertEqual(self.module_failures(source, path=path), ())
-        self.assertTrue(self.module_failures(source, path=path, uses=False))
-        # Outside tests a uses declaration never excuses a private import.
-        failures = self.module_failures(source, path="cya/inventory/source.py")
-        self.assertEqual({reason for _edge, reason in failures}, {"module import bypasses facade"})
+            "from cya.checklists.tests.support import ChecklistCase\n",
+            "from cya.vehicle_checks.tests.testing import helper\n",
+            "from cya.vehicle_checks.testing_private import helper\n",
+            # The surface is one per module, not one per app inside it.
+            "from cya.checklists.testing import ChecklistCase\n",
+            "from importlib import import_module\nimport_module('cya.checklists.models')\n",
+        ):
+            with self.subTest(source=source):
+                failures = self.module_failures(source, path=path)
+                self.assertEqual(
+                    {reason for _edge, reason in failures},
+                    {"test import bypasses the public test support"},
+                )
+
+    def test_runtime_code_cannot_import_the_test_support(self):
+        source = "from cya.vehicle_checks.testing import Vehicle\n"
+        for path, reason in (
+            ("cya/inventory/source.py", "module import bypasses facade"),
+            ("cya/core/source.py", "core module import bypasses registry"),
+        ):
+            with self.subTest(path=path):
+                failures = self.module_failures(source, path=path)
+                self.assertEqual({found for _edge, found in failures}, {reason})
 
     def test_a_public_import_between_modules_needs_the_uses_declaration(self):
         source = "from cya.vehicle_checks.facade import vehicle\n"

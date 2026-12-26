@@ -1147,7 +1147,17 @@ def check_edges(
                     declared or source_owner not in module_owners
                 )
             elif source_owner in module_owners and target_owner in module_owners:
-                covered = declared and (public or _is_test_path(edge.source))
+                # A test may also use the provider's public test support (issue #759); runtime code may not.
+                covered = declared and (
+                    public
+                    or (
+                        _is_test_path(edge.source)
+                        and edge.kind in {"import", "dotted-string"}
+                        and _is_public_module_import(edge, target_owner, ("testing",))
+                    )
+                )
+                if declared and not covered and _is_test_path(edge.source):
+                    reason = "test import bypasses the public test support"
             else:
                 covered = (
                     (public and source_owner not in {"core"} | module_owners)
@@ -1161,7 +1171,7 @@ def check_edges(
                         )
                     )
                 )
-            if not covered:
+            if not covered and reason is None:
                 reason = "cross-owner dependency is not declared"
         if reason is not None and not any(
             _matches_exception(edge, exception) for exception in transitional_exceptions

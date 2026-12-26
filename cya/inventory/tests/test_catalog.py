@@ -39,7 +39,7 @@ class CatalogCase(InventoryAuditCleanup, AgencyCase):
 
         bootstrap_inventory_access(str(self.org.pk))
         if installed("vehicle_checks"):
-            from cya.checklists.models import Vehicle
+            from cya.vehicle_checks.testing import Vehicle
 
             self.vehicles = [
                 Vehicle.objects.create(organization=self.org, display_name=f"Synthetic {n}")

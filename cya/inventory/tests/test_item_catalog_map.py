@@ -15,7 +15,6 @@ from django.http import Http404
 from django.test import RequestFactory
 
 from cya.accounts.models import Organization
-from cya.checklists.models import Item
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.inventory import catalog, item_catalog_map
@@ -24,6 +23,7 @@ from cya.inventory.item_catalog_map_views import item_catalog_map as map_page
 from cya.inventory.models import CatalogItem, CatalogVariant, InspectionItemCatalogMap
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
+from cya.vehicle_checks.testing import Item, item_names
 
 BOTH_MODULES = {INVENTORY, VEHICLE_CHECKS}
 GLOVES = {
@@ -452,8 +452,6 @@ class BothModulesGateTests(ItemCatalogMapCase):
             map_page(request, item_id=str(foreign.pk))
 
     def test_the_alternate_names_page_links_the_mapping_only_with_both_modules(self):
-        from cya.kits.item_alias_views import item_names
-
         def names(modules):
             request = RequestFactory().get(f"/administration/item-names/{self.masks.pk}/")
             request.cya_user = self.admin

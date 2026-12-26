@@ -60,7 +60,7 @@ class PhotoRetentionCommandTests(SimpleTestCase):
 
     @requires_module("inventory")
     def test_runs_the_incident_file_job_from_the_live_registry(self):
-        from cya.inventory.incident_file_lifecycle import remove_expired_incident_copies
+        from cya.inventory.testing import remove_expired_incident_copies
 
         registered = stored_file_owners.registered_retention_jobs()
         self.assertIn(remove_expired_incident_copies, registered)

@@ -94,8 +94,9 @@ strings, migration dependencies, and template includes/extends. The rules for a 
   the registry names and `cya.routing.registries` resolves.
 - A module, or the shared stored-file code, imports another module only through
   `cya.<key>.facade` or `cya.<key>.registry`. A `uses` declaration does not excuse a private import.
-  Test modules are the exception: a test of one module may import another module's code (and its
-  test support) when the first module declares `uses` for it.
+  A test of one module may also import the other module's
+  [public test support](#public-test-support-surface), `cya.<key>.testing`, when the first module
+  declares `uses` for it. Its other imports follow the same rule as runtime code.
 - A registered hook points into its own module's facade.
 
 The scanner reads these forms of a runtime import, each judged by the same rules (and, outside
@@ -169,6 +170,24 @@ import is excused ([issue #724](https://github.com/JustApu/CheckYourAmbulance/is
 last ones). A new private import fails the ownership tests, and the tuple must stay empty. The
 ownership tests also check that each path has one most-specific owner, module registries import
 without Django, and module app labels agree with the migration graph.
+
+### Public test-support surface
+
+`cya/<key>/testing.py` is the one place where a module offers code to another module's tests
+(issue #759). It re-exports the test cases, models and views that those tests need, and nothing
+else: add a name only when a test in another module uses it.
+
+- A test of module A imports module B only from `cya.B.testing`, `cya.B.facade` or
+  `cya.B.registry`, and A's manifest declares `uses` for B. A private import is refused with
+  "test import bypasses the public test support", even with the declaration.
+- Runtime code never imports a `testing` module: core still needs the registry, and another module
+  the facade or registry.
+- The surface calls `require_module_for_tests` before its imports when it needs a module that
+  may not be installed. A test that imports it at the top of the file calls the same function first; a
+  test that needs it in one method uses `requires_module`.
+- Core tests that need a module's code are listed in that module's `integration_tests` instead.
+- A patch target written as a string (`mock.patch("cya.inventory.withdrawals.x")`) is not an
+  import, so the scanner does not judge it.
 
 ## Audit targets
 

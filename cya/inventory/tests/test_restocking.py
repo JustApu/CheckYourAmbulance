@@ -18,9 +18,6 @@ from django.utils import timezone
 from cya.accounts.models import Organization, User
 from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
 from cya.core.audit_commands import CommandRefused
-from cya.deficiencies.closure import close_administrator
-from cya.deficiencies.models import Deficiency, DeficiencyEvent, DeficiencyProjection
-from cya.deficiencies.tests.support import DeficiencyCase
 from cya.inventory import (
     catalog,
     holds,
@@ -36,6 +33,14 @@ from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import CatalogItem, CatalogVariant, InventoryWithdrawalLine
 from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.agency_case import InventoryAuditCleanup
+from cya.vehicle_checks.testing import (
+    Deficiency,
+    DeficiencyCase,
+    DeficiencyEvent,
+    DeficiencyProjection,
+    close_administrator,
+    deficiency_page,
+)
 
 BOTH_MODULES = frozenset({INVENTORY, VEHICLE_CHECKS})
 LATER = "2030-01-31"
@@ -453,8 +458,6 @@ class VisibilityTests(RestockingCase):
 
 class ProblemPageTests(RestockingCase):
     def page(self, deficiency, user=None):
-        from cya.inspections.workflow_views import deficiency as deficiency_page
-
         request = RequestFactory().get(f"/problems/{deficiency.pk}/")
         request.cya_user = user or self.admin
         return deficiency_page(request, deficiency_id=str(deficiency.pk))
