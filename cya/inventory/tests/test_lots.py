@@ -288,7 +288,7 @@ class StockPageTests(LotCase):
         page = self.call(self.admin)
         for text in ("SHELF-LOT", "CABINET-LOT", "HELD-LOT", "Not usable: In quarantine"):
             self.assertContains(page, text)
-        self.assertContains(page, "10 each usable of 12 each shown")
+        self.assertContains(page, "10 usable of 12 each in stock")
         self.allow("view_stock", self.shelf)
         own = self.call(self.supervisor)
         self.assertContains(own, "SHELF-LOT")
