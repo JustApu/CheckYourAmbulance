@@ -13,7 +13,8 @@ Events are read newest first in batches, and at most SCAN_EVENTS of them for one
 page stays available however long the history grows. A page that stops there offers to go on.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from django.utils import timezone
@@ -93,6 +94,9 @@ class Page:
     events: tuple = ()
     # Where the next page starts, counted in events read; None when there is no older event.
     next_start: int | None = None
+    # The newest instant the pages cover, so that new events do not move them. One recorded at
+    # that very instant could still repeat an event, never skip one: events are only ever added.
+    until: datetime | None = None
 
 
 @dataclass
@@ -321,28 +325,31 @@ def _scan(user, queryset, *, start, size, limit, needle=""):
     return Page(tuple(found), start + limit if len(order) > limit else None)
 
 
-def page(user, *, query="", start=0):
+def page(user, *, query="", start=0, until=None):
     """One page of activity for a viewer of the user-activity report (IRP-2, IRP-3)."""
     if "user_activity" not in reports.available_reports(user):
         return Page()
-    return _scan(
+    until = until or timezone.now()
+    found = _scan(
         user,
-        reports._user_activity_queryset(user.organization_id),
+        reports._user_activity_queryset(user.organization_id).filter(recorded_at__lte=until),
         start=max(0, start),
         size=PAGE_SIZE,
         limit=SCAN_EVENTS,
         needle=" ".join(query.split()).casefold()[:MAX_QUERY],
     )
+    return replace(found, until=until)
 
 
 def preview(user):
-    """The latest completed stock work by people, for the dashboard.
+    """The latest completed stock work, for the dashboard, as a Page.
 
-    Drafts, settings, refused attempts and background jobs stay on the full page.
+    Drafts, settings, refused attempts and scheduled jobs stay on the full page. ``next_start``
+    says that older work exists that was not looked at.
     """
     if "user_activity" not in reports.available_reports(user):
-        return ()
+        return Page()
     queryset = reports._user_activity_queryset(user.organization_id).filter(
-        action__in=ACTION_LABELS, outcome="SUCCEEDED", actor_user__isnull=False
+        action__in=ACTION_LABELS, outcome="SUCCEEDED", job_key__isnull=True
     )
-    return _scan(user, queryset, start=0, size=PREVIEW_SIZE, limit=PREVIEW_SCAN_EVENTS).events
+    return _scan(user, queryset, start=0, size=PREVIEW_SIZE, limit=PREVIEW_SCAN_EVENTS)

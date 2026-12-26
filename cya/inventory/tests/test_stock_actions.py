@@ -234,6 +234,7 @@ class ChosenGroupTests(ActionCase):
     def test_a_withdrawal_takes_the_chosen_group(self):
         response, picks = self.withdraw(4)
         self.assertEqual((response.status_code, picks), (302, [(self.second, 4)]))
+        self.assertContains(self.open(response["Location"]), "data-stock-return")
 
     def test_clearing_the_box_takes_the_suggestion(self):
         response, picks = self.withdraw(4, **{"line-0-group": ""})
@@ -252,6 +253,7 @@ class ChosenGroupTests(ActionCase):
         self.assertContains(
             response, f'value="{self.second}" checked', status_code=response.status_code
         )
+        self.assertContains(response, "data-stock-return", status_code=response.status_code)
 
     def test_a_repeated_submission_makes_one_draft(self):
         data = {"destination": "TRAINING", **self.row(2), "operation_id": str(uuid4())}

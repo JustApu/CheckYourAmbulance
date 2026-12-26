@@ -146,7 +146,7 @@ def widget_cards(user, permissions, key):
 def recent_activity(user, permissions):
     """A small current-permission-filtered preview for viewers of the activity feed."""
     if not permissions.get("can_manage_destinations"):
-        return ()
+        return None
     from cya.inventory import activity_feed
 
     return activity_feed.preview(user)

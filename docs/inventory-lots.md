@@ -73,12 +73,21 @@ A stock group is **usable** unless it is in one of these states:
 - **What it shows:** only groups at locations where the user may view stock. Other locations are absent, not redacted, from the rows, totals, item count and location choices (IAZ-5). A location filter naming a location the user may not view is ignored.
 - **Grouping:** by category (free text, with uncategorized items last) or by location, where an item is listed once at each location.
 - **Filters:** search, category, location with the locations beneath it, availability, expiration, threshold status and quarantine. They combine, and stay in the address with the page number. Search covers the name, category, description, alternate names and lot. It covers the internal ID only for someone with catalog access (IAZ-2).
-- **Items without stock:** *Not in stock* and *All items* list active catalog items with nothing at the locations the viewer may see. A threshold filter lists them too, because a threshold is most often short when nothing is left.
+- **Items without stock:** *No stock* and *All items* list active catalog items with nothing at the locations the viewer may see. A threshold filter lists them too, because a threshold is most often short when nothing is left.
 - **Totals:** *in stock* is everything physically there and *usable* leaves out expired, held, quarantined and in-transit stock. Both count only the groups that match the filters. Threshold states always compare all the usable stock they cover (RPL-1). An item has one base unit, so quantities of different units are never added.
-- **Actions:** Issue, Transfer, Dispose and Hold, each only where the viewer has its permission at that location. Issue and Transfer are left out for stock that is not usable. Each link carries `target`, `source` and `group`; the page it opens still checks everything.
+- **Actions:** Issue, Assign (returnable items), Transfer, Receive more, Return, Dispose, Count, Hold, Label and Lot history, each only where the viewer has its permission at that location. Issue, Assign and Transfer are left out for stock that is not usable. An item without stock offers Receive. See [starting from the stock page](#starting-from-the-stock-page).
 - **Size:** 50 items a page. An item lists its first 200 groups and says how many more its totals include. A page that would read more than 20,000 groups answers 400 and asks for a narrower filter, never a partial total.
 - **Auditing:** reading stock is not audited, because it changes nothing.
 - **View-as and offboarding:** the page is readable as the target user, and while the agency is offboarding.
+
+### Starting from the stock page
+
+An action opens the existing page for that work with the item, variant, location and, where it applies, the lot and stock group filled in (issue #796). Nothing is saved until the person submits, and the page and its command check everything again.
+
+- **What is filled in:** `cya/inventory/stock_context.py` checks each value in the address against what the viewer may see. A value that does not hold is left empty, never replaced by another item or lot. *Receive more* leaves the lot empty, because what arrives may be another lot.
+- **The chosen stock group:** Issue, Transfer and Dispose offer to take the whole line from it. Clearing the box, or changing the line's item or location, takes the usual suggestion instead (MOV-2). If the group no longer holds enough, the save is refused and the entry is kept.
+- **Coming back:** `stock_return.js` keeps the stock page's filters, page, open items and scroll position in the browser tab. The pages an action opens, including the saved record and an error, link back to that place, where quantities are read again. Without scripts the pages work the same, without that link.
+- **Submitting twice:** each form keeps its operation ID, so a repeated submission returns the first result.
 
 ## Failure behavior
 

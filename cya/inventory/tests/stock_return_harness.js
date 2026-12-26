@@ -59,6 +59,12 @@ function follow(page, item) {
   assert.equal(form.banner.hidden, false);
   assert.equal(form.link.href, "/inventory/stock/?q=glove&page=2");
   assert.ok(session.values[KEY], "kept for the next page of the same form");
+  // A refused save shows the form again, and a saved one opens the record: both lead back too.
+  for (const shown of ["the form with an error", "the saved record"]) {
+    const page = load(session, {back: true});
+    assert.equal(page.banner.hidden, false, shown);
+    assert.equal(page.link.href, "/inventory/stock/?q=glove&page=2", shown);
+  }
 
   const details = [detail("section-a", true), detail("section-b", true), detail("stock-1", false), detail("stock-2", false)];
   const again = load(session, {search: "?q=glove&page=2", details});

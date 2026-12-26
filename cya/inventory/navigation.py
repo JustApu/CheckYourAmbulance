@@ -360,6 +360,7 @@ ADMINISTRATION = (
 
 # Pages reached from another page: each is marked under the link it belongs to.
 SUBPAGES = {
+    "inventory-activity": "inventory-home",
     "inventory-receipt-new": "inventory-receipts",
     "inventory-receipt": "inventory-receipts",
     "inventory-withdrawal-new": "inventory-withdrawals",

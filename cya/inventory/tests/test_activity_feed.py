@@ -1,8 +1,9 @@
 """Inventory activity in plain words, from the audit events real commands write (issue #793)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.test import RequestFactory, SimpleTestCase
 
@@ -10,6 +11,7 @@ from cya.accounts.models import User
 from cya.core.models import AuditEvent
 from cya.inventory import activity_feed, holds
 from cya.inventory.activity_views import activity_list
+from cya.inventory.home_views import home
 from cya.inventory.tests.test_transfers import TransferCase
 from cya.inventory.tests.test_withdrawals import WithdrawalCase
 from cya.routing.modules import INVENTORY, test_agency_modules
@@ -93,7 +95,7 @@ class DescribeTests(SimpleTestCase):
             patch("cya.inventory.activity_feed.reports._user_activity_queryset") as query,
         ):
             self.assertEqual(activity_feed.page(object()), activity_feed.Page())
-            self.assertEqual(activity_feed.preview(object()), ())
+            self.assertEqual(activity_feed.preview(object()), activity_feed.Page())
         query.assert_not_called()
 
 
@@ -177,12 +179,15 @@ class WithdrawalActivityTests(FeedMixin, WithdrawalCase):
         self.assertEqual(self.feed(query="INVENTORY_WITHDRAWAL_POST"), ())
         everything = self.feed()
         with patch.object(activity_feed, "PAGE_SIZE", 2):
-            seen, start = [], 0
+            seen, start, until = [], 0, None
             while start is not None:
-                found = activity_feed.page(self.admin, start=start)
+                found = activity_feed.page(self.admin, start=start, until=until)
                 self.assertLessEqual(len(found.events), 2)
                 seen.extend(found.events)
                 start = found.next_start
+                until = found.until
+                # Work done while someone reads does not move the later pages.
+                self.withdraw(self.wline(1, [self.pick(group, 1)]))
         self.assertEqual(tuple(seen), everything)
 
     def test_a_long_history_is_read_in_parts_and_never_makes_the_page_unavailable(self):
@@ -196,7 +201,7 @@ class WithdrawalActivityTests(FeedMixin, WithdrawalCase):
             self.assertEqual((found.events, found.next_start), ((), 3))
             page = self.get("?q=nothing+like+this")
         self.assertContains(page, "Older activity has not been searched yet")
-        self.assertContains(page, "?q=nothing%20like%20this&amp;start=3")
+        self.assertContains(page, "?q=nothing%20like%20this&amp;start=3&amp;until=")
 
     def test_reading_more_events_takes_no_more_queries(self):
         group = self.stock(50)
@@ -220,10 +225,38 @@ class WithdrawalActivityTests(FeedMixin, WithdrawalCase):
         group = self.stock(50)
         self.withdraw(self.wline(1, [self.pick(group, 1)]))
         self.wdraft([self.wline(1, [self.pick(group, 1)])])
+        event = AuditEvent.objects.get(action="INVENTORY_WITHDRAWAL_POST")
+        for job_key, service in (("synthetic-job", "synthetic-worker"), (None, "synthetic-worker")):
+            AuditEvent.objects.create(
+                organization=self.org,
+                request_attempt_id=uuid4(),
+                correlation_id=uuid4(),
+                service_identity=service,
+                job_key=job_key,
+                action="STOCK_HOLD_PLACE",
+                recorded_at=event.recorded_at - timedelta(minutes=1),
+                outcome="SUCCEEDED",
+                new_snapshot=snapshot(location_id=self.shelf),
+            )
+        found = activity_feed.preview(self.admin).events
+        self.assertEqual(found[1].actor, "Automated task")
         self.assertEqual(
-            [event.description for event in activity_feed.preview(self.admin)],
-            ["Stock issued for training"],
+            [event.description for event in found],
+            ["Stock issued for training", "Stock put on hold"],
         )
+
+    def test_the_dashboard_says_when_it_did_not_look_far_enough(self):
+        there = self.stock(50, self.cabinet)
+        for _ in range(3):
+            self.withdraw(self.wline(1, [self.pick(there, 1)], self.cabinet))
+        viewer = self.limited_viewer()
+        self.assertEqual(activity_feed.preview(viewer), activity_feed.Page())
+        with patch.object(activity_feed, "PREVIEW_SCAN_EVENTS", 2):
+            self.assertEqual(activity_feed.preview(viewer).next_start, 2)
+            request = RequestFactory().get("/inventory/")
+            request.cya_user = viewer
+            with test_agency_modules({INVENTORY}):
+                self.assertContains(home(request), "Open the list to look further back")
 
     def get(self, query="", user=None):
         request = RequestFactory().get(f"/inventory/activity/{query}")

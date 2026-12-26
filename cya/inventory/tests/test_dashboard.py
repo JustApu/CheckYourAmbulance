@@ -49,7 +49,7 @@ class DashboardLayoutTests(SimpleTestCase):
             patch("cya.inventory.activity_feed.reports.available_reports", return_value={}),
             patch("cya.inventory.activity_feed.reports._user_activity_queryset") as query,
         ):
-            self.assertEqual(preview(user), ())
+            self.assertEqual(preview(user).events, ())
         query.assert_not_called()
 
     def test_quick_actions_follow_the_existing_page_permissions(self):

@@ -512,7 +512,9 @@ def _classify(paths, contract):
                 full = True
                 client = client or path in contract.script_harnesses
                 browser = True
-                reasons.append(f"{path}: shared shell template; full suite and applicable UI checks")
+                reasons.append(
+                    f"{path}: shared shell template; full suite and applicable UI checks"
+                )
             elif path in contract.script_harnesses:
                 client = True
                 if app_labels is None:

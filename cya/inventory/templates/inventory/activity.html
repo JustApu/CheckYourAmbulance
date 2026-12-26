@@ -22,7 +22,7 @@
 {% else %}<p role="status">No activity to show{% if query %} for this search{% endif %}.</p>{% endif %}
 {% if start or next_start is not None %}<nav aria-label="Activity pages"><p>
   {% if start %}<a class="button" href="?q={{ query|urlencode }}">Newest activity</a>{% endif %}
-  {% if next_start is not None %}<a class="button" rel="next" href="?q={{ query|urlencode }}&amp;start={{ next_start }}">Older activity</a>{% endif %}
+  {% if next_start is not None %}<a class="button" rel="next" href="?q={{ query|urlencode }}&amp;start={{ next_start }}&amp;until={{ until|urlencode }}">Older activity</a>{% endif %}
 </p></nav>{% endif %}
 {% endif %}
 {% endblock %}
