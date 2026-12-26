@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Literal
 
@@ -155,6 +156,88 @@ def calculate_due_state(
     return RuleResult(state=overall, parts=parts)
 
 
+def validate_rule_warning_margin(interval: Interval) -> None:
+    """Refuse a rule-owned margin that is not strictly shorter than its interval.
+
+    Rule-write commands should call this function before saving a version. The calculator also
+    calls it so invalid historical or imported rule data fails closed. Agency margins have a
+    separate half-interval fallback and are not checked here.
+    """
+    if isinstance(interval, TimeInterval):
+        if interval.warning_margin_days is None:
+            return
+        if (
+            not isinstance(interval.amount, int)
+            or isinstance(interval.amount, bool)
+            or interval.amount < 1
+        ):
+            raise ValueError("time interval must be a positive whole number")
+        if interval.unit not in {"days", "weeks", "months", "years"}:
+            raise ValueError(f"unsupported time unit: {interval.unit}")
+        if (
+            not isinstance(interval.warning_margin_days, int)
+            or isinstance(interval.warning_margin_days, bool)
+            or interval.warning_margin_days < 0
+        ):
+            raise ValueError("rule time warning margin must be a non-negative whole number")
+        shortest_days = _shortest_time_interval_days(interval)
+        if interval.warning_margin_days >= shortest_days:
+            raise ValueError("rule time warning margin must be shorter than its interval")
+        return
+
+    if isinstance(interval, UsageInterval):
+        if interval.warning_margin is None:
+            return
+        if (
+            not isinstance(interval.amount, Decimal)
+            or not interval.amount.is_finite()
+            or interval.amount <= 0
+        ):
+            raise ValueError("usage interval must be a positive finite decimal")
+        if (
+            not isinstance(interval.warning_margin, Decimal)
+            or not interval.warning_margin.is_finite()
+            or interval.warning_margin < 0
+        ):
+            raise ValueError("rule usage warning margin must be a finite non-negative decimal")
+        if interval.warning_margin >= interval.amount:
+            raise ValueError("rule usage warning margin must be shorter than its interval")
+        return
+
+    raise ValueError("unsupported maintenance interval")
+
+
+def _shortest_time_interval_days(interval: TimeInterval) -> int:
+    if interval.unit == "days":
+        return interval.amount
+    if interval.unit == "weeks":
+        return interval.amount * 7
+    months = interval.amount if interval.unit == "months" else interval.amount * 12
+    return _shortest_calendar_month_span(months)
+
+
+@lru_cache(maxsize=256)
+def _shortest_calendar_month_span(months: int) -> int:
+    """Find the shortest clamped interval over the Gregorian 400-year cycle."""
+    cycle_days = 146_097
+    month_prefix = [0]
+    for offset in range(4_800):
+        year, month_zero = divmod(2000 * 12 + offset, 12)
+        month_prefix.append(month_prefix[-1] + monthrange(year, month_zero + 1)[1])
+
+    shortest: int | None = None
+    for source in range(4_800):
+        target = source + months
+        target_cycles, target_offset = divmod(target, 4_800)
+        span = target_cycles * cycle_days + month_prefix[target_offset] - month_prefix[source]
+        source_length = month_prefix[source + 1] - month_prefix[source]
+        target_length = month_prefix[target_offset + 1] - month_prefix[target_offset]
+        candidate = span - max(0, source_length - target_length)
+        shortest = candidate if shortest is None else min(shortest, candidate)
+    assert shortest is not None
+    return shortest
+
+
 def _calculate_time_part(
     interval: TimeInterval,
     start: date,
@@ -179,10 +262,7 @@ def _calculate_time_part(
 
     interval_days = (due_on - counted_from).days
     if interval.warning_margin_days is not None:
-        if interval.warning_margin_days < interval_days:
-            margin_days = interval.warning_margin_days
-        else:
-            margin_days = interval_days // 2
+        margin_days = interval.warning_margin_days
     elif agency_margin_days < interval_days:
         margin_days = agency_margin_days
     else:
@@ -276,7 +356,7 @@ def _calculate_usage_part(
     margin = interval.warning_margin if interval.warning_margin is not None else agency_margin
     if margin is None or margin < 0:
         raise ValueError(f"a non-negative warning margin is required for {interval.unit}")
-    if margin >= interval.amount:
+    if interval.warning_margin is None and margin >= interval.amount:
         margin = interval.amount / Decimal(2)
 
     due_value = anchor.value + interval.amount
@@ -451,6 +531,7 @@ def _validate_inputs(
                 or interval.warning_margin_days < 0
             ):
                 raise ValueError("rule time warning margin must be a non-negative whole number")
+            validate_rule_warning_margin(interval)
         else:
             if not isinstance(interval.amount, Decimal) or not interval.amount.is_finite():
                 raise ValueError("usage interval must be a finite decimal")
@@ -464,6 +545,7 @@ def _validate_inputs(
                 raise ValueError("rule usage warning margin must be a finite non-negative decimal")
             if interval.unit not in DEFAULT_AGENCY_USAGE_MARGINS:
                 raise ValueError(f"unsupported usage unit: {interval.unit}")
+            validate_rule_warning_margin(interval)
             agency_margin = agency_usage_margins.get(interval.unit)
             if agency_margin is not None and (
                 not isinstance(agency_margin, Decimal)

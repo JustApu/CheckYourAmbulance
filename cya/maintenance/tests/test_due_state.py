@@ -12,6 +12,7 @@ from cya.maintenance.due_state import (
     TimeInterval,
     UsageInterval,
     calculate_due_state,
+    validate_rule_warning_margin,
 )
 
 D = Decimal
@@ -183,31 +184,90 @@ class DueStateTests(unittest.TestCase):
         )
         self.assertEqual(due_day.state, "due_soon")
 
-    def test_rule_time_margin_falls_back_for_short_calendar_month(self):
-        result = calculate_due_state(
+    def test_rule_month_margin_uses_the_shortest_possible_calendar_span(self):
+        valid = calculate_due_state(
             rule(
-                (TimeInterval(1, "months", warning_margin_days=28),),
+                (TimeInterval(1, "months", warning_margin_days=27),),
                 start=date(2025, 1, 31),
             ),
             (),
             {},
-            date(2025, 2, 1),
+            date(2025, 1, 31),
         )
-        self.assertEqual(result.parts[0].due_on, date(2025, 2, 28))
-        self.assertEqual(result.parts[0].warning_margin, D("14"))
+        self.assertEqual(valid.parts[0].due_on, date(2025, 2, 28))
+        self.assertEqual(valid.parts[0].warning_margin, D("27"))
 
-    def test_rule_usage_margin_falls_back_when_interval_is_not_longer(self):
+        with self.assertRaisesRegex(ValueError, "rule time warning margin must be shorter"):
+            calculate_due_state(
+                rule(
+                    (TimeInterval(1, "months", warning_margin_days=28),),
+                    start=date(2025, 1, 31),
+                ),
+                (),
+                {},
+                date(2025, 1, 31),
+            )
+
+    def test_rule_year_margin_uses_the_shortest_possible_calendar_span(self):
+        valid = calculate_due_state(
+            rule(
+                (TimeInterval(1, "years", warning_margin_days=364),),
+                start=date(2025, 1, 1),
+            ),
+            (),
+            {},
+            date(2025, 1, 1),
+        )
+        self.assertEqual(valid.parts[0].warning_margin, D("364"))
+
+        with self.assertRaisesRegex(ValueError, "rule time warning margin must be shorter"):
+            calculate_due_state(
+                rule(
+                    (TimeInterval(1, "years", warning_margin_days=365),),
+                    start=date(2025, 1, 1),
+                ),
+                (),
+                {},
+                date(2025, 1, 1),
+            )
+
+    def test_rule_usage_margin_must_be_shorter_than_its_interval(self):
         result = calculate_due_state(
             rule(
-                (UsageInterval(D("500"), "mi", D("500")),),
+                (UsageInterval(D("500"), "mi", D("499")),),
                 start_readings=(reading("40000"),),
             ),
             (),
             {"mi": reading("40250")},
             date(2026, 3, 1),
         )
-        self.assertEqual(result.parts[0].warning_margin, D("250"))
-        self.assertEqual(result.state, "due_soon")
+        self.assertEqual(result.parts[0].warning_margin, D("499"))
+
+        with self.assertRaisesRegex(ValueError, "rule usage warning margin must be shorter"):
+            calculate_due_state(
+                rule(
+                    (UsageInterval(D("500"), "mi", D("500")),),
+                    start_readings=(reading("40000"),),
+                ),
+                (),
+                {"mi": reading("40250")},
+                date(2026, 3, 1),
+            )
+
+    def test_public_rule_margin_validator_is_reusable_by_write_commands(self):
+        validate_rule_warning_margin(TimeInterval(1, "months", warning_margin_days=27))
+        validate_rule_warning_margin(UsageInterval(D("500"), "mi", D("499")))
+        for interval in (
+            TimeInterval(1, "days", warning_margin_days=1),
+            TimeInterval(2, "weeks", warning_margin_days=14),
+        ):
+            with self.subTest(interval=interval):
+                with self.assertRaisesRegex(ValueError, "rule time warning margin must be shorter"):
+                    validate_rule_warning_margin(interval)
+        with self.assertRaisesRegex(ValueError, "rule time warning margin must be shorter"):
+            validate_rule_warning_margin(TimeInterval(1, "months", warning_margin_days=28))
+        with self.assertRaisesRegex(ValueError, "rule usage warning margin must be shorter"):
+            validate_rule_warning_margin(UsageInterval(D("500"), "mi", D("500")))
 
     def test_calendar_date_boundary_around_dst_is_caller_local_date(self):
         due_day = calculate_due_state(
