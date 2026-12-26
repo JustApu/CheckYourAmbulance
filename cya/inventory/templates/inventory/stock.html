@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
@@ -24,13 +25,13 @@
   {% if item %}<input type="hidden" name="item" value="{{ item.pk }}">{% endif %}
   <button type="submit" class="button">Show</button></p>
 </form>
-{% if item %}<p>Showing {{ item.name }} ({{ item.internal_id }}) only. <a href="{% url 'inventory-stock' %}{% if location_id %}?location={{ location_id }}{% endif %}">Show all items</a></p>{% endif %}
+{% if item %}<p>Showing {{ item|inventory_label }} only. <a href="{% url 'inventory-stock' %}{% if location_id %}?location={{ location_id }}{% endif %}">Show all items</a></p>{% endif %}
 {% for summary in summaries %}
 <section class="panel" aria-labelledby="stock-{{ forloop.counter }}">
-  <h2 id="stock-{{ forloop.counter }}">{{ summary.item.name }}{% if summary.variant %} — {{ summary.variant.internal_id }}{% else %} ({{ summary.item.internal_id }}){% endif %}</h2>
+  <h2 id="stock-{{ forloop.counter }}">{{ summary|inventory_label }}</h2>
   <p>{{ summary.usable }} {{ summary.item.base_unit }} usable of {{ summary.total }} {{ summary.item.base_unit }} shown.</p>
   <table>
-    <caption class="visually-hidden">Stock groups of {{ summary.item.name }}{% if summary.variant %} {{ summary.variant.internal_id }}{% endif %}</caption>
+    <caption class="visually-hidden">Stock groups of {{ summary|inventory_label }}</caption>
     <thead><tr><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th><th scope="col">Quantity</th><th scope="col">Status</th><th scope="col">Threshold here</th></tr></thead>
     <tbody>
     {% for group, here in summary.rows %}

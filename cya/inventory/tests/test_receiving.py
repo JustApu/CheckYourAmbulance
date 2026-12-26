@@ -931,6 +931,43 @@ class ReceivingPageTests(ReceivingCase):
                 data[f"line-{index}-{field}"] = value
         return data
 
+    def test_a_saved_ambiguous_item_stays_selected_only_on_its_draft_row(self):
+        self.allow("manage_stock", self.shelf)
+        duplicate = self.create_item(internal_id="GLV-2")
+        draft = self.create([self.line(self.shelf, 2)])
+        [line] = self.lines_of(draft)
+
+        page = self.call(receipt_detail, self.admin, receipt_id=draft)
+
+        self.assertContains(page, "current draft item with an ambiguous label")
+        self.assertContains(page, f'value="{self.item_id}" selected')
+        self.assertNotContains(page, f'value="{duplicate}"')
+        saved = self.call(
+            receipt_detail,
+            self.admin,
+            "post",
+            {
+                **self.form(
+                    [
+                        {
+                            "id": str(line.pk),
+                            "target": self.item_id,
+                            "quantity": "3",
+                            "location": self.shelf,
+                            "lot": "L1",
+                            "expiry": LATER,
+                        }
+                    ]
+                ),
+                "action": "save",
+                "revision": "1",
+            },
+            receipt_id=draft,
+        )
+        self.assertEqual(saved.status_code, 302)
+        [line] = self.lines_of(draft)
+        self.assertEqual((str(line.item_id), line.quantity), (self.item_id, 3))
+
     def test_the_list_and_pages_show_only_what_the_user_may_see(self):
         response = self.call(receipt_list, self.supervisor)
         self.assertEqual(response.status_code, 403)

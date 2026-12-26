@@ -29,6 +29,7 @@ from cya.inventory import (
     units,
 )
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import ItemChoice, safe_choice_options
 from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
@@ -325,16 +326,15 @@ def _choices(user, lines=()):
         "internal_id"
     ):
         variants.setdefault(variant.item_id, []).append(variant)
-    targets = []
+    target_choices = []
     for item in items:
         if item.pk in variants:
             for variant in variants[item.pk]:
                 if variant.active or str(variant.pk) in named_variants:
-                    targets.append(
-                        (f"{item.pk}/{variant.pk}", f"{item.name} — {variant.internal_id}")
-                    )
+                    target_choices.append(ItemChoice(f"{item.pk}/{variant.pk}", item, variant))
         else:
-            targets.append((str(item.pk), f"{item.name} ({item.internal_id})"))
+            target_choices.append(ItemChoice(str(item.pk), item))
+    targets, ambiguous_targets = safe_choice_options(target_choices)
     unit_choices = [
         (
             str(found.pk),
@@ -353,6 +353,7 @@ def _choices(user, lines=()):
     ]
     return {
         "targets": targets,
+        "ambiguous_targets": ambiguous_targets,
         "units": unit_choices,
         "locations": locations,
     }

@@ -1,6 +1,8 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% block page_heading %}<h1>Stock thresholds</h1>{% endblock %}
 {% block content %}
+{% if ambiguous_choices %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
 <section class="panel" aria-labelledby="thresholds-title">
   <h2 id="thresholds-title">Minimum, target and maximum</h2>
@@ -15,7 +17,7 @@
     <label for="threshold-item">Item</label>
     <select id="threshold-item" name="item">
       <option value="">All</option>
-      {% for item in items %}<option value="{{ item.pk }}"{% if item_id == item.pk|stringformat:"s" %} selected{% endif %}>{{ item.name }} ({{ item.internal_id }})</option>{% endfor %}
+      {% for item in items %}<option value="{{ item.pk }}"{% if item_id == item.pk|stringformat:"s" %} selected{% endif %}>{{ item.choice_label }}</option>{% endfor %}
     </select>
     <label for="threshold-status">Status</label>
     <select id="threshold-status" name="status">
@@ -30,7 +32,7 @@
     <tbody>
     {% for state in states %}
       <tr>
-        <td><a href="{% url 'inventory-threshold' state.threshold.pk %}">{{ state.threshold.item.name }}{% if state.threshold.variant %} — {{ state.threshold.variant.internal_id }}{% else %} ({{ state.threshold.item.internal_id }}, all variants){% endif %}</a></td>
+        <td><a href="{% url 'inventory-threshold' state.threshold.pk %}">{{ state.threshold|inventory_label }}{% if not state.threshold.variant %} · all variants{% endif %}</a></td>
         <td>{% if state.threshold.location %}{{ state.threshold.location.name }}{% if state.threshold.scope == "SUBTREE" %} and beneath{% endif %}{% else %}Whole agency{% endif %}</td>
         <td>{{ state.minimum|default_if_none:"—" }}</td>
         <td>{{ state.target|default_if_none:"—" }}</td>

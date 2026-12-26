@@ -1,6 +1,8 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block content %}
+{% if ambiguous_targets %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if saved == "posted" %}<p class="banner" role="status">The receipt was posted.</p>
 {% elif saved == "discarded" %}<p class="banner" role="status">The draft was discarded.</p>
@@ -36,7 +38,7 @@
     {% for line in lines %}
     <tr>
       <td>{{ line.line_number }}</td>
-      <td>{{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</td>
+      <td>{{ line|inventory_label }}</td>
       <td>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }}{% else %}{{ line.item.base_unit }}{% endif %}</td>
       <td>{{ line.location.name }}</td>
       <td>{{ line.lot|default:"—" }}</td>
@@ -88,7 +90,7 @@
       <tr>
         <th scope="row">{{ forloop.counter }}<input type="hidden" name="line-{{ forloop.counter0 }}-id" value="{{ line.id }}"></th>
         <td><label class="visually-hidden" for="line-{{ forloop.counter0 }}-target">Item, row {{ forloop.counter }}</label>
-          <select id="line-{{ forloop.counter0 }}-target" name="line-{{ forloop.counter0 }}-target"><option value="">—</option>{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+          <select id="line-{{ forloop.counter0 }}-target" name="line-{{ forloop.counter0 }}-target"><option value="">—</option>{% if line.preserved_target_label %}<option value="{{ line.target }}" selected>{{ line.preserved_target_label }}</option>{% endif %}{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
         <td><label class="visually-hidden" for="line-{{ forloop.counter0 }}-quantity">Quantity, row {{ forloop.counter }}</label>
           <input id="line-{{ forloop.counter0 }}-quantity" name="line-{{ forloop.counter0 }}-quantity" inputmode="numeric" size="6" value="{{ line.quantity }}"></td>
         <td><label class="visually-hidden" for="line-{{ forloop.counter0 }}-unit">Unit, row {{ forloop.counter }}</label>

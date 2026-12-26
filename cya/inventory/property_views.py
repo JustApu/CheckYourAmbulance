@@ -30,6 +30,7 @@ from cya.core.audit_commands import CommandRefused
 from cya.inventory import conditions
 from cya.inventory import property as assets
 from cya.inventory.catalog_views import _context, _operation_id, _run, history_offset, history_page
+from cya.inventory.item_labels import ItemChoice, safe_choice_options
 from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
@@ -215,17 +216,17 @@ def _item_choices(organization_id, tracking_mode="INDIVIDUAL"):
         organization_id=organization_id, item__in=items
     ).order_by("internal_id", "id"):
         variants.setdefault(variant.item_id, []).append(variant)
-    choices = []
+    target_choices = []
     for item in items:
         if item.pk in variants:
-            choices.extend(
-                (f"{item.pk}:{variant.pk}", f"{item.name}, {variant.internal_id}")
+            target_choices.extend(
+                ItemChoice(f"{item.pk}:{variant.pk}", item, variant)
                 for variant in variants[item.pk]
                 if variant.active
             )
         else:
-            choices.append((str(item.pk), item.name))
-    return choices
+            target_choices.append(ItemChoice(str(item.pk), item))
+    return safe_choice_options(target_choices)
 
 
 def _item_choice(value):
@@ -339,7 +340,7 @@ def property_list(request):
         locations = _locations(user.organization_id)
         homes = _homes(access, locations)
         cost_homes = {str(row.pk) for row in _homes(access, locations, "financial_manage")}
-        items = _item_choices(user.organization_id)
+        items, ambiguous_choices = _item_choices(user.organization_id)
         condition_choices = conditions.active_conditions(user.organization_id)
         quantities = _quantity_context(user, access, locations)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
@@ -361,6 +362,7 @@ def property_list(request):
             "error": error,
             "form": form,
             "items": items,
+            "ambiguous_choices": ambiguous_choices,
             "homes": homes,
             "locations": locations,
             "may_enter_cost": bool(cost_homes),
@@ -580,9 +582,11 @@ def _quantity_context(user, access, locations):
         from cya.vehicle_checks.facade import vehicle_options
 
         vehicles = vehicle_options(org_id, active_only=True, limit=CHOICE_LIMIT)
+    returnable_items, ambiguous_returnable = _item_choices(org_id, "RETURNABLE")
     return {
         "quantity_assignments": rows,
-        "returnable_items": _item_choices(org_id, "RETURNABLE"),
+        "returnable_items": returnable_items,
+        "ambiguous_returnable_items": ambiguous_returnable,
         "sources": _homes(access, locations),
         "recipients": list(
             Recipient.objects.filter(organization_id=org_id, active=True).order_by("name", "id")[

@@ -32,6 +32,7 @@ from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import backdating_entry, returns, stock, transfers, withdrawals
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import item_label
 from cya.inventory.models import (
     InventoryTransferShortfall,
     InventoryWithdrawal,
@@ -433,7 +434,7 @@ def _describe(rows, withdrawal_lines, shortfalls=None):
         shortfall = shortfalls.get(row["short"]) if row["short"] else None
         if shortfall is not None:
             group = shortfall.pick.balance
-            name = group.item.name + (f" — {group.variant.internal_id}" if group.variant_id else "")
+            name = item_label(group.item, group.variant)
             row["linked"] = True
             row["description"] = (
                 f"{name} (lot {row['lot'] or 'none'}, expires {row['expiry'] or 'unknown'}), "
@@ -445,7 +446,7 @@ def _describe(rows, withdrawal_lines, shortfalls=None):
         row["linked"] = line is not None
         if line is None:
             continue
-        name = line.item.name + (f" — {line.variant.internal_id}" if line.variant_id else "")
+        name = item_label(line)
         if row["wpick"]:
             kind = f"lot {row['lot'] or 'none'}, expires {row['expiry'] or 'unknown'}"
         else:

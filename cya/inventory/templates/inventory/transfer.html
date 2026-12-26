@@ -1,6 +1,8 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block content %}
+{% if ambiguous_targets %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if message %}<p class="banner" role="status">{{ message }}</p>{% endif %}
 {% if saved == "posted" %}<p class="banner" role="status">The transfer was posted.</p>
@@ -42,7 +44,7 @@
     {% for line in lines %}
     <tr>
       <td>{{ line.line_number }}</td>
-      <td>{{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</td>
+      <td>{{ line|inventory_label }}</td>
       <td>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% else %}{{ line.item.base_unit }}{% endif %}</td>
       <td>{% if line.ordered_picks %}<ul>{% for pick in line.ordered_picks %}<li>{{ pick.label }}: {{ pick.quantity }} {{ line.item.base_unit }}{% if dispatched %}; received {{ pick.received_quantity }}{% if pick.short_quantity %}, written off {{ pick.short_quantity }}{% endif %}{% if pick.remaining_quantity %}, still in transit {{ pick.remaining_quantity }}{% endif %}{% endif %}</li>{% endfor %}</ul>{% else %}None{% endif %}{% if line.physical_override %}<p class="hint">Differs from the suggestion.</p>{% endif %}</td>
     </tr>
@@ -85,7 +87,7 @@
     <tbody>
     {% for shortfall in shortfalls %}
     <tr>
-      <td>{{ shortfall.pick.balance.item.name }}{% if shortfall.pick.balance.variant %} — {{ shortfall.pick.balance.variant.internal_id }}{% endif %}</td>
+      <td>{{ shortfall.pick.balance|inventory_label }}</td>
       <td>{% if shortfall.pick.balance.lot %}Lot {{ shortfall.pick.balance.lot }}{% else %}Lot none{% endif %}, expires {% if shortfall.pick.balance.expiry %}{{ shortfall.pick.balance.expiry.isoformat }}{% else %}unknown{% endif %}</td>
       <td>{{ shortfall.quantity }} {{ shortfall.pick.balance.item.base_unit }}</td>
       <td><a href="{% url 'inventory-discrepancy' shortfall.discrepancy_id %}">Discrepancy</a> · <a href="{% url 'inventory-return-new' %}?shortfall={{ shortfall.pk }}">Return stock found later</a></td>
@@ -132,7 +134,7 @@
       <tr>
         <th scope="row">{{ number }}<input type="hidden" name="line-{{ index }}-basis" value="{{ line.basis }}"><input type="hidden" name="line-{{ index }}-pick_count" value="{{ line.picks|length }}"></th>
         <td><label class="visually-hidden" for="line-{{ index }}-target">Item, row {{ number }}</label>
-          <select id="line-{{ index }}-target" name="line-{{ index }}-target"><option value="">—</option>{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+          <select id="line-{{ index }}-target" name="line-{{ index }}-target"><option value="">—</option>{% if line.preserved_target_label %}<option value="{{ line.target }}" selected>{{ line.preserved_target_label }}</option>{% endif %}{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
         <td><label class="visually-hidden" for="line-{{ index }}-quantity">Quantity moved, row {{ number }}</label>
           <input id="line-{{ index }}-quantity" name="line-{{ index }}-quantity" inputmode="numeric" size="6" value="{{ line.quantity }}"></td>
         <td><label class="visually-hidden" for="line-{{ index }}-unit">Unit, row {{ number }}</label>

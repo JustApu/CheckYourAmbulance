@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
@@ -19,7 +20,7 @@
     {% for row in assignments %}
       <tr>
         <th scope="row"><a href="{% url 'inventory-assignment' row.pk %}">{% if row.is_quantity %}{{ row.outstanding|add:row.issued }}{% if row.issued and row.outstanding %} ({{ row.issued }} permanently issued){% endif %}{% else %}{{ row.asset.asset_tag }}{% endif %}</a></th>
-        <td>{% if row.is_quantity %}{{ row.item.name }}{% if row.variant %}, {{ row.variant.internal_id }}{% endif %}{% else %}{{ row.asset.item.name }}{% endif %}</td>
+        <td>{% if row.is_quantity %}{{ row|inventory_label }}{% else %}{{ row.asset|inventory_label }}{% endif %}</td>
         <td>{{ row.kind_label }}</td>
         <td>{% if row.current.expected_return_on %}<time>{{ row.current.expected_return_on.isoformat }}</time>{% else %}None{% endif %}</td>
         <td>{% if row.show_value %}{{ row.outstanding_value.rounded }}{% if not row.outstanding_value.complete %} (incomplete){% endif %}{% else %}Not shown{% endif %}</td>

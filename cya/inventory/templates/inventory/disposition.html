@@ -1,6 +1,8 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% block page_heading %}<h1>{{ title }}</h1>{% endblock %}
 {% block content %}
+{% if ambiguous_targets %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if unavailable %}<section class="panel"><p role="alert">{{ error }}</p></section>{% else %}
 {% if saved %}<p class="banner" role="status">{% if saved == "posted" %}The disposition was posted.{% elif saved == "discarded" %}The draft was discarded.{% else %}The disposition was saved.{% endif %}</p>{% endif %}
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
@@ -52,7 +54,7 @@
   {% if row.posted_transaction_id %}<dl>{% include "inventory/backdated_fields.html" with transaction=row.posted_transaction own_reason=True %}</dl>{% endif %}
   {% if row.notes %}<p>{{ row.notes }}</p>{% endif %}
   {% for line in lines %}
-  <h3>Line {{ line.line_number }}: {{ line.item.name }}{% if line.variant %} — {{ line.variant.internal_id }}{% endif %}</h3>
+  <h3>Line {{ line.line_number }}: {{ line|inventory_label }}</h3>
   <p>{{ line.quantity }} {% if line.unit_conversion %}{{ line.unit_conversion.unit }}{% else %}{{ line.item.base_unit }}{% endif %} from {{ line.location.name }} ({{ line.base_quantity }} {{ line.item.base_unit }}){% if line.physical_override %}; physical override{% endif %}</p>
   <ul>{% for pick in line.ordered_picks %}<li>{{ pick.label }} — {{ pick.quantity }} base units{% if pick.removed is not None %}; removed {{ pick.removed }}{% endif %}</li>{% empty %}<li>No groups.</li>{% endfor %}</ul>
   {% endfor %}

@@ -1,5 +1,6 @@
 {% extends "shell/base.html" %}
 {% block content %}
+{% if ambiguous_targets %}<p class="banner banner-error" role="alert">Some catalog choices have indistinguishable human-readable labels and are unavailable until a catalog manager adds a distinction.</p>{% endif %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p><a href="{% url 'inventory-counts' %}">All counts</a></p>

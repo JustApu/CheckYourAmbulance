@@ -38,6 +38,13 @@ from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory import allocation, backdating_entry, ledger, scanning, stock, transfers, units
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import (
+    ItemChoice,
+    choice_options,
+    item_label,
+    preserve_ambiguous_draft_choices,
+    safe_choice_options,
+)
 from cya.inventory.models import (
     TRANSFER_DISPATCHED_STATUSES,
     CatalogItem,
@@ -285,16 +292,15 @@ def _choices(user, access, lines=(), row=None):
         "internal_id"
     ):
         variants.setdefault(variant.item_id, []).append(variant)
-    targets = []
+    target_choices = []
     for item in items:
         if item.pk in variants:
             for variant in variants[item.pk]:
                 if variant.active or str(variant.pk) in named_variants:
-                    targets.append(
-                        (f"{item.pk}/{variant.pk}", f"{item.name} — {variant.internal_id}")
-                    )
+                    target_choices.append(ItemChoice(f"{item.pk}/{variant.pk}", item, variant))
         else:
-            targets.append((str(item.pk), f"{item.name} ({item.internal_id})"))
+            target_choices.append(ItemChoice(str(item.pk), item))
+    targets, ambiguous_targets, ambiguous_target_labels = choice_options(target_choices)
     unit_choices = [
         (
             str(found.pk),
@@ -325,6 +331,8 @@ def _choices(user, access, lines=(), row=None):
             destinations.append((key, label if managed else f"{label} (two stages only)"))
     return {
         "targets": targets,
+        "ambiguous_targets": ambiguous_targets,
+        "ambiguous_target_labels": ambiguous_target_labels,
         "base_units": {str(item.pk): item.base_unit for item in items},
         "units": unit_choices,
         "sources": sources,
@@ -642,7 +650,16 @@ def _editor(user, access, header, rows, lines=(), row=None, as_of=None):
     choices = _choices(user, access, lines, row)
     return {
         "header": header,
-        "rows": _decorate(user, access, header, rows, choices["base_units"], as_of),
+        "rows": _decorate(
+            user,
+            access,
+            header,
+            preserve_ambiguous_draft_choices(
+                rows, lines, choices["ambiguous_target_labels"]
+            ),
+            choices["base_units"],
+            as_of,
+        ),
         "row_count": len(rows),
         **choices,
     }
@@ -687,7 +704,7 @@ def _scan(user, header, rows, raw):
     row["target"] = target
     row["quantity"] = "1"
     row["unit"] = str(result.unit_conversion.pk) if result.unit_conversion else ""
-    name = item.name + (f" — {result.variant.internal_id}" if result.variant else "")
+    name = item_label(item, result.variant)
     return header, rows, f"Row {number}: {name} added. Check the quantity.", None
 
 
@@ -916,8 +933,8 @@ def _history(row, access):
             lines.append(
                 {
                     "number": line["line_number"],
-                    "item": item.name if item else "",
-                    "variant": variant.internal_id if variant else "",
+                    "item": item_label(item, variant) if item else "",
+                    "variant": "",
                     "quantity": line["quantity"],
                     "unit": unit.unit if unit else (item.base_unit if item else ""),
                     "base_quantity": line["base_quantity"],
@@ -1132,9 +1149,7 @@ def _delivery(user, transfer_id):
         raise Http404
     for group in delivery["groups"]:
         group["label"] = _group_text(group["lot"], group["expiry"])
-        group["name"] = group["item"].name + (
-            f" — {group['variant'].internal_id}" if group["variant"] else ""
-        )
+        group["name"] = item_label(group["item"], group["variant"])
         group["base_unit"] = group["item"].base_unit
         group["entered"] = str(group["remaining"])
     return delivery

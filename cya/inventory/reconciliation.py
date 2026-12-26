@@ -54,6 +54,7 @@ from cya.authorization.persistence import current_custom_role_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
 from cya.inventory import discrepancies, holds, ledger
 from cya.inventory.counts import current_lines, header_values, may_view, visible_counts
+from cya.inventory.item_labels import item_label
 from cya.inventory.models import (
     MAX_RECOUNT_REASON,
     InventoryCount,
@@ -278,9 +279,7 @@ def _plan(count_id, apply, audit, prior, body):
 
 def _summary(line, difference):
     found = "more" if difference > 0 else "fewer"
-    name = (
-        line.item.name if line.variant is None else f"{line.item.name} {line.variant.internal_id}"
-    )
+    name = item_label(line.item, line.variant)
     text = f"Count found {abs(difference)} {line.item.base_unit} {found} of {name} than expected"
     return text[:MAX_SUMMARY]
 

@@ -21,6 +21,7 @@ from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import scanning
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import item_label
 from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
@@ -120,12 +121,11 @@ def describe(result):
     """Plain facts about a scan result for the page; never markup."""
     facts = []
     if result.item is not None:
-        facts.append(("Item", f"{result.item.name} ({result.item.internal_id})"))
+        facts.append(("Item", item_label(result.item)))
         if not result.item.active:
             facts.append(("Item status", "Inactive: it cannot be received or issued"))
     if result.variant is not None:
-        attributes = "; ".join(f"{k}: {v}" for k, v in result.variant.attributes.items())
-        facts.append(("Variant", f"{result.variant.internal_id} ({attributes})"))
+        facts.append(("Variant", item_label(result.variant)))
         if not result.variant.active:
             facts.append(("Variant status", "Inactive"))
     if result.unit_conversion is not None:

@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
@@ -11,7 +12,7 @@
     <dt>Status</dt><dd>{{ row.status_label }}{% if row.dismissal_reason %}: {{ row.dismissal_reason }}{% endif %}</dd>
     <dt>Kind</dt><dd>{{ row.kind_label }}</dd>
     <dt>Location</dt><dd>{{ row.location.name }}</dd>
-    {% if row.item %}<dt>Item</dt><dd>{{ row.item.name }} ({{ row.item.internal_id }}){% if row.variant %} — {{ row.variant.internal_id }}{% endif %}</dd>{% endif %}
+    {% if row.item %}<dt>Item</dt><dd>{{ row|inventory_label }}</dd>{% endif %}
     {% if row.lot %}<dt>Lot</dt><dd>{{ row.lot }}</dd>{% endif %}
     {% if row.expiry %}<dt>Expires</dt><dd>{{ row.expiry.isoformat }}</dd>{% endif %}
     {% if row.quantity %}<dt>Difference</dt><dd>{{ row.quantity }}{% if row.item %} {{ row.item.base_unit }}{% endif %}</dd>{% endif %}

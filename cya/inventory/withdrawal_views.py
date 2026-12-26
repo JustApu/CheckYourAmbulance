@@ -50,6 +50,13 @@ from cya.inventory import (
     withdrawals,
 )
 from cya.inventory.catalog_views import _context, _operation_id, _run
+from cya.inventory.item_labels import (
+    ItemChoice,
+    choice_options,
+    item_label,
+    preserve_ambiguous_draft_choices,
+    safe_choice_options,
+)
 from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
@@ -295,16 +302,15 @@ def _choices(user, access, lines=(), row=None):
         "internal_id"
     ):
         variants.setdefault(variant.item_id, []).append(variant)
-    targets = []
+    target_choices = []
     for item in items:
         if item.pk in variants:
             for variant in variants[item.pk]:
                 if variant.active or str(variant.pk) in named_variants:
-                    targets.append(
-                        (f"{item.pk}/{variant.pk}", f"{item.name} — {variant.internal_id}")
-                    )
+                    target_choices.append(ItemChoice(f"{item.pk}/{variant.pk}", item, variant))
         else:
-            targets.append((str(item.pk), f"{item.name} ({item.internal_id})"))
+            target_choices.append(ItemChoice(str(item.pk), item))
+    targets, ambiguous_targets, ambiguous_target_labels = choice_options(target_choices)
     unit_choices = [
         (
             str(found.pk),
@@ -346,6 +352,8 @@ def _choices(user, access, lines=(), row=None):
         ]
     return {
         "targets": targets,
+        "ambiguous_targets": ambiguous_targets,
+        "ambiguous_target_labels": ambiguous_target_labels,
         "base_units": {str(item.pk): item.base_unit for item in items},
         "units": unit_choices,
         "locations": locations,
@@ -625,7 +633,15 @@ def _editor(user, access, header, rows, lines=(), row=None, as_of=None):
     choices = _choices(user, access, lines, row)
     return {
         "header": header,
-        "rows": _decorate(user, access, rows, choices["base_units"], as_of),
+        "rows": _decorate(
+            user,
+            access,
+            preserve_ambiguous_draft_choices(
+                rows, lines, choices["ambiguous_target_labels"]
+            ),
+            choices["base_units"],
+            as_of,
+        ),
         "row_count": len(rows),
         **choices,
     }
@@ -671,7 +687,7 @@ def _scan(user, rows, raw):
     row["unit"] = str(result.unit_conversion.pk) if result.unit_conversion else ""
     if result.location is not None:
         row["location"] = str(result.location.pk)
-    name = item.name + (f" — {result.variant.internal_id}" if result.variant else "")
+    name = item_label(item, result.variant)
     return rows, f"Row {number}: {name} added. Check the quantity and location.", None
 
 
@@ -962,8 +978,8 @@ def _history(access, row):
             lines.append(
                 {
                     "number": line["line_number"],
-                    "item": item.name if item else "",
-                    "variant": variant.internal_id if variant else "",
+                    "item": item_label(item, variant) if item else "",
+                    "variant": "",
                     "quantity": line["quantity"],
                     "unit": unit.unit if unit else (item.base_unit if item else ""),
                     "base_quantity": line["base_quantity"],
