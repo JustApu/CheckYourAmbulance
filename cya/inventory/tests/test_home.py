@@ -70,6 +70,7 @@ class InventoryHomePageTests(CatalogCase):
                 "reporting": ["Stock value", "Inventory reports", "Inventory export"],
                 "property": [
                     "Property",
+                    "Find property",
                     "Property audits",
                     "Property recovery",
                     "Entitlements",
