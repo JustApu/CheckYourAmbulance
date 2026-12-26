@@ -286,7 +286,10 @@ class PanelTests(RestockingCase):
         found = self.panel(self.problem())
         self.assertEqual(
             self.totals(found),
-            {"Synthetic isolation gown — GWN-1-L": 7, "Synthetic isolation gown — GWN-1-S": 2},
+            {
+                "Synthetic isolation gown · Size: L · each": 7,
+                "Synthetic isolation gown · Size: S · each": 2,
+            },
         )
         self.assertEqual(
             [target.variant.internal_id for target in found.targets], ["GWN-1-L", "GWN-1-S"]
@@ -300,7 +303,7 @@ class PanelTests(RestockingCase):
         self.receive(self.shelf, 7, item_id=gowns, variant_id=large)
         self.map(gowns, variant_id=small)
         found = self.panel(self.problem())
-        self.assertEqual(self.totals(found), {"Synthetic isolation gown — GWN-1-S": 2})
+        self.assertEqual(self.totals(found), {"Synthetic isolation gown · Size: S · each": 2})
 
 
 class DeactivatedTargetTests(RestockingCase):
@@ -330,7 +333,7 @@ class DeactivatedTargetTests(RestockingCase):
         self.deactivate(gowns, small)
         # The variant mapping drops out; the whole-item mapping offers only the active variant.
         self.assertEqual(
-            self.totals(self.panel(deficiency)), {"Synthetic isolation gown — GWN-1-L": 7}
+            self.totals(self.panel(deficiency)), {"Synthetic isolation gown · Size: L · each": 7}
         )
         self.assertEqual(
             [
@@ -499,8 +502,8 @@ class OverlappingMappingTests(RestockingCase):
         self.assertEqual(
             [(target.label, target.total, len(target.rows)) for target in found.targets],
             [
-                ("Synthetic isolation gown — GWN-1-L", 7, 1),
-                ("Synthetic isolation gown — GWN-1-S", 2, 1),
+                ("Synthetic isolation gown · Size: L · each", 7, 1),
+                ("Synthetic isolation gown · Size: S · each", 2, 1),
             ],
         )
 
@@ -545,5 +548,5 @@ class OverlappingMappingTests(RestockingCase):
         self.assertEqual(plan.lines, [])
         (seed,) = plan.seeds
         self.assertEqual(
-            seed["choices"], [(f"{gowns}/{small}", "Synthetic isolation gown — GWN-1-S")]
+            seed["choices"], [(f"{gowns}/{small}", "Synthetic isolation gown · Size: S · each")]
         )

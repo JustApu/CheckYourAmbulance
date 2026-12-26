@@ -90,7 +90,7 @@
       <tr>
         <th scope="row">{{ forloop.counter }}<input type="hidden" name="line-{{ forloop.counter0 }}-id" value="{{ line.id }}"></th>
         <td><label class="visually-hidden" for="line-{{ forloop.counter0 }}-target">Item, row {{ forloop.counter }}</label>
-          <select id="line-{{ forloop.counter0 }}-target" name="line-{{ forloop.counter0 }}-target"><option value="">—</option>{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+          <select id="line-{{ forloop.counter0 }}-target" name="line-{{ forloop.counter0 }}-target"><option value="">—</option>{% if line.preserved_target_label %}<option value="{{ line.target }}" selected>{{ line.preserved_target_label }}</option>{% endif %}{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
         <td><label class="visually-hidden" for="line-{{ forloop.counter0 }}-quantity">Quantity, row {{ forloop.counter }}</label>
           <input id="line-{{ forloop.counter0 }}-quantity" name="line-{{ forloop.counter0 }}-quantity" inputmode="numeric" size="6" value="{{ line.quantity }}"></td>
         <td><label class="visually-hidden" for="line-{{ forloop.counter0 }}-unit">Unit, row {{ forloop.counter }}</label>

@@ -6,14 +6,6 @@ from dataclasses import dataclass
 SEPARATOR = " · "
 
 
-class AmbiguousItemChoices(ValueError):
-    """Two exact choices have no distinct human-readable label."""
-
-    def __init__(self, keys):
-        self.keys = frozenset(keys)
-        super().__init__("Catalog choices need distinct human-readable labels.")
-
-
 @dataclass(frozen=True)
 class ItemChoice:
     key: str
@@ -113,12 +105,15 @@ def _choice_labels(choices):
     return labels, ambiguous
 
 
-def choice_labels(choices):
-    """Return labels keyed by stable IDs, refusing a still-ambiguous choice set."""
+def choice_options(choices):
+    """Return safe options, whether any were omitted, and labels for the omitted keys.
+
+    An editor can use an omitted label only to keep the exact selection of an existing saved row.
+    It must not add that key to the general options shown on a new row.
+    """
     labels, ambiguous = _choice_labels(list(choices))
-    if ambiguous:
-        raise AmbiguousItemChoices(ambiguous)
-    return labels
+    options = [(key, label) for key, label in labels.items() if key not in ambiguous]
+    return options, bool(ambiguous), {key: labels[key] for key in ambiguous}
 
 
 def safe_choice_options(choices):
@@ -127,5 +122,30 @@ def safe_choice_options(choices):
     Exact duplicate labels are omitted together. A caller can show an error banner and the
     catalog manager can add a meaningful distinction before those options become selectable.
     """
-    labels, ambiguous = _choice_labels(list(choices))
-    return [(key, label) for key, label in labels.items() if key not in ambiguous], bool(ambiguous)
+    options, ambiguous, _labels = choice_options(choices)
+    return options, ambiguous
+
+
+def preserve_ambiguous_draft_choices(rows, lines, labels):
+    """Keep an ambiguous target only when it is still the saved target on that same draft row."""
+    shown = [dict(row) for row in rows]
+    lines_by_id = {
+        str(line.get("id")): line
+        for line in lines
+        if isinstance(line, dict) and line.get("id")
+    }
+    lines_by_id.update(
+        {str(line.pk): line for line in lines if getattr(line, "pk", None) is not None}
+    )
+    for row in shown:
+        line = lines_by_id.get(str(row.get("id", "")))
+        if line is None:
+            continue
+        item_id = line.get("item_id") if isinstance(line, dict) else line.item_id
+        variant_id = line.get("variant_id") if isinstance(line, dict) else line.variant_id
+        key = str(item_id) + (f"/{variant_id}" if variant_id else "")
+        if key in labels and row.get("target") == key:
+            row["preserved_target_label"] = (
+                f"{labels[key]} (current draft item with an ambiguous label)"
+            )
+    return shown

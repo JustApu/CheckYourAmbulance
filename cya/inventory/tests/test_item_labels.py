@@ -3,10 +3,10 @@ from types import SimpleNamespace
 from django.test import SimpleTestCase
 
 from cya.inventory.item_labels import (
-    AmbiguousItemChoices,
     ItemChoice,
-    choice_labels,
+    choice_options,
     item_label,
+    preserve_ambiguous_draft_choices,
     safe_choice_options,
 )
 
@@ -60,7 +60,8 @@ class ItemLabelTests(SimpleTestCase):
         first = item(category="Sterile", alternate_names=["Small glove"])
         second = item(category="Non-sterile", alternate_names=["Utility glove"])
 
-        labels = choice_labels([ItemChoice("one", first), ItemChoice("two", second)])
+        options, _ambiguous, labels = choice_options([ItemChoice("one", first), ItemChoice("two", second)])
+        labels = dict(options) | labels
 
         self.assertIn("category: Sterile", labels["one"])
         self.assertIn("category: Non-sterile", labels["two"])
@@ -68,19 +69,23 @@ class ItemLabelTests(SimpleTestCase):
 
     def test_duplicate_names_can_be_disambiguated_by_variant_attributes(self):
         first, second = item("Exam glove"), item("Exam glove")
-        labels = choice_labels(
+        options, _ambiguous, labels = choice_options(
             [
                 ItemChoice("one", first, variant(first, Size="S")),
                 ItemChoice("two", second, variant(second, Size="M")),
             ]
         )
 
+        labels = dict(options) | labels
         self.assertIn("Size: S", labels["one"])
         self.assertIn("Size: M", labels["two"])
 
     def test_exact_duplicate_human_choices_fail_closed(self):
-        with self.assertRaises(AmbiguousItemChoices):
-            choice_labels([ItemChoice("first-id", item()), ItemChoice("second-id", item())])
+        _options, ambiguous, labels = choice_options(
+            [ItemChoice("first-id", item()), ItemChoice("second-id", item())]
+        )
+        self.assertTrue(ambiguous)
+        self.assertEqual(set(labels), {"first-id", "second-id"})
 
     def test_safe_options_omit_both_ambiguous_ids_and_report_it(self):
         options, ambiguous = safe_choice_options(
@@ -89,6 +94,17 @@ class ItemLabelTests(SimpleTestCase):
 
         self.assertEqual(options, [])
         self.assertTrue(ambiguous)
+
+    def test_ambiguous_saved_choice_is_preserved_only_on_its_existing_row(self):
+        lines = [SimpleNamespace(pk=10, item_id=1, variant_id=None)]
+        rows = [{"id": "10", "target": "1"}, {"id": "11", "target": "2"}]
+
+        shown = preserve_ambiguous_draft_choices(rows, lines, {"1": "Exam glove"})
+
+        self.assertIn(
+            "current draft item with an ambiguous label", shown[0]["preserved_target_label"]
+        )
+        self.assertNotIn("preserved_target_label", shown[1])
 
     def test_safe_options_preserve_stable_values_for_distinct_labels(self):
         subject = item()

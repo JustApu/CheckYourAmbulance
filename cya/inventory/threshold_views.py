@@ -22,7 +22,7 @@ from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import entitlements, thresholds
 from cya.inventory.catalog_views import _context, _operation_id, _run
-from cya.inventory.item_labels import ItemChoice, safe_choice_options
+from cya.inventory.item_labels import ItemChoice, choice_options, safe_choice_options
 from cya.inventory.models import CatalogItem, CatalogVariant, StockThreshold, StorageLocation
 from cya.routing.modules import INVENTORY, require_module
 
@@ -168,11 +168,13 @@ def threshold_list(request):
             {state.threshold.item for state in states},
             key=lambda row: (row.name, row.internal_id, str(row.pk)),
         )
-        item_options, ambiguous_items = safe_choice_options(
+        item_options, ambiguous_items, ambiguous_labels = choice_options(
             [ItemChoice(str(item.pk), item) for item in items]
         )
         item_labels = dict(item_options)
-        if item_id is not None and item_id not in item_labels:
+        if item_id in ambiguous_labels:
+            item_labels[item_id] = f"{ambiguous_labels[item_id]} (current filter; ambiguous label)"
+        elif item_id is not None and item_id not in item_labels:
             item_id = None
         items = [item for item in items if str(item.pk) in item_labels]
         for item in items:

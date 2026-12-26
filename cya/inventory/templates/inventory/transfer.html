@@ -134,7 +134,7 @@
       <tr>
         <th scope="row">{{ number }}<input type="hidden" name="line-{{ index }}-basis" value="{{ line.basis }}"><input type="hidden" name="line-{{ index }}-pick_count" value="{{ line.picks|length }}"></th>
         <td><label class="visually-hidden" for="line-{{ index }}-target">Item, row {{ number }}</label>
-          <select id="line-{{ index }}-target" name="line-{{ index }}-target"><option value="">—</option>{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+          <select id="line-{{ index }}-target" name="line-{{ index }}-target"><option value="">—</option>{% if line.preserved_target_label %}<option value="{{ line.target }}" selected>{{ line.preserved_target_label }}</option>{% endif %}{% for value, label in targets %}<option value="{{ value }}"{% if line.target == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
         <td><label class="visually-hidden" for="line-{{ index }}-quantity">Quantity moved, row {{ number }}</label>
           <input id="line-{{ index }}-quantity" name="line-{{ index }}-quantity" inputmode="numeric" size="6" value="{{ line.quantity }}"></td>
         <td><label class="visually-hidden" for="line-{{ index }}-unit">Unit, row {{ number }}</label>

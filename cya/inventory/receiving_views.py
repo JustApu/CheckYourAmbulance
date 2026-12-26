@@ -32,7 +32,13 @@ from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
 from cya.inventory import backdating_entry, receipt_types, receiving, stock, suppliers
 from cya.inventory.catalog_views import _context, _operation_id, _run
-from cya.inventory.item_labels import ItemChoice, item_label, safe_choice_options
+from cya.inventory.item_labels import (
+    ItemChoice,
+    choice_options,
+    item_label,
+    preserve_ambiguous_draft_choices,
+    safe_choice_options,
+)
 from cya.inventory.models import (
     CatalogItem,
     CatalogVariant,
@@ -220,7 +226,7 @@ def _choices(user, access, lines=(), kept_type_id=None):
                 target_choices.append(ItemChoice(f"{item.pk}/{variant.pk}", item, variant))
         else:
             target_choices.append(ItemChoice(str(item.pk), item))
-    targets, ambiguous_targets = safe_choice_options(target_choices)
+    targets, ambiguous_targets, ambiguous_target_labels = choice_options(target_choices)
     units = [
         (str(row.pk), f"{row.item.name}: {row.unit} ({row.base_quantity} {row.base_unit})")
         for row in UnitConversion.objects.filter(organization_id=org_id)
@@ -242,6 +248,7 @@ def _choices(user, access, lines=(), kept_type_id=None):
     return {
         "targets": targets,
         "ambiguous_targets": ambiguous_targets,
+        "ambiguous_target_labels": ambiguous_target_labels,
         "units": units,
         "locations": locations,
         "suppliers": list(
@@ -401,12 +408,15 @@ def _blank_rows(rows, count, access):
 
 
 def _editor(user, access, header, rows, lines=(), kept_type_id=None):
+    choices = _choices(user, access, lines, kept_type_id)
     return {
         "header": header,
-        "rows": rows,
+        "rows": preserve_ambiguous_draft_choices(
+            rows, lines, choices["ambiguous_target_labels"]
+        ),
         "row_count": len(rows),
         "cost_rows": any(row["cost_shown"] == "1" or row.get("cost_text") for row in rows),
-        **_choices(user, access, lines, kept_type_id),
+        **choices,
     }
 
 

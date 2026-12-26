@@ -38,7 +38,13 @@ from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory import allocation, backdating_entry, ledger, scanning, stock, transfers, units
 from cya.inventory.catalog_views import _context, _operation_id, _run
-from cya.inventory.item_labels import ItemChoice, item_label, safe_choice_options
+from cya.inventory.item_labels import (
+    ItemChoice,
+    choice_options,
+    item_label,
+    preserve_ambiguous_draft_choices,
+    safe_choice_options,
+)
 from cya.inventory.models import (
     TRANSFER_DISPATCHED_STATUSES,
     CatalogItem,
@@ -294,7 +300,7 @@ def _choices(user, access, lines=(), row=None):
                     target_choices.append(ItemChoice(f"{item.pk}/{variant.pk}", item, variant))
         else:
             target_choices.append(ItemChoice(str(item.pk), item))
-    targets, ambiguous_targets = safe_choice_options(target_choices)
+    targets, ambiguous_targets, ambiguous_target_labels = choice_options(target_choices)
     unit_choices = [
         (
             str(found.pk),
@@ -326,6 +332,7 @@ def _choices(user, access, lines=(), row=None):
     return {
         "targets": targets,
         "ambiguous_targets": ambiguous_targets,
+        "ambiguous_target_labels": ambiguous_target_labels,
         "base_units": {str(item.pk): item.base_unit for item in items},
         "units": unit_choices,
         "sources": sources,
@@ -643,7 +650,16 @@ def _editor(user, access, header, rows, lines=(), row=None, as_of=None):
     choices = _choices(user, access, lines, row)
     return {
         "header": header,
-        "rows": _decorate(user, access, header, rows, choices["base_units"], as_of),
+        "rows": _decorate(
+            user,
+            access,
+            header,
+            preserve_ambiguous_draft_choices(
+                rows, lines, choices["ambiguous_target_labels"]
+            ),
+            choices["base_units"],
+            as_of,
+        ),
         "row_count": len(rows),
         **choices,
     }
