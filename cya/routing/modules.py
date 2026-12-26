@@ -488,7 +488,8 @@ def current_resumed_at(module_key):
 
 def has_module(modules, module_key):
     """Whether a set of subscribed modules provides the mark: a module when it is in the set,
-    BOTH when every module it combines is (INT-1), a SHARED mark when at least one is. Core and unknown keys are not modules here."""
+    BOTH when every module it combines is (INT-1), a SHARED mark when at least one is. Core and
+    unknown keys are not modules here."""
     if not isinstance(module_key, str):
         return False
     combined = COMBINED.get(module_key)

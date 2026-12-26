@@ -88,9 +88,9 @@ def leaves_no_full_holder(
 ):
     """Whether a change takes a module from someone who has every group to nobody (MAZ-3).
 
-    ``grant_change`` is (module, role id, the groups it will have). The caller holds the organization lock,
-    which every role, user and grant change takes. A module nobody holds in full now, for example
-    one that was never subscribed, refuses nothing.
+    ``grant_change`` is (module, role id, the groups it will have). The caller holds the
+    organization lock, which every role, user and grant change takes. A module nobody holds in
+    full now, for example one that was never subscribed, refuses nothing.
     """
     for module in GRANT_MODULES:
         grants = current_grants(organization_id, module)
