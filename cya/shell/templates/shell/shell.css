@@ -290,8 +290,8 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .stock-filters input, .stock-filters select { width: 100%; min-height: 44px; box-sizing: border-box; }
 .stock-filters .muted { font-size: .875rem; }
 .stock-filter-actions { align-self: end; }
-.stock-help summary, .stock-section > summary, .stock-item > summary { min-height: 48px; box-sizing: border-box; padding: .75rem 0; cursor: pointer; }
-.stock-section > summary h2 { display: inline; margin: 0; }
+.stock-help summary, .stock-section > summary, .property-action > summary, .stock-item > summary { min-height: 48px; box-sizing: border-box; padding: .75rem 0; cursor: pointer; }
+.stock-section > summary h2, .property-action > summary h2 { display: inline; margin: 0; }
 .stock-item { border-top: 1px solid var(--line-soft); }
 .stock-item > summary:hover .stock-item-name { text-decoration: underline; }
 .stock-item-name { font-weight: 600; }

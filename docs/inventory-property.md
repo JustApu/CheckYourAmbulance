@@ -105,3 +105,5 @@ Refusal codes: `INVALID_ASSET`, `INVALID_ASSET_<FIELD>`, `INVALID_COST`, `INVALI
 ## Audits
 
 Property is checked against what is found by [property audits](inventory-property-audits.md) (PROP-10, PROP-11, issue #616). The asset page lists its audit findings.
+
+XXDOC

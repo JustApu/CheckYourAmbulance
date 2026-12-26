@@ -184,7 +184,9 @@ class UsabilityFilterTests(HoldCase):
                 mock.patch.object(stock_workspace, "MAX_JUDGED", 1),
             ):
                 response = stock_list(request)
-            self.assertContains(response, "Search, or choose a location or a category", status_code=400)
+            self.assertContains(
+                response, "Search, or choose a location or a category", status_code=400
+            )
 
 
 class ScopeTests(WorkspaceCase):
