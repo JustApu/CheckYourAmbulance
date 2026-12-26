@@ -130,3 +130,20 @@ At the audit snapshot, Claude owns issue #619 and its report/search files (`cya/
 For this Markdown-only change, verify the note against the live route file, `INVENTORY_LINKS`, templates, registry, manifest, approved SPEC and report guide; run repository Markdown link/consistency checks, scenario validation, normative-document registry validation and secret scanning when available. Run `git diff --check`. No product test or host check is made applicable by a documentation-only plan. A future behavior-changing child must add synthetic offline authorization and failure-path tests, run its targeted tests, and follow CI routing and host requirements for its actual changed paths.
 
 Evidence should be recorded on the PR at the full head SHA: owner Fresh Eyes on the complete note and acceptance criteria; documentation audit for SPEC and code-path claims; local check results; no unresolved claims; then request Claude's independent cross-family review. Do not mark review handoff complete until that review is returned and any findings are resolved.
+
+## Final audit (issue #797, 2026-12-26)
+
+The route sweep of `cya/view_as/test_routes.py` opened every readable Inventory route with synthetic records. Its 78 pages were rendered in Edge at 375, 768, 1024 and 1440 CSS pixels, in the light and dark themes, and measured for page overflow, control height, field labels, text contrast (4.5:1), visible record identifiers and a single `<h1>`.
+
+| Found | Now |
+|---|---|
+| Tables on 36 pages could widen a phone screen | Every table scrolls in a named, focusable region |
+| Browser-default fields on most forms, and 33 unstyled buttons 21 px high | The shared form and button styles, at least 48 px high |
+| Labels beside fields of varying width | Each label above its field |
+| Numbers aligned left | Quantities and costs aligned right |
+| Raw transaction identifiers on documents and discrepancies | A link to the transaction, only where the viewer may open it |
+| Stock and dashboard disclosures under 48 px | 48 px |
+
+No overflow, small control, missing label or low contrast remains in those 78 pages. The transaction page still shows its own identifier, because linking a correction to a discrepancy asks for it. The browser smoke test keeps a synthetic Overview and Stock page under check in CI.
+
+The measurement covers pages as first opened with a few records. It does not cover error states, very long lists, or a screen reader session.

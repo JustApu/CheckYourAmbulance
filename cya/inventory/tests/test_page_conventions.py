@@ -6,13 +6,18 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 TEMPLATES = Path(__file__).parents[1] / "templates" / "inventory"
-# This form has a layout of its own.
-OWN_LAYOUT = {"import-filters"}
+# The one Inventory page whose template belongs to authorization.
+ACCESS = Path(__file__).parents[2] / "authorization/templates/authorization/inventory_access.html"
+# These forms have a layout of their own.
+OWN_LAYOUT = {"stock-filters", "import-filters"}
 
 
 class PageConventionTests(SimpleTestCase):
     def sources(self):
-        found = {path.name: path.read_text(encoding="utf-8") for path in TEMPLATES.glob("*.html")}
+        found = {
+            path.name: path.read_text(encoding="utf-8")
+            for path in [*TEMPLATES.glob("*.html"), ACCESS]
+        }
         self.assertTrue(found)
         return found
 
@@ -42,5 +47,6 @@ class PageConventionTests(SimpleTestCase):
                 classes = re.search(r'class="([^"]*)"', form[1])
                 with self.subTest(template=name, form=form[1].strip()):
                     self.assertTrue(
-                        ({"admin-form"} | OWN_LAYOUT) & set(classes[1].split() if classes else ())
+                        ({"inventory-form"} | OWN_LAYOUT)
+                        & set(classes[1].split() if classes else ())
                     )
