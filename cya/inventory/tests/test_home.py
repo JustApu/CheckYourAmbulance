@@ -83,6 +83,7 @@ class NavigationTableTests(CatalogCase):
             "replenishment": ["Replenishment", "Thresholds"],
             "property": [
                 "Property",
+                "Find property",
                 "Property audits",
                 "Property recovery",
                 "Entitlements",

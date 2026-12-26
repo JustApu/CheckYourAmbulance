@@ -129,6 +129,12 @@ LINKS = (
         "can_use_property",
     ),
     (
+        "inventory-property-search",
+        "Find property",
+        "See who has an asset or item, and what a person has or had.",
+        "can_use_property",
+    ),
+    (
         "inventory-property-audits",
         "Property audits",
         "Audit accountable property and reconcile differences.",
@@ -296,6 +302,7 @@ WORKSPACES = (
         "",
         (
             "inventory-property",
+            "inventory-property-search",
             "inventory-property-audits",
             "inventory-recoveries",
             "inventory-entitlements",

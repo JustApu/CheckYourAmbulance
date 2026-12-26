@@ -78,6 +78,7 @@ ROUTES = frozenset(
         "inventory-recipient",
         "inventory-property",
         "inventory-property-asset",
+        "inventory-property-search",
         "inventory-recipient-property",
         "inventory-recoveries",
         "inventory-recovery",
@@ -137,6 +138,7 @@ VIEW_AS_READABLE = frozenset(
         # changes are POSTs, refused under view-as by the middleware.
         "inventory-property",
         "inventory-property-asset",
+        "inventory-property-search",
         # Property assignments (SPEC 10.13 PROP-5, PROP-6, issue #613): an assignment shows only
         # where the target user has property at its asset's home or its quantity's source; My
         # property shows only the target user's own assignments; what a recipient has shows only
@@ -286,6 +288,7 @@ READABLE_WHILE_OFFBOARDING = frozenset(
         "inventory-recipient",
         "inventory-property",
         "inventory-property-asset",
+        "inventory-property-search",
         "inventory-recipient-property",
         "inventory-recoveries",
         "inventory-recovery",

@@ -51,6 +51,9 @@ FILTER_LABELS = {
     "supplier": "Supplier",
     "user": "User",
     "action": "Action",
+    "holder": "Person, organization or other holder",
+    "condition": "Condition",
+    "accountability": "Accountability",
 }
 DATE_FILTERS = frozenset({"as_of", "expiry_before", "from", "to"})
 

@@ -3,6 +3,7 @@
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
 <p>Individually tracked property at the home locations where you may manage property. Each asset records separately where it is, who has it and who is accountable for it.</p>
+<p><a href="{% url 'inventory-property-search' %}">Find who has something, or what someone has</a></p>
 <section aria-labelledby="property-outstanding-heading" class="panel">
   <h2 id="property-outstanding-heading">Outstanding property</h2>
   <p>{{ total.count }} asset{{ total.count|pluralize }} in or out of service. Permanently issued, retired and written-off assets are not counted.</p>
