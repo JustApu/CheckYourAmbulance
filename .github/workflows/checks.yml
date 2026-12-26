@@ -324,13 +324,14 @@ jobs:
       - name: Cross-device browser smoke
         env:
           BROWSER_SMOKE_OUTPUT_DIR: ${{ runner.temp }}/browser-smoke-artifacts
+          CYA_BROWSER_EVIDENCE_DIR: ${{ runner.temp }}/browser-smoke-artifacts
         run: npm run test:browser-smoke
 
-      - name: Upload synthetic browser failure screenshots
-        if: failure()
+      - name: Upload synthetic browser screenshots
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: browser-smoke-failure
+          name: browser-smoke-evidence
           path: ${{ runner.temp }}/browser-smoke-artifacts/
           if-no-files-found: ignore
           retention-days: 7

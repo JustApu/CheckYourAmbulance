@@ -1235,7 +1235,119 @@ async function testSupervisorStatusDecisions(viewport) {
   }
 }
 
+async function testInventoryWorkspace(viewport) {
+  const page = await browser.newPage({ viewport, colorScheme: "dark" });
+  const inventoryHtml = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Synthetic Inventory</title><script>${themeBootstrap}</script><style>${css}</style></head>
+<body class="has-app-nav">
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header"><a class="brand" href="#main">Check Your Ambulance</a><div class="header-tools"><div class="account"><span class="account-name">Sam Example</span></div></div></header>
+<nav class="app-nav" aria-label="Main"><ul class="app-nav-tabs"><li><a class="app-nav-link" href="#home">${navIcon}<span class="app-nav-label">Home</span></a></li><li><a class="app-nav-link" href="#inspection">${navIcon}<span class="app-nav-label">Inspect</span></a></li><li><a class="app-nav-link" href="#inventory" aria-current="page">${navIcon}<span class="app-nav-label">Inventory</span></a></li><li><a class="app-nav-link" href="#problems">${navIcon}<span class="app-nav-label">Problems</span></a></li><li class="app-nav-more-tab"><button id="app-nav-more" class="app-nav-link app-nav-more" type="button" aria-label="More menu" aria-controls="app-nav-more-panel" aria-expanded="false" hidden>${navIcon}<span class="app-nav-label">More</span></button></li></ul><div id="app-nav-more-panel" class="app-nav-more-panel"><ul class="app-nav-more-list"><li><a href="#administration">${navIcon}<span>Administration</span></a></li></ul><div class="app-nav-settings"><fieldset class="theme-control"><legend>Theme</legend><div class="theme-choices"><label class="theme-choice"><input type="radio" name="theme" value="auto" checked><span>Auto</span></label><label class="theme-choice"><input type="radio" name="theme" value="light"><span>Light</span></label><label class="theme-choice"><input type="radio" name="theme" value="dark"><span>Dark</span></label></div></fieldset></div></div></nav>
+<nav class="module-nav" aria-label="Inventory"><ul class="module-nav-row"><li><a href="#overview">Overview</a></li><li><a href="#stock" aria-current="page">Stock</a></li><li><a href="#transactions">Transactions</a></li><li><a href="#property">Property</a></li><li><a href="#activity">Activity</a></li></ul><ul class="module-nav-row module-nav-pages"><li><a href="#holds">Holds</a></li><li><a href="#counts">Counts</a></li><li class="module-nav-settings"><a href="#settings">Settings: Administration</a></li></ul></nav>
+<main id="main" tabindex="-1" class="main-wide"><h1>Stock</h1><p>Open an item to see where its stock is, its lots and expiration dates.</p><form aria-label="Filter stock"><label for="stock-search">Search</label> <input id="stock-search" type="search" value="glove"><button class="button primary" type="submit">Show stock</button></form>
+<details class="stock-section panel" open><summary><h2>Protective equipment</h2></summary><details class="stock-item" id="synthetic-gloves"><summary><span class="stock-item-name">Synthetic exam glove · Size: S · each</span><span class="stock-item-figure tabular">24 usable of 24 each in stock</span><span class="stock-item-where">1 location</span></summary><div class="table-scroll" tabindex="0" role="region" aria-label="Stock of Synthetic exam glove, size small"><table class="stock-table" style="min-width: 48rem"><caption class="visually-hidden">Stock of Synthetic exam glove by location, lot and expiration date</caption><thead><tr><th scope="col">Location</th><th scope="col">Lot</th><th scope="col">Expires</th><th scope="col">Quantity</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead><tbody><tr><td>Ambulance 12</td><td>LOT-SYNTH-24</td><td>2027-05-31</td><td class="tabular">24 each</td><td>Usable</td><td><a class="button" href="#issue">Issue</a></td></tr></tbody></table></div></details></details></main>
+</body><script>${shellScript}</script></html>`;
+  const overviewHtml = inventoryHtml.replace(
+    /<main id="main"[\s\S]*?<\/main>/,
+    `<main id="main" tabindex="-1" class="main-wide"><h1>Inventory</h1>
+<section class="home-section" aria-label="Inventory quick actions"><ul class="quick-actions"><li><a class="button quick-action" href="#receive">Receive</a></li><li><a class="button quick-action" href="#issue">Issue</a></li><li><a class="button quick-action" href="#transfer">Transfer</a></li><li><a class="button quick-action" href="#scan">Scan a code</a></li><li><a class="button quick-action" href="#spot-count">Spot count</a></li></ul></section>
+<section class="home-section" aria-label="Inventory summary"><ul class="home-tiles"><li class="home-tile"><a class="home-tile-link" href="#stock"><span class="home-tile-value tabular">24</span> <span class="home-tile-label">Items in stock</span></a></li><li class="home-tile"><a class="home-tile-link" href="#expiring"><span class="home-tile-value tabular">2</span> <span class="home-tile-label">Expiring soon</span></a></li><li class="home-tile"><a class="home-tile-link" href="#holds"><span class="home-tile-value tabular">1</span> <span class="home-tile-label">Active hold</span></a></li></ul></section>
+<section class="home-section panel" aria-labelledby="dashboard-recent-activity"><h2 id="dashboard-recent-activity">Recent activity</h2><ol class="activity-feed activity-feed-preview"><li><strong>Stock issued for vehicle readiness</strong><ul><li>Synthetic exam glove · Size: S · 4 each at Ambulance 12</li></ul><p class="hint">Sam Example, 2026-12-26 07:00 UTC</p></li></ol><p><a href="#activity">View recent activity</a></p></section>
+<details class="panel"><summary>Arrange or hide dashboard widgets</summary><form><ol><li><label>Position for Stock levels <input type="number" value="1"></label><label><input type="checkbox"> Hide Stock levels</label></li><li><label>Position for Recent activity <input type="number" value="2"></label><label><input type="checkbox"> Hide Recent activity</label></li></ol><button class="button" type="submit">Save dashboard layout</button></form></details></main>`,
+  );
+  try {
+    await page.setContent(overviewHtml, { waitUntil: "load" });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await waitForNavLayout(page, viewport.width >= 1024);
+    assert.equal(await page.getByRole("heading", { name: "Inventory", level: 1 }).count(), 1, `${viewport.name}: Inventory overview heading is missing`);
+    const quickActions = page.locator(".quick-actions a");
+    assert.equal(await quickActions.count(), 5, `${viewport.name}: Inventory overview quick actions are incomplete`);
+    for (const action of await quickActions.all()) {
+      const box = await action.boundingBox();
+      assert.ok(box && box.height >= 48, `${viewport.name}: Inventory quick action is too short`);
+    }
+    assert.equal(await page.locator(".home-tile").count(), 3, `${viewport.name}: Inventory summary cards are missing`);
+    assert.doesNotMatch(await page.locator("main").innerText(), /GLV-1(?:-S)?/, `${viewport.name}: a generated SKU appears in routine overview text`);
+    assert.equal(await page.getByRole("link", { name: "View recent activity" }).count(), 1, `${viewport.name}: overview activity link is missing`);
+    const layoutDetails = page.locator("main > details");
+    const layoutSummary = layoutDetails.locator("summary");
+    assert.equal(await layoutDetails.evaluate((element) => element.open), false, `${viewport.name}: dashboard preferences should start collapsed`);
+    const layoutBox = await layoutSummary.boundingBox();
+    assert.ok(layoutBox && layoutBox.height >= 48, `${viewport.name}: dashboard preferences target is too short`);
+    await layoutSummary.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await layoutDetails.evaluate((element) => element.open), true, `${viewport.name}: keyboard could not open dashboard preferences`);
+    const overviewMetrics = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth, body: document.body.scrollWidth }));
+    assert.ok(overviewMetrics.document <= viewport.width, `${viewport.name}: Inventory overview document overflows horizontally ${JSON.stringify(overviewMetrics)}`);
+    assert.ok(overviewMetrics.body <= viewport.width, `${viewport.name}: Inventory overview body overflows horizontally ${JSON.stringify(overviewMetrics)}`);
+    if (viewport.width < 1024) await page.locator("main h1").click();
+    await captureBrowserEvidence(page, `inventory-overview-${viewport.name}.png`);
+    console.log(`Inventory overview ${viewport.name}: passed (${viewport.width}px; quick actions, summary, activity and preferences)`);
+
+    await page.setContent(inventoryHtml, { waitUntil: "load" });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await waitForNavLayout(page, viewport.width >= 1024);
+    assert.equal(await page.getByRole("heading", { name: "Stock", level: 1 }).count(), 1, `${viewport.name}: Inventory stock heading is missing`);
+    assert.doesNotMatch(await page.locator("main").innerText(), /GLV-1(?:-S)?/, `${viewport.name}: a generated SKU appears in routine stock text`);
+    assert.equal(await page.getByText("Synthetic exam glove · Size: S · each", { exact: true }).count(), 1, `${viewport.name}: human-readable item label is missing`);
+    assert.equal(await page.getByRole("navigation", { name: "Inventory" }).getByRole("link", { name: "Stock" }).getAttribute("aria-current"), "page", `${viewport.name}: Stock is not identified as the current workspace page`);
+    const workspaceLinks = page.getByRole("navigation", { name: "Inventory" }).getByRole("link");
+    assert.equal(await workspaceLinks.count(), 8, `${viewport.name}: Inventory workspace and page navigation are incomplete`);
+    for (const link of await workspaceLinks.all()) {
+      const box = await link.boundingBox();
+      assert.ok(box && box.height >= 48, `${viewport.name}: Inventory navigation target is too short`);
+    }
+    const disclosure = page.locator("#synthetic-gloves > summary");
+    assert.equal(await page.locator("#synthetic-gloves").evaluate((element) => element.open), false, `${viewport.name}: item details should begin collapsed`);
+    await disclosure.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#synthetic-gloves").evaluate((element) => element.open), true, `${viewport.name}: keyboard could not open stock item details`);
+    const tableRegion = page.getByRole("region", { name: "Stock of Synthetic exam glove, size small" });
+    assert.equal(await tableRegion.getByRole("table").count(), 1, `${viewport.name}: stock table is missing from its labeled region`);
+    const tableMetrics = await tableRegion.evaluate((element) => ({ client: element.clientWidth, scroll: element.scrollWidth, tabIndex: element.tabIndex }));
+    assert.equal(tableMetrics.tabIndex, 0, `${viewport.name}: wide stock table is not keyboard-focusable`);
+    if (viewport.width < 768) {
+      assert.ok(tableMetrics.scroll > tableMetrics.client, `${viewport.name}: wide stock table does not scroll inside its labeled region`);
+    }
+    assert.equal(await page.getByRole("link", { name: "Issue", exact: true }).count(), 1, `${viewport.name}: contextual stock action is missing`);
+    const actionBox = await page.getByRole("link", { name: "Issue", exact: true }).boundingBox();
+    assert.ok(actionBox && actionBox.height >= 48, `${viewport.name}: contextual stock action is too short`);
+    const pageMetrics = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth, body: document.body.scrollWidth }));
+    assert.ok(pageMetrics.document <= viewport.width, `${viewport.name}: Inventory document overflows horizontally ${JSON.stringify(pageMetrics)}`);
+    assert.ok(pageMetrics.body <= viewport.width, `${viewport.name}: Inventory body overflows horizontally ${JSON.stringify(pageMetrics)}`);
+    const themeChoice = (name) => page.getByRole("radio", { name, exact: true });
+    await openMore(page);
+    assert.equal(await page.locator("body").evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(11, 20, 38)", `${viewport.name}: automatic dark theme was not applied`);
+    await themeChoice("Light").check();
+    assert.equal(await page.locator("body").evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(245, 247, 250)", `${viewport.name}: light theme was not applied`);
+    await themeChoice("Dark").check();
+    assert.equal(await page.locator("body").evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(11, 20, 38)", `${viewport.name}: dark theme was not applied`);
+    await themeChoice("Auto").check();
+    await page.emulateMedia({ colorScheme: "light" });
+    assert.equal(await page.locator("body").evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(245, 247, 250)", `${viewport.name}: automatic light theme was not applied`);
+    if (viewport.width < 1024) await page.locator("main h1").click();
+    await captureBrowserEvidence(page, `inventory-${viewport.name}.png`);
+    console.log(`Inventory ${viewport.name}: passed (${viewport.width}px; navigation, stock disclosure, table and themes)`);
+  } catch (error) {
+    mkdirSync(artifacts, { recursive: true });
+    const screenshot = path.join(artifacts, `inventory-${viewport.name}-failure.png`);
+    await page.screenshot({ path: screenshot, fullPage: true }).catch(() => undefined);
+    failures.push(`Inventory ${viewport.name}: ${error.message}; screenshot: ${screenshot}`);
+  } finally {
+    await page.close();
+  }
+}
+
 try {
+  for (const viewport of [
+    { name: "phone-375", width: 375, height: 812 },
+    { name: "tablet-768", width: 768, height: 1024 },
+    { name: "tablet-1024", width: 1024, height: 768 },
+    { name: "desktop-1440", width: 1440, height: 900 },
+  ]) {
+    await testInventoryWorkspace(viewport);
+  }
+  await testAgencyTimezoneConversion();
   await testAgencyTimezoneConversion();
   await testChecklistTimezoneFallback(viewports[0]);
   for (const viewport of viewports) {
