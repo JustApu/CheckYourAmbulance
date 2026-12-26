@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "AC-60",
+  "criterion": "AC-60",
+  "requirements": [
+    "MWK-1",
+    "MWK-2",
+    "MWK-3",
+    "MWK-4",
+    "MWK-5",
+    "MWK-6",
+    "MWK-7",
+    "MCS-1",
+    "MCS-2",
+    "MCS-3",
+    "MVN-1",
+    "PHO-11"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a draft work record with a reading, a completed rule and a linked problem",
+    "a record with an unknown cost",
+    "a file and an unavailable malware scanner"
+  ],
+  "when": [
+    "the draft is saved, then posted twice with one operation id",
+    "the posted work is corrected and then voided",
+    "cost totals are read",
+    "the file is uploaded"
+  ],
+  "then": [
+    "the draft changes no due state, reading or total; posting is all or nothing and the replay posts nothing new",
+    "each earlier version and reason is kept, and the linked problem is unchanged",
+    "the unknown cost is shown as unknown and counted as such",
+    "the upload is refused and nothing is stored"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 19.0.0 (issue #802). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}
