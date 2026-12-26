@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "AC-62",
+  "criterion": "AC-62",
+  "requirements": [
+    "MCO-1",
+    "MCO-2",
+    "MCO-3",
+    "MCO-4",
+    "MCO-5",
+    "MCO-6",
+    "MAL-1",
+    "MAL-2",
+    "MAL-3",
+    "MAL-4"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a contract covering a vehicle and an asset",
+    "a user with contracts for vehicles only, and a user who turned email off",
+    "a rule becoming due and a contract entering a warning interval"
+  ],
+  "when": [
+    "the user opens the contract",
+    "the contract is renewed",
+    "the daily job runs repeatedly over several days",
+    "past work and readings are entered, and a module is off and on again"
+  ],
+  "then": [
+    "the vehicle is shown and the contract is said to cover others, unnamed",
+    "the earlier term is kept",
+    "each person gets at most one email a day with each event once, none after turning it off, and none about something they may not see",
+    "no alert is created for the past or for the time the module was off"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 19.0.0 (issue #802). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

@@ -1478,6 +1478,197 @@
         "IRP-5",
         "IRP-6"
       ]
+    },
+    "AC-57": {
+      "setup": [
+        "single_maintenance_module_agencies",
+        "all_module_combinations",
+        "problem_obligation_status_and_stock"
+      ],
+      "actions": [
+        "use_each_module_alone",
+        "try_absent_module_surfaces",
+        "run_every_maintenance_command",
+        "end_and_resubscribe_module"
+      ],
+      "assert": [
+        "maintenance_modules_work_alone",
+        "absent_maintenance_module_refused",
+        "maintenance_changes_nothing_else",
+        "no_alerts_for_time_off"
+      ],
+      "requirements": [
+        "MNT-7",
+        "MNT-8",
+        "MNT-9",
+        "MNT-10",
+        "MNT-11",
+        "MNT-12"
+      ]
+    },
+    "AC-58": {
+      "setup": [
+        "both_maintenance_modules_with_starting_grants",
+        "user_without_costs_and_custom_role"
+      ],
+      "actions": [
+        "act_as_vehicle_officer_and_supervisor",
+        "read_every_surface_without_costs",
+        "act_with_custom_role",
+        "remove_last_full_grant"
+      ],
+      "assert": [
+        "starting_grants_enforced",
+        "costs_withheld_everywhere",
+        "custom_role_limited_to_module",
+        "last_full_grant_kept"
+      ],
+      "requirements": [
+        "MAZ-1",
+        "MAZ-2",
+        "MAZ-3",
+        "MAZ-4",
+        "MAZ-5"
+      ]
+    },
+    "AC-59": {
+      "setup": [
+        "time_or_distance_rule_with_completion",
+        "fixed_calendar_and_no_reading_rules",
+        "rule_from_template"
+      ],
+      "actions": [
+        "enter_maintenance_readings",
+        "complete_work_late",
+        "enter_lower_reading",
+        "change_template",
+        "correct_completion_and_reading",
+        "pass_end_of_due_day"
+      ],
+      "assert": [
+        "whichever_first_decides",
+        "shared_reading_satisfies_no_obligation",
+        "next_due_from_actual_completion",
+        "unknown_usage_never_not_due",
+        "template_change_leaves_rules",
+        "due_state_recomputed_from_history",
+        "due_day_in_agency_zone"
+      ],
+      "requirements": [
+        "MRL-1",
+        "MRL-2",
+        "MRL-3",
+        "MRL-4",
+        "MRL-5",
+        "MRL-6",
+        "MRL-7",
+        "MRL-8",
+        "MDUE-1",
+        "MDUE-2",
+        "MDUE-3",
+        "MDUE-4",
+        "MDUE-5",
+        "MDUE-6",
+        "MDUE-7",
+        "MTR-1",
+        "MTR-2",
+        "MTR-3"
+      ]
+    },
+    "AC-60": {
+      "setup": [
+        "draft_work_with_reading_rule_and_problem",
+        "work_with_unknown_cost",
+        "file_with_scanner_unavailable"
+      ],
+      "actions": [
+        "save_then_post_work_twice",
+        "correct_then_void_work",
+        "read_cost_totals",
+        "upload_maintenance_file"
+      ],
+      "assert": [
+        "draft_changes_nothing",
+        "work_posting_atomic_and_idempotent",
+        "work_history_kept",
+        "linked_problem_unchanged",
+        "unknown_cost_not_zero",
+        "maintenance_file_refused_without_scan"
+      ],
+      "requirements": [
+        "MWK-1",
+        "MWK-2",
+        "MWK-3",
+        "MWK-4",
+        "MWK-5",
+        "MWK-6",
+        "MWK-7",
+        "MCS-1",
+        "MCS-2",
+        "MCS-3",
+        "MVN-1",
+        "PHO-11"
+      ]
+    },
+    "AC-61": {
+      "setup": [
+        "inventory_asset_and_maintenance_asset",
+        "agency_ending_inventory"
+      ],
+      "actions": [
+        "move_assets_from_each_module",
+        "add_asset_to_inventory",
+        "end_inventory_move_and_resubscribe"
+      ],
+      "assert": [
+        "one_place_history_per_asset",
+        "inventory_asset_changed_only_there",
+        "adding_to_inventory_keeps_history",
+        "custody_kept_while_inventory_off",
+        "no_person_custody_in_maintenance"
+      ],
+      "requirements": [
+        "EQA-1",
+        "EQA-2",
+        "EQA-3",
+        "EQA-4",
+        "EQA-5",
+        "EQA-6",
+        "EQA-7",
+        "EQA-8",
+        "PROP-3"
+      ]
+    },
+    "AC-62": {
+      "setup": [
+        "contract_covering_both_kinds",
+        "limited_and_opted_out_users",
+        "due_rule_and_expiring_contract"
+      ],
+      "actions": [
+        "open_contract_with_one_module",
+        "renew_contract",
+        "run_alert_job_repeatedly",
+        "enter_past_work_and_toggle_module"
+      ],
+      "assert": [
+        "other_subjects_unnamed",
+        "earlier_terms_kept",
+        "one_email_per_day_each_event_once",
+        "no_alert_for_past_or_time_off"
+      ],
+      "requirements": [
+        "MCO-1",
+        "MCO-2",
+        "MCO-3",
+        "MCO-4",
+        "MCO-5",
+        "MCO-6",
+        "MAL-1",
+        "MAL-2",
+        "MAL-3",
+        "MAL-4"
+      ]
     }
   }
 }
