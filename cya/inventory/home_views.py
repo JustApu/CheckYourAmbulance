@@ -144,6 +144,12 @@ INVENTORY_LINKS = (
         None,
     ),
     (
+        "inventory-property-search",
+        "Find property",
+        "See who has an asset or item, and what a person has or had.",
+        "can_use_property",
+    ),
+    (
         "inventory-recoveries",
         "Property recovery",
         "Recover property from people who are leaving.",
@@ -307,6 +313,7 @@ INVENTORY_GROUPS = (
         "Track accountable property, custody, audits and recipient assignments.",
         (
             "inventory-property",
+            "inventory-property-search",
             "inventory-property-audits",
             "inventory-recoveries",
             "inventory-entitlements",

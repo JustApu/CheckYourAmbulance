@@ -68,6 +68,7 @@ Assignments (issue #613) change custody and permanent issue through the asset's 
 ## Pages
 
 - **Property** (`/inventory/property/`): needs property somewhere; a user without it is refused, audited as `VIEW_INVENTORY_PROPERTY`. It lists the assets whose home location grants the user property (retired and written-off ones only when asked), searches them, shows the outstanding count and value, and adds an asset.
+- **Find property** (`/inventory/property/search/`): who has an asset or item, and what someone has or had ([reports and search](inventory-reports.md#property-reports-and-search), PROP-14, issue #619).
 - **An asset** (`/inventory/property/<asset id>/`): its record, attached assets, its open assignment with forms to assign, return and convert it ([assignments](inventory-assignments.md)), the forms for each change, and its history. An asset whose home location does not grant the user property reads as not found.
 
 Both pages are readable under view-as and while an agency offboards. Their changes are POSTs, refused there.

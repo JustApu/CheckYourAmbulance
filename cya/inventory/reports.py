@@ -35,9 +35,6 @@ from cya.inventory.models import (
     InventoryCountLine,
     InventoryDiscrepancy,
     InventoryReceiptLine,
-    PropertyAsset,
-    PropertyAssignment,
-    PropertyAssignmentEvent,
     SavedFilter,
     StockBalance,
     StockHold,
@@ -88,6 +85,31 @@ class ReportResult:
 def _columns(*pairs):
     return tuple(pairs)
 
+
+# What must still come back, and the part of it that is late (PROP-14).
+_ACCOUNTABLE_COLUMNS = _columns(
+    ("assignee_kind", "Assignee type"),
+    ("assignee", "Assignee"),
+    ("holder_state", "Recipient status"),
+    ("holder_outside", "Outside the agency"),
+    ("asset_tag", "Asset"),
+    ("item_internal_id", "Item ID"),
+    ("item_name", "Item"),
+    ("variant_internal_id", "Variant"),
+    ("outstanding_quantity", "Outstanding"),
+    ("unit", "Unit"),
+    ("kind", "Kind"),
+    ("assigned_at", "Assigned"),
+    ("expected_return_on", "Expected return"),
+    ("days_overdue", "Days overdue"),
+    ("condition", "Condition"),
+    ("home_location", "Home"),
+    ("location", "Location"),
+    ("custodian", "Custodian"),
+    ("responsible", "Responsible"),
+    ("outstanding_value", "Outstanding value"),
+    ("outstanding_unknown", "Outstanding with unknown cost"),
+)
 
 COLUMNS = {
     "stock": _columns(
@@ -286,11 +308,15 @@ COLUMNS = {
         ("make", "Make"),
         ("model", "Model"),
         ("status", "Status"),
+        ("accountability", "Accountability"),
         ("condition", "Condition"),
         ("home_location", "Home"),
         ("location", "Location"),
         ("custodian", "Custodian"),
         ("responsible", "Responsible"),
+        ("assignee", "Held by"),
+        ("kind", "Assignment kind"),
+        ("expected_return_on", "Expected return"),
         ("acquisition_cost", "Acquisition cost"),
         ("acquired_on", "Acquired"),
     ),
@@ -298,20 +324,127 @@ COLUMNS = {
         ("assignment_id", "Assignment"),
         ("assignee_kind", "Assignee type"),
         ("assignee", "Assignee"),
+        ("holder_state", "Recipient status"),
+        ("holder_outside", "Outside the agency"),
         ("asset_tag", "Asset"),
         ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
         ("variant_internal_id", "Variant"),
         ("quantity", "Quantity"),
         ("kind", "Kind"),
+        ("accountability", "Accountability"),
         ("home_location", "Home"),
         ("assigned_at", "Assigned"),
         ("expected_return_on", "Expected return"),
+        ("returned_at", "Returned"),
         ("status", "Status"),
         ("overdue", "Overdue"),
         ("outstanding_quantity", "Outstanding"),
         ("issued_quantity", "Issued"),
         ("outstanding_value", "Outstanding value"),
         ("issued_value", "Issued value"),
+        ("outstanding_unknown", "Outstanding with unknown cost"),
+        ("issued_unknown", "Issued with unknown cost"),
+    ),
+    "property_accountable": _ACCOUNTABLE_COLUMNS,
+    "property_overdue": _ACCOUNTABLE_COLUMNS,
+    "property_permanent": _columns(
+        ("assignee", "Issued to"),
+        ("holder_state", "Recipient status"),
+        ("holder_outside", "Outside the agency"),
+        ("asset_tag", "Asset"),
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("issued_quantity", "Issued"),
+        ("unit", "Unit"),
+        ("assigned_at", "Assigned"),
+        ("issued_at", "Permanently issued"),
+        ("home_location", "Home"),
+        ("issued_value", "Issued value"),
+        ("issued_unknown", "Issued with unknown cost"),
+    ),
+    "property_recovery": _columns(
+        ("recovery_id", "Recovery"),
+        ("assignee", "Recipient"),
+        ("holder_state", "Recipient status"),
+        ("holder_outside", "Outside the agency"),
+        ("cause", "Cause"),
+        ("started_at", "Started"),
+        ("leaves_on", "Leaves"),
+        ("status", "Status"),
+        ("ended_at", "Ended"),
+        ("asset_tag", "Asset"),
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("home_location", "Home"),
+        ("outstanding_quantity", "Outstanding"),
+        ("recovered_quantity", "Recovered"),
+        ("removed_quantity", "Permanently issued instead"),
+        ("settled", "Settled"),
+        ("disposition", "Exception"),
+        ("reason", "Exception reason"),
+    ),
+    "property_incidents": _columns(
+        ("incident_id", "Incident"),
+        ("kind", "Kind"),
+        ("status", "Status"),
+        ("outcome", "Outcome"),
+        ("asset_tag", "Asset"),
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("home_location", "Home"),
+        ("assignee", "Assigned to"),
+        ("custodian", "Custodian"),
+        ("responsible", "Responsible"),
+        ("reported_condition", "Reported condition"),
+        ("condition", "Condition now"),
+        ("description", "Description"),
+        ("actor", "Reported by"),
+        ("reported_at", "Reported"),
+        ("resolved_by", "Resolved by"),
+        ("resolved_at", "Resolved"),
+        ("reason", "Resolution reason"),
+    ),
+    "property_audits": _columns(
+        ("audit_id", "Audit"),
+        ("audit_title", "Title"),
+        ("audit_opened_at", "Opened"),
+        ("status", "Audit status"),
+        ("finding", "Finding"),
+        ("asset_tag", "Asset"),
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("home_location", "Home"),
+        ("expected_quantity", "Expected"),
+        ("counted_quantity", "Counted"),
+        ("location", "Found at"),
+        ("assignee", "Found with"),
+        ("condition", "Condition"),
+        ("damaged", "Damaged"),
+        ("note", "Note"),
+        ("actor", "Auditor"),
+        ("recorded_at", "Recorded"),
+        ("outcome", "Reconciled as"),
+        ("reason", "Reconciliation reason"),
+    ),
+    "property_entitlements": _columns(
+        ("assignee", "Recipient"),
+        ("holder_outside", "Outside the agency"),
+        ("template", "Template"),
+        ("item_internal_id", "Item ID"),
+        ("item_name", "Item"),
+        ("variant_internal_id", "Variant"),
+        ("required", "Required"),
+        ("allowed_quantity", "Allowed"),
+        ("held_quantity", "Has"),
+        ("due_quantity", "May be replaced"),
+        ("missing_quantity", "Missing"),
+        ("suggested_quantity", "Suggested issue"),
+        ("status", "Status"),
     ),
 }
 
@@ -328,8 +461,42 @@ REPORT_FILTERS = {
     "supplier_prices": ("item", "variant", "supplier", "from", "to"),
     "losses": ("location", "item", "variant", "from", "to"),
     "user_activity": ("user", "action", "from", "to"),
-    "property": ("location", "item", "variant", "status"),
-    "property_assignments": ("location", "item", "variant", "status"),
+    "property": ("location", "item", "variant", "holder", "status", "accountability", "condition"),
+    "property_assignments": (
+        "location",
+        "item",
+        "variant",
+        "holder",
+        "status",
+        "accountability",
+        "from",
+        "to",
+    ),
+    "property_accountable": ("location", "item", "variant", "holder", "condition", "from", "to"),
+    "property_overdue": ("location", "item", "variant", "holder", "condition", "from", "to"),
+    "property_permanent": ("location", "item", "variant", "holder", "from", "to"),
+    "property_recovery": ("location", "item", "variant", "holder", "status", "from", "to"),
+    "property_incidents": (
+        "location",
+        "item",
+        "variant",
+        "holder",
+        "status",
+        "condition",
+        "from",
+        "to",
+    ),
+    "property_audits": (
+        "location",
+        "item",
+        "variant",
+        "holder",
+        "status",
+        "condition",
+        "from",
+        "to",
+    ),
+    "property_entitlements": ("item", "variant", "holder", "status"),
 }
 
 GROUPABLE = {
@@ -352,8 +519,38 @@ GROUPABLE = {
     "supplier_prices": ("record_type", "supplier", "item_internal_id"),
     "losses": ("transaction_type", "item_internal_id", "location_path", "reason"),
     "user_activity": ("actor", "action", "outcome", "target_type"),
-    "property": ("status", "condition", "home_location", "location", "custodian"),
-    "property_assignments": ("assignee_kind", "kind", "status", "home_location"),
+    "property": (
+        "status",
+        "accountability",
+        "condition",
+        "home_location",
+        "location",
+        "custodian",
+        "responsible",
+        "assignee",
+    ),
+    "property_assignments": (
+        "assignee_kind",
+        "assignee",
+        "kind",
+        "accountability",
+        "status",
+        "home_location",
+    ),
+    "property_accountable": (
+        "assignee_kind",
+        "assignee",
+        "item_internal_id",
+        "home_location",
+        "location",
+        "responsible",
+    ),
+    "property_overdue": ("assignee_kind", "assignee", "item_internal_id", "home_location"),
+    "property_permanent": ("assignee", "item_internal_id", "home_location"),
+    "property_recovery": ("assignee", "status", "settled", "disposition", "home_location"),
+    "property_incidents": ("kind", "status", "outcome", "item_internal_id", "home_location"),
+    "property_audits": ("audit_id", "status", "finding", "outcome", "home_location"),
+    "property_entitlements": ("assignee", "template", "item_internal_id", "status"),
 }
 
 DEFAULT_SORT = {
@@ -371,6 +568,13 @@ DEFAULT_SORT = {
     "user_activity": "recorded_at",
     "property": "asset_tag",
     "property_assignments": "assigned_at",
+    "property_accountable": "assignee",
+    "property_overdue": "expected_return_on",
+    "property_permanent": "issued_at",
+    "property_recovery": "started_at",
+    "property_incidents": "reported_at",
+    "property_audits": "recorded_at",
+    "property_entitlements": "assignee",
 }
 
 LABELS = {
@@ -387,7 +591,14 @@ LABELS = {
     "losses": "Losses and disposals",
     "user_activity": "User activity",
     "property": "Accountable property",
-    "property_assignments": "Property assignments",
+    "property_assignments": "Property assignments (all history)",
+    "property_accountable": "Property to be returned",
+    "property_overdue": "Overdue property returns",
+    "property_permanent": "Permanently issued property",
+    "property_recovery": "Property recovery",
+    "property_incidents": "Property incidents",
+    "property_audits": "Property audit findings",
+    "property_entitlements": "Entitlements",
 }
 
 DESCRIPTIONS = {
@@ -403,8 +614,15 @@ DESCRIPTIONS = {
     "supplier_prices": "Quoted supplier prices and prices paid on receipts.",
     "losses": "Disposals and transit shortfalls, with reasons.",
     "user_activity": "Inventory audit actions by user (settings permission required).",
-    "property": "Assets, custody, condition and acquisition cost where permitted.",
-    "property_assignments": "Accountable assignments, outstanding quantities and values.",
+    "property": "Assets, where each is, who has it, its condition and its cost where permitted.",
+    "property_assignments": "Every assignment, returned ones and inactive or outside people included.",
+    "property_accountable": "What people, vehicles and places have now and must still return.",
+    "property_overdue": "Property that should have come back before today.",
+    "property_permanent": "Property issued for good. It is not expected back and is not overdue.",
+    "property_recovery": "What was recovered from people who left, what is still out, and exceptions.",
+    "property_incidents": "Reported loss, damage and malfunction, and how each ended.",
+    "property_audits": "What each property audit found, and how each finding was reconciled.",
+    "property_entitlements": "What active people should have, what they have and what is missing.",
 }
 
 REPORTS = {
@@ -427,7 +645,12 @@ FINANCIAL_COLUMNS = {
     "supplier_prices": frozenset({"price", "unit_cost"}),
     "losses": frozenset({"unit_cost", "value"}),
     "property": frozenset({"acquisition_cost"}),
-    "property_assignments": frozenset({"outstanding_value", "issued_value"}),
+    "property_assignments": frozenset(
+        {"outstanding_value", "issued_value", "outstanding_unknown", "issued_unknown"}
+    ),
+    "property_accountable": frozenset({"outstanding_value", "outstanding_unknown"}),
+    "property_overdue": frozenset({"outstanding_value", "outstanding_unknown"}),
+    "property_permanent": frozenset({"issued_value", "issued_unknown"}),
 }
 
 
@@ -638,7 +861,7 @@ def available_reports(user):
     if suppliers.may_at_root(user, "inventory_settings"):
         kinds.add("user_activity")
     if _property_any(user):
-        kinds.update({"property", "property_assignments"})
+        kinds.update(kind for kind in LABELS if kind.split("_")[0] == "property")
     return {kind: LABELS[kind] for kind in LABELS if kind in kinds}
 
 
@@ -862,6 +1085,17 @@ def _apply_filters(rows, filters, zone):
             continue
         if filters.get("destination") and not _matches(
             row.get("destination"), filters["destination"]
+        ):
+            continue
+        if filters.get("holder") and not any(
+            _matches(row.get(key), filters["holder"])
+            for key in ("assignee", "custodian", "responsible")
+        ):
+            continue
+        if filters.get("condition") and not _matches(row.get("condition"), filters["condition"]):
+            continue
+        if filters.get("accountability") and not _matches(
+            row.get("accountability"), filters["accountability"]
         ):
             continue
         if filters.get("status") and not _exact(row.get("status"), filters["status"]):
@@ -1740,174 +1974,14 @@ def latest_user_activity(user, *, limit=3):
     )
 
 
-def _property_rows(ctx, filters):
-    if not _property_any(ctx.user):
-        return []
-    allowed = set(ctx.viewable("property"))
-    if filters.get("location"):
-        matching = _matching_location_ids(ctx, filters["location"])
-        allowed &= matching if matching is not None else set()
-    queryset = PropertyAsset.objects.filter(
-        organization_id=ctx.organization_id, home_location_id__in=allowed
-    )
-    if filters.get("item"):
-        matching = _matching_item_ids(ctx, filters["item"])
-        if not matching:
-            return []
-        queryset = queryset.filter(item_id__in=matching)
-    if filters.get("variant"):
-        matching = _matching_variant_ids(ctx, filters["variant"])
-        if not matching:
-            return []
-        queryset = queryset.filter(variant_id__in=matching)
-    if filters.get("status"):
-        queryset = queryset.filter(status=filters["status"])
-    assets = _bounded(
-        queryset.select_related(
-            "item",
-            "variant",
-            "condition",
-            "home_location",
-            "location",
-            "custodian",
-            "responsible",
-        ).order_by("asset_tag", "id"),
-        what="assets",
-    )
-    rows = []
-    for asset in assets:
-        show_cost = ctx.access.may("financial_view", str(asset.home_location_id))
-        rows.append(
-            {
-                "asset_tag": asset.asset_tag,
-                "item_internal_id": asset.item.internal_id,
-                "item_name": asset.item.name,
-                "variant_internal_id": asset.variant.internal_id if asset.variant else "",
-                "serial_number": asset.serial_number,
-                "make": asset.make,
-                "model": asset.model_name,
-                "status": asset.status,
-                "condition": asset.condition.name if asset.condition else "",
-                "home_location": ctx.location_path(asset.home_location_id),
-                "location": ctx.location_path(asset.location_id) if asset.location_id else "",
-                "custodian": asset.custodian.name if asset.custodian else "",
-                "responsible": asset.responsible.name if asset.responsible else "",
-                "acquisition_cost": asset.acquisition_cost if show_cost else "",
-                "acquired_on": asset.acquired_on,
-                "_location_id": str(asset.home_location_id),
-                "_instant": asset.acquired_on,
-            }
-        )
-    return rows
+def _property_source(name):
+    """A source of ``property_reports``, which builds on this module's helpers."""
 
+    def rows(ctx, filters):
+        from cya.inventory import property_reports
 
-def _property_assignment_rows(ctx, filters):
-    if not _property_any(ctx.user):
-        return []
-    allowed = set(ctx.viewable("property"))
-    if filters.get("location"):
-        matching = _matching_location_ids(ctx, filters["location"])
-        allowed &= matching if matching is not None else set()
-    queryset = PropertyAssignment.objects.filter(
-        organization_id=ctx.organization_id, home_location_id__in=allowed
-    )
-    if filters.get("item"):
-        matching = _matching_item_ids(ctx, filters["item"])
-        if not matching:
-            return []
-        queryset = queryset.filter(item_id__in=matching)
-    if filters.get("variant"):
-        matching = _matching_variant_ids(ctx, filters["variant"])
-        if not matching:
-            return []
-        queryset = queryset.filter(variant_id__in=matching)
-    if filters.get("status"):
-        queryset = queryset.filter(events__event_type=filters["status"]).distinct()
-    assignments = _bounded(
-        queryset.select_related(
-            "asset",
-            "item",
-            "variant",
-            "home_location",
-            "recipient",
-            "location",
-            "target_asset",
-        ).order_by("-id"),
-        what="property assignments",
-    )
-    latest = {}
-    events = _bounded(
-        PropertyAssignmentEvent.objects.filter(assignment__in=assignments).order_by(
-            "assignment_id", "-sequence"
-        ),
-        what="property assignment events",
-    )
-    for event in events:
-        latest.setdefault(str(event.assignment_id), event)
-    rows = []
-    assignment_cache = {}
-    for assignment in assignments:
-        event = latest.get(str(assignment.pk))
-        kind = event.kind if event is not None else assignment.kind
-        expected_return = (
-            event.expected_return_on if event is not None else assignment.expected_return_on
-        )
-        if assignment.assignee_kind == "RECIPIENT":
-            assignee = assignment.recipient.name if assignment.recipient else ""
-        elif assignment.assignee_kind == "VEHICLE":
-            assignee = assignment.vehicle_text or (
-                str(assignment.vehicle_id) if assignment.vehicle_id else ""
-            )
-        elif assignment.assignee_kind == "LOCATION":
-            assignee = ctx.location_path(assignment.location_id) if assignment.location_id else ""
-        else:
-            assignee = assignment.target_asset.asset_tag if assignment.target_asset else ""
-        show_value = ctx.access.may("financial_view", str(assignment.home_location_id))
-        outstanding_value = issued_value = ""
-        if show_value and assignment.quantity is not None:
-            outstanding, issued = _cost_result(
-                costs.assignment_value,
-                assignment,
-                cache=assignment_cache,
-                limit=MAX_SOURCE_ROWS,
-                budget=ctx.replay_budget,
-            )
-            outstanding_value = outstanding.known
-            issued_value = issued.known
-        elif show_value and assignment.asset is not None:
-            acquisition = assignment.asset.acquisition_cost
-            if acquisition is not None:
-                if kind != "PERMANENT" and (event is None or event.event_type != "RETURNED"):
-                    outstanding_value = acquisition
-                if kind == "PERMANENT":
-                    issued_value = acquisition
-        returned = event is not None and event.event_type == "RETURNED"
-        overdue = bool(expected_return is not None and not returned and expected_return < ctx.today)
-        rows.append(
-            {
-                "assignment_id": str(assignment.pk),
-                "assignee_kind": assignment.assignee_kind,
-                "assignee": assignee,
-                "asset_tag": assignment.asset.asset_tag if assignment.asset else "",
-                "item_internal_id": assignment.item.internal_id if assignment.item else "",
-                "variant_internal_id": (
-                    assignment.variant.internal_id if assignment.variant else ""
-                ),
-                "quantity": assignment.quantity,
-                "kind": kind,
-                "home_location": ctx.location_path(assignment.home_location_id),
-                "_location_id": str(assignment.home_location_id),
-                "assigned_at": event.recorded_at if event else None,
-                "expected_return_on": expected_return,
-                "status": event.event_type if event else "",
-                "overdue": "OVERDUE" if overdue else "",
-                "outstanding_quantity": event.outstanding_quantity if event else "",
-                "issued_quantity": event.issued_quantity if event else "",
-                "outstanding_value": outstanding_value,
-                "issued_value": issued_value,
-                "_instant": event.recorded_at if event else None,
-            }
-        )
+        return getattr(property_reports, name)(ctx, filters)
+
     return rows
 
 
@@ -1924,8 +1998,15 @@ SOURCES = {
     "supplier_prices": _supplier_price_rows,
     "losses": _loss_rows,
     "user_activity": _user_activity_rows,
-    "property": _property_rows,
-    "property_assignments": _property_assignment_rows,
+    "property": _property_source("property_rows"),
+    "property_assignments": _property_source("assignment_rows"),
+    "property_accountable": _property_source("accountable_rows"),
+    "property_overdue": _property_source("overdue_rows"),
+    "property_permanent": _property_source("permanent_rows"),
+    "property_recovery": _property_source("recovery_rows"),
+    "property_incidents": _property_source("incident_rows"),
+    "property_audits": _property_source("audit_rows"),
+    "property_entitlements": _property_source("entitlement_rows"),
 }
 
 
