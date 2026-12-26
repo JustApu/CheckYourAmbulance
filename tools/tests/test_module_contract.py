@@ -214,16 +214,24 @@ class EdgeScannerTests(unittest.TestCase):
         # Create a minimal testing module for checklists
         # First create the support.py with ChecklistCase
         write(self.root, "cya/checklists/tests/__init__.py")
-        write(self.root, "cya/checklists/tests/support.py", """
+        write(
+            self.root,
+            "cya/checklists/tests/support.py",
+            """
 from cya.testing.agency_case import AgencyCase
 
 class ChecklistCase(AgencyCase):
     pass
-""")
-        write(self.root, "cya/checklists/testing.py", """
+""",
+        )
+        write(
+            self.root,
+            "cya/checklists/testing.py",
+            """
 from cya.checklists.tests.support import ChecklistCase
 __all__ = ('ChecklistCase',)
-""")
+""",
+        )
         write(self.root, "cya/inventory/templates/inventory/page.html")
         self.owners = {
             "core": ("cya/core/",),
@@ -729,13 +737,21 @@ __all__ = ('ChecklistCase',)
         )
         # Create the testing modules
         write(self.root, "cya/checklists/__init__.py")
-        write(self.root, "cya/checklists/testing.py", "from cya.checklists.tests.support import ChecklistCase\n__all__ = ('ChecklistCase',)\n")
+        write(
+            self.root,
+            "cya/checklists/testing.py",
+            "from cya.checklists.tests.support import ChecklistCase\n__all__ = ('ChecklistCase',)\n",
+        )
         write(self.root, "cya/checklists/tests/__init__.py")
-        write(self.root, "cya/checklists/tests/support.py", """
+        write(
+            self.root,
+            "cya/checklists/tests/support.py",
+            """
 from cya.testing.agency_case import AgencyCase
 class ChecklistCase(AgencyCase):
     pass
-""")
+""",
+        )
         write(self.root, "cya/vehicle_checks/__init__.py")
         write(self.root, "cya/vehicle_checks/facade.py")
         write(self.root, "cya/vehicle_checks/registry.py", "ROUTES = ()\n")
@@ -745,7 +761,11 @@ class ChecklistCase(AgencyCase):
             "core": ("cya/",),
             "shared": ("cya/deficiencies/photo_purge.py",),
             "inventory": ("cya/inventory/",),
-            "vehicle_checks": ("cya/vehicle_checks/", "cya/checklists/", "cya/checklists/testing.py"),
+            "vehicle_checks": (
+                "cya/vehicle_checks/",
+                "cya/checklists/",
+                "cya/checklists/testing.py",
+            ),
         }
         manifests = [
             {

@@ -956,7 +956,7 @@ def _label_covers(labels, name):
 
 def _is_testing_import(edge):
     """Whether the import is from the target module's .testing public surface.
-    
+
     Test files can only import from cya.<module>.testing (e.g., cya.checklists.testing),
     not from cya.testing (shared testing) or cya.<module>.tests (private).
     """
