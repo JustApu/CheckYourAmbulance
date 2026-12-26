@@ -66,7 +66,7 @@
     <p>{% for name, value in variant.attributes.items %}{{ name }}: {{ value }}{% if not forloop.last %}; {% endif %}{% endfor %}</p>
     {% if item.kind == "INVENTORY" %}<p>Lot numbers: {% for key, label in policy_labels.items %}{% if key == variant.settings.lot_policy %}{{ label }}{% endif %}{% endfor %}{% if variant.lot_policy is None %} (from the item){% endif %}. Expiration dates: {% for key, label in policy_labels.items %}{% if key == variant.settings.expiry_policy %}{{ label }}{% endif %}{% endfor %}{% if variant.expiry_policy is None %} (from the item){% endif %}.</p>{% endif %}
     {% if variant.notes %}<p>{{ variant.notes|linebreaksbr }}</p>{% endif %}
-    <details><summary>Change {{ variant|inventory_label }}</summary>
+    <details><summary class="inventory-disclosure-summary">Change {{ variant|inventory_label }}</summary>
       <form class="admin-form" method="post">
         {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="update_variant"><input type="hidden" name="variant_id" value="{{ variant.pk }}"><input type="hidden" name="revision" value="{{ variant.revision }}">
         <p><label for="variant-{{ variant.pk }}-id">Internal ID</label><input id="variant-{{ variant.pk }}-id" name="internal_id" maxlength="64" required value="{{ variant.internal_id }}"></p>
@@ -89,7 +89,7 @@
   {% else %}
   <p>This item has no variants{% if item.kind == "INVENTORY" %}; its stock is held as the item itself{% endif %}.</p>
   {% endif %}
-  <details><summary>Add a variant</summary>
+  <details><summary class="inventory-disclosure-summary">Add a variant</summary>
     <form class="admin-form" method="post">
       {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="add_variant">
       <p><label for="new-variant-id">Internal ID</label><input id="new-variant-id" name="internal_id" maxlength="64" required></p>
@@ -218,7 +218,7 @@
   <ol>
   {% for event in events %}
     <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}{% if event.variant %} ({{ event.variant|inventory_label }}){% endif %}{% if event.barcode %} ({{ event.barcode.code }}){% endif %}{% if event.supplier_item %} ({{ event.supplier_item.supplier.name }}){% endif %}{% if event.unit_conversion %} ({{ event.unit_conversion.unit }}){% endif %}, by {{ event.actor_user.display_name }}
-      <details><summary>Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
+      <details><summary class="inventory-disclosure-summary">Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
   {% endfor %}
   </ol>
   {% if newer_history is not None %}<a href="?history={{ newer_history }}#item-history-heading">Newer changes</a>{% endif %}

@@ -6,8 +6,8 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 TEMPLATES = Path(__file__).parents[1] / "templates" / "inventory"
-# These forms have a layout of their own.
-OWN_LAYOUT = {"stock-filters", "import-filters"}
+# This form has a layout of its own.
+OWN_LAYOUT = {"import-filters"}
 
 
 class PageConventionTests(SimpleTestCase):

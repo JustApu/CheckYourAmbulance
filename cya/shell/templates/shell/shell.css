@@ -288,7 +288,7 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .stock-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: .75rem 1rem; align-items: start; margin: 1rem 0; }
 .stock-filters p { margin: 0; }
 .stock-filters label { display: block; font-weight: 600; }
-.stock-filters input, .stock-filters select { width: 100%; min-height: 44px; box-sizing: border-box; }
+.stock-filters input, .stock-filters select { width: 100%; min-height: 48px; box-sizing: border-box; }
 .stock-filters .muted { font-size: .875rem; }
 .stock-filter-actions { align-self: end; }
 .stock-help summary, .stock-section > summary, .property-action > summary, .stock-item > summary { min-height: 48px; box-sizing: border-box; padding: .75rem 0; cursor: pointer; }
@@ -302,9 +302,10 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .stock-table { width: 100%; }
 .stock-table th, .stock-table td { padding: .5rem .75rem; text-align: left; vertical-align: middle; }
 .stock-table .stock-number { text-align: right; white-space: nowrap; }
-.stock-table td a { display: inline-flex; align-items: center; min-height: 44px; margin-right: .5rem; }
+.stock-table td a { display: inline-flex; align-items: center; min-height: 48px; margin-right: .5rem; }
 .stock-more { display: inline-block; vertical-align: middle; }
-.stock-more summary { min-height: 44px; box-sizing: border-box; padding: .625rem .25rem; cursor: pointer; }
+.stock-more summary { min-height: 48px; box-sizing: border-box; padding: .625rem .25rem; cursor: pointer; }
+.inventory-disclosure-summary { min-height: 48px; box-sizing: border-box; padding: .75rem 0; cursor: pointer; }
 .stock-more ul { margin: 0; padding: 0; list-style: none; }
 /* Inventory activity and the dashboard's widget order (issues #793 and #794). */
 .activity-feed { margin: 1rem 0; padding: 0; list-style: none; }

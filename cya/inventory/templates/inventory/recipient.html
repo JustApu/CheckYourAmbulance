@@ -53,7 +53,7 @@
   <ol>
   {% for event in events %}
     <li><time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time>: {{ event.label }}, by {{ event.actor_user.display_name }}
-      <details><summary>Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
+      <details><summary class="inventory-disclosure-summary">Recorded values</summary><dl>{% for label, value in event.values %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></li>
   {% endfor %}
   </ol>
   {% if newer_history is not None %}<a href="?history={{ newer_history }}#recipient-history-heading">Newer changes</a>{% endif %}

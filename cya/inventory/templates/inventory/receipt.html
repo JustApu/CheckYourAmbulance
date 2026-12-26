@@ -143,7 +143,7 @@
   <h2 id="receipt-history">History</h2>
   {% for event in history %}
   <details>
-    <summary>{{ event.sequence }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
+    <summary class="inventory-disclosure-summary">{{ event.sequence }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
     <dl>
       <dt>Status</dt><dd>{{ event.status }}</dd>
       <dt>Source</dt><dd>{{ event.source }}</dd>

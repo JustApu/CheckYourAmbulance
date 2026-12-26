@@ -211,7 +211,7 @@
   <h2 id="transfer-history">History</h2>
   {% for event in history %}
   <details>
-    <summary>{{ forloop.counter }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
+    <summary class="inventory-disclosure-summary">{{ forloop.counter }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
     <dl>
       <dt>Status</dt><dd>{{ event.status }}</dd>
       <dt>How</dt><dd>{% if event.mode == "TWO_STAGE" %}Sent in two stages{% else %}Moved in one step{% endif %}</dd>

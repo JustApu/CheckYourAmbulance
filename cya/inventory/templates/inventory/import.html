@@ -88,7 +88,7 @@
   </form>
   {% for group in preview_groups %}
   <details class="import-group" data-import-group{% if group.errors or group.counts.CREATE or group.counts.CHANGE %} open{% endif %}>
-    <summary>
+    <summary class="inventory-disclosure-summary">
       <span>{{ group.label }}</span>
       <span class="muted">{{ group.total }} row{{ group.total|pluralize }} · Create {{ group.counts.CREATE }} · Change {{ group.counts.CHANGE }} · Unchanged {{ group.counts.UNCHANGED }} · Errors {{ group.errors }} · Warnings {{ group.warnings }}</span>
     </summary>
@@ -100,7 +100,7 @@
       </table></div>
       {% if group.total > 50 %}
       <details class="import-more">
-        <summary>Show the remaining {{ group.total|add:"-50" }} rows</summary>
+        <summary class="inventory-disclosure-summary">Show the remaining {{ group.total|add:"-50" }} rows</summary>
         <div class="table-scroll" role="region" tabindex="0" aria-label="Remaining {{ group.label }} rows"><table>
           <caption>Remaining {{ group.label }} rows</caption>
           <thead><tr><th scope="col">Sheet</th><th scope="col">Row</th><th scope="col">Action</th><th scope="col">Identity</th><th scope="col">Proposed data</th></tr></thead>

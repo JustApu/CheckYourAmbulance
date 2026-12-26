@@ -22,7 +22,7 @@
   {% endif %}
 </section>
 <details class="panel property-action"{% if open_form == "asset" %} open{% endif %}>
-  <summary><h2>Add an asset</h2></summary>
+  <summary class="inventory-disclosure-summary"><h2>Add an asset</h2></summary>
   {% if items and homes %}
   <form class="admin-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
@@ -48,7 +48,7 @@
   {% endif %}
 </details>
 <details class="panel property-action"{% if open_form == "quantity" %} open{% endif %}>
-  <summary><h2>Assign a quantity</h2></summary>
+  <summary class="inventory-disclosure-summary"><h2>Assign a quantity</h2></summary>
   {% if returnable_items and sources %}
   <p>The stock is taken first expiring first, then first received first, from usable stock only. The default return policy is the one the person's issuance template gives the item, else the item's own. Choosing other terms needs a reason.</p>
   <form class="admin-form" method="post">

@@ -69,7 +69,7 @@
   {% elif incident.status == "OPEN" and not troubleshooting %}<p>This incident holds {{ max_files }} files, the most it can. Remove one to add another.</p>{% endif %}
   {% if removed_files %}
   <details>
-    <summary>Removed files ({{ removed_files|length }})</summary>
+    <summary class="inventory-disclosure-summary">Removed files ({{ removed_files|length }})</summary>
     <p>A removed file is not shown. Its record stays with the incident's history. An Administrator can purge a removed file, which deletes it for good.</p>
     <ul>
       {% for event in removed_files %}

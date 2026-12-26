@@ -6,7 +6,7 @@
 {% if not unavailable %}
 <p>Open an item to see where its stock is, its lots and its expiration dates.</p>
 <details class="stock-help">
-  <summary>How stock is counted</summary>
+  <summary class="inventory-disclosure-summary">How stock is counted</summary>
   <ul>
     <li>You see stock only at the locations where you may view it.</li>
     <li><strong>In stock</strong> counts everything that is physically there. <strong>Usable</strong> leaves out stock that is expired, held, in quarantine or in transit.</li>
@@ -16,7 +16,7 @@
     <li>Thresholds compare the minimum, target and maximum with all usable stock they cover, whatever the filter.</li>
   </ul>
 </details>
-<form method="get" aria-label="Filter stock" class="stock-filters">
+<form method="get" aria-label="Filter stock" class="admin-form stock-filters">
   <p><label for="stock-q">Search</label>
   <input id="stock-q" name="q" type="search" maxlength="100" value="{{ filters.q }}" aria-describedby="stock-q-hint">
   <span id="stock-q-hint" class="muted">Name, category, description or lot</span></p>
@@ -61,10 +61,10 @@
 <p role="status">{{ page.count }} {% if filters.view == "location" %}item{{ page.count|pluralize }}, counted once at each location{% else %}item{{ page.count|pluralize }}{% endif %}{% if page.pages > 1 %}. Page {{ page.number }} of {{ page.pages }}{% endif %}.</p>
 {% for section in page.sections %}
 <details class="stock-section panel" id="section-{{ section.key }}-{{ forloop.counter }}" open>
-  <summary><h2>{{ section.label }}</h2></summary>
+  <summary class="inventory-disclosure-summary"><h2>{{ section.label }}</h2></summary>
   {% for row in section.items %}
   <details class="stock-item" id="stock-{{ row.key }}"{% if page.count == 1 %} open{% endif %}>
-    <summary>
+    <summary class="inventory-disclosure-summary">
       <span class="stock-item-name">{{ row.item|inventory_label }}</span>
       <span class="stock-item-figure tabular">{{ row.usable }} usable of {{ row.total }} {{ row.item.base_unit }} in stock</span>
       <span class="stock-item-where">{% if row.group_count %}{{ row.location_count }} location{{ row.location_count|pluralize }}{% else %}No stock at the locations you may view{% endif %}</span>

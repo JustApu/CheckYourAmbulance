@@ -218,7 +218,7 @@
   <h2 id="count-history">History</h2>
   {% for event in history %}
   <details>
-    <summary>{{ forloop.counter }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
+    <summary class="inventory-disclosure-summary">{{ forloop.counter }}. {{ event.label }} <time datetime="{{ event.recorded_at|utc_iso }}">{{ event.recorded_at|station_time }}</time> by {{ event.actor }}</summary>
     {% if event.group_count is not None %}<p>{{ event.group_count }} stock group{{ event.group_count|pluralize }} listed on the sheet at locations where you may view stock.</p>{% endif %}
     {% if event.reason %}<p>Reason: {{ event.reason|linebreaksbr }}</p>{% endif %}
     {% if event.reconciled is not None %}<p>{{ event.reconciled }} line{{ event.reconciled|pluralize }} reconciled at locations where you may view stock; {{ event.differences }} with a difference.</p>{% endif %}
