@@ -70,6 +70,7 @@ class Tab:
     url_name: str
     paths: tuple  # URL path prefixes this tab owns, for marking the current page
     roles: frozenset
+    title: str = ""  # the full name, where there is room for it
 
 
 TABS = (
@@ -79,6 +80,46 @@ TABS = (
     Tab("problems", "Problems", "problems", "deficiencies", ("/problems/",), ALL_ROLES),
     Tab("vehicles", "Vehicles", "vehicles", "status", ("/status/", "/fleet/"), ALL_ROLES),
 )
+
+
+# The maintenance modules (SPEC 19.0.0 §11): shown to whoever has a permission of the module
+# (MAZ-4), as tabs while the bar has room and otherwise under More.
+MAINTENANCE_TABS = (
+    Tab(
+        "vehicle_maintenance",
+        "Maintenance",
+        "maintenance",
+        "vehicle-maintenance",
+        ("/vehicle-maintenance/",),
+        ALL_ROLES,
+        "Vehicle maintenance",
+    ),
+    Tab(
+        "equipment_maintenance",
+        "Equipment",
+        "equipment",
+        "equipment-maintenance",
+        ("/equipment-maintenance/",),
+        ALL_ROLES,
+        "Equipment maintenance",
+    ),
+)
+MAX_TABS = 5
+
+
+def maintenance_tabs(user):
+    """The maintenance modules the user may open; none when that cannot be read."""
+    from cya.maintenance.access import user_groups
+
+    try:
+        return [
+            tab
+            for tab in MAINTENANCE_TABS
+            if route_available(tab.url_name) and user_groups(user, tab.key)
+        ]
+    except Exception as exc:
+        logger.error("maintenance navigation unavailable (%s)", type(exc).__name__)
+        return []
 
 
 def roles_for(user):
@@ -184,11 +225,25 @@ def app_navigation(user, path, *, administering=False):
         inventory_tab = next(tab for tab in TABS if tab.key == "inventory")
         if inventory_tab not in tabs:
             tabs.append(inventory_tab)
+    maintenance = maintenance_tabs(user) if user is not None else []
+    room = max(0, MAX_TABS - len(tabs))
+    tabs += maintenance[:room]
+    overflow = maintenance[room:]
     agency_administration = bool(section_by_key("administration").roles & roles)
     offers_administration = agency_administration or module_administration_offered(user)
     if not tabs and not offers_administration:
         return None
-    more = []
+    more = [
+        {
+            "key": tab.key,
+            "label": tab.title,
+            "shortcut": None,
+            "icon": tab.icon,
+            "url": reverse(tab.url_name),
+            "current": not administering and _owns(tab.paths, path),
+        }
+        for tab in overflow
+    ]
     if offers_administration:
         more.append(
             {

@@ -2,7 +2,7 @@
 
 from cya.accounts.fields import new_id
 from cya.authorization.persistence import digest
-from cya.core.audit_commands import Actor, CommandRefused, Plan, run_command
+from cya.core.audit_commands import Actor, Plan, run_command
 from cya.core.models import CommandReceipt
 from cya.routing import registries
 from tools.command_identity import worker_operation_id
@@ -10,6 +10,10 @@ from tools.command_identity import worker_operation_id
 SERVICE = "inventory.access.bootstrap"
 COMMAND = "INVENTORY_ACCESS_BOOTSTRAP"
 JOB_KEY = '["first-inventory-subscription"]'
+# SPEC 19.0.0 MAZ-5: suppliers belong to every module that uses them, and catalog management is
+# the permission to change them, so a maintenance module brings that one grant.
+MAINTENANCE_JOB_KEY = '["first-maintenance-subscription"]'
+SUPPLIER_PERMISSION = "catalog"
 
 
 def _grant_definition():
@@ -23,12 +27,25 @@ def bootstrap_inventory_access(organization_id):
     This lives in cya.authorization so run_command treats the bootstrap as CORE. The caller must
     use the tenant connection and record the routing subscription only after this commits.
     """
+    return _bootstrap(organization_id, JOB_KEY)
+
+
+def bootstrap_supplier_access(organization_id):
+    """MAZ-5: catalog management for Administrators when a maintenance module comes first."""
+    return _bootstrap(organization_id, MAINTENANCE_JOB_KEY, only=SUPPLIER_PERMISSION)
+
+
+def _bootstrap(organization_id, job_key, only=None):
     grant_definition = _grant_definition()
     if grant_definition is None:
         return None
     grant_model, grant_permissions = grant_definition
-    operation_id = str(worker_operation_id(organization_id, SERVICE, COMMAND, JOB_KEY))
-    actor = Actor(service_identity=SERVICE, job_key=JOB_KEY)
+    if only is not None:
+        if only not in grant_permissions:
+            raise ValueError(f"{only} is not a starting grant")
+        grant_permissions = (only,)
+    operation_id = str(worker_operation_id(organization_id, SERVICE, COMMAND, job_key))
+    actor = Actor(service_identity=SERVICE, job_key=job_key)
 
     def authorize(_organization):
         from cya.accounts.models import Organization
@@ -37,15 +54,22 @@ def bootstrap_inventory_access(organization_id):
         return actor
 
     def prepare(_actor):
-        if grant_model.objects.filter(organization_id=organization_id).exists():
-            raise CommandRefused("INVENTORY_GRANTS_ALREADY_EXIST")
-        grant_ids = [str(new_id()) for _ in grant_permissions]
+        # A maintenance module may have brought one of them earlier (MAZ-5). A grant with any
+        # history is left as it is, so an Administrator's change is never undone.
+        known = set(
+            grant_model.objects.filter(
+                organization_id=organization_id,
+                built_in_role="ADMINISTRATOR",
+                location__isnull=True,
+            ).values_list("permission", flat=True)
+        )
+        missing = [permission for permission in grant_permissions if permission not in known]
 
         def apply(receipt, _current_actor):
             grant_model.objects.bulk_create(
                 [
                     grant_model(
-                        id=grant_id,
+                        id=str(new_id()),
                         organization_id=organization_id,
                         built_in_role="ADMINISTRATOR",
                         custom_role=None,
@@ -60,19 +84,19 @@ def bootstrap_inventory_access(organization_id):
                         actor_custom_roles_at_time=[],
                         recorded_at=receipt.recorded_at,
                     )
-                    for grant_id, permission in zip(grant_ids, grant_permissions, strict=True)
+                    for permission in missing
                 ]
             )
 
         return Plan(
-            response_body={"code": COMMAND, "grants_created": len(grant_ids)},
+            response_body={"code": COMMAND, "grants_created": len(missing)},
             apply=apply,
             new_snapshot={
                 "schema_version": 1,
                 "values": {
                     "role": "ADMINISTRATOR",
                     "location_id": None,
-                    "permissions": list(grant_permissions),
+                    "permissions": missing,
                 },
             },
         )
@@ -81,7 +105,7 @@ def bootstrap_inventory_access(organization_id):
         organization_id=organization_id,
         operation_id=operation_id,
         command_type=COMMAND,
-        request_digest=digest({"agency_id": organization_id, "purpose": JOB_KEY}),
+        request_digest=digest({"agency_id": organization_id, "purpose": job_key}),
         correlation_id=operation_id,
         request_attempt_id=str(new_id()),
         authorize=authorize,

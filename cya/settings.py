@@ -74,6 +74,8 @@ INSTALLED_APPS = [
     "cya.core",
     "cya.authorization",
     "cya.accounts",
+    # Grants, rules and work of both maintenance modules (SPEC 19.0.0 TEN-7, issue #806).
+    "cya.maintenance",
     "cya.checklists",
     "cya.schedules",
     "cya.conditions",
@@ -91,6 +93,9 @@ INSTALLED_APPS = [
     "cya.paper",
     "cya.inspections",
     "cya.inventory.apps.InventoryConfig",
+    # Vehicle and Equipment maintenance (SPEC 19.0.0 §11, issue #806).
+    "cya.vehicle_maintenance.apps.VehicleMaintenanceConfig",
+    "cya.equipment_maintenance.apps.EquipmentMaintenanceConfig",
     # The foreign keys and trigger rules between modules (issue #720).
     "cya.module_links",
     "cya.shell",

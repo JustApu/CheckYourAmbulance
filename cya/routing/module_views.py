@@ -39,6 +39,9 @@ ERRORS = {
     "inventory_access_bootstrap_failed": (
         "Inventory starting access could not be recorded. No subscription change was made; retry or contact the operator."
     ),
+    "maintenance_access_bootstrap_failed": (
+        "The module's starting access could not be recorded. No subscription change was made; retry or contact the operator."
+    ),
     "unavailable": "The change could not be confirmed. Submit again; it will not be made twice.",
 }
 
@@ -49,6 +52,12 @@ EFFECTS = {
         "odometer, problems and their photos, vehicle status, crew assignment and readiness"
     ),
     "inventory": ("Catalog, suppliers, station stock, accountable property and their history"),
+    "vehicle_maintenance": (
+        "The Vehicle maintenance page and its permissions, vehicles and suppliers"
+    ),
+    "equipment_maintenance": (
+        "The Equipment maintenance page and its permissions, vehicles and suppliers"
+    ),
 }
 
 SOURCE_LABELS = {

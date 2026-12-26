@@ -115,8 +115,7 @@ def _render(request, *, error="", form=None, status=200):
             "operation_id": new_id(),
             "zones": sorted(zoneinfo.available_timezones()),
             "synthetic_prefix": SYNTHETIC_NAME_PREFIX,
-            # SPEC 16.0.0 TEN-7: every module, none chosen in advance; Inventory is not yet
-            # available.
+            # SPEC 19.0.0 TEN-7: every module, none chosen in advance.
             "module_choices": [
                 {
                     "key": key,

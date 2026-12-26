@@ -1,0 +1,29 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{% url 'administration' %}">Administration</a> · Maintenance permissions</p>
+{% if saved %}{% include "shell/save_state.html" with state="saved" %}<p role="status">Permissions saved.</p>{% endif %}
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><p>{{ error }}</p></div></div>{% endif %}
+<p>Choose what each role may do. A person has a permission when any of their roles has it. Any other permission brings View with it.</p>
+{% for module in modules %}
+<section aria-labelledby="{{ module.key }}-heading">
+<h2 id="{{ module.key }}-heading">{{ module.label }}</h2>
+<dl>{% for label, description in module.groups %}<dt>{{ label }}</dt><dd>{{ description }}</dd>{% endfor %}</dl>
+{% for role in module.roles %}
+<form method="post" action="{% url 'maintenance-access' %}" class="admin-form panel">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ role.operation_id }}">
+  <input type="hidden" name="module" value="{{ module.key }}">
+  <input type="hidden" name="role" value="{{ role.id }}">
+  {% for group in role.groups %}{% if group.held %}<input type="hidden" name="current" value="{{ group.key }}">{% endif %}{% endfor %}
+  <fieldset class="role-options">
+    <legend>{{ role.label }}</legend>
+    {% for group in role.groups %}
+    <label class="role-option"><input type="checkbox" name="groups" value="{{ group.key }}"{% if group.held %} checked{% endif %}> <span>{{ group.label }}</span></label>
+    {% endfor %}
+  </fieldset>
+  <p><button type="submit" class="button" aria-label="Save {{ role.label }}, {{ module.label }}">Save</button></p>
+</form>
+{% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

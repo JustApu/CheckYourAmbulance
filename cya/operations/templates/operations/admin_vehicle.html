@@ -8,18 +8,19 @@
 <p><a href="{% url 'vehicle-admin-list' %}">Back to all vehicles</a> · {{ vehicle.display_name }}{% if vehicle.number %} ({{ vehicle.number }}){% endif %}</p>
 <dl>
   <dt>VIN</dt><dd>{{ vehicle.key|default:"Not set" }}</dd>
-  <dt>Active</dt><dd id="vehicle-active">{% if vehicle.active %}Active: owes routine inspections{% else %}Inactive: owes no routine inspection{% endif %}</dd>
-  <dt>Operational status</dt><dd>{{ status_label }}</dd>
+  <dt>Active</dt><dd id="vehicle-active">{% if vehicle.active %}Active{% if checks %}: owes routine inspections{% endif %}{% else %}Inactive{% if checks %}: owes no routine inspection{% endif %}{% endif %}</dd>
+{% if checks %}  <dt>Operational status</dt><dd>{{ status_label }}</dd>
+{% endif %}
 </dl>
 
 {% if changing %}
 <section aria-labelledby="active-heading">
 {% if changing.active %}
 <h2 id="active-heading">Reactivate {{ vehicle.display_name }}</h2>
-<p>Reactivation takes effect when you confirm. Routine inspections are owed again from then on. Nothing is owed for the time it was inactive.</p>
+<p>Reactivation takes effect when you confirm.{% if checks %} Routine inspections are owed again from then on. Nothing is owed for the time it was inactive.{% endif %}</p>
 {% else %}
 <h2 id="active-heading">Deactivate {{ vehicle.display_name }}</h2>
-<p>Deactivation takes effect when you confirm. From then on the vehicle owes no routine inspection, and inspections due later are shown as exempt. Its earlier inspections, checks, problems and other history are kept. It can be reactivated later.</p>
+<p>Deactivation takes effect when you confirm. {% if checks %}From then on the vehicle owes no routine inspection, and inspections due later are shown as exempt. Its earlier inspections, checks, problems and other history are kept.{% else %}Its history is kept.{% endif %} It can be reactivated later.</p>
 {% endif %}
 <form method="post" action="{% url 'vehicle-admin' vehicle.pk %}">
   {% csrf_token %}
@@ -44,7 +45,7 @@
 {% if links %}<h2>Configuration</h2>
 <ul>{% for link in links %}<li><a href="{{ link.url }}">{{ link.label }}</a></li>{% endfor %}</ul>{% endif %}
 
-<h2>Activity and copies</h2>
+<h2>{% if checks %}Activity and copies{% else %}Activity{% endif %}</h2>
 {% if not changing %}
 <form method="post" action="{% url 'vehicle-admin' vehicle.pk %}">
   {% csrf_token %}

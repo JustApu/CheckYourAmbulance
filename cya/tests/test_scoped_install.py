@@ -45,6 +45,9 @@ def python(code, settings_module, **env):
 
 
 class ScopedSettingsTests(SimpleTestCase):
+    # Isolated by subscription, with every app installed (issue #805).
+    SHARE_TABLES = frozenset({"vehicle_maintenance", "equipment_maintenance"})
+
     def test_each_module_loads_with_core_and_the_shared_records_alone(self):
         everything = python(READ, FULL)
         self.assertEqual(everything.returncode, 0, everything.stderr)
@@ -55,6 +58,10 @@ class ScopedSettingsTests(SimpleTestCase):
                 found = python(check, SCOPED, CYA_SCOPED_MODULE=module, CYA_DEBUG="1")
                 self.assertEqual(found.returncode, 0, found.stderr)
                 installed, registries = found.stdout.splitlines()[:2]
+                if module in self.SHARE_TABLES:
+                    self.assertEqual(set(installed.split()), every_app)
+                    self.assertEqual(set(registries.split()), set(MODULE_APP_ROOTS))
+                    continue
                 absent = {"cya_module_links"}
                 for other, apps in MODULE_APP_ROOTS.items():
                     if other != module:

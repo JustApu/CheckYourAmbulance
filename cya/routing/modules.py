@@ -13,6 +13,9 @@ A feature of SPEC §10.16 (INT-1, §3.3a) needs both Inventory and Ambulance che
 BOTH, a mark that is not a module of its own but is available only while the agency has every
 module of COMBINED[BOTH]. Every gate above treats it so (has_module), and with either module
 missing its routes answer 404, its actions are denied and its commands are refused (issue #610).
+
+A record that several modules share (vehicles, meter readings, the supplier directory) has a mark
+of SHARED: available while the agency has at least one of the modules named there (issue #805).
 """
 
 import logging
@@ -25,11 +28,19 @@ from django.http import HttpResponse, HttpResponseNotFound
 
 from cya.routing import registries
 from cya.routing.context import ROUTING_ALIAS, selected
-from cya.routing.models import MODULE_INVENTORY, MODULE_KEYS, MODULE_VEHICLE_CHECKS
+from cya.routing.models import (
+    MODULE_EQUIPMENT_MAINTENANCE,
+    MODULE_INVENTORY,
+    MODULE_KEYS,
+    MODULE_VEHICLE_CHECKS,
+    MODULE_VEHICLE_MAINTENANCE,
+)
 
 CORE = "core"
 VEHICLE_CHECKS = MODULE_VEHICLE_CHECKS
 INVENTORY = MODULE_INVENTORY
+VEHICLE_MAINTENANCE = MODULE_VEHICLE_MAINTENANCE
+EQUIPMENT_MAINTENANCE = MODULE_EQUIPMENT_MAINTENANCE
 logger = logging.getLogger(__name__)
 # Before SPEC 16.0.0 the vehicle checks were "the vehicle checklist" (issue #367).
 VEHICLE_CHECKLIST = VEHICLE_CHECKS
@@ -37,7 +48,35 @@ VEHICLE_CHECKLIST = VEHICLE_CHECKS
 # module (MODULE_KEYS): an agency never subscribes to it; it has it while it has both.
 BOTH = "inventory+vehicle_checks"
 COMBINED = MappingProxyType({BOTH: frozenset({INVENTORY, VEHICLE_CHECKS})})
-MARKS = frozenset({CORE, *MODULE_KEYS, *COMBINED})
+# SPEC 19.0.0 TEN-7, MNT-9, MNT-10 (issue #805): records that several modules share. Not
+# subscribable modules: an agency has the mark while it has at least one of the modules.
+VEHICLE_RECORDS = "vehicle-records"
+METER_READINGS = "meter-readings"
+SUPPLIER_DIRECTORY = "supplier-directory"
+# What both maintenance modules use: the core-owned pages and records of cya.maintenance.
+MAINTENANCE = "maintenance"
+SHARED = MappingProxyType(
+    {
+        VEHICLE_RECORDS: frozenset({VEHICLE_CHECKS, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
+        METER_READINGS: frozenset({VEHICLE_CHECKS, VEHICLE_MAINTENANCE}),
+        SUPPLIER_DIRECTORY: frozenset({INVENTORY, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
+        MAINTENANCE: frozenset({VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
+    }
+)
+MARKS = frozenset({CORE, *MODULE_KEYS, *COMBINED, *SHARED})
+
+# What a module's own code provides and other modules use too (SPEC 19.0.0 MNT-9, issue #805). The
+# module still registers the route or action; the mark here decides who has it.
+SHARED_ROUTES = MappingProxyType(
+    {
+        "vehicle-admin-list": VEHICLE_RECORDS,
+        "vehicle-admin": VEHICLE_RECORDS,
+        "inventory-suppliers": SUPPLIER_DIRECTORY,
+        "inventory-supplier": SUPPLIER_DIRECTORY,
+        "maintenance-access": MAINTENANCE,
+    }
+)
+SHARED_ACTIONS = MappingProxyType({"manage_vehicles": VEHICLE_RECORDS})
 
 # Routes (URL names, and the one WebSocket route). The system-administration console and the
 # contact intake and the in-app contact form are core: they belong to no agency.
@@ -63,6 +102,7 @@ CORE_ROUTES = frozenset(
         "api-notification-recipient-targets",
         "api-notification-failures",
         "expiry-warning-settings",
+        "maintenance-access",
         "my-notifications",
         "sign-in-status",
         "sign-out",
@@ -148,7 +188,9 @@ NOTIFICATION_MODULES = MappingProxyType(
 def notification_events(agency_id):
     """Visible event types for an agency; unknown event types are always hidden."""
     modules = agency_modules(agency_id)
-    return frozenset(event for event, module in NOTIFICATION_MODULES.items() if module in modules)
+    return frozenset(
+        event for event, module in NOTIFICATION_MODULES.items() if has_module(modules, module)
+    )
 
 
 def current_notification_events():
@@ -227,7 +269,6 @@ VEHICLE_CHECKS_ACTIONS = frozenset(
         "export_configuration",
         "set_configuration_keys",
         "manage_vehicle_positions",
-        "manage_vehicles",
         "bind_unbind_template",
         "duplicate_configuration",
         "configure_deficiency_categories_severities",
@@ -248,6 +289,8 @@ COMMAND_APPS = MappingProxyType(
         "cya.accounts": CORE,
         "cya.authorization": CORE,
         "cya.core": CORE,
+        # A command on one subject names that module itself (MNT-9).
+        "cya.maintenance": MAINTENANCE,
         "cya.notifications": CORE,
         "cya.routing": CORE,
         "cya.attention": VEHICLE_CHECKS,
@@ -307,11 +350,11 @@ def _route_marks():
         for name in names:
             if name in marks:
                 raise ValueError(f"route {name} has two module marks")
-            marks[name] = module
+            marks[name] = SHARED_ROUTES.get(name, module)
     for name, module in registries.merged_set("ROUTES").items():
         if name in marks:
             raise ValueError(f"route {name} has two module marks")
-        marks[name] = module
+        marks[name] = SHARED_ROUTES.get(name, module)
     return MappingProxyType(marks)
 
 
@@ -327,6 +370,8 @@ def action_module(action):
     """The module of a §3.3 action, or None when it is unmarked (permitted() then denies)."""
     if action in CORE_ACTIONS:
         return CORE
+    if action in SHARED_ACTIONS:
+        return SHARED_ACTIONS[action]
     if action in INVENTORY_ACTIONS:
         return INVENTORY
     if action in VEHICLE_CHECKS_ACTIONS:
@@ -443,12 +488,16 @@ def current_resumed_at(module_key):
 
 def has_module(modules, module_key):
     """Whether a set of subscribed modules provides the mark: a module when it is in the set,
-    BOTH when every module it combines is (INT-1). Core and unknown keys are not modules here."""
+    BOTH when every module it combines is (INT-1), a SHARED mark when at least one is. Core and
+    unknown keys are not modules here."""
     if not isinstance(module_key, str):
         return False
     combined = COMBINED.get(module_key)
     if combined is not None:
         return combined <= frozenset(modules)
+    shared = SHARED.get(module_key)
+    if shared is not None:
+        return not shared.isdisjoint(modules)
     return module_key in MODULE_KEYS and module_key in modules
 
 

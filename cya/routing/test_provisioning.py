@@ -289,6 +289,15 @@ class ProvisioningTests(RoutingAuditCleanup, TransactionTestCase):
         self.assertEqual(organization.station_zone, "America/New_York")
         self.assertEqual(current.rpartition("@")[0], self.user)
 
+    def test_a_new_agency_starts_with_the_grants_of_its_maintenance_modules(self):
+        """SPEC 19.0.0 MAZ-2: also when the module is chosen at setup, not only later."""
+        from cya.maintenance.models import MaintenanceGrant
+
+        self.provision(modules=("vehicle_checks", "vehicle_maintenance"))
+        with use_agency(self.agency_id):
+            grants = set(MaintenanceGrant.objects.values_list("module", "effect"))
+        self.assertEqual(grants, {("vehicle_maintenance", "ALLOW")})
+
     # Issue #392: TEN-11 as the least-privilege runtime logins.
 
     def routing_login(self):

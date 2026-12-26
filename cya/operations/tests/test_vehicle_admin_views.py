@@ -2,6 +2,7 @@
 
 import re
 import uuid
+from unittest import mock
 
 from django.test import override_settings
 
@@ -12,6 +13,7 @@ from cya.kits.tests.support import KitCase
 from cya.operations import commands as status_commands
 from cya.operations.models import VehicleActivityEvent
 from cya.operations.vehicles import record_activity_baseline
+from cya.routing.modules import test_agency_modules
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 LIST = "/administration/vehicles/"
@@ -190,6 +192,52 @@ class VehiclePagesTests(KitCase):
         self.vehicle.refresh_from_db()
         self.assertTrue(self.vehicle.active)
         self.assertEqual(self.post(self.url, stage="active", active="x").status_code, 400)
+
+    def test_a_maintenance_module_alone_manages_vehicles_without_inspections(self):
+        """SPEC 19.0.0 AC-57(1), MNT-8 (issue #805)."""
+        record_activity_baseline(self.org.pk)
+        for module in ("vehicle_maintenance", "equipment_maintenance"):
+            chosen = frozenset({module})
+            with (
+                self.subTest(module=module),
+                test_agency_modules(chosen),
+                test_agency_modules(chosen, agency_id=str(self.org.pk)),
+                mock.patch("cya.operations.vehicles._reconcile_after") as reconcile,
+                mock.patch("cya.live_updates.publish.publish_vehicle_update") as publish,
+            ):
+                self.assertContains(self.client_.get("/administration/"), f'href="{LIST}"')
+                vin = VIN if module == "vehicle_maintenance" else COPY_VIN
+                self.assertEqual(self.create(vin=vin, display_name=module).status_code, 302)
+                url = f"{LIST}{Vehicle.objects.get(key=vin).pk}/"
+                self.assertEqual(
+                    self.post(url, stage="update", display_name="Renamed", number="").status_code,
+                    302,
+                )
+                pages = [
+                    self.client_.get(LIST),
+                    self.client_.get(url),
+                    self.post(url, stage="active-preview", active="0"),
+                ]
+                for active, saved in (("0", "deactivated"), ("1", "reactivated")):
+                    done = self.post(url, stage="active", active=active)
+                    self.assertEqual(done["Location"], f"{url}?saved={saved}")
+                    pages.append(self.client_.get(done["Location"]))
+                for page in pages:
+                    self.assertEqual(page.status_code, 200)
+                    # The page itself; the shared scripts after it name every module's work.
+                    shown = page.content.decode().partition("<main")[2].partition("</main>")[0]
+                    self.assertIn("<h1", shown)
+                    for words in ("nspection", "Operational status", "Duplicate", "Checklist"):
+                        self.assertNotIn(words, shown)
+                for page in (f"{url}duplicate/", f"{url}positions/", "/inspection/"):
+                    self.assertEqual(self.client_.get(page).status_code, 404, page)
+                reconcile.assert_not_called()
+                publish.assert_not_called()
+
+    def test_inventory_alone_has_no_vehicle_pages(self):
+        chosen = frozenset({"inventory"})
+        with test_agency_modules(chosen), test_agency_modules(chosen, agency_id=str(self.org.pk)):
+            self.assertEqual(self.client_.get(LIST).status_code, 404)
 
     def test_a_vehicle_without_activity_history_cannot_be_deactivated_yet(self):
         refused = self.post(self.url, stage="active", active="0")

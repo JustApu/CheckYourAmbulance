@@ -31,7 +31,7 @@
     <button type="submit" class="button primary">Save changes</button>
   </form>
 </section>
-<section aria-labelledby="supplier-items-heading">
+{% if inventory %}<section aria-labelledby="supplier-items-heading">
   <h2 id="supplier-items-heading">Catalog items from this supplier</h2>
   {% if items %}
   <ul>
@@ -43,7 +43,7 @@
   <p>No catalog item lists this supplier. Add suppliers on a catalog item's page.</p>
   {% endif %}
 </section>
-<section aria-labelledby="supplier-history-heading">
+{% endif %}<section aria-labelledby="supplier-history-heading">
   <h2 id="supplier-history-heading">History</h2>
   {% if events %}
   <p>Newest first{% if history_offset %}, from change {{ history_offset|add:1 }}{% endif %}. Each change keeps the complete record as it was saved.</p>

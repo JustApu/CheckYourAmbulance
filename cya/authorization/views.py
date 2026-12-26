@@ -101,6 +101,19 @@ ROW_MESSAGES = {
         "active administrator must keep it. No other change was applied."
     ),
 }
+# A change that would leave nobody with a module's access (IAZ-7, MAZ-3).
+LAST_ACCESS = {
+    "LAST_ROOT_ACCESS_MANAGER": (
+        "Not saved: nobody else could manage Inventory access. "
+        "Give that access to someone else first."
+    ),
+    "LAST_MAINTENANCE_ACCESS": (
+        "Not saved: nobody else has every maintenance permission. "
+        "Give them all to someone else first, under Maintenance permissions."
+    ),
+}
+MESSAGES.update(LAST_ACCESS)
+ROW_MESSAGES.update(LAST_ACCESS)
 
 
 def _parse(post):
@@ -349,6 +362,16 @@ def _change(request, user):
         )
     except InvalidRoleHistory:
         return _failure(request, user, "INVALID", 400, search_query=query, form_values=values)
+    except CommandRefused as refusal:
+        known = refusal.reason_code in LAST_ACCESS
+        return _failure(
+            request,
+            user,
+            refusal.reason_code if known else "INVALID",
+            409 if known else 400,
+            search_query=query,
+            form_values=values,
+        )
     except User.DoesNotExist:
         # The target is resolved before permission is checked, so a non-administrator
         # must not learn which user ids exist: they get the same 403 as a denial.
@@ -416,12 +439,15 @@ def _custom_role_change(request, user):
             status=409,
             error="That request id was already used for different details. Reload and try again.",
         )
-    except CommandRefused:
+    except CommandRefused as refusal:
         return _render_roles(
             request,
             user,
             status=409,
-            error="The custom role change was refused. Check the current role and user state.",
+            error=LAST_ACCESS.get(
+                refusal.reason_code,
+                "The custom role change was refused. Check the current role and user state.",
+            ),
         )
     except User.DoesNotExist:
         if action in {"ASSIGN", "REVOKE"} and not _is_administrator(user):
@@ -551,6 +577,10 @@ def _save(request, user):
         return refused("ROLES_CHANGED", 409, target)
     except LastAdministrator:
         return refused("LAST_ADMINISTRATOR", 409, target)
+    except CommandRefused as refusal:
+        if refusal.reason_code in LAST_ACCESS:
+            return refused(refusal.reason_code, 409, target)
+        return _failure(request, user, "INVALID", 400, search_query=query, form_values=values)
     except (TargetInactive, User.DoesNotExist):
         # As for single changes, a non-administrator learns nothing about user ids.
         if not _is_administrator(user):

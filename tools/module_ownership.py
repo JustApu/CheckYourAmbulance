@@ -44,6 +44,8 @@ FULL_PATHS = (
     "cya/module_links/",
     "cya/inventory/manifest.py",
     "cya/vehicle_checks/manifest.py",
+    "cya/vehicle_maintenance/manifest.py",
+    "cya/equipment_maintenance/manifest.py",
     "tools/ci_lanes.py",
     "tools/module_contract.py",
     "tools/module_ownership.py",
@@ -135,6 +137,8 @@ CONTRACT_TESTS = (
 
 MODULE_APP_ROOTS = {
     "inventory": ("cya_inventory",),
+    "vehicle_maintenance": ("cya_vehicle_maintenance",),
+    "equipment_maintenance": ("cya_equipment_maintenance",),
     "vehicle_checks": (
         "cya_attention",
         "cya_checklists",
@@ -160,6 +164,8 @@ MODULE_APP_ROOTS = {
 MODULE_INSTALL_APPS = {
     "inventory": (),
     "vehicle_checks": (),
+    "vehicle_maintenance": (),
+    "equipment_maintenance": (),
 }
 
 CORE_LANE = (
@@ -167,6 +173,7 @@ CORE_LANE = (
     "cya.authorization",
     "cya.core",
     "cya.live_updates",
+    "cya.maintenance",
     "cya.notifications",
     "cya.routing",
     "cya.shell",

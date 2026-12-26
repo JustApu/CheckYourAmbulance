@@ -51,7 +51,9 @@ from cya.routing import capacity, context, launch_gate, names, schema
 from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS, physical_name, use_agency
 from cya.routing.models import (
+    MODULE_EQUIPMENT_MAINTENANCE,
     MODULE_KEYS,
+    MODULE_VEHICLE_MAINTENANCE,
     SYNTHETIC_NAME_PREFIX,
     Agency,
     AgencyModuleChange,
@@ -278,7 +280,7 @@ def _file_owner(service_user):
     return me.pw_uid, me.pw_gid
 
 
-# Modules available for new subscriptions (SPEC 16.0.0 TEN-7, SPEC 18.0.0 INVM-1).
+# Modules available for new subscriptions: every one, in any combination (SPEC 19.0.0 TEN-7).
 SUBSCRIBABLE_MODULES = frozenset(MODULE_KEYS)
 SETUP_REASON = "Chosen at setup."
 
@@ -430,8 +432,9 @@ def migrate_database(the_plan, stdout=None):
         call_command("migrate", interactive=False, verbosity=0, stdout=stdout)
 
 
-def write_organization(the_plan, name, time_zone, admin_email):
-    """The organization row and the first agency administrator (SPEC §3.6).
+def write_organization(the_plan, name, time_zone, admin_email, modules=()):
+    """The organization row, the first agency administrator (SPEC §3.6) and, for a maintenance
+    module, its starting grants (SPEC 19.0.0 MAZ-2). Inventory's are recorded at its first use.
 
     The administrator is an unbound account (accounts migration 0003): it holds the email the
     operator named, and cannot sign in until its first verified Google sign-in binds it (#365).
@@ -460,6 +463,12 @@ def write_organization(the_plan, name, time_zone, admin_email):
             user=str(administrator.pk),
             stdout=io.StringIO(),
         )
+        from cya.routing.module_changes import record_starting_grants
+
+        for module in sorted(
+            set(modules) & {MODULE_VEHICLE_MAINTENANCE, MODULE_EQUIPMENT_MAINTENANCE}
+        ):
+            record_starting_grants(module, str(organization.pk))
 
 
 def create_runtime_account(the_plan, host, password, undo):
@@ -765,7 +774,9 @@ def provision(request, *, agency_id=None, stdout=None, recorder=None):
             step = "migrate"
             migrate_database(the_plan, stdout)
             step = "organization"
-            write_organization(the_plan, name, request.time_zone, request.admin_email)
+            write_organization(
+                the_plan, name, request.time_zone, request.admin_email, request.modules
+            )
             step = "runtime account"
             create_runtime_account(the_plan, host, password, undo)
             step = "grants"

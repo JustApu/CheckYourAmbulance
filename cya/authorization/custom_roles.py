@@ -2,7 +2,7 @@
 
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
-from cya.authorization.commands import _authorizer
+from cya.authorization.commands import _authorizer, _refuse_losing_maintenance
 from cya.authorization.models import CustomRole, CustomRoleAssignment, CustomRoleEvent
 from cya.authorization.persistence import DatabaseRoleBackend, current_custom_role_ids, digest
 from cya.core.audit_commands import CommandRefused, Plan, run_command
@@ -155,6 +155,8 @@ def _edit_role(
                 removed_role_ids={str(role.pk)},
             ):
                 raise CommandRefused("LAST_ROOT_ACCESS_MANAGER")
+            # SPEC 19.0.0 MAZ-3: someone keeps every group of each maintenance module.
+            _refuse_losing_maintenance(organization_id, removed_role_ids={str(role.pk)})
             after = {**before, "active": False, "revision": before["revision"] + 1}
             command_type = "CUSTOM_ROLE_RETIRE"
             event_type = "RETIRED"
@@ -264,6 +266,9 @@ def assign_custom_role(
                 role_overrides={str(target.pk): roles_after},
             ):
                 raise CommandRefused("LAST_ROOT_ACCESS_MANAGER")
+            _refuse_losing_maintenance(
+                organization_id, role_overrides={str(target.pk): roles_after}
+            )
         action = "GRANT" if assigned else "REVOKE"
         command_type = "CUSTOM_ROLE_ASSIGN" if assigned else "CUSTOM_ROLE_REVOKE"
         prior = None if assigned else latest

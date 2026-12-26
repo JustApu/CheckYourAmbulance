@@ -6,6 +6,7 @@ from cya.accounts import admin_views as account_admin_views
 from cya.accounts import views as accounts
 from cya.authorization import views as authorization
 from cya.contact import views as contact_views
+from cya.maintenance import views as maintenance_views
 from cya.notifications import api as notifications_api
 from cya.notifications import expiry_views, relay_views
 from cya.notifications import views as notification_views
@@ -42,6 +43,11 @@ urlpatterns = [
         "administration/expiration-warnings/",
         expiry_views.expiry_warning_settings,
         name="expiry-warning-settings",
+    ),
+    path(
+        "administration/maintenance-access/",
+        maintenance_views.maintenance_access,
+        name="maintenance-access",
     ),
     # SPEC 8.0.0 7.9 (issue #9 Part B): paper entry of outage records.
     path("auth/login/", accounts.sign_in, name="sign-in"),

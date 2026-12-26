@@ -8,6 +8,7 @@ import ast
 import io
 import re
 from contextlib import nullcontext
+from itertools import combinations
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -22,10 +23,17 @@ from django.urls import URLPattern, URLResolver, get_resolver
 from cya.authorization import policy
 from cya.authorization.policy import POLICY, ROW_PARTS, permitted
 from cya.core import audit_commands
-from cya.routing import modules, provisioning
+from cya.routing import modules, provisioning, registries
 from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS, no_agency, use_agency
-from cya.routing.models import Agency, AgencyModuleChange, RoutingAuditOutbox
+from cya.routing.models import (
+    MODULE_KEYS,
+    MODULES_FIELD_MAX,
+    MODULES_FIELD_PATTERN,
+    Agency,
+    AgencyModuleChange,
+    RoutingAuditOutbox,
+)
 from cya.routing.names import database_name
 from cya.routing.tests import RoutingAuditCleanup
 from cya.shell import navigation
@@ -149,6 +157,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
             modules.VEHICLE_CHECKS_ACTIONS,
             modules.INVENTORY_ACTIONS,
             modules.BOTH_ACTIONS,
+            frozenset(modules.SHARED_ACTIONS),
         )
         self.assertEqual(set().union(*groups), set(POLICY) | set(ROW_PARTS))
         self.assertEqual(sum(len(group) for group in groups), len(POLICY) + len(ROW_PARTS))
@@ -307,6 +316,91 @@ class BothModulesMarkTests(SimpleTestCase):
 
 
 @requires_full_install
+class SharedRecordMarkTests(SimpleTestCase):
+    """SPEC 19.0.0 TEN-7, MNT-9, MNT-10 (issue #805): one of several modules is enough."""
+
+    EXPECTED = {
+        modules.VEHICLE_RECORDS: {"vehicle_checks", "vehicle_maintenance", "equipment_maintenance"},
+        modules.METER_READINGS: {"vehicle_checks", "vehicle_maintenance"},
+        modules.SUPPLIER_DIRECTORY: {"inventory", "vehicle_maintenance", "equipment_maintenance"},
+        modules.MAINTENANCE: {"vehicle_maintenance", "equipment_maintenance"},
+    }
+
+    def test_every_combination_of_modules(self):
+        self.assertEqual(set(self.EXPECTED), set(modules.SHARED))
+        for size in range(len(MODULE_KEYS) + 1):
+            for chosen in combinations(MODULE_KEYS, size):
+                for mark, users in self.EXPECTED.items():
+                    with self.subTest(modules=chosen, mark=mark):
+                        available = bool(users & set(chosen))
+                        self.assertEqual(modules.has_module(set(chosen), mark), available)
+                        with modules.test_agency_modules(chosen):
+                            self.assertEqual(modules.module_is_subscribed(mark), available)
+                            self.assertEqual(modules.available(mark), available)
+
+    def test_a_shared_mark_is_not_a_subscribable_module(self):
+        for mark in modules.SHARED:
+            with self.subTest(mark=mark):
+                self.assertIn(mark, modules.MARKS)
+                self.assertNotIn(mark, MODULE_KEYS)
+                self.assertNotIn(mark, provisioning.SUBSCRIBABLE_MODULES)
+                # A subscription named like the mark gives nothing.
+                self.assertFalse(modules.has_module({mark}, mark))
+
+    @requires_full_install
+    def test_shared_routes_and_actions_are_registered_and_marked_once(self):
+        registered = {*registries.merged_set("ROUTES"), *modules.CORE_ROUTES}
+        for name, mark in modules.SHARED_ROUTES.items():
+            with self.subTest(route=name):
+                self.assertIn(name, registered)
+                self.assertEqual(modules.route_module(name), mark)
+        for action, mark in modules.SHARED_ACTIONS.items():
+            with self.subTest(action=action):
+                self.assertEqual(modules.action_module(action), mark)
+        self.assertLessEqual(
+            {*modules.SHARED_ROUTES.values(), *modules.SHARED_ACTIONS.values()}, set(modules.SHARED)
+        )
+
+    def test_a_shared_notification_follows_the_mark(self):
+        event = "synthetic.shared"
+        marks = {**modules.NOTIFICATION_MODULES, event: modules.VEHICLE_RECORDS}
+        with mock.patch.object(modules, "NOTIFICATION_MODULES", marks):
+            for chosen, visible in (({"equipment_maintenance"}, True), ({"inventory"}, False)):
+                with self.subTest(modules=chosen), modules.test_agency_modules(chosen):
+                    self.assertEqual(event in modules.current_notification_events(), visible)
+
+
+class MaintenanceModulesTests(SimpleTestCase):
+    def test_a_new_agency_may_have_any_combination_of_the_modules(self):
+        """SPEC 19.0.0 TEN-7: 15 combinations of one to four modules."""
+        keys = sorted(MODULE_KEYS)
+        choices = [
+            chosen for size in range(1, len(keys) + 1) for chosen in combinations(keys, size)
+        ]
+        self.assertEqual(len(choices), 15)
+        for chosen in choices:
+            with self.subTest(modules=chosen):
+                self.assertEqual(provisioning.check_modules(chosen), chosen)
+                self.assertRegex(",".join(chosen), MODULES_FIELD_PATTERN)
+
+    def test_a_module_that_is_not_available_is_refused_at_setup(self):
+        with (
+            mock.patch.object(provisioning, "SUBSCRIBABLE_MODULES", frozenset({"inventory"})),
+            self.assertRaises(provisioning.ProvisioningRefused) as caught,
+        ):
+            provisioning.check_modules(["vehicle_maintenance"])
+        self.assertEqual(caught.exception.code, "module_not_available")
+
+    def test_the_columns_hold_every_module(self):
+        field = AgencyModuleChange._meta.get_field("module")
+        self.assertGreaterEqual(field.max_length, max(map(len, MODULE_KEYS)))
+        every = ",".join(sorted(MODULE_KEYS))
+        self.assertLessEqual(len(every), MODULES_FIELD_MAX)
+        self.assertRegex(every, MODULES_FIELD_PATTERN)
+        self.assertNotRegex("unknown", MODULES_FIELD_PATTERN)
+
+
+@requires_full_install
 class RefusalAtEveryLayerTests(SimpleTestCase):
     """An agency without Ambulance checks, whatever the user's roles (TEN-7)."""
 
@@ -317,6 +411,7 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
             request, None, (), {}
         )
 
+    @requires_module("vehicle_checks")
     def test_routes_answer_404_like_an_unknown_page(self):
         with modules.test_agency_modules(NONE):
             for name in ("inspection", "deficiencies", "status", "api-checks"):
@@ -438,6 +533,7 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
         self.assertEqual(record_request.call_args.kwargs["outcome"], "REFUSED")
         audit_refusal.assert_called_once()
 
+    @requires_module("vehicle_checks")
     def test_actions_are_denied_before_roles(self):
         self.assertTrue(permitted("record_check", ACTOR, ["ADMINISTRATOR"]))
         with modules.test_agency_modules(NONE):
@@ -448,6 +544,7 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
         # Inventory is defined later: no agency has it, so its action is denied everywhere.
         self.assertFalse(permitted("manage_inventory_catalog_orders", ACTOR, ["ADMINISTRATOR"]))
 
+    @requires_module("vehicle_checks")
     def test_navigation_and_administration_links_leave_the_module_out(self):
         with modules.test_agency_modules(NONE):
             self.assertFalse(navigation.route_available("inspection"))

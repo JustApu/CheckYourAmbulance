@@ -1,0 +1,176 @@
+"""The permissions page and the first page of each module (SPEC 19.0.0 MAZ-1 to MAZ-4)."""
+
+import re
+import uuid
+from itertools import combinations
+
+from django.test import override_settings
+
+from cya.authorization.custom_roles import assign_custom_role
+from cya.core.models import AuditEvent
+from cya.maintenance.access import module_groups, user_groups
+from cya.maintenance.tests.test_grants import BOTH, GrantCase
+from cya.routing.catalog import MODULE_KEYS
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE, test_agency_modules
+from cya.shell import navigation
+from cya.testing.installed import requires_full_install
+from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
+
+ACCESS = "/administration/maintenance-access/"
+HOMES = {
+    VEHICLE_MAINTENANCE: "/vehicle-maintenance/",
+    EQUIPMENT_MAINTENANCE: "/equipment-maintenance/",
+}
+
+
+@override_settings(**real_collaborator_settings())
+class MaintenancePageTests(GrantCase):
+    def setUp(self):
+        super().setUp()
+        self.harness = RoleHttpHarness(organization=self.org)
+
+    def client_for(self, name):
+        return self.harness.sign_in(name)[0]
+
+    def form(self, client, module, role):
+        """The fields of one role's form, as the page rendered it."""
+        page = client.get(ACCESS).content.decode()
+        for form in re.findall(r"<form.*?</form>", page, re.S):
+            fields = re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', form)
+            values = {name: [v for n, v in fields if n == name] for name, _value in fields}
+            if values.get("module") == [module] and values.get("role") == [role]:
+                values["groups"] = re.findall(r'name="groups" value="([^"]+)" checked', form)
+                return values
+        self.fail(f"no form for {role} in {module}")
+
+    def test_an_administrator_saves_a_role_and_a_resubmitted_form_changes_nothing(self):
+        client = self.client_for("admin")
+        form = self.form(client, VEHICLE_MAINTENANCE, "SUPERVISOR")
+        self.assertEqual(form["groups"], ["view"])
+        form["groups"] = ["costs"]
+        for _ in range(2):
+            self.assertRedirects(client.post(ACCESS, form), f"{ACCESS}?saved=1")
+        self.assertEqual(self.groups_of(VEHICLE_MAINTENANCE, "SUPERVISOR"), {"view", "costs"})
+        self.assertContains(client.get(f"{ACCESS}?saved=1"), "Permissions saved.")
+
+    def test_refusals_say_why_and_change_nothing(self):
+        client = self.client_for("admin")
+        form = self.form(client, VEHICLE_MAINTENANCE, "ADMINISTRATOR")
+        cases = (
+            (409, "At least one active person", {"groups": ["view"]}),
+            (409, "already has those permissions", {}),
+            (409, "Someone else changed this role", {"current": ["view"], "groups": ["costs"]}),
+            (400, "The form was not valid", {"groups": ["everything"]}),
+            (400, "The form was not valid", {"module": ["inventory"]}),
+            (400, "The form was not valid", {"role": ["OWNER"]}),
+            (400, "The form was not valid", {"operation_id": ["x"]}),
+        )
+        for status, words, change in cases:
+            with self.subTest(change=change):
+                page = client.post(ACCESS, {**form, **change})
+                self.assertContains(page, words, status_code=status)
+                self.assertContains(page, "Nothing was changed.", status_code=status)
+        self.assertIn("costs", self.groups_of(VEHICLE_MAINTENANCE, "ADMINISTRATOR"))
+
+    def test_the_roles_page_says_why_the_last_full_role_stays(self):
+        """MAZ-3: the reason is shown for a Save, a single change and a custom role."""
+        words = "nobody else has every maintenance permission"
+        every = module_groups(VEHICLE_MAINTENANCE)
+        client = self.client_for("admin")
+        custom = self.custom_role()
+        assign_custom_role(
+            custom_role_id=custom, user_id=str(self.supervisor.pk), assigned=True, **self.context()
+        )
+        # Only the supervisor has every group, first through the built-in role.
+        self.set_groups(VEHICLE_MAINTENANCE, "SUPERVISOR", *every)
+        self.set_groups(VEHICLE_MAINTENANCE, "ADMINISTRATOR", "view")
+        self.assertContains(
+            self.harness.save(client, self.supervisor, ["CREW"]), words, status_code=409
+        )
+        self.assertContains(
+            self.harness.change(client, self.supervisor, action="REVOKE"), words, status_code=409
+        )
+        self.set_groups(VEHICLE_MAINTENANCE, custom, *every)
+        self.set_groups(VEHICLE_MAINTENANCE, "SUPERVISOR")
+        token, _operation_id = self.harness.form(client)
+        page = client.post(
+            "/administration/roles/",
+            {
+                "csrfmiddlewaretoken": token,
+                "stage": "custom_role",
+                "role_action": "RETIRE",
+                "role_id": custom,
+                "operation_id": str(uuid.uuid4()),
+            },
+        )
+        self.assertContains(page, words, status_code=409)
+        self.assertEqual(user_groups(self.supervisor, VEHICLE_MAINTENANCE), set(every))
+
+    def test_other_roles_are_refused_and_audited(self):
+        for name in ("supervisor", "crew"):
+            client, user = self.harness.sign_in(name)
+            with self.subTest(role=name):
+                self.assertEqual(client.get(ACCESS).status_code, 403)
+                self.assertEqual(client.post(ACCESS, {}).status_code, 403)
+                self.assertTrue(
+                    AuditEvent.objects.filter(actor_user=user, outcome="DENIED").exists()
+                )
+        self.assertNotContains(self.client_for("supervisor").get("/administration/"), ACCESS)
+        self.assertContains(self.client_for("admin").get("/administration/"), f'href="{ACCESS}"')
+
+    def test_a_module_page_and_its_link_need_a_permission_of_that_module(self):
+        for module, url in HOMES.items():
+            with self.subTest(module=module):
+                supervisor, crew = self.client_for("supervisor"), self.client_for("crew")
+                self.assertEqual(supervisor.get(url).status_code, 200)
+                self.assertContains(supervisor.get("/"), f'href="{url}"')
+                self.assertNotContains(supervisor.get(url), ACCESS)
+                self.assertContains(self.client_for("admin").get(url), ACCESS)
+                self.assertEqual(crew.get(url).status_code, 403)
+                self.assertNotContains(crew.get("/"), url)
+
+    def test_home_and_navigation_offer_the_modules_a_person_may_open(self):
+        client = self.client_for("supervisor")
+        page = client.get("/")
+        for title in ("Vehicle maintenance", "Equipment maintenance"):
+            self.assertContains(page, f"Open {title}")
+        self.set_groups(EQUIPMENT_MAINTENANCE, "SUPERVISOR")
+        page = client.get("/")
+        self.assertNotContains(page, HOMES[EQUIPMENT_MAINTENANCE])
+        self.assertContains(page, HOMES[VEHICLE_MAINTENANCE])
+
+    def test_a_full_tab_bar_puts_the_modules_under_more(self):
+        every = frozenset(MODULE_KEYS)
+        with test_agency_modules(every), test_agency_modules(every, agency_id=str(self.org.pk)):
+            nav = navigation.app_navigation(self.admin, "/")
+        self.assertEqual(
+            [tab["key"] for tab in nav["tabs"]],
+            ["home", "inventory", "inspect", "problems", "vehicles"],
+        )
+        self.assertEqual(
+            [item["label"] for item in nav["more"]][:2],
+            ["Vehicle maintenance", "Equipment maintenance"],
+        )
+
+    @requires_full_install
+    def test_pages_follow_every_combination_of_modules(self):
+        """AC-57(3): the pages of a module the agency lacks answer 404, in every combination."""
+        client = self.client_for("admin")
+        for size in range(len(MODULE_KEYS) + 1):
+            for modules in combinations(MODULE_KEYS, size):
+                chosen = frozenset(modules)
+                with (
+                    self.subTest(modules=modules),
+                    test_agency_modules(chosen),
+                    test_agency_modules(chosen, agency_id=str(self.org.pk)),
+                ):
+                    for module, url in HOMES.items():
+                        self.assertEqual(
+                            client.get(url).status_code, 200 if module in chosen else 404
+                        )
+                    page = client.get(ACCESS)
+                    self.assertEqual(page.status_code, 200 if chosen & BOTH else 404)
+                    if chosen & BOTH:
+                        for module in BOTH:
+                            shown = f'name="module" value="{module}"' in page.content.decode()
+                            self.assertEqual(shown, module in chosen)

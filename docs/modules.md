@@ -78,6 +78,33 @@ other module's tables, routes or code: a skipped test proves nothing about the m
 core tests of agency routes (cross-organization isolation, view-as, the troubleshooting pages)
 build Ambulance checks records, so an Inventory-alone run skips them.
 
+## Records several modules share
+
+A shared record stays in the table and the app where it was first built. What changes is who has it
+([issue #805](https://github.com/JustApu/CheckYourAmbulance/issues/805), SPEC 19.0.0 TEN-7, MNT-9,
+MNT-10). `SHARED` in `cya/routing/modules.py` names each kind of shared record with the modules that
+use it; an agency has the mark while it has at least one of them:
+
+| Mark | Modules | Tables |
+|---|---|---|
+| `VEHICLE_RECORDS` | Ambulance checks, Vehicle maintenance, Equipment maintenance | `vehicle`, `vehicle_activity_event` |
+| `METER_READINGS` | Ambulance checks, Vehicle maintenance | `odometer_entry`, `engine_hours_entry` and their corrections |
+| `SUPPLIER_DIRECTORY` | Inventory, Vehicle maintenance, Equipment maintenance | `supplier`, `supplier_event` |
+| `MAINTENANCE` | Vehicle maintenance, Equipment maintenance | the tables of `cya/maintenance/` |
+
+- The module that owns the code still registers the route or action. `SHARED_ROUTES` and
+  `SHARED_ACTIONS` in `cya/routing/modules.py` replace its mark.
+- A command on a shared record sets `cya_module` on its `prepare` function to the mark.
+- Code behind a shared mark must work for an agency without the module that owns it. It asks
+  `agency_modules` or `module_is_subscribed` before it touches anything else of that module, as
+  `cya/operations/vehicles.py` does before it reconciles inspections.
+- A module that later uses a shared record is added to the mark's set. No table moves.
+
+`cya/maintenance/` is core's: both maintenance modules use the same grants, rules and work records
+(MNT-9). `cya/vehicle_maintenance/` and `cya/equipment_maintenance/` hold only what each registers.
+Neither is a separate install. "Alone" for them means an agency that subscribes to that module only,
+in a service that has every app.
+
 ## Manifests and ownership
 
 Each module manifest is a literal `MANIFEST` dictionary at `cya/<key>/manifest.py`. The static

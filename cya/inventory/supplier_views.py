@@ -30,7 +30,12 @@ from cya.inventory.catalog_views import (
     recorded_values,
 )
 from cya.inventory.models import CatalogSupplierItem, Supplier, SupplierEvent
-from cya.routing.modules import INVENTORY, require_module
+from cya.routing.modules import (
+    INVENTORY,
+    SUPPLIER_DIRECTORY,
+    module_is_subscribed,
+    require_module,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +97,7 @@ def _form(post):
 
 
 @never_cache
-@require_module(INVENTORY)
+@require_module(SUPPLIER_DIRECTORY)
 @require_http_methods(["GET", "POST"])
 def supplier_list(request):
     user = request.cya_user
@@ -167,7 +172,7 @@ def supplier_list(request):
 
 
 @never_cache
-@require_module(INVENTORY)
+@require_module(SUPPLIER_DIRECTORY)
 @require_http_methods(["GET", "POST"])
 def supplier_detail(request, supplier_id):
     user = request.cya_user
@@ -233,10 +238,18 @@ def supplier_detail(request, supplier_id):
             .order_by("-sequence"),
             history_offset(request),
         )
-        items = list(
-            CatalogSupplierItem.objects.filter(organization_id=user.organization_id, supplier=row)
-            .select_related("item", "variant")
-            .order_by("-active", "item__name", "variant_key", "id")
+        # Catalog items are Inventory's; the directory is shared (SPEC 19.0.0 MNT-9, issue #805).
+        inventory = module_is_subscribed(INVENTORY)
+        items = (
+            list(
+                CatalogSupplierItem.objects.filter(
+                    organization_id=user.organization_id, supplier=row
+                )
+                .select_related("item", "variant")
+                .order_by("-active", "item__name", "variant_key", "id")
+            )
+            if inventory
+            else []
         )
     except DatabaseError:
         logger.error("supplier history unavailable")
@@ -253,6 +266,7 @@ def supplier_detail(request, supplier_id):
             "events": events,
             **history,
             "items": items,
+            "inventory": inventory,
             "error": error,
             "operation_id": str(uuid.uuid4()),
         },
