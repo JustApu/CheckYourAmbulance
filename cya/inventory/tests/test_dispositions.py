@@ -628,6 +628,17 @@ class DispositionPageTests(DispositionCase):
         self.assertContains(response, "Damaged")
         self.assertContains(response, "History")
 
+    def test_a_saved_ambiguous_item_stays_visible_in_its_draft(self):
+        group = self.stock(2)
+        duplicate = self.create_item(internal_id="GLV-2")
+        draft = self.ddraft([self.dline(1, [self.pick(group, 1)])])
+
+        page = self.call(disposition_detail, disposition_id=draft)
+
+        self.assertContains(page, "current draft item with an ambiguous label")
+        self.assertContains(page, f'name="line-0-item" value="{self.item_id}"')
+        self.assertNotContains(page, f'name="line-0-item" value="{duplicate}"')
+
     def test_history_hides_lines_at_locations_the_viewer_cannot_see(self):
         shelf_item = self.item_id
         self.stock(2)

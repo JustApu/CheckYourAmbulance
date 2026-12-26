@@ -60,7 +60,9 @@ class ItemLabelTests(SimpleTestCase):
         first = item(category="Sterile", alternate_names=["Small glove"])
         second = item(category="Non-sterile", alternate_names=["Utility glove"])
 
-        options, _ambiguous, labels = choice_options([ItemChoice("one", first), ItemChoice("two", second)])
+        options, _ambiguous, labels = choice_options(
+            [ItemChoice("one", first), ItemChoice("two", second)]
+        )
         labels = dict(options) | labels
 
         self.assertIn("category: Sterile", labels["one"])
@@ -95,15 +97,24 @@ class ItemLabelTests(SimpleTestCase):
         self.assertEqual(options, [])
         self.assertTrue(ambiguous)
 
-    def test_ambiguous_saved_choice_is_preserved_only_on_its_existing_row(self):
+    def test_ambiguous_saved_target_is_preserved_without_a_line_id(self):
         lines = [SimpleNamespace(pk=10, item_id=1, variant_id=None)]
-        rows = [{"id": "10", "target": "1"}, {"id": "11", "target": "2"}]
+        rows = [{"target": "1"}, {"target": "2"}]
 
         shown = preserve_ambiguous_draft_choices(rows, lines, {"1": "Exam glove"})
 
         self.assertIn(
             "current draft item with an ambiguous label", shown[0]["preserved_target_label"]
         )
+        self.assertNotIn("preserved_target_label", shown[1])
+
+    def test_ambiguous_variant_target_is_preserved_only_if_already_in_the_draft(self):
+        lines = [{"item_id": "1", "variant_id": "7"}]
+        rows = [{"target": "1/7"}, {"target": "1/8"}]
+
+        shown = preserve_ambiguous_draft_choices(rows, lines, {"1/7": "Exam glove"})
+
+        self.assertIn("preserved_target_label", shown[0])
         self.assertNotIn("preserved_target_label", shown[1])
 
     def test_safe_options_preserve_stable_values_for_distinct_labels(self):

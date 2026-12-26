@@ -931,7 +931,16 @@ class ReceivingPageTests(ReceivingCase):
                 data[f"line-{index}-{field}"] = value
         return data
 
-    def test_a_saved_ambiguous_item_stays_selected_only_on_its_draft_row(self):
+    def test_human_item_labels_need_no_catalog_access(self):
+        self.allow("manage_stock", self.shelf)
+
+        page = self.call(receipt_new, self.supervisor)
+
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Synthetic exam glove")
+        self.assertNotContains(page, "GLV-1")
+
+    def test_a_saved_ambiguous_item_stays_selected_in_its_draft(self):
         self.allow("manage_stock", self.shelf)
         duplicate = self.create_item(internal_id="GLV-2")
         draft = self.create([self.line(self.shelf, 2)])
