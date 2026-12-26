@@ -39,6 +39,9 @@ ERRORS = {
     "inventory_access_bootstrap_failed": (
         "Inventory starting access could not be recorded. No subscription change was made; retry or contact the operator."
     ),
+    "maintenance_access_bootstrap_failed": (
+        "The module's starting access could not be recorded. No subscription change was made; retry or contact the operator."
+    ),
     "unavailable": "The change could not be confirmed. Submit again; it will not be made twice.",
 }
 

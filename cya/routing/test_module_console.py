@@ -17,9 +17,11 @@ from cya.routing import module_changes, names
 from cya.routing.audit import RoutingActor
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import (
+    MODULE_EQUIPMENT_MAINTENANCE,
     MODULE_INVENTORY,
     MODULE_KEYS,
     MODULE_VEHICLE_CHECKS,
+    MODULE_VEHICLE_MAINTENANCE,
     Agency,
     AgencyModuleChange,
     RoutingAuditEvent,
@@ -119,6 +121,57 @@ class ModuleChangeServiceTests(ModuleChangeCase):
                 "backdate_beyond_window",
             },
         )
+
+    def test_a_maintenance_module_starts_with_its_grants_and_a_retry_adds_none(self):
+        from cya.maintenance.models import MaintenanceGrant
+
+        with ALL_AVAILABLE:
+            self.change(MODULE_VEHICLE_MAINTENANCE, True)
+            grants = MaintenanceGrant.objects.filter(organization_id=TEST_AGENCY_ID)
+            self.assertEqual(
+                sorted(grants.values_list("module", "built_in_role").distinct()),
+                [
+                    (MODULE_VEHICLE_MAINTENANCE, "ADMINISTRATOR"),
+                    (MODULE_VEHICLE_MAINTENANCE, "SUPERVISOR"),
+                    (MODULE_VEHICLE_MAINTENANCE, "VEHICLE_OFFICER"),
+                ],
+            )
+            count = grants.count()
+            self.change(MODULE_VEHICLE_MAINTENANCE, False)
+            self.change(MODULE_VEHICLE_MAINTENANCE, True)
+            self.assertEqual(grants.count(), count)
+            self.change(MODULE_EQUIPMENT_MAINTENANCE, True)
+            self.assertEqual(
+                set(grants.values_list("module", flat=True)),
+                {MODULE_VEHICLE_MAINTENANCE, MODULE_EQUIPMENT_MAINTENANCE},
+            )
+
+    @requires_module("inventory")
+    def test_inventory_and_maintenance_may_be_subscribed_in_either_order(self):
+        """MAZ-5: maintenance brings catalog management, and Inventory adds only the rest."""
+        from cya.inventory.facade import InventoryGrant
+
+        grants = InventoryGrant.objects.filter(organization_id=TEST_AGENCY_ID)
+        with ALL_AVAILABLE:
+            self.change(MODULE_EQUIPMENT_MAINTENANCE, True)
+            self.assertEqual(
+                list(grants.values_list("built_in_role", "permission", "effect")),
+                [("ADMINISTRATOR", "catalog", "ALLOW")],
+            )
+            self.change(MODULE_INVENTORY, True)
+            self.assertEqual(grants.count(), 13)
+            self.change(MODULE_VEHICLE_MAINTENANCE, True)
+        self.assertEqual(grants.count(), 13)
+        self.assertEqual(set(grants.values_list("revision", flat=True)), {1})
+
+    def test_no_subscription_is_recorded_when_the_starting_grants_fail(self):
+        with (
+            ALL_AVAILABLE,
+            mock.patch(
+                "cya.maintenance.bootstrap.bootstrap_maintenance_access", side_effect=OSError
+            ),
+        ):
+            self.refused("maintenance_access_bootstrap_failed", MODULE_VEHICLE_MAINTENANCE, True)
 
     def test_ending_keeps_another_module_and_the_latest_change_decides(self):
         with ALL_AVAILABLE:

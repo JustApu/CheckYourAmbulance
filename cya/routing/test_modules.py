@@ -23,7 +23,7 @@ from django.urls import URLPattern, URLResolver, get_resolver
 from cya.authorization import policy
 from cya.authorization.policy import POLICY, ROW_PARTS, permitted
 from cya.core import audit_commands
-from cya.routing import modules, provisioning
+from cya.routing import modules, provisioning, registries
 from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS, no_agency, use_agency
 from cya.routing.models import (
@@ -157,6 +157,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
             modules.VEHICLE_CHECKS_ACTIONS,
             modules.INVENTORY_ACTIONS,
             modules.BOTH_ACTIONS,
+            frozenset(modules.SHARED_ACTIONS),
         )
         self.assertEqual(set().union(*groups), set(POLICY) | set(ROW_PARTS))
         self.assertEqual(sum(len(group) for group in groups), len(POLICY) + len(ROW_PARTS))
@@ -322,6 +323,7 @@ class SharedRecordMarkTests(SimpleTestCase):
         modules.VEHICLE_RECORDS: {"vehicle_checks", "vehicle_maintenance", "equipment_maintenance"},
         modules.METER_READINGS: {"vehicle_checks", "vehicle_maintenance"},
         modules.SUPPLIER_DIRECTORY: {"inventory", "vehicle_maintenance", "equipment_maintenance"},
+        modules.MAINTENANCE: {"vehicle_maintenance", "equipment_maintenance"},
     }
 
     def test_every_combination_of_modules(self):
@@ -344,6 +346,20 @@ class SharedRecordMarkTests(SimpleTestCase):
                 self.assertNotIn(mark, provisioning.SUBSCRIBABLE_MODULES)
                 # A subscription named like the mark gives nothing.
                 self.assertFalse(modules.has_module({mark}, mark))
+
+    @requires_full_install
+    def test_shared_routes_and_actions_are_registered_and_marked_once(self):
+        registered = registries.merged_set("ROUTES")
+        for name, mark in modules.SHARED_ROUTES.items():
+            with self.subTest(route=name):
+                self.assertIn(name, registered)
+                self.assertEqual(modules.route_module(name), mark)
+        for action, mark in modules.SHARED_ACTIONS.items():
+            with self.subTest(action=action):
+                self.assertEqual(modules.action_module(action), mark)
+        self.assertLessEqual(
+            {*modules.SHARED_ROUTES.values(), *modules.SHARED_ACTIONS.values()}, set(modules.SHARED)
+        )
 
     def test_a_shared_notification_follows_the_mark(self):
         event = "synthetic.shared"

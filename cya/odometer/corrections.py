@@ -16,8 +16,9 @@ from cya.checks.commands import (
     _self_invalidation_forbidden,
 )
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
-from cya.odometer.commands import _reading, anomaly, next_reading, previous_reading, threshold_for
+from cya.odometer.commands import _reading
 from cya.odometer.models import EngineHoursEntry, OdometerEntry, ReadingEvent
+from cya.odometer.readings import anomaly, next_reading, previous_reading, threshold_for
 
 CORRECTION_COMMAND = "READING_CORRECTION"
 INVALIDATION_COMMAND = "READING_INVALIDATION"

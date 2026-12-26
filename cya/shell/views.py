@@ -59,6 +59,12 @@ ADMINISTRATION_LINKS = (
         None,
     ),
     (
+        "maintenance-access",
+        "Maintenance permissions",
+        "choose what each role may see and do in Vehicle and Equipment maintenance.",
+        None,
+    ),
+    (
         "administration-accounts",
         "Accounts",
         "add or import accounts on the agency's domains, and turn auto-enrollment on or off.",
@@ -170,7 +176,7 @@ ADMINISTRATION_GROUPS = (
         "people",
         "People",
         "Who can sign in, and who can do what.",
-        ("administration-accounts", "administration-roles"),
+        ("administration-accounts", "administration-roles", "maintenance-access"),
     ),
     (
         "vehicles",

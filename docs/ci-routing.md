@@ -359,6 +359,25 @@ Findings from the first PR, kept because they affect how to open such a PR:
 - Pushing to a PR that was already marked ready failed `handoff-guard` (run 51247719455). Return
   the PR to draft before pushing, post the owner check for the exact head, then mark it ready.
 
+### The maintenance modules
+
+Vehicle maintenance and Equipment maintenance (issue #806) have lanes like the other modules. Both
+lanes include `cya.maintenance`, the core-owned code they share, so a change to that code is a core
+change and runs the full suite. Their module-alone run keeps every app installed, because the
+vehicle, reading, supplier and asset tables they use belong to other apps (issue #805); it
+subscribes the test agency to that module only.
+
+| Modules the agency has | Where it is tested |
+|---|---|
+| Vehicle maintenance only | `CYA_SCOPED_MODULE=vehicle_maintenance` with that lane's labels |
+| Equipment maintenance only | `CYA_SCOPED_MODULE=equipment_maintenance` with that lane's labels |
+| Both; each with Ambulance checks; each with Inventory; every other combination | the lanes with every app: `cya.maintenance` tests its pages in all 16 combinations of the four modules, and `cya.routing.test_modules` tests every mark in them |
+| Ambulance checks only, Inventory only | their own module-alone runs, unchanged |
+
+A host run before a merge that touches this code covers each module alone and the full suite.
+Tests of a feature that behaves differently with another module choose the agency's modules with
+`test_agency_modules`, so one full run covers those combinations.
+
 ### Module-scoped host checks
 
 `tools/host_check_plan.py` is advisory: it prints a checklist from the same path list and runs

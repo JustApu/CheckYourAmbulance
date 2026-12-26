@@ -30,6 +30,10 @@ from cya.inventory.models import (
     SupplierEvent,
     SupplierQuote,
 )
+from cya.routing.modules import SUPPLIER_DIRECTORY
+
+# The directory itself; an item's suppliers and prices stay Inventory's (CAT-8).
+DIRECTORY_COMMANDS = frozenset({"SUPPLIER_CREATE", "SUPPLIER_UPDATE", "SUPPLIER_SET_ACTIVE"})
 
 FIELDS = {
     # field: (limit, multi-line)
@@ -110,6 +114,9 @@ def _require_catalog(actor, context):
 
 def _run(context, command_type, request, build):
     canonical_id(context["actor_id"])
+    if command_type in DIRECTORY_COMMANDS:
+        # Both maintenance modules use the directory too (SPEC 19.0.0 MNT-9, issue #805).
+        build.cya_module = SUPPLIER_DIRECTORY
     return run_command(
         organization_id=context["organization_id"],
         operation_id=context["operation_id"],

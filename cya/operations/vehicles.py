@@ -24,6 +24,7 @@ from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
 from cya.kits import definitions
 from cya.kits import keys as key_rules
 from cya.operations.models import VehicleActivityEvent
+from cya.routing.modules import VEHICLE_CHECKS, VEHICLE_RECORDS, agency_modules
 from tools.command_identity import worker_operation_id
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,9 @@ def _locked(organization_id, vehicle_id):
 
 def _run(context, command_type, request, build, *, lock_organization=False, action=ACTION):
     canonical_id(context["actor_id"])
+    if action == ACTION:
+        # Vehicles are shared with Vehicle maintenance (SPEC 19.0.0 MNT-9, issue #805).
+        build.cya_module = VEHICLE_RECORDS
     return run_command(
         organization_id=context["organization_id"],
         operation_id=context["operation_id"],
@@ -213,15 +217,16 @@ def set_vehicle_active(*, vehicle_id, active, **context):
                 from cya.operations.assignments import end_assignments_for_deactivation
 
                 end_assignments_for_deactivation(vehicle_id, receipt, current)
-            # Owed obligations change: open screens refresh (delivered only if this commits).
-            from cya.live_updates.publish import publish_vehicle_update
+            if owes_inspections(org):
+                # Owed obligations change: open screens refresh (delivered only if this commits).
+                from cya.live_updates.publish import publish_vehicle_update
 
-            publish_vehicle_update(
-                organization_id=org,
-                vehicle_id=vehicle_id,
-                event_id=event_id,
-                kind="obligations.changed",
-            )
+                publish_vehicle_update(
+                    organization_id=org,
+                    vehicle_id=vehicle_id,
+                    event_id=event_id,
+                    kind="obligations.changed",
+                )
 
         body = {
             "code": ACTIVE_COMMAND,
@@ -232,12 +237,17 @@ def set_vehicle_active(*, vehicle_id, active, **context):
         return _plan(org, body, apply, prior={"vehicle_id": vehicle_id, "active": vehicle.active})
 
     result = _run(context, ACTIVE_COMMAND, {"vehicle_id": vehicle_id, "active": active}, build)
-    if not result.replayed:
+    if not result.replayed and owes_inspections(org):
         # Obligations reconcile after commit, as for bindings (a deactivated vehicle generates
         # nothing new; a reactivated one is generated from now on). A unit that fails is
         # logged, as binding and kit commands do; the scheduled run repairs it.
         _reconcile_after(org, vehicle_id)
     return result
+
+
+def owes_inspections(organization_id):
+    """Whether the agency's vehicles owe inspections: it has Ambulance checks (TEN-7)."""
+    return VEHICLE_CHECKS in agency_modules(organization_id)
 
 
 def _reconcile_after(organization_id, vehicle_id):

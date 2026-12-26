@@ -1,0 +1,12 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if vehicles %}
+<p>No maintenance is set up yet. Start with the agency's vehicles.</p>
+{% if can_manage_vehicles %}<p><a class="button primary" href="{% url 'vehicle-admin-list' %}">Add or check vehicles</a></p>
+{% else %}<p>A Supervisor or an Administrator adds vehicles.</p>{% endif %}
+{% else %}
+<p>No equipment maintenance is set up yet. Start with who may use it.</p>
+{% if not can_manage_access %}<p>An Administrator chooses what each role may do.</p>{% endif %}
+{% endif %}
+{% if can_manage_access %}<p><a class="button{% if not vehicles %} primary{% endif %}" href="{% url 'maintenance-access' %}">Choose who may do what</a></p>{% endif %}
+{% endblock %}

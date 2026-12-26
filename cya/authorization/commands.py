@@ -41,6 +41,19 @@ def _guards_root_access():
     return apps.is_installed("cya.inventory")
 
 
+def _maintenance_roles(user):
+    from cya.maintenance.access import role_ids
+
+    return set(role_ids(user))
+
+
+def _refuse_losing_maintenance(organization_id, **change):
+    from cya.maintenance.access import leaves_no_full_holder
+
+    if leaves_no_full_holder(organization_id, **change):
+        raise CommandRefused("LAST_MAINTENANCE_ACCESS")
+
+
 def _role_codes(state):
     codes = {"CREW" if role == Role.EMT else role.value for role in state.grants}
     return sorted(codes, key=SELECTABLE_ROLES.index)
@@ -155,6 +168,14 @@ def _execute(
                 )
             if removes_last_manager:
                 raise CommandRefused("LAST_ROOT_ACCESS_MANAGER")
+        if target.active:
+            # SPEC 19.0.0 MAZ-3: someone keeps every group of each maintenance module.
+            if intent.get("active") is False:
+                _refuse_losing_maintenance(organization_id, excluded_user_ids={target_id})
+            elif change is not None and change.action == "REVOKE":
+                roles_after = _maintenance_roles(target)
+                roles_after.discard("CREW" if change.role == Role.EMT else change.role.value)
+                _refuse_losing_maintenance(organization_id, role_overrides={target_id: roles_after})
 
         def apply(receipt, current_actor):
             if change is not None:
@@ -288,6 +309,11 @@ def change_roles(
                 role_overrides={target_id: target_roles},
             ):
                 raise CommandRefused("LAST_ROOT_ACCESS_MANAGER")
+        if removed:
+            roles_after = _maintenance_roles(target)
+            roles_after.difference_update(SELECTABLE_ROLES)
+            roles_after.update(after)
+            _refuse_losing_maintenance(organization_id, role_overrides={target_id: roles_after})
 
         def apply(receipt, current_actor):
             for change in changes:

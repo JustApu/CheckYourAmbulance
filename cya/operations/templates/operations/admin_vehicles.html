@@ -14,16 +14,16 @@
 {% if vehicles %}
 <div class="table-scroll" role="region" aria-label="Vehicles" tabindex="0">
 <table aria-label="Vehicles" data-sortable data-filter-label="Filter this list">
-  <thead><tr><th scope="col">Vehicle</th><th scope="col">Number</th><th scope="col">VIN</th><th scope="col">Active</th><th scope="col">Operational status</th></tr></thead>
+  <thead><tr><th scope="col">Vehicle</th><th scope="col">Number</th><th scope="col">VIN</th><th scope="col">Active</th>{% if checks %}<th scope="col">Operational status</th>{% endif %}</tr></thead>
   <tbody>
   {% for v in vehicles %}
-    <tr><td><a href="{% url 'vehicle-admin' v.id %}">{{ v.display_name }}</a></td><td>{{ v.number|default:"" }}</td><td>{{ v.key|default:"Not set" }}</td><td>{% if v.active %}Active{% else %}Inactive{% endif %}</td><td>{{ v.status_label }}</td></tr>
+    <tr><td><a href="{% url 'vehicle-admin' v.id %}">{{ v.display_name }}</a></td><td>{{ v.number|default:"" }}</td><td>{{ v.key|default:"Not set" }}</td><td>{% if v.active %}Active{% else %}Inactive{% endif %}</td>{% if checks %}<td>{{ v.status_label }}</td>{% endif %}</tr>
   {% endfor %}
   </tbody>
 </table>
 </div>
-<p>Active means the vehicle owes routine inspections. Operational status (in, limited or out of service) is set separately by a supervisor.</p>
-{% if vehicles|length == list_limit %}<p>Showing the first {{ list_limit }} vehicles. Search to narrow the list.</p>{% endif %}
+{% if checks %}<p>Active means the vehicle owes routine inspections. Operational status (in, limited or out of service) is set separately by a supervisor.</p>
+{% endif %}{% if vehicles|length == list_limit %}<p>Showing the first {{ list_limit }} vehicles. Search to narrow the list.</p>{% endif %}
 {% elif query %}
 <p>No vehicle matches “{{ query }}”.</p>
 {% else %}

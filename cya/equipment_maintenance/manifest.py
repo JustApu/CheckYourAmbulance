@@ -4,7 +4,8 @@ MANIFEST = {
     # The INSTALLED_APPS entries that are this module (cya.testing.scoped_settings).
     "install": ("cya.equipment_maintenance.apps.EquipmentMaintenanceConfig",),
     "tests": ("cya.equipment_maintenance",),
-    "core_tests": (),
+    # Grants, rules and work of both modules are core's (cya/maintenance/).
+    "core_tests": ("cya.maintenance",),
     "shards": 1,
     "documents": (),
     "ui": {

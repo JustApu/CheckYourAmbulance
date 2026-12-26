@@ -24,7 +24,12 @@ from cya.routing.models import (
     RoutingAuditEvent,
     SystemAdministrator,
 )
-from cya.routing.modules import INVENTORY, subscribed_modules
+from cya.routing.modules import (
+    EQUIPMENT_MAINTENANCE,
+    INVENTORY,
+    VEHICLE_MAINTENANCE,
+    subscribed_modules,
+)
 from cya.routing.provisioning import SUBSCRIBABLE_MODULES
 
 MAX_REASON = MODULE_REASON_MAX
@@ -70,13 +75,29 @@ def _check_request(module, subscribed, reason):
         raise ModuleChangeRefused("module_not_available")
 
 
+def _starting_grants(module, agency_id):
+    """The grants a module starts with, in the agency's database. Each is recorded once."""
+    from cya.authorization.inventory_bootstrap import (
+        bootstrap_inventory_access,
+        bootstrap_supplier_access,
+    )
+
+    if module == INVENTORY:
+        bootstrap_inventory_access(agency_id)
+    else:
+        from cya.maintenance.bootstrap import bootstrap_maintenance_access
+
+        bootstrap_maintenance_access(agency_id, module)
+        bootstrap_supplier_access(agency_id)
+
+
 def change_module(*, agency_id, module, subscribed, reason, actor, operation_id):
     """Subscribe the agency to the module (subscribed=True) or end it (False). Returns
     ModuleChange; raises ModuleChangeRefused with its reason code."""
     _check_request(module, subscribed, reason)
     reason = reason.strip()
-    if module == INVENTORY and subscribed:
-        # IAZ-7 grants live in the tenant DB while subscription history lives in routing.
+    if module in (INVENTORY, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE) and subscribed:
+        # IAZ-7 and MAZ-2 grants live in the tenant DB while subscription history lives in routing.
         # Commit the idempotent grants first, with no routing transaction held; if the later
         # routing write fails, the extra grants remain harmless and a retry replays this receipt.
         with transaction.atomic(using=ROUTING_ALIAS):
@@ -109,14 +130,16 @@ def change_module(*, agency_id, module, subscribed, reason, actor, operation_id)
             pass
         try:
             if not skip_bootstrap_for_conflict:
-                from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
-
                 with use_agency(str(bootstrap_agency.pk), bootstrap_agency.database_name):
-                    bootstrap_inventory_access(str(bootstrap_agency.pk))
+                    _starting_grants(module, str(bootstrap_agency.pk))
         except Exception:
             # The tenant command has already recorded a sanitized failure when it reached its
             # audit boundary. Do not disclose database details to the system-administrator UI.
-            raise ModuleChangeRefused("inventory_access_bootstrap_failed") from None
+            raise ModuleChangeRefused(
+                "inventory_access_bootstrap_failed"
+                if module == INVENTORY
+                else "maintenance_access_bootstrap_failed"
+            ) from None
     with transaction.atomic(using=ROUTING_ALIAS):
         _check_actor(actor)
         # One change at a time per agency: the "at least one" check reads the current modules.

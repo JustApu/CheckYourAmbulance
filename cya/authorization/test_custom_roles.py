@@ -40,6 +40,26 @@ class CustomRoleCommandTests(InventoryAuditCleanup, AgencyCase):
                 **ids(),
             )
 
+    def test_a_later_maintenance_module_does_not_undo_a_removed_grant(self):
+        """SPEC 19.0.0 MAZ-5: its starting catalog grant is only for a role that never had one."""
+        from cya.authorization.inventory_bootstrap import bootstrap_supplier_access
+        from cya.inventory.facade import InventoryGrant
+
+        self.run_role_command(
+            set_inventory_grant,
+            built_in_role="ADMINISTRATOR",
+            permission="catalog",
+            location_id=None,
+            effect="NONE",
+        )
+        bootstrap_supplier_access(str(self.org.pk))
+        latest = (
+            InventoryGrant.objects.filter(built_in_role="ADMINISTRATOR", permission="catalog")
+            .order_by("-revision")
+            .first()
+        )
+        self.assertEqual((latest.effect, latest.revision), ("NONE", 2))
+
     def test_custom_role_lifecycle_and_membership_keep_receipt_history(self):
         created = self.run_role_command(create_custom_role, name="Inventory readers")
         role_id = created.body["custom_role_id"]

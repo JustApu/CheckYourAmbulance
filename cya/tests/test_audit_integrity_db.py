@@ -270,6 +270,7 @@ class AuditIntegrityTests(TestCase):
     # Listing one here is a deliberate act: an undeclared addition or reclassification fails.
     AFTER_BASELINE = {
         "A": {
+            "maintenance_grant",  # issue #806: maintenance permission revisions
             "custom_role_event",  # issue #579: custom-role identity history
             "custom_role_assignment",  # issue #579: receipt-linked user membership history
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
@@ -484,6 +485,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "paper_entry_performer",
                         "paper_entry_kit_version",
                         "paper_entry_invalidation_event",
+                        "maintenance_grant",
                         "custom_role_event",
                         "custom_role_assignment",
                     }
@@ -618,6 +620,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "paper_entry_performer",
                     "paper_entry_kit_version",
                     "paper_entry_invalidation_event",
+                    "maintenance_grant",
                     "custom_role_event",
                     "custom_role_assignment",
                 }

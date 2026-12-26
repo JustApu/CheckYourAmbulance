@@ -47,6 +47,12 @@ SAVED = {
     "reactivated": "Vehicle reactivated. Routine inspections are owed again from now on.",
     "duplicated": ("Vehicle duplicated. The copy is inactive; its configuration is a draft."),
 }
+# Without Ambulance checks a vehicle owes no inspection to speak of (issue #805).
+SAVED_WITHOUT_CHECKS = {
+    **SAVED,
+    "deactivated": "Vehicle deactivated.",
+    "reactivated": "Vehicle reactivated.",
+}
 EXPECTED = (vehicle_rules.VehicleError, KeyRuleError, ValueError)
 # The vehicle's other configuration pages, each shown only to those who may open it.
 CONFIGURATION_LINKS = (
@@ -127,6 +133,7 @@ def _list_page(request, user, *, status=200, errors=None, form=None):
         "create_operation_id": admin_pages.new_operation_id(),
         "errors": errors or [],
         "form": form or {},
+        "checks": vehicle_rules.owes_inspections(str(user.organization_id)),
     }
     return render(request, "operations/admin_vehicles.html", context, status=status)
 
@@ -205,6 +212,7 @@ def _vehicle_page(
     request, user, roles, vehicle, *, status=200, errors=None, changing=None, edit=None
 ):
     code = _statuses(str(user.organization_id), [vehicle.pk]).get(str(vehicle.pk))
+    checks = vehicle_rules.owes_inspections(str(user.organization_id))
     context = {
         "title": f"Vehicle: {vehicle.display_name}",
         "vehicle": vehicle,
@@ -223,7 +231,8 @@ def _vehicle_page(
             if _can(user, roles, action)
         ],
         "errors": errors or [],
-        "saved": SAVED.get(request.GET.get("saved", "")),
+        "checks": checks,
+        "saved": (SAVED if checks else SAVED_WITHOUT_CHECKS).get(request.GET.get("saved", "")),
     }
     return render(request, "operations/admin_vehicle.html", context, status=status)
 

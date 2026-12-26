@@ -173,6 +173,7 @@ CORE_LANE = (
     "cya.authorization",
     "cya.core",
     "cya.live_updates",
+    "cya.maintenance",
     "cya.notifications",
     "cya.routing",
     "cya.shell",

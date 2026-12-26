@@ -23,6 +23,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "command_receipt",
                     "audit_event",
                     "role_grant",
+                    "maintenance_grant",
                     "custom_role_event",
                     "custom_role_assignment",
                     "checklist_publication",

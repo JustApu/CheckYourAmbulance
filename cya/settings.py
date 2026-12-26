@@ -74,6 +74,8 @@ INSTALLED_APPS = [
     "cya.core",
     "cya.authorization",
     "cya.accounts",
+    # Grants, rules and work of both maintenance modules (SPEC 19.0.0 TEN-7, issue #806).
+    "cya.maintenance",
     "cya.checklists",
     "cya.schedules",
     "cya.conditions",

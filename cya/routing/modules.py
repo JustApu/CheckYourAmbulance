@@ -53,14 +53,30 @@ COMBINED = MappingProxyType({BOTH: frozenset({INVENTORY, VEHICLE_CHECKS})})
 VEHICLE_RECORDS = "vehicle-records"
 METER_READINGS = "meter-readings"
 SUPPLIER_DIRECTORY = "supplier-directory"
+# What both maintenance modules use: the core-owned pages and records of cya.maintenance.
+MAINTENANCE = "maintenance"
 SHARED = MappingProxyType(
     {
         VEHICLE_RECORDS: frozenset({VEHICLE_CHECKS, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
         METER_READINGS: frozenset({VEHICLE_CHECKS, VEHICLE_MAINTENANCE}),
         SUPPLIER_DIRECTORY: frozenset({INVENTORY, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
+        MAINTENANCE: frozenset({VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
     }
 )
 MARKS = frozenset({CORE, *MODULE_KEYS, *COMBINED, *SHARED})
+
+# What a module's own code provides and other modules use too (SPEC 19.0.0 MNT-9, issue #805). The
+# module still registers the route or action; the mark here decides who has it.
+SHARED_ROUTES = MappingProxyType(
+    {
+        "vehicle-admin-list": VEHICLE_RECORDS,
+        "vehicle-admin": VEHICLE_RECORDS,
+        "inventory-suppliers": SUPPLIER_DIRECTORY,
+        "inventory-supplier": SUPPLIER_DIRECTORY,
+        "maintenance-access": MAINTENANCE,
+    }
+)
+SHARED_ACTIONS = MappingProxyType({"manage_vehicles": VEHICLE_RECORDS})
 
 # Routes (URL names, and the one WebSocket route). The system-administration console and the
 # contact intake and the in-app contact form are core: they belong to no agency.
@@ -86,6 +102,7 @@ CORE_ROUTES = frozenset(
         "api-notification-recipient-targets",
         "api-notification-failures",
         "expiry-warning-settings",
+        "maintenance-access",
         "my-notifications",
         "sign-in-status",
         "sign-out",
@@ -252,7 +269,6 @@ VEHICLE_CHECKS_ACTIONS = frozenset(
         "export_configuration",
         "set_configuration_keys",
         "manage_vehicle_positions",
-        "manage_vehicles",
         "bind_unbind_template",
         "duplicate_configuration",
         "configure_deficiency_categories_severities",
@@ -273,6 +289,8 @@ COMMAND_APPS = MappingProxyType(
         "cya.accounts": CORE,
         "cya.authorization": CORE,
         "cya.core": CORE,
+        # A command on one subject names that module itself (MNT-9).
+        "cya.maintenance": MAINTENANCE,
         "cya.notifications": CORE,
         "cya.routing": CORE,
         "cya.attention": VEHICLE_CHECKS,
@@ -332,11 +350,11 @@ def _route_marks():
         for name in names:
             if name in marks:
                 raise ValueError(f"route {name} has two module marks")
-            marks[name] = module
+            marks[name] = SHARED_ROUTES.get(name, module)
     for name, module in registries.merged_set("ROUTES").items():
         if name in marks:
             raise ValueError(f"route {name} has two module marks")
-        marks[name] = module
+        marks[name] = SHARED_ROUTES.get(name, module)
     return MappingProxyType(marks)
 
 
@@ -352,6 +370,8 @@ def action_module(action):
     """The module of a §3.3 action, or None when it is unmarked (permitted() then denies)."""
     if action in CORE_ACTIONS:
         return CORE
+    if action in SHARED_ACTIONS:
+        return SHARED_ACTIONS[action]
     if action in INVENTORY_ACTIONS:
         return INVENTORY
     if action in VEHICLE_CHECKS_ACTIONS:

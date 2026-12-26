@@ -6,9 +6,9 @@ from cya.checks.commands import CheckError, SelfInvalidationForbidden
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.obligations.state import State
-from cya.odometer.commands import previous_reading
 from cya.odometer.corrections import correct_reading, invalidate_reading
 from cya.odometer.models import EngineHoursEntry, OdometerEntry, ReadingEvent
+from cya.odometer.readings import previous_reading
 from cya.odometer.state import get_vehicle_odometer_states_as_of
 from cya.odometer.tests.support import OdometerCase
 

@@ -418,6 +418,7 @@ class RoutingAuditCleanup:
                         for table in (
                             # The inventory module lists its own tables (issue #692).
                             *TEST_TRUNCATE_TABLES,
+                            "maintenance_grant",
                             "custom_role_assignment",
                             "custom_role_event",
                             "custom_role",

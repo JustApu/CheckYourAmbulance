@@ -19,8 +19,6 @@ import re
 from datetime import UTC, timedelta
 from decimal import Decimal
 
-from django.db.models import Q
-from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
@@ -43,13 +41,18 @@ from cya.checks.commands import (
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
 from cya.obligations.queries import odometer_obligations
 from cya.odometer.models import (
-    DEFAULT_MAX_INCREASE,
     UNITS,
     EngineHoursEntry,
     OdometerEntry,
     OdometerObligationLink,
     OdometerThreshold,
     ReadingEvent,
+)
+from cya.odometer.readings import (
+    against_next,
+    anomaly,
+    neighbours,
+    threshold_for,
 )
 
 # Odometer readings are recorded like a check (an item of kind VEHICLE_READING, SPEC 4.4) and any
@@ -140,90 +143,6 @@ def _authorize(organization_id, actor_id, action, paper_batch_id=None):
             return actor
 
     return authorize
-
-
-def sequence_key(root):
-    """A root reading's place in its vehicle's sequence (SPEC 8.0.0 ODO-6, LATE-5).
-
-    (qualifying instant, recorded instant, id): a paper reading sits at its performance instant,
-    a live one at its recorded instant, as before.
-    """
-    return (root.performed_at or root.recorded_at, root.recorded_at, str(root.pk))
-
-
-def _effective_tips(model, organization_id, vehicle_id):
-    root_field = "root_odometer_id" if model is OdometerEntry else "root_hours_id"
-    invalidated = ReadingEvent.objects.filter(
-        organization_id=organization_id,
-        event_type="INVALIDATION",
-        **{f"{root_field}__isnull": False},
-    ).values(root_field)
-    superseded = model.objects.filter(
-        organization_id=organization_id, predecessor_entry__isnull=False
-    ).values("predecessor_entry_id")
-    return (
-        model.objects.filter(organization_id=organization_id, vehicle_id=vehicle_id)
-        .exclude(root_entry_id__in=invalidated)
-        .exclude(pk__in=superseded)
-        .annotate(seq_at=Coalesce("root_entry__performed_at", "root_entry__recorded_at"))
-    )
-
-
-def _relative(key, before):
-    at, recorded, pk = key
-    if before:
-        return (
-            Q(seq_at__lt=at)
-            | Q(seq_at=at, root_entry__recorded_at__lt=recorded)
-            | Q(seq_at=at, root_entry__recorded_at=recorded, root_entry_id__lt=pk)
-        )
-    return (
-        Q(seq_at__gt=at)
-        | Q(seq_at=at, root_entry__recorded_at__gt=recorded)
-        | Q(seq_at=at, root_entry__recorded_at=recorded, root_entry_id__gt=pk)
-    )
-
-
-def previous_reading(model, organization_id, vehicle_id, *, before_root=None, before=None):
-    """The newest effective reading in sequence order, optionally before one root or key.
-
-    Corrections are recorded later than the reading they replace, but do not move that reading's
-    place in the odometer sequence: order by the root's sequence_key, not the current chain
-    tip's timestamp.
-    """
-    rows = _effective_tips(model, organization_id, vehicle_id)
-    key = sequence_key(before_root) if before_root is not None else before
-    if key is not None:
-        rows = rows.filter(_relative(key, before=True))
-    return rows.order_by("-seq_at", "-root_entry__recorded_at", "-root_entry_id").first()
-
-
-def next_reading(model, organization_id, vehicle_id, *, after_root=None, after=None):
-    """The oldest effective reading in sequence order strictly after one root or key."""
-    key = sequence_key(after_root) if after_root is not None else after
-    rows = _effective_tips(model, organization_id, vehicle_id).filter(_relative(key, before=False))
-    return rows.order_by("seq_at", "root_entry__recorded_at", "root_entry_id").first()
-
-
-def threshold_for(organization_id, unit):
-    """The latest administrator-set revision for the unit, else the default (ODO-3, OQ-55)."""
-    latest = (
-        OdometerThreshold.objects.filter(organization_id=organization_id, unit=unit)
-        .order_by("-revision")
-        .first()
-    )
-    return latest.max_increase if latest else Decimal(DEFAULT_MAX_INCREASE[unit])
-
-
-def anomaly(value, prior, limit):
-    """LOWER, JUMP or None for a reading against the previous one (limit None: no jump rule)."""
-    if prior is None:
-        return None
-    if value < prior.value:
-        return "LOWER"
-    if limit is not None and value - prior.value > limit:
-        return "JUMP"
-    return None
 
 
 def _obligation_to_satisfy(organization_id, vehicle_id, now, at=None):
@@ -353,7 +272,9 @@ def record_odometer(
         entry_id = new_id()
         hours_id = new_id() if shape["engine_hours"] is not None else None
         at = paper.performed_at if paper else None
-        prior, following = _neighbours(OdometerEntry, organization_id, shape, at, now, entry_id)
+        prior, following = neighbours(
+            OdometerEntry, organization_id, shape["vehicle_id"], at, now, entry_id
+        )
         for neighbour in (prior, following):
             if neighbour is not None and neighbour.unit != shape["unit"]:
                 raise CheckError(
@@ -362,17 +283,17 @@ def record_odometer(
                     path="unit",
                 )
         limit = threshold_for(organization_id, shape["unit"])
-        kind = anomaly(shape["value"], prior, limit) or _against_next(
+        kind = anomaly(shape["value"], prior, limit) or against_next(
             shape["value"], following, limit
         )
         confirmed = _confirmation(kind, shape, "value")
         prior_hours = None
         hours_confirmed = False
         if shape["engine_hours"] is not None:
-            prior_hours, next_hours = _neighbours(
-                EngineHoursEntry, organization_id, shape, at, now, hours_id
+            prior_hours, next_hours = neighbours(
+                EngineHoursEntry, organization_id, shape["vehicle_id"], at, now, hours_id
             )
-            hours_kind = anomaly(shape["engine_hours"], prior_hours, None) or _against_next(
+            hours_kind = anomaly(shape["engine_hours"], prior_hours, None) or against_next(
                 shape["engine_hours"], next_hours, None
             )
             hours_confirmed = _confirmation(hours_kind, shape, "engine_hours")
@@ -491,32 +412,6 @@ def record_odometer(
         authorize=_authorize(organization_id, actor_id, RECORD_ACTION, batch_id),
         prepare=build,
     )
-
-
-def _neighbours(model, organization_id, shape, at, now, new_root_id):
-    """(previous, next) effective readings around a new reading's place in the sequence.
-
-    A live reading's place is now, after every reading, so it has no next one and its previous
-    one is the vehicle's latest, as before. A paper reading's place is its performance instant.
-    """
-    if at is None:
-        return previous_reading(model, organization_id, shape["vehicle_id"]), None
-    key = (at, now, new_root_id)
-    return (
-        previous_reading(model, organization_id, shape["vehicle_id"], before=key),
-        next_reading(model, organization_id, shape["vehicle_id"], after=key),
-    )
-
-
-def _against_next(value, following, limit):
-    """ODO-6: a paper reading is anomalous above the next reading, or far below it (odometer)."""
-    if following is None:
-        return None
-    if value > following.value:
-        return "HIGHER_THAN_NEXT"
-    if limit is not None and following.value - value > limit:
-        return "FAR_BELOW_NEXT"
-    return None
 
 
 def set_odometer_threshold(
