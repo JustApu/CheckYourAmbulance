@@ -727,7 +727,36 @@ __all__ = ('ChecklistCase',)
             "cya/inventory/tests/test_x.py",
             "from cya.checklists.testing import ChecklistCase\n",
         )
-        failures = self.module_failures(source, path=path)
+        # Create the testing modules
+        write(self.root, "cya/checklists/__init__.py")
+        write(self.root, "cya/checklists/testing.py", "from cya.checklists.tests.support import ChecklistCase\n__all__ = ('ChecklistCase',)\n")
+        write(self.root, "cya/checklists/tests/__init__.py")
+        write(self.root, "cya/checklists/tests/support.py", """
+from cya.testing.agency_case import AgencyCase
+class ChecklistCase(AgencyCase):
+    pass
+""")
+        write(self.root, "cya/vehicle_checks/__init__.py")
+        write(self.root, "cya/vehicle_checks/facade.py")
+        write(self.root, "cya/vehicle_checks/registry.py", "ROUTES = ()\n")
+        write(self.root, "cya/vehicle_checks/stock.py")
+        # Create manifests with testing modules in paths
+        owners = {
+            "core": ("cya/",),
+            "shared": ("cya/deficiencies/photo_purge.py",),
+            "inventory": ("cya/inventory/",),
+            "vehicle_checks": ("cya/vehicle_checks/", "cya/checklists/", "cya/checklists/testing.py"),
+        }
+        manifests = [
+            {
+                "key": "inventory",
+                "uses": {"vehicle_checks": ()},
+                "integration_tests": (),
+            },
+            {"key": "vehicle_checks", "uses": {}, "integration_tests": ()},
+        ]
+        edges = scan_edges(self.root, owners)
+        failures = check_edges(edges, owners, manifests)
         self.assertEqual(failures, ())
 
     def test_a_module_test_imports_from_private_tests_are_rejected(self):
