@@ -231,7 +231,7 @@ def build(user, filters, *, today=None, access=None):
     if filters.availability in ("usable", "unusable"):
         rows = _judged(user, rows, today, filters.availability)
 
-    if filters.view == "location" and filters.availability != "none":
+    if filters.view == "location" and filters.availability not in ("none", "all"):
         return _by_location(user, filters, rows, today, access)
     return _by_category(user, filters, rows, items, today, access)
 

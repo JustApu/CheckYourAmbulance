@@ -93,6 +93,10 @@ def stock_list(request):
             ).first()
             if item is None:
                 filters = replace(filters, item="")
+        # An item without stock has no location to be listed under.
+        by_category_only = filters.view == "location" and filters.availability in ("none", "all")
+        if by_category_only:
+            filters = replace(filters, view="category")
         today = stock.agency_today(user.organization)
         error, status = None, 200
         try:
@@ -101,7 +105,7 @@ def stock_list(request):
             page, status = None, 400
             error = (
                 "There is too much stock to count on one page. "
-                "Choose a location or a category as well."
+                "Search, or choose a location or a category."
             )
     except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("stock list unavailable (%s)", type(failure).__name__)
@@ -113,6 +117,7 @@ def stock_list(request):
             "title": "Stock",
             "error": error,
             "filters": filters,
+            "by_category_only": by_category_only,
             "page": page,
             "previous_url": filters.query(page=page.number - 1) if page and page.number > 1 else "",
             "next_url": filters.query(page=page.number + 1)

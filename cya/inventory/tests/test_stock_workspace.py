@@ -151,6 +151,17 @@ class FilterTests(WorkspaceCase):
         self.assertContains(response, "1 item.")
         self.assertNotContains(response, "Clear filters")
 
+    def test_items_without_stock_are_grouped_by_category_and_the_page_says_so(self):
+        self.item("Synthetic empty thing", "Airway")
+        self.receive(self.shelf, 1)
+        for availability in ("none", "all"):
+            with self.subTest(availability=availability):
+                response = self.open(view="location", availability=availability)
+                self.assertContains(response, "<h2>Airway</h2>", html=True)
+                self.assertContains(response, "grouped by category")
+                self.assertContains(response, '<option value="category" selected>')
+        self.assertNotContains(self.open(view="location"), "grouped by category")
+
 
 class UsabilityFilterTests(HoldCase):
     def found(self, availability):
@@ -173,7 +184,7 @@ class UsabilityFilterTests(HoldCase):
                 mock.patch.object(stock_workspace, "MAX_JUDGED", 1),
             ):
                 response = stock_list(request)
-            self.assertContains(response, "Choose a location or a category", status_code=400)
+            self.assertContains(response, "Search, or choose a location or a category", status_code=400)
 
 
 class ScopeTests(WorkspaceCase):

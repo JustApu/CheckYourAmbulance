@@ -55,8 +55,9 @@
   <p class="stock-filter-actions"><button type="submit" class="button primary">Show stock</button>{% if filters.narrowed %} <a href="{{ clear_url }}">Clear filters</a>{% endif %}</p>
 </form>
 {% if item %}<p>Showing {{ item|inventory_label }} only. <a href="{{ without_item_url }}">Show all items</a></p>{% endif %}
+{% if by_category_only %}<p>Items without stock have no location, so this list is grouped by category.</p>{% endif %}
 {% if page %}
-<p role="status">{{ page.count }} {% if filters.view == "location" and filters.availability != "none" %}item{{ page.count|pluralize }}, counted once at each location{% else %}item{{ page.count|pluralize }}{% endif %}{% if page.pages > 1 %}. Page {{ page.number }} of {{ page.pages }}{% endif %}.</p>
+<p role="status">{{ page.count }} {% if filters.view == "location" %}item{{ page.count|pluralize }}, counted once at each location{% else %}item{{ page.count|pluralize }}{% endif %}{% if page.pages > 1 %}. Page {{ page.number }} of {{ page.pages }}{% endif %}.</p>
 {% for section in page.sections %}
 <details class="stock-section panel" open>
   <summary><h2>{{ section.label }}</h2></summary>
