@@ -223,8 +223,12 @@ class VehiclePagesTests(KitCase):
                     self.assertEqual(done["Location"], f"{url}?saved={saved}")
                     pages.append(self.client_.get(done["Location"]))
                 for page in pages:
+                    self.assertEqual(page.status_code, 200)
+                    # The page itself; the shared scripts after it name every module's work.
+                    shown = page.content.decode().partition("<main")[2].partition("</main>")[0]
+                    self.assertIn("<h1", shown)
                     for words in ("nspection", "Operational status", "Duplicate", "Checklist"):
-                        self.assertNotContains(page, words)
+                        self.assertNotIn(words, shown)
                 for page in (f"{url}duplicate/", f"{url}positions/", "/inspection/"):
                     self.assertEqual(self.client_.get(page).status_code, 404, page)
                 reconcile.assert_not_called()
