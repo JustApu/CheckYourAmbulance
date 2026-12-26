@@ -1,11 +1,14 @@
 """The permissions page and the first page of each module (SPEC 19.0.0 MAZ-1 to MAZ-4)."""
 
 import re
+import uuid
 from itertools import combinations
 
 from django.test import override_settings
 
+from cya.authorization.custom_roles import assign_custom_role
 from cya.core.models import AuditEvent
+from cya.maintenance.access import module_groups, user_groups
 from cya.maintenance.tests.test_grants import BOTH, GrantCase
 from cya.routing.catalog import MODULE_KEYS
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE, test_agency_modules
@@ -68,6 +71,40 @@ class MaintenancePageTests(GrantCase):
                 self.assertContains(page, words, status_code=status)
                 self.assertContains(page, "Nothing was changed.", status_code=status)
         self.assertIn("costs", self.groups_of(VEHICLE_MAINTENANCE, "ADMINISTRATOR"))
+
+    def test_the_roles_page_says_why_the_last_full_role_stays(self):
+        """MAZ-3: the reason is shown for a Save, a single change and a custom role."""
+        words = "nobody else has every maintenance permission"
+        every = module_groups(VEHICLE_MAINTENANCE)
+        client = self.client_for("admin")
+        custom = self.custom_role()
+        assign_custom_role(
+            custom_role_id=custom, user_id=str(self.supervisor.pk), assigned=True, **self.context()
+        )
+        # Only the supervisor has every group, first through the built-in role.
+        self.set_groups(VEHICLE_MAINTENANCE, "SUPERVISOR", *every)
+        self.set_groups(VEHICLE_MAINTENANCE, "ADMINISTRATOR", "view")
+        self.assertContains(
+            self.harness.save(client, self.supervisor, ["CREW"]), words, status_code=409
+        )
+        self.assertContains(
+            self.harness.change(client, self.supervisor, action="REVOKE"), words, status_code=409
+        )
+        self.set_groups(VEHICLE_MAINTENANCE, custom, *every)
+        self.set_groups(VEHICLE_MAINTENANCE, "SUPERVISOR")
+        token, _operation_id = self.harness.form(client)
+        page = client.post(
+            "/administration/roles/",
+            {
+                "csrfmiddlewaretoken": token,
+                "stage": "custom_role",
+                "role_action": "RETIRE",
+                "role_id": custom,
+                "operation_id": str(uuid.uuid4()),
+            },
+        )
+        self.assertContains(page, words, status_code=409)
+        self.assertEqual(user_groups(self.supervisor, VEHICLE_MAINTENANCE), set(every))
 
     def test_other_roles_are_refused_and_audited(self):
         for name in ("supervisor", "crew"):
