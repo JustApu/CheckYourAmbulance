@@ -9,5 +9,6 @@ for module discovery. The testing module is only for test code.
 """
 
 from cya.checks.tests.support import CheckCase
+from cya.checks import models
 
-__all__ = ("CheckCase",)
+__all__ = ("CheckCase", "models")

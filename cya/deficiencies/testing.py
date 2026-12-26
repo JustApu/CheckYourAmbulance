@@ -9,5 +9,7 @@ for module discovery. The testing module is only for test code.
 """
 
 from cya.deficiencies.tests.support import DeficiencyCase
+from cya.deficiencies import models, closure
+from cya.deficiencies.tests.support import DeficiencyCase
 
-__all__ = ("DeficiencyCase",)
+__all__ = ("DeficiencyCase", "models", "closure")

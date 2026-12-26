@@ -14,10 +14,12 @@ from cya.checklists.tests.support import (
     InventoryAuditCleanup,
     ids,
 )
+from cya.checklists import models
 
 __all__ = (
     "ALL_OUTCOMES",
     "ChecklistCase",
     "InventoryAuditCleanup",
     "ids",
+    "models",
 )

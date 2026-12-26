@@ -14,7 +14,8 @@ from cya.inspections.tests.test_activity import ActivityCase
 from cya.inspections.tests.test_crew_ui import CrewUiCase, PageTests
 from cya.inspections.tests.test_paper_entry_ui import PaperUiCase
 from cya.inspections.tests.test_session_deadline import DeadlineCase
+from cya.inspections import workflow_views
 
 HOUR = timedelta(hours=1)
 
-__all__ = ("CrewUiCase", "PageTests", "PaperUiCase", "ActivityCase", "DeadlineCase", "HOUR")
+__all__ = ("CrewUiCase", "PageTests", "PaperUiCase", "ActivityCase", "DeadlineCase", "HOUR", "workflow_views")

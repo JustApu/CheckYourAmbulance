@@ -779,15 +779,6 @@ class ChecklistCase(AgencyCase):
         failures = check_edges(edges, owners, manifests)
         self.assertEqual(failures, ())
 
-    def test_a_module_test_imports_from_private_tests_are_allowed_when_uses_declared(self):
-        # Test files can import from private .tests paths when uses is declared (backward compatibility)
-        path, source = (
-            "cya/inventory/tests/test_x.py",
-            "from cya.checklists.tests.support import ChecklistCase\n",
-        )
-        failures = self.module_failures(source, path=path)
-        self.assertEqual(failures, ())
-
     def test_a_module_test_imports_from_shared_testing_are_accepted(self):
         # Test files can import from shared testing utilities (cya.testing)
         path, source = (

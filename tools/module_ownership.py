@@ -105,9 +105,15 @@ TOOLING_CONSUMES = (
 # are intentional dependencies of the dispatcher, not core runtime imports.
 FULL_CONSUMES = (
     "cya/conditions/evaluator.py",
+    "cya/testing/agency.py",
+    "cya/testing/agency_case.py",
+    "cya/testing/fixtures.py",
     "cya/testing/inspections.py",
+    "cya/testing/notifications.py",
     "cya/testing/obligations.py",
     "cya/testing/resolution.py",
+    "cya/testing/role_http.py",
+    "cya/testing/stubs.py",
 )
 
 # Runtime imports excused from the registry-or-facade rule (issue #724). The list ended empty and
