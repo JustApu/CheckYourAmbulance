@@ -84,6 +84,10 @@ print(json.dumps({
     "websocket_route_names": sorted(routes.WEBSOCKET_ROUTE_NAMES),
     "offboarding_marks": sorted(routes.READABLE_WHILE_OFFBOARDING),
     "module_route_marks": dict(modules.ROUTE_MODULES),
+    # A baseline from before issue #805 has no shared marks.
+    "shared_marks": {
+        mark: sorted(keys) for mark, keys in getattr(modules, "SHARED", {}).items()
+    },
     "audit_targets": targets,
     "table_classes": {
         "append_only": sorted(audit_enforcement.APPEND_ONLY),
@@ -120,6 +124,18 @@ def probe(root: Path) -> dict:
     if result.returncode:
         raise RuntimeError(result.stderr)
     return json.loads(result.stdout)
+
+
+def route_marks_kept(before: dict, after: dict, shared: dict) -> bool:
+    """Every baseline route keeps its mark, or has a shared mark that still includes that module.
+
+    A record that other modules also use gets a shared mark (issue #805). Whoever had the route
+    before has it still; any other change of a mark is a difference.
+    """
+    return all(
+        route in after and (after[route] == mark or mark in shared.get(after[route], ()))
+        for route, mark in before.items()
+    )
 
 
 def main() -> int:
@@ -181,7 +197,11 @@ def main() -> int:
         ("HTTP URL route names", "url_route_names", baseline_set),
         ("websocket route names", "websocket_route_names", baseline_set),
         ("offboarding marks", "offboarding_marks", baseline_set),
-        ("module route marks", "module_route_marks", baseline_mapping),
+        (
+            "module route marks",
+            "module_route_marks",
+            lambda old, new: route_marks_kept(old, new, after["shared_marks"]),
+        ),
         ("audit targets", "audit_targets", baseline_mapping),
         (
             "audit table classes",
