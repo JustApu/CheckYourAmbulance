@@ -1,4 +1,5 @@
 {% extends "shell/base.html" %}
+{% load inventory_labels %}
 {% load station_time %}
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>
@@ -27,7 +28,7 @@
   {% for entry in expected %}
   <tr>
     <th scope="row">{{ forloop.counter }}</th>
-    <td>{% if entry.asset_id %}<a href="{% url 'inventory-property-asset' entry.asset_id %}">{{ entry.asset.asset_tag }}</a> {{ entry.item.name }}{% else %}<a href="{% url 'inventory-assignment' entry.assignment_id %}">{{ entry.item.name }}</a>{% endif %}</td>
+    <td>{% if entry.asset_id %}<a href="{% url 'inventory-property-asset' entry.asset_id %}">{{ entry.asset.asset_tag }}</a> {{ entry|inventory_label }}{% else %}<a href="{% url 'inventory-assignment' entry.assignment_id %}">{{ entry|inventory_label }}</a>{% endif %}</td>
     <td>{{ entry.location.name|default:"—" }}</td>
     <td>{{ entry.custodian.name|default:entry.vehicle_text|default:"—" }}</td>
     <td>{% if entry.outstanding_quantity %}{{ entry.outstanding_quantity }} {{ entry.item.base_unit }}{% else %}—{% endif %}</td>
@@ -47,7 +48,7 @@
   <p><label for="finding-code">Asset tag, barcode or serial number</label> <input id="finding-code" name="asset_code" maxlength="128" autocomplete="off"></p>
   {% if quantity_entries %}
   <p><label for="finding-assignment">Or a quantity issued</label>
-  <select id="finding-assignment" name="assignment_id"><option value="">—</option>{% for entry in quantity_entries %}<option value="{{ entry.assignment_id }}">{{ entry.item.name }} ({{ entry.outstanding_quantity }} outstanding)</option>{% endfor %}</select></p>
+  <select id="finding-assignment" name="assignment_id"><option value="">—</option>{% for entry in quantity_entries %}<option value="{{ entry.assignment_id }}">{{ entry|inventory_label }} ({{ entry.outstanding_quantity }} outstanding)</option>{% endfor %}</select></p>
   {% endif %}
   <p><label for="finding-other-assignment">Or an assignment ID not on the list</label> <input id="finding-other-assignment" name="other_assignment_id" maxlength="36" autocomplete="off"></p>
   <p><label for="finding-quantity">Quantity found (quantities only)</label> <input id="finding-quantity" name="quantity" type="number" min="0"></p>
