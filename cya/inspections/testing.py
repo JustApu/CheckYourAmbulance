@@ -10,31 +10,11 @@ for module discovery. The testing module is only for test code.
 
 from datetime import timedelta
 
-from cya.inspections.tests.test_crew_ui import CrewUiCase
-from cya.inspections.tests.test_paper_entry_ui import PaperUiCase
 from cya.inspections.tests.test_activity import ActivityCase
+from cya.inspections.tests.test_crew_ui import CrewUiCase, PageTests
+from cya.inspections.tests.test_paper_entry_ui import PaperUiCase
 from cya.inspections.tests.test_session_deadline import DeadlineCase
-
-# Re-export PaperCheckCase if it exists
-try:
-    from cya.inspections.tests.test_paper_history_ui import PaperHistoryCase
-except ImportError:
-    PaperHistoryCase = None
 
 HOUR = timedelta(hours=1)
 
-__all__ = ("CrewUiCase", "PaperUiCase", "ActivityCase", "DeadlineCase", "HOUR", "PageTests")
-
-# Conditionally include PaperHistoryCase if available
-if PaperHistoryCase is not None:
-    __all__ = __all__ + ("PaperHistoryCase",)
-
-# PageTests is defined in test_crew_ui.py alongside CrewUiCase
-# We need to re-export it - let's add it dynamically
-import sys
-
-_module = sys.modules[__name__]
-from cya.inspections.tests.test_crew_ui import PageTests
-
-setattr(_module, "PageTests", PageTests)
-__all__ = __all__ + ("PageTests",)
+__all__ = ("CrewUiCase", "PageTests", "PaperUiCase", "ActivityCase", "DeadlineCase", "HOUR")
