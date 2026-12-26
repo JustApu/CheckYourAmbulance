@@ -150,6 +150,12 @@ INVENTORY_LINKS = (
         "can_use_property",
     ),
     (
+        "inventory-entitlements",
+        "Entitlements",
+        "See what people should have, and what they are missing.",
+        "can_use_property",
+    ),
+    (
         "inventory-incidents",
         "Property incidents",
         "Review problems you reported and those you manage.",
@@ -201,6 +207,18 @@ INVENTORY_LINKS = (
         "inventory-confirmation-policies",
         "Property confirmations",
         "Set which property must be acknowledged, and confirmed again periodically.",
+        "can_manage_destinations",
+    ),
+    (
+        "inventory-eligibility-groups",
+        "Eligibility groups",
+        "Group people by what they may be issued.",
+        "can_manage_destinations",
+    ),
+    (
+        "inventory-issuance-templates",
+        "Issuance templates",
+        "List the property each group should or may have.",
         "can_manage_destinations",
     ),
     (
@@ -291,6 +309,7 @@ INVENTORY_GROUPS = (
             "inventory-property",
             "inventory-property-audits",
             "inventory-recoveries",
+            "inventory-entitlements",
             "inventory-my-property",
             "inventory-incidents",
             "inventory-recipients",
@@ -309,6 +328,8 @@ INVENTORY_GROUPS = (
             "inventory-destinations",
             "inventory-disposition-reasons",
             "inventory-confirmation-policies",
+            "inventory-eligibility-groups",
+            "inventory-issuance-templates",
             "inventory-property-conditions",
             "inventory-backdating",
             "inventory-archive",

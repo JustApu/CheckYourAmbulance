@@ -1,0 +1,33 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if not unavailable %}<p><a href="{% url 'inventory-home' %}">Back to inventory</a></p>{% endif %}
+{% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The change was saved.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<p>A group lists people who may be issued the same property. It has nothing to do with what they may do in this application.</p>
+<section aria-labelledby="groups-heading">
+  <h2 id="groups-heading">Groups</h2>
+  {% if groups %}
+  <ul>
+  {% for group in groups %}
+    <li><a href="{% url 'inventory-eligibility-group' group.key %}">{{ group.name }}</a>: {{ group.members }} active {{ group.members|pluralize:"member,members" }}{% if not group.active %} (inactive){% endif %}</li>
+  {% endfor %}
+  </ul>
+  {% else %}
+  <p>No group yet. A template can also apply to everyone, without a group.</p>
+  {% endif %}
+</section>
+<section aria-labelledby="new-group-heading">
+  <h2 id="new-group-heading">Add a group</h2>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+    <p><label for="group-name">Name</label>
+    <input id="group-name" name="name" maxlength="{{ max_name }}" required value="{{ form.name }}"></p>
+    <p><label for="group-description">Description (optional)</label>
+    <textarea id="group-description" name="description" rows="2" maxlength="{{ max_text }}">{{ form.description }}</textarea></p>
+    <button type="submit" class="button">Add group</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

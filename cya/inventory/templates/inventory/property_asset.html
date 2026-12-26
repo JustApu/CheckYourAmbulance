@@ -86,7 +86,7 @@
   {% elif permanently_issued %}
   <p>This asset was permanently issued before assignments were recorded. It cannot be assigned again here.</p>
   {% else %}
-  <p>{{ policy_text }} Choosing other terms needs a reason. Assigning to a person makes them the custodian; where the asset is and who is accountable do not change.</p>
+  <p>{{ policy_text }} If the person's issuance template sets another one for this item, that applies instead. Choosing other terms needs a reason. Assigning to a person makes them the custodian; where the asset is and who is accountable do not change.</p>
   <form method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="assign"><input type="hidden" name="revision" value="{{ asset.revision }}">
     <fieldset><legend>Assign to</legend>

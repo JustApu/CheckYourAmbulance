@@ -301,6 +301,14 @@ def property_list(request):
             if error is None:
                 target = reverse("inventory-property-asset", args=[result.body["asset_id"]])
                 return HttpResponseRedirect(target + "?saved=1")
+    if request.method != "POST":
+        # An entitlement's suggestion fills in the quantity form; nothing is issued until it is
+        # sent (PROP-13, issue #618).
+        form = {
+            "item": request.GET.get("item", ""),
+            "quantity": request.GET.get("quantity", ""),
+            "recipient_id": request.GET.get("recipient", ""),
+        }
     query = request.GET.get("q", "").strip()[:100]
     show_closed = request.GET.get("closed") == "1"
     try:

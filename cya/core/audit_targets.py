@@ -79,6 +79,10 @@ AUDIT_TARGETS: tuple[AuditTarget, ...] = (
     AuditTarget("LEGAL_HOLD", INVENTORY, "legal_hold", "lh"),
     AuditTarget("PROPERTY_CONFIRMATION_POLICY", INVENTORY, "property_confirmation_policy", "cp"),
     AuditTarget("PROPERTY_RECOVERY", INVENTORY, "property_recovery", "pr"),
+    AuditTarget("ELIGIBILITY_GROUP", INVENTORY, "eligibility_group", "eg"),
+    AuditTarget("ISSUANCE_TEMPLATE", INVENTORY, "issuance_template", "it"),
+    AuditTarget("ISSUANCE_EXCEPTION", INVENTORY, "issuance_exception", "ie"),
+    AuditTarget("SIZE_PREFERENCE", INVENTORY, "size_preference", "sp"),
 )
 
 # Core and shared records are always installed; a module is installed when its tables are.

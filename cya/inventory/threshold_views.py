@@ -20,7 +20,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable, canonical_id
 from cya.core.audit_commands import CommandRefused
-from cya.inventory import thresholds
+from cya.inventory import entitlements, thresholds
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.models import CatalogItem, CatalogVariant, StockThreshold, StorageLocation
 from cya.routing.modules import INVENTORY, require_module
@@ -355,6 +355,8 @@ def replenishment(request):
         if not visibility.may_enter():
             return _deny(request, user, "VIEW_INVENTORY_REPLENISHMENT")
         short, rows = thresholds.suggest(user)
+        show_demand = entitlements.may_see_demand(user)
+        demand = entitlements.anticipated_demand(user)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("replenishment unavailable (%s)", type(error).__name__)
         return _unavailable(request, template)
@@ -364,6 +366,8 @@ def replenishment(request):
         {
             "title": "Replenishment",
             "short": short,
+            "show_demand": show_demand,
+            "demand": demand,
             "rows": [
                 {
                     "row": row,
