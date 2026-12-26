@@ -1,0 +1,167 @@
+"""What maintenance is due, computed when it is read (SPEC 19.0.0 §11.4, issue #807).
+
+Nothing here is stored (MDUE-1). The number of queries is the same for any number of vehicles.
+"""
+
+from dataclasses import dataclass
+from zoneinfo import ZoneInfo
+
+from django.db.models import Exists, OuterRef
+from django.utils import timezone
+
+from cya.maintenance.due_state import (
+    CompletedWork,
+    MaintenanceRule,
+    MeterReading,
+    RuleResult,
+    StartingPoint,
+    TimeInterval,
+    UsageInterval,
+    calculate_due_state,
+)
+from cya.maintenance.models import MaintenanceRuleVersion
+from cya.maintenance.rules import current_margins
+from cya.odometer.models import EngineHoursEntry, OdometerEntry
+from cya.odometer.readings import latest_readings
+from cya.routing.modules import VEHICLE_MAINTENANCE
+
+# MDUE-7: due and overdue first. Unknown comes before not due, as it needs someone to act.
+STATES = ("overdue", "due_soon", "unknown", "not_due")
+
+
+@dataclass(frozen=True)
+class DueItem:
+    """One rule with what it is due for. ``result`` is None for an ended rule."""
+
+    version: MaintenanceRuleVersion
+    result: RuleResult | None
+
+    @property
+    def vehicle(self):
+        return self.version.rule.vehicle
+
+    @property
+    def state(self):
+        return self.result.state if self.result else "ended"
+
+    @property
+    def due_on(self):
+        dates = [part.due_on for part in self.result.parts if part.due_on] if self.result else []
+        return min(dates, default=None)
+
+
+def calculator_rule(version):
+    """The stored version as the calculator reads it."""
+    intervals = []
+    if version.time_amount is not None:
+        intervals.append(
+            TimeInterval(version.time_amount, version.time_unit, version.time_margin_days)
+        )
+    if version.distance_amount is not None:
+        intervals.append(
+            UsageInterval(version.distance_amount, version.distance_unit, version.distance_margin)
+        )
+    if version.hours_amount is not None:
+        intervals.append(UsageInterval(version.hours_amount, "engine_hours", version.hours_margin))
+    readings = []
+    if version.start_odometer is not None:
+        readings.append(
+            MeterReading(version.start_odometer, version.start_odometer_unit, version.start_on)
+        )
+    if version.start_hours is not None:
+        readings.append(MeterReading(version.start_hours, "engine_hours", version.start_on))
+    return MaintenanceRule(
+        subject_kind="vehicle",
+        starting_point=StartingPoint(version.start_on, tuple(readings)),
+        intervals=tuple(intervals),
+        fixed_calendar=version.fixed_calendar,
+    )
+
+
+def completed_work(organization_id, rule_ids) -> dict[str, tuple[CompletedWork, ...]]:
+    """{rule id: the posted work that completed it}. Issue #808 adds work records."""
+    return {}
+
+
+def current_versions(organization_id):
+    """The newest version of every rule of the agency, with its vehicle."""
+    newer = MaintenanceRuleVersion.objects.filter(
+        organization_id=organization_id,
+        rule_id=OuterRef("rule_id"),
+        revision__gt=OuterRef("revision"),
+    )
+    return (
+        MaintenanceRuleVersion.objects.filter(organization_id=organization_id)
+        .filter(~Exists(newer))
+        .select_related("rule__vehicle")
+    )
+
+
+def _items(organization, versions, at):
+    organization_id = str(organization.pk)
+    zone = ZoneInfo(organization.station_zone)
+    today = (at or timezone.now()).astimezone(zone).date()
+    versions = list(versions)
+    vehicle_ids = {version.rule.vehicle_id for version in versions}
+    _revision, margins = current_margins(organization_id, VEHICLE_MAINTENANCE)
+    readings = {vehicle_id: {} for vehicle_id in vehicle_ids}
+    for model in (OdometerEntry, EngineHoursEntry):
+        for vehicle_id, row in latest_readings(model, organization_id, vehicle_ids).items():
+            unit = row.unit if model is OdometerEntry else "engine_hours"
+            taken_on = row.seq_at.astimezone(zone).date()
+            readings[vehicle_id][unit] = MeterReading(row.value, unit, taken_on)
+    work = completed_work(organization_id, [version.rule_id for version in versions])
+    items = [
+        DueItem(
+            version,
+            calculate_due_state(
+                calculator_rule(version),
+                work.get(version.rule_id, ()),
+                readings[version.rule.vehicle_id],
+                today,
+                agency_time_margin_days=margins.time_margin_days,
+                agency_usage_margins=margins.usage(),
+            )
+            if version.active
+            else None,
+        )
+        for version in versions
+    ]
+    order = {state: place for place, state in enumerate((*STATES, "ended"))}
+    return sorted(
+        items,
+        key=lambda item: (
+            order[item.state],
+            item.due_on is None,
+            item.due_on or today,
+            item.vehicle.display_name.casefold(),
+            item.version.name.casefold(),
+            str(item.version.rule_id),
+        ),
+    )
+
+
+def due_items(organization, *, at=None):
+    """Every active rule of an active vehicle (MDUE-6), the most urgent first.
+
+    A vehicle that is Out of Service is active, so it stays listed.
+    """
+    versions = current_versions(str(organization.pk)).filter(
+        active=True, rule__vehicle__active=True
+    )
+    return _items(organization, versions, at)
+
+
+def vehicle_items(organization, vehicle_id, *, at=None):
+    """Every rule of one vehicle, ended ones last."""
+    versions = current_versions(str(organization.pk)).filter(rule__vehicle_id=vehicle_id)
+    return _items(organization, versions, at)
+
+
+def rule_history(organization_id, rule_id):
+    """Every version of a rule, the newest first (MRL-7)."""
+    return (
+        MaintenanceRuleVersion.objects.filter(organization_id=organization_id, rule_id=rule_id)
+        .select_related("actor_user", "source_template")
+        .order_by("-revision")
+    )
