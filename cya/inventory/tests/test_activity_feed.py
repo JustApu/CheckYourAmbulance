@@ -147,9 +147,13 @@ class WithdrawalActivityTests(FeedMixin, WithdrawalCase):
         self.withdraw(self.wline(7, [self.pick(there, 7)], self.cabinet))
         self.assertEqual(self.told("Stock issued", self.limited_viewer()), [])
 
+    def lot(self, name):
+        self.post("RECEIPT", [self.line(self.shelf, 5, lot=name)])
+        return self.group(lot=name)
+
     def test_long_documents_say_how_many_visible_lines_are_not_listed(self):
-        group = self.stock(50)
-        self.withdraw(*[self.wline(1, [self.pick(group, 1)]) for _ in range(7)])
+        groups = [self.lot(f"L{number}") for number in range(7)]
+        self.withdraw(*[self.wline(1, [self.pick(group, 1)]) for group in groups])
         (event,) = self.told("Stock issued")
         self.assertEqual((len(event.details), event.details[-1]), (6, "and 2 more lines"))
 

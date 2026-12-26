@@ -152,7 +152,6 @@ def _home(request):
         )
     widgets = dashboard.ordered_widgets(permissions, saved_layout)
     layout_controls = dashboard.layout_controls(permissions, saved_layout)
-    saved_controls = {row["widget"].key: row for row in layout_controls}
     quick_actions = dashboard.available_quick_actions(permissions)
     blocks, summary_unavailable = _blocks(user, permissions, widgets)
     if summary_unavailable:
@@ -163,17 +162,6 @@ def _home(request):
                 **control,
                 "position": submitted_positions.get(control["widget"].key, control["position"]),
                 "hidden": control["widget"].key in submitted_hidden,
-                "saved_position": saved_controls[control["widget"].key]["position"],
-                "saved_hidden": saved_controls[control["widget"].key]["hidden"],
-            }
-            for control in layout_controls
-        )
-    else:
-        layout_controls = tuple(
-            {
-                **control,
-                "saved_position": control["position"],
-                "saved_hidden": control["hidden"],
             }
             for control in layout_controls
         )
