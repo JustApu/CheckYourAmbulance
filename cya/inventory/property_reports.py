@@ -639,7 +639,6 @@ def search(ctx, text):
         fact = held.get(asset.pk)
         asset.holder = fact.holder if fact else ""
         asset.place = ctx.location_path(asset.location_id) if asset.location_id else ""
-        asset.accountability = _asset_accountability(asset)
     accountable = [fact for fact in facts if fact.outstanding]
     issued = [fact for fact in facts if fact.issued]
     returned = [fact for fact in facts if not fact.outstanding and not fact.issued]
