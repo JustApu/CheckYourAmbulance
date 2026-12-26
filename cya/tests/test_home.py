@@ -338,7 +338,7 @@ class HomePanelHookTests(CrewUiCase):
         panel.assert_not_called()
         self.assertFalse(context["vehicle_checks"])
         self.assertTrue(context["inventory"])
-        self.assertEqual(set(context), {"greeting", "vehicle_checks", "inventory"})
+        self.assertEqual(set(context), {"greeting", "vehicle_checks", "inventory", "maintenance"})
 
     def test_a_custom_inventory_role_calls_no_panel(self):
         with (
@@ -351,7 +351,7 @@ class HomePanelHookTests(CrewUiCase):
             context = home.build(self.user)
         panel.assert_not_called()
         self.assertFalse(context["vehicle_checks"])
-        self.assertEqual(set(context), {"greeting", "vehicle_checks", "inventory"})
+        self.assertEqual(set(context), {"greeting", "vehicle_checks", "inventory", "maintenance"})
 
     @requires_module("inventory")
     def test_the_home_page_of_an_inventory_only_agency_reads_only_the_crew_message(self):
