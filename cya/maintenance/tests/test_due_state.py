@@ -41,8 +41,10 @@ class DueStateTests(unittest.TestCase):
     def test_ac59_distance_margin_and_threshold_override_date(self):
         current = reading("44500")
         result = calculate_due_state(
-            rule((TimeInterval(6, "months"), UsageInterval(D("5000"), "mi")),
-                 start_readings=(reading("40000", on=date(2026, 1, 10)),)),
+            rule(
+                (TimeInterval(6, "months"), UsageInterval(D("5000"), "mi")),
+                start_readings=(reading("40000", on=date(2026, 1, 10)),),
+            ),
             (),
             {"mi": current},
             date(2026, 3, 1),
@@ -52,8 +54,10 @@ class DueStateTests(unittest.TestCase):
         self.assertEqual(result.parts[1].reading_on, date(2026, 3, 1))
 
         overdue = calculate_due_state(
-            rule((TimeInterval(6, "months"), UsageInterval(D("5000"), "mi")),
-                 start_readings=(reading("40000", on=date(2026, 1, 10)),)),
+            rule(
+                (TimeInterval(6, "months"), UsageInterval(D("5000"), "mi")),
+                start_readings=(reading("40000", on=date(2026, 1, 10)),),
+            ),
             (),
             {"mi": reading("45000")},
             date(2026, 3, 1),
@@ -102,11 +106,7 @@ class DueStateTests(unittest.TestCase):
                 (TimeInterval(1, "months"), UsageInterval(D("5000"), "mi")),
                 start_readings=(reading("40000", on=date(2026, 1, 10)),),
             ),
-            [
-                CompletedWork(
-                    date(2026, 1, 10), "work-on-start", (reading("45000"),)
-                )
-            ],
+            [CompletedWork(date(2026, 1, 10), "work-on-start", (reading("45000"),))],
             {"mi": reading("45000")},
             date(2026, 1, 10),
         )
@@ -135,19 +135,22 @@ class DueStateTests(unittest.TestCase):
     def test_fixed_month_end_february_clamps_to_last_day(self):
         non_leap = calculate_due_state(
             rule((TimeInterval(1, "months"),), start=date(2025, 1, 31), fixed=True),
-            (), {}, date(2025, 1, 31)
+            (),
+            {},
+            date(2025, 1, 31),
         )
         leap = calculate_due_state(
             rule((TimeInterval(1, "months"),), start=date(2024, 1, 31), fixed=True),
-            (), {}, date(2024, 1, 31)
+            (),
+            {},
+            date(2024, 1, 31),
         )
         self.assertEqual(non_leap.parts[0].due_on, date(2025, 2, 28))
         self.assertEqual(leap.parts[0].due_on, date(2024, 2, 29))
 
     def test_annual_february_29_clamps_in_non_leap_year(self):
         result = calculate_due_state(
-            rule((TimeInterval(1, "years"),), start=date(2024, 2, 29)),
-            (), {}, date(2024, 2, 29)
+            rule((TimeInterval(1, "years"),), start=date(2024, 2, 29)), (), {}, date(2024, 2, 29)
         )
         self.assertEqual(result.parts[0].due_on, date(2025, 2, 28))
 
@@ -164,13 +167,19 @@ class DueStateTests(unittest.TestCase):
     def test_monthly_margin_fallback_uses_actual_cycle_length_rounded_down(self):
         result = calculate_due_state(
             rule((TimeInterval(1, "days"),), start=date(2026, 1, 1)),
-            (), {}, date(2026, 1, 1), agency_time_margin_days=30
+            (),
+            {},
+            date(2026, 1, 1),
+            agency_time_margin_days=30,
         )
         self.assertEqual(result.parts[0].warning_margin, D("0"))
         self.assertEqual(result.state, "not_due")
         due_day = calculate_due_state(
             rule((TimeInterval(1, "days"),), start=date(2026, 1, 1)),
-            (), {}, date(2026, 1, 2), agency_time_margin_days=30
+            (),
+            {},
+            date(2026, 1, 2),
+            agency_time_margin_days=30,
         )
         self.assertEqual(due_day.state, "due_soon")
 
@@ -203,11 +212,17 @@ class DueStateTests(unittest.TestCase):
     def test_calendar_date_boundary_around_dst_is_caller_local_date(self):
         due_day = calculate_due_state(
             rule((TimeInterval(1, "days"),), start=date(2026, 3, 7)),
-            (), {}, date(2026, 3, 8), agency_time_margin_days=0
+            (),
+            {},
+            date(2026, 3, 8),
+            agency_time_margin_days=0,
         )
         following_local_day = calculate_due_state(
             rule((TimeInterval(1, "days"),), start=date(2026, 3, 7)),
-            (), {}, date(2026, 3, 9), agency_time_margin_days=0
+            (),
+            {},
+            date(2026, 3, 9),
+            agency_time_margin_days=0,
         )
         self.assertEqual(due_day.state, "due_soon")
         self.assertEqual(following_local_day.state, "overdue")
@@ -269,8 +284,7 @@ class DueStateTests(unittest.TestCase):
 
     def test_missing_latest_reading_is_unknown(self):
         result = calculate_due_state(
-            rule((UsageInterval(D("5000"), "mi"),)),
-            (), {}, date(2026, 3, 1)
+            rule((UsageInterval(D("5000"), "mi"),)), (), {}, date(2026, 3, 1)
         )
         self.assertEqual(result.state, "unknown")
         self.assertEqual(result.parts[0].unknown_reason, "starting_reading_missing")
@@ -282,7 +296,9 @@ class DueStateTests(unittest.TestCase):
                 (UsageInterval(D("5000"), "mi"),),
                 start_readings=(reading("40000"),),
             ),
-            (), {}, date(2026, 3, 1)
+            (),
+            {},
+            date(2026, 3, 1),
         )
         self.assertEqual(result.parts[0].unknown_reason, "no_effective_reading")
 
@@ -382,12 +398,8 @@ class DueStateTests(unittest.TestCase):
         )
         original = CompletedWork(date(2026, 8, 10), "work-1")
         corrected = CompletedWork(date(2026, 5, 10), "work-1-correction")
-        original_state = calculate_due_state(
-            maintenance_rule, [original], {}, date(2026, 8, 10)
-        )
-        corrected_state = calculate_due_state(
-            maintenance_rule, [corrected], {}, date(2026, 8, 10)
-        )
+        original_state = calculate_due_state(maintenance_rule, [original], {}, date(2026, 8, 10))
+        corrected_state = calculate_due_state(maintenance_rule, [corrected], {}, date(2026, 8, 10))
         voided_state = calculate_due_state(maintenance_rule, [], {}, date(2026, 8, 10))
         self.assertEqual(original_state.parts[0].due_on, date(2027, 2, 10))
         self.assertEqual(corrected_state.parts[0].due_on, date(2026, 11, 10))
@@ -399,7 +411,10 @@ class DueStateTests(unittest.TestCase):
                 (TimeInterval(1, "days"), UsageInterval(D("5000"), "mi")),
                 start=date(2026, 1, 1),
             ),
-            (), {}, date(2026, 1, 2), agency_time_margin_days=0
+            (),
+            {},
+            date(2026, 1, 2),
+            agency_time_margin_days=0,
         )
         self.assertEqual(result.state, "due_soon")
         self.assertEqual([part.state for part in result.parts], ["due_soon", "unknown"])
@@ -410,7 +425,10 @@ class DueStateTests(unittest.TestCase):
                 (TimeInterval(1, "days"), UsageInterval(D("5000"), "mi")),
                 start=date(2026, 1, 1),
             ),
-            (), {}, date(2026, 1, 3), agency_time_margin_days=0
+            (),
+            {},
+            date(2026, 1, 3),
+            agency_time_margin_days=0,
         )
         self.assertEqual(result.state, "overdue")
         self.assertEqual(result.parts[1].state, "unknown")
@@ -419,7 +437,9 @@ class DueStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "time intervals only"):
             calculate_due_state(
                 rule((UsageInterval(D("100"), "mi"),), subject="equipment"),
-                (), {}, date(2026, 3, 1)
+                (),
+                {},
+                date(2026, 3, 1),
             )
 
     def test_future_work_does_not_change_due_state_as_of_today(self):
@@ -437,15 +457,12 @@ class DueStateTests(unittest.TestCase):
             CompletedWork(date(2026, 2, 1), "same"),
         ]
         with self.assertRaisesRegex(ValueError, "unique stable order keys"):
-            calculate_due_state(
-                rule((TimeInterval(6, "months"),)), work, {}, date(2026, 3, 1)
-            )
+            calculate_due_state(rule((TimeInterval(6, "months"),)), work, {}, date(2026, 3, 1))
 
     def test_calculator_rejects_instants_instead_of_local_dates(self):
         with self.assertRaisesRegex(ValueError, "local calendar date"):
             calculate_due_state(
-                rule((TimeInterval(6, "months"),)),
-                (), {}, datetime(2026, 3, 1, 12)
+                rule((TimeInterval(6, "months"),)), (), {}, datetime(2026, 3, 1, 12)
             )
 
 

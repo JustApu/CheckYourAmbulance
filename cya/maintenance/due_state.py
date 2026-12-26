@@ -8,8 +8,8 @@ This module has no persistence, authorization, module-gating, or Django dependen
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from calendar import monthrange
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -127,11 +127,7 @@ def calculate_due_state(
         agency_usage_margins,
     )
     work = sorted(
-        (
-            item
-            for item in completed_work
-            if rule.starting_point.on <= item.performed_on <= as_of
-        ),
+        (item for item in completed_work if rule.starting_point.on <= item.performed_on <= as_of),
         key=lambda item: (item.performed_on, item.order_key),
     )
 
@@ -326,9 +322,7 @@ def _unknown_usage(
     )
 
 
-def _reading_for_unit(
-    readings: tuple[MeterReading, ...], unit: UsageUnit
-) -> MeterReading | None:
+def _reading_for_unit(readings: tuple[MeterReading, ...], unit: UsageUnit) -> MeterReading | None:
     return next((reading for reading in readings if reading.unit == unit), None)
 
 
@@ -351,9 +345,7 @@ def _has_distance_unit_mismatch(readings: tuple[MeterReading, ...], unit: UsageU
     )
 
 
-def _latest_occurrence_on_or_before(
-    anchor: date, interval: TimeInterval, target: date
-) -> int:
+def _latest_occurrence_on_or_before(anchor: date, interval: TimeInterval, target: date) -> int:
     """Binary-search the last fixed-calendar occurrence on or before ``target``."""
     if not _occurrence_on_or_before(anchor, interval, 1, target):
         return 0
@@ -409,9 +401,7 @@ def _validate_inputs(
 ) -> None:
     if not isinstance(as_of, date) or isinstance(as_of, datetime):
         raise ValueError("as_of must be a local calendar date")
-    if not isinstance(rule.starting_point.on, date) or isinstance(
-        rule.starting_point.on, datetime
-    ):
+    if not isinstance(rule.starting_point.on, date) or isinstance(rule.starting_point.on, datetime):
         raise ValueError("starting point must be a local calendar date")
     if not rule.intervals:
         raise ValueError("a maintenance rule needs at least one interval")
