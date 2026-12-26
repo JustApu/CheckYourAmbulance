@@ -33,7 +33,7 @@ def shell(request):
         "cya_user": user,
         "cya_menu": navigation.menu(user, current),
         "cya_nav": nav,
-        "cya_module_nav": module_nav if not administering else None,
+        "cya_module_nav": module_nav if nav and not administering else None,
         # A module's configuration page leads back to Administration (issue #789).
         "cya_administration_back": administering
         and any(item["key"] == "administration" for item in more),

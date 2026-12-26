@@ -302,6 +302,15 @@ class NavigationPageTests(AgencyCase):
         self.assertEqual(response.status_code, 403)
         self.assertNotContains(response, "/administration/", status_code=403)
 
+    def test_a_person_without_any_role_sees_no_navigation(self):
+        with (
+            patch("cya.shell.navigation.roles_for", return_value=frozenset()),
+            patch("cya.shell.navigation.has_custom_inventory_role", return_value=False),
+        ):
+            response = self.client_get(self.crew, reverse("inventory-home"))
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.nav(response), "")
+
     def test_other_pages_have_no_inventory_navigation(self):
         for path in ("/", "/administration/", "/contact/"):
             with self.subTest(path=path):
