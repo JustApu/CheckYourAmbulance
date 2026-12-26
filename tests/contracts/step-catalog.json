@@ -1544,7 +1544,8 @@
         "change_template",
         "correct_completion_and_reading",
         "pass_end_of_due_day",
-        "post_past_work_reading_after_live_reading"
+        "post_past_work_reading_after_live_reading",
+        "replace_reading_with_wrong_taken_at"
       ],
       "assert": [
         "whichever_first_decides",
@@ -1554,7 +1555,8 @@
         "template_change_leaves_rules",
         "due_state_recomputed_from_history",
         "due_day_in_agency_zone",
-        "readings_ordered_by_taken_at"
+        "readings_ordered_by_taken_at",
+        "replacement_keeps_original_position"
       ],
       "requirements": [
         "MRL-1",

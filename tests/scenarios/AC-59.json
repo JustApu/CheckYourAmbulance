@@ -36,7 +36,8 @@
     "the template is changed",
     "a completion is corrected or voided, and a reading is corrected",
     "a rule is due today and the day then ends",
-    "with live readings of 42,500 on 1 February and 43,500 on 1 March, work done on 10 February is posted on 5 March with a reading of 43,000, and in another run with 43,600"
+    "with live readings of 42,500 on 1 February and 43,500 on 1 March, work done on 10 February is posted on 5 March with a reading of 43,000, and in another run with 43,600",
+    "on 6 March the author replaces the 43,000 reading with one taken on 20 January, another user tries the same, and a replacement of a live and of a paper-entered reading is tried"
   ],
   "then": [
     "the rule is Due soon and then Overdue; each reading appears once in the vehicle history, needs confirmation when anomalous, and satisfies no odometer obligation",
@@ -45,7 +46,8 @@
     "the rule made from it does not change",
     "the due state is the one that would have followed had it been entered so",
     "the rule is Due soon until the day ends in the agency time zone, then Overdue",
-    "the 43,000 reading is placed between the live ones without confirmation, 43,500 stays the latest, and the next 5,000 miles count from 43,000; 43,600 needs confirmation; history as known on 2 March shows only the live readings"
+    "the 43,000 reading is placed between the live ones without confirmation, 43,500 stays the latest, and the next 5,000 miles count from 43,000; 43,600 needs confirmation; history as known on 2 March shows only the live readings",
+    "the new reading comes before the 42,500 one and needs confirmation; the first keeps its position, replaced and not effective; 43,500 stays the latest; history as known on 5 March shows the 43,000 reading on 10 February; the other three attempts are refused"
   ],
   "status": "contract",
   "notes": "Language-neutral contract for SPEC amendment 19.0.0 (issue #802). The scenario is not yet bound to application commands.",
