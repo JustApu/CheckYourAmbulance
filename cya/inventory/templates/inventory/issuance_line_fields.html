@@ -1,0 +1,10 @@
+<p><label for="required-{{ number }}">Needed</label>
+<select id="required-{{ number }}" name="required"><option value="1"{% if line.required %} selected{% endif %}>Required: everyone should have it</option><option value="0"{% if line and not line.required %} selected{% endif %}>Optional: they may have it</option></select></p>
+<p><label for="quantity-{{ number }}">Quantity each</label>
+<input id="quantity-{{ number }}" name="quantity" type="number" min="1" max="{{ max_quantity }}" step="1" inputmode="numeric" required value="{{ line.quantity|default:"1" }}"></p>
+<p><label for="replacement-{{ number }}">May be replaced after, in days (optional)</label>
+<input id="replacement-{{ number }}" name="replacement_days" type="number" min="1" max="{{ max_replacement }}" step="1" inputmode="numeric" value="{{ line.replacement_days|default_if_none:"" }}"></p>
+<p><label for="return-{{ number }}">Return policy</label>
+<select id="return-{{ number }}" name="return_policy"><option value="">The item's default</option>{% for value, label in return_policies %}<option value="{{ value }}"{% if line.return_policy == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+<p><label for="return-days-{{ number }}">Days until it is due back (for a number of days only)</label>
+<input id="return-days-{{ number }}" name="return_days" type="number" min="1" max="{{ max_return }}" step="1" inputmode="numeric" value="{{ line.return_days|default_if_none:"" }}"></p>

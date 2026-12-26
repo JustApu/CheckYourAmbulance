@@ -16,6 +16,7 @@ from cya.inventory import cost_views as inventory_cost_views
 from cya.inventory import count_views as inventory_count_views
 from cya.inventory import discrepancy_views as inventory_discrepancy_views
 from cya.inventory import disposition_views as inventory_disposition_views
+from cya.inventory import entitlement_views as inventory_entitlement_views
 from cya.inventory import hold_views as inventory_holds_views
 from cya.inventory import home_views as inventory_home_views
 from cya.inventory import import_views as inventory_import_views
@@ -270,6 +271,38 @@ urlpatterns = [
         inventory_recovery_views.recovery_detail,
         name="inventory-recovery",
     ),
+    # Issuance policies and entitlements (PROP-13, issue #618).
+    path(
+        "eligibility-groups/",
+        inventory_entitlement_views.group_list,
+        name="inventory-eligibility-groups",
+    ),
+    path(
+        "eligibility-groups/<str:group_id>/",
+        inventory_entitlement_views.group_detail,
+        name="inventory-eligibility-group",
+    ),
+    path(
+        "issuance-templates/",
+        inventory_entitlement_views.template_list,
+        name="inventory-issuance-templates",
+    ),
+    path(
+        "issuance-templates/<str:template_id>/",
+        inventory_entitlement_views.template_detail,
+        name="inventory-issuance-template",
+    ),
+    path(
+        "entitlements/",
+        inventory_entitlement_views.entitlement_list,
+        name="inventory-entitlements",
+    ),
+    path(
+        "entitlements/<str:recipient_id>/",
+        inventory_entitlement_views.recipient_entitlements,
+        name="inventory-recipient-entitlements",
+    ),
+    path("my-sizes/", inventory_entitlement_views.my_sizes, name="inventory-my-sizes"),
     path(
         "assignments/<str:assignment_id>/",
         inventory_assignment_views.assignment_detail,

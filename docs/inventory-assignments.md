@@ -65,6 +65,7 @@ Write-off of a quantity is issue #617; it would end outstanding stock the same w
 
 Owner decisions of 2026-12-16 and 2026-12-17:
 - Catalog management **at the agency root** sets the default return policy of a **category** and of an **item** (`set_default_policy`, `PROPERTY_RETURN_POLICY_SET`). Only returnable or individually tracked inventory items have one (`ITEM_NOT_ASSIGNABLE`).
+- For a recipient, an issuance template that gives the item a return policy replaces that default (PROP-13, issue #618; [issuance policies](inventory-property-entitlements.md#return-policy)).
 - A category is matched on its **exact text** (case included). Renaming a category leaves its policy behind, and the policy page still lists it.
 - An **item's policy wins** over its category's. Setting an item's policy to *no default* falls back to its category's.
 - A policy is:

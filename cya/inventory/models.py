@@ -5916,3 +5916,287 @@ class LegalHold(ArchiveStamp):
 
     def __str__(self):
         return f"LegalHold {self.event_type} {self.record_type} ({self.pk})"
+
+
+# Issuance policies and entitlements (SPEC 10.13 PROP-13, issue #618). Groups and templates are
+# versioned like PropertyConfirmationPolicy: every row is one whole version and the newest is in
+# force. ``series`` is the first version, NULL on that version itself; other tables refer to it.
+MAX_ISSUANCE_NAME = 200
+MAX_ISSUANCE_TEXT = 2000
+MAX_ISSUANCE_LINES = 100
+MAX_ISSUANCE_QUANTITY = 10_000
+MAX_REPLACEMENT_DAYS = 36_500
+MAX_SIZE_TEXT = 100
+ISSUANCE_RETURN_POLICIES = ("DAYS", "INDEFINITE", "NEVER_RETURNED")
+ISSUANCE_EXCEPTION_KINDS = ("EXTRA", "WAIVED", "EARLY")
+
+
+class EligibilityGroup(models.Model):
+    """One version of a group of recipients (PROP-13). It has nothing to do with security roles."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    series = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="versions")
+    revision = models.PositiveIntegerField()
+    name = models.CharField(max_length=MAX_ISSUANCE_NAME)
+    description = models.TextField(default="", blank=True)
+    active = models.BooleanField(default=True)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "eligibility_group"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="elig_group_org_id"),
+            models.UniqueConstraint(fields=["series", "revision"], name="elig_group_revision"),
+            models.UniqueConstraint(fields=["command"], name="elig_group_command"),
+            models.CheckConstraint(
+                condition=models.Q(series__isnull=True, revision=1)
+                | models.Q(series__isnull=False, revision__gte=2),
+                name="elig_group_first",
+            ),
+            models.CheckConstraint(condition=models.Q(name__regex=r"\S"), name="elig_group_name"),
+        ]
+
+    def __str__(self):
+        return f"EligibilityGroup {self.key} v{self.revision}"
+
+    @property
+    def key(self):
+        """The group's stable id: its first version's."""
+        return str(self.series_id or self.pk)
+
+
+class EligibilityMembership(models.Model):
+    """One change of whether a recipient is in a group; the newest one counts (PROP-13)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    group = models.ForeignKey(EligibilityGroup, on_delete=models.PROTECT, related_name="+")
+    recipient = models.ForeignKey(Recipient, on_delete=models.PROTECT, related_name="+")
+    sequence = models.PositiveIntegerField()
+    member = models.BooleanField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "eligibility_membership"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="elig_member_org_id"),
+            models.UniqueConstraint(
+                fields=["group", "recipient", "sequence"], name="elig_member_sequence"
+            ),
+            models.UniqueConstraint(fields=["command"], name="elig_member_command"),
+            models.CheckConstraint(
+                condition=models.Q(sequence__gte=1), name="elig_member_sequence_min"
+            ),
+        ]
+
+    def __str__(self):
+        return f"EligibilityMembership {self.group_id}:{self.recipient_id} #{self.sequence}"
+
+
+class IssuanceTemplate(models.Model):
+    """One version of a list of what recipients should or may have (PROP-13): those in ``group``
+    (an EligibilityGroup's first version), or everyone when it is NULL."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    series = models.ForeignKey("self", null=True, on_delete=models.PROTECT, related_name="versions")
+    revision = models.PositiveIntegerField()
+    name = models.CharField(max_length=MAX_ISSUANCE_NAME)
+    description = models.TextField(default="", blank=True)
+    group = models.ForeignKey(
+        EligibilityGroup, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    active = models.BooleanField(default=True)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "issuance_template"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="iss_template_org_id"),
+            models.UniqueConstraint(fields=["series", "revision"], name="iss_template_revision"),
+            models.UniqueConstraint(fields=["command"], name="iss_template_command"),
+            models.CheckConstraint(
+                condition=models.Q(series__isnull=True, revision=1)
+                | models.Q(series__isnull=False, revision__gte=2),
+                name="iss_template_first",
+            ),
+            models.CheckConstraint(condition=models.Q(name__regex=r"\S"), name="iss_template_name"),
+        ]
+
+    def __str__(self):
+        return f"IssuanceTemplate {self.key} v{self.revision}"
+
+    @property
+    def key(self):
+        """The template's stable id: its first version's."""
+        return str(self.series_id or self.pk)
+
+
+class IssuanceTemplateLine(models.Model):
+    """One item of one template version. ``quantity`` is how many a recipient should have of a
+    required item, or may have of an optional one. After ``replacement_days`` an issue no longer
+    counts against it. ``return_policy`` replaces the item's default when set (PROP-6)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    template = models.ForeignKey(IssuanceTemplate, on_delete=models.PROTECT, related_name="lines")
+    line_number = models.PositiveIntegerField()
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    required = models.BooleanField()
+    quantity = models.PositiveIntegerField()
+    replacement_days = models.PositiveIntegerField(null=True)
+    return_policy = models.CharField(  # noqa: DJ001 (NULL keeps the item's default)
+        max_length=14, null=True
+    )
+    return_days = models.PositiveIntegerField(null=True)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "issuance_template_line"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="iss_line_org_id"),
+            models.UniqueConstraint(fields=["template", "line_number"], name="iss_line_number"),
+            models.CheckConstraint(
+                condition=models.Q(line_number__gte=1, line_number__lte=MAX_ISSUANCE_LINES),
+                name="iss_line_number_range",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=1, quantity__lte=MAX_ISSUANCE_QUANTITY),
+                name="iss_line_quantity",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(replacement_days__isnull=True)
+                | models.Q(
+                    replacement_days__isnull=False,
+                    replacement_days__gte=1,
+                    replacement_days__lte=MAX_REPLACEMENT_DAYS,
+                ),
+                name="iss_line_replacement",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(return_policy__isnull=True, return_days__isnull=True)
+                | models.Q(
+                    return_policy__isnull=False,
+                    return_policy="DAYS",
+                    return_days__isnull=False,
+                    return_days__gte=1,
+                    return_days__lte=MAX_RETURN_POLICY_DAYS,
+                )
+                | models.Q(
+                    return_policy__isnull=False,
+                    return_policy__in=("INDEFINITE", "NEVER_RETURNED"),
+                    return_days__isnull=True,
+                ),
+                name="iss_line_return_policy",
+            ),
+        ]
+
+    def __str__(self):
+        return f"IssuanceTemplateLine {self.template_id} #{self.line_number}"
+
+
+class IssuanceException(models.Model):
+    """One exception for a recipient to a template's item (PROP-13), or its end: a row with
+    ``grant`` revokes that one. ``EXTRA`` allows ``quantity`` more, ``WAIVED`` means a required
+    item is not needed, ``EARLY`` allows a replacement now. It ends after ``ends_on``."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    grant = models.OneToOneField(
+        "self", null=True, on_delete=models.PROTECT, related_name="revocation"
+    )
+    recipient = models.ForeignKey(Recipient, on_delete=models.PROTECT, related_name="+")
+    template = models.ForeignKey(IssuanceTemplate, on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    kind = models.CharField(max_length=6)
+    quantity = models.PositiveIntegerField(null=True)
+    ends_on = models.DateField(null=True)
+    reason = models.TextField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "issuance_exception"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="iss_exception_org_id"),
+            models.UniqueConstraint(fields=["command"], name="iss_exception_command"),
+            models.CheckConstraint(
+                condition=models.Q(
+                    kind="EXTRA",
+                    quantity__isnull=False,
+                    quantity__gte=1,
+                    quantity__lte=MAX_ISSUANCE_QUANTITY,
+                )
+                | models.Q(kind__in=("WAIVED", "EARLY"), quantity__isnull=True),
+                name="iss_exception_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reason__regex=r"\S"), name="iss_exception_reason"
+            ),
+        ]
+
+    def __str__(self):
+        return f"IssuanceException {self.kind} ({self.pk})"
+
+
+class SizePreference(models.Model):
+    """The variant or size a recipient wants of an item (PROP-13). Only property managers and the
+    person may see it, so its audit rows say that it changed and not what it is."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    recipient = models.ForeignKey(Recipient, on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="+")
+    variant = models.ForeignKey(
+        CatalogVariant, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    size = models.CharField(max_length=MAX_SIZE_TEXT, default="", blank=True)
+    revision = models.PositiveIntegerField(default=1)
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "size_preference"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="size_pref_org_id"),
+            models.UniqueConstraint(fields=["recipient", "item"], name="size_pref_item"),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="size_pref_revision"),
+        ]
+
+    def __str__(self):
+        return f"SizePreference {self.recipient_id}:{self.item_id}"

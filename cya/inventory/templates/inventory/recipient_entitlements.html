@@ -1,0 +1,78 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+{% if not unavailable %}<p><a href="{% url 'inventory-entitlements' %}">Everyone's entitlements</a></p>{% endif %}
+{% if request.GET.saved %}<p class="save-state save-state-saved" role="status">The change was saved.</p>{% endif %}
+{% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
+{% if not unavailable %}
+<section aria-labelledby="entitlements-heading">
+  <h2 id="entitlements-heading">What {{ recipient.name }} should have</h2>
+  <p>Only property at locations where you may manage property is counted. These are suggestions: nothing is issued until you assign it.{% if not recipient.active %} This recipient is inactive, so nothing can be issued to them.{% endif %}</p>
+  {% if rows %}
+  <table aria-labelledby="entitlements-heading">
+    <thead><tr><th scope="col">Item</th><th scope="col">Template</th><th scope="col">Needed</th><th scope="col">Limit</th><th scope="col">Has</th><th scope="col">State</th><th scope="col">Suggestion</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <th scope="row">{{ row.subject }}</th>
+        <td>{{ row.template.name }}</td>
+        <td>{% if row.line.required %}Required{% else %}Optional{% endif %}</td>
+        <td>{{ row.allowed }}</td>
+        <td>{{ row.has }}{% if row.due %} ({{ row.due }} may be replaced){% endif %}</td>
+        <td>{{ row.status_label }}</td>
+        <td>{% if row.suggested and recipient.active %}{% if row.link %}<a href="{{ row.link }}">Issue {{ row.suggested }} of {{ row.line.item.name }}{% if row.variant %}, {{ row.variant.internal_id }}{% endif %}</a>{% else %}Issue {{ row.suggested }}{% endif %}{% if row.terms_text %} ({{ row.terms_text }}){% endif %}{% else %}None{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No active issuance template lists anything for {{ recipient.name }}.</p>
+  {% endif %}
+</section>
+<section aria-labelledby="sizes-heading">
+  <h2 id="sizes-heading">Sizes</h2>
+  <p>Only {{ recipient.name }} and the people who manage property can see these.</p>
+  {% if sizes %}{% include "inventory/size_forms.html" %}{% else %}<p>No item to set a size for.</p>{% endif %}
+</section>
+<section aria-labelledby="exceptions-heading">
+  <h2 id="exceptions-heading">Exceptions</h2>
+  {% if exceptions %}
+  <ul>
+  {% for row in exceptions %}
+    <li>{{ row.kind_label }}{% if row.quantity %} ({{ row.quantity }}){% endif %}: {{ row.subject }}, {{ row.template_name }}. {{ row.reason }} Allowed by {{ row.actor_user.display_name }}, <time datetime="{{ row.recorded_at|utc_iso }}">{{ row.recorded_at|station_time }}</time>{% if row.ends_on %}, until <time>{{ row.ends_on.isoformat }}</time>{% endif %}.
+      {% if row.revoked %}Ended by {{ row.revoked.actor_user.display_name }}, <time datetime="{{ row.revoked.recorded_at|utc_iso }}">{{ row.revoked.recorded_at|station_time }}</time>: {{ row.revoked.reason }}
+      {% elif row.ended %}It has run out.
+      {% else %}
+      <form method="post">
+        {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="revoke"><input type="hidden" name="exception_id" value="{{ row.pk }}">
+        <p><label for="revoke-{{ forloop.counter }}">Reason to end it</label>
+        <input id="revoke-{{ forloop.counter }}" name="reason" maxlength="{{ max_text }}" required></p>
+        <button type="submit" class="button">End the exception for {{ row.subject }}</button>
+      </form>
+      {% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+  {% else %}
+  <p>No exception.</p>
+  {% endif %}
+  {% if rows %}
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="grant">
+    <fieldset><legend>Allow an exception</legend>
+    <p><label for="exception-line">Item</label>
+    <select id="exception-line" name="line" required>{% for row in rows %}<option value="{{ row.key }}">{{ row.subject }}, {{ row.template.name }}</option>{% endfor %}</select></p>
+    <p><label for="exception-kind">Exception</label>
+    <select id="exception-kind" name="kind">{% for value, label in exception_kinds %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="exception-quantity">How many more (to allow more only)</label>
+    <input id="exception-quantity" name="quantity" type="number" min="1" max="{{ max_quantity }}" step="1" inputmode="numeric"></p>
+    <p><label for="exception-ends">Last day (optional)</label>
+    <input id="exception-ends" name="ends_on" type="date" min="{{ today.isoformat }}"></p>
+    <p><label for="exception-reason">Reason</label>
+    <input id="exception-reason" name="reason" maxlength="{{ max_text }}" required></p>
+    <button type="submit" class="button">Allow the exception</button></fieldset>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

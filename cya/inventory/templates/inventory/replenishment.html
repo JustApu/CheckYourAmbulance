@@ -24,6 +24,30 @@
     </tbody>
   </table>
 </section>
+{% if show_demand %}
+<section class="panel" aria-labelledby="demand-title">
+  <h2 id="demand-title">Needed for people</h2>
+  <p>Required items on the issuance templates that active people do not have, or may replace. They are not added to the suggestions above. Nothing is bought or issued automatically.</p>
+  {% if demand %}
+  <table>
+    <caption>Items people still need</caption>
+    <thead><tr><th scope="col">Item</th><th scope="col">Needed</th><th scope="col">Usable stock</th><th scope="col">Short by</th></tr></thead>
+    <tbody>
+    {% for row in demand %}
+      <tr>
+        <td>{{ row.item.name }}{% if row.variant %}, {{ row.variant.internal_id }}{% else %} (no variant chosen){% endif %}</td>
+        <td>{{ row.needed }} {{ row.item.base_unit }}</td>
+        <td>{% if row.usable is None %}Tracked as assets{% else %}{{ row.usable }}{% endif %}</td>
+        <td>{% if row.short is None %}—{% else %}{{ row.short }}{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Nobody is missing a required item.</p>
+  {% endif %}
+</section>
+{% endif %}
 <p><a href="{% url 'inventory-thresholds' %}">All thresholds</a></p>
 {% endif %}
 {% endblock %}
