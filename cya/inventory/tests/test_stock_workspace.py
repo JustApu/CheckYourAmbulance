@@ -212,12 +212,14 @@ class ScopeTests(WorkspaceCase):
     def test_actions_follow_the_permissions_at_the_location(self):
         self.receive(self.shelf, 2)
         self.allow("view_stock", self.shelf)
-        self.assertNotContains(self.open(self.supervisor), "from Synthetic supply shelf")
+        page = self.open(self.supervisor)
+        for label in ("Issue", "Transfer", "Receive more", "Dispose", "Count", "Hold"):
+            self.assertNotContains(page, f">{label}</a>")
         self.allow("withdraw", self.shelf)
         response = self.open(self.supervisor)
-        self.assertContains(response, 'aria-label="Issue ')
-        self.assertNotContains(response, 'aria-label="Transfer ')
-        self.assertContains(self.open(), 'aria-label="Hold ')
+        self.assertContains(response, ">Issue</a>")
+        self.assertNotContains(response, ">Transfer</a>")
+        self.assertContains(self.open(), ">Hold</a>")
 
 
 class PagingTests(WorkspaceCase):

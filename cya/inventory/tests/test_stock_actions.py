@@ -10,6 +10,8 @@ from django.urls import resolve, reverse
 
 from cya.inventory import disposition_reasons, stock_context, stock_workspace
 from cya.inventory.models import (
+    CatalogItem,
+    CatalogVariant,
     InventoryDisposition,
     InventoryDispositionPick,
     InventoryDispositionReason,
@@ -137,6 +139,23 @@ class LinkTests(ActionCase):
         body = self.open(links["Assign"]).content.decode()
         self.assertIn(radio, SELECTED.findall(body))
         self.assertIn(self.shelf, SELECTED.findall(body))
+
+    def test_an_inactive_item_or_variant_is_only_moved_or_cleared(self):
+        kept = {"Transfer", "Dispose", "Count", "Hold"}
+        for mode, start in (("CONSUMABLE", "Issue"), ("RETURNABLE", "Assign")):
+            item = self.create_item(
+                internal_id=f"{mode}-1", name=f"Synthetic {mode.lower()} gown", tracking_mode=mode
+            )
+            small = self.add_variant(item, f"{mode}-1-S", {"Size": "S"})
+            self.receive(self.shelf, 3, item_id=item, variant_id=small, lot=mode)
+            self.assertLessEqual({start, "Receive more"} | kept, set(self.links(mode)))
+            for model, pk in ((CatalogVariant, small), (CatalogItem, item)):
+                with self.subTest(mode=mode, inactive=model.__name__):
+                    model.objects.filter(pk=pk).update(active=False)
+                    links = set(self.links(mode))
+                    self.assertFalse({start, "Receive more"} & links)
+                    self.assertLessEqual(kept, links)
+                    model.objects.filter(pk=pk).update(active=True)
 
     def test_stock_that_is_not_usable_can_be_disposed_of_but_not_issued(self):
         links = self.links("FIRST", today=datetime.date(2030, 6, 1))
