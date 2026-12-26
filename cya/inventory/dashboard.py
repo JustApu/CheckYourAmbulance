@@ -204,7 +204,9 @@ def layout_controls(permissions, saved=None):
     """Return accessible position and visibility fields for every currently available widget."""
     layout = normalized_layout(permissions, saved)
     hidden = set(layout["hidden"])
-    defaults = {key: position for position, key in enumerate(available_widget_keys(permissions), start=1)}
+    defaults = {
+        key: position for position, key in enumerate(available_widget_keys(permissions), start=1)
+    }
     return tuple(
         {
             "widget": WIDGET_BY_KEY[key],

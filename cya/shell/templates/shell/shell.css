@@ -305,6 +305,15 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .stock-more { display: inline-block; vertical-align: middle; }
 .stock-more summary { min-height: 44px; box-sizing: border-box; padding: .625rem .25rem; cursor: pointer; }
 .stock-more ul { margin: 0; padding: 0; list-style: none; }
+/* Inventory activity and the dashboard's widget order (issues #793 and #794). */
+.activity-feed { margin: 1rem 0; padding: 0; list-style: none; }
+.activity-feed > li { padding: .75rem 0; border-bottom: 1px solid var(--line-soft); }
+.activity-feed p, .activity-feed ul { margin: .15rem 0; }
+#dashboard-widget-list { margin: 1rem 0; padding: 0; list-style: none; }
+.dashboard-widget-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .5rem 0; border-bottom: 1px solid var(--line-soft); }
+.dashboard-widget-row [hidden] { display: none; }
+.dashboard-widget-row.is-dragging { opacity: .6; }
+.dashboard-widget-name { flex: 1 1 12rem; font-weight: 600; }
 /* Compact actions with an icon (issue #791); the less common ones open under the last button. */
 .quick-actions { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; margin: 0; padding: 0; }
 .quick-action, .quick-actions-more a { display: inline-flex; align-items: center; gap: .5rem; }

@@ -152,9 +152,7 @@ def _home(request):
         )
     widgets = dashboard.ordered_widgets(permissions, saved_layout)
     layout_controls = dashboard.layout_controls(permissions, saved_layout)
-    saved_controls = {
-        row["widget"].key: row for row in layout_controls
-    }
+    saved_controls = {row["widget"].key: row for row in layout_controls}
     quick_actions = dashboard.available_quick_actions(permissions)
     blocks, summary_unavailable = _blocks(user, permissions, widgets)
     if summary_unavailable:

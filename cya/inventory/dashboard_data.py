@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from django.urls import reverse
 
-from cya.inventory import costs, counts, discrepancies, holds, reports, stock, thresholds, transfers
+from cya.inventory import costs, counts, discrepancies, holds, stock, thresholds, transfers
 
 
 @dataclass(frozen=True)
@@ -147,7 +147,6 @@ def recent_activity(user, permissions):
     """A small current-permission-filtered preview for viewers of the activity feed."""
     if not permissions.get("can_manage_destinations"):
         return ()
-    from cya.inventory.activity_feed import events_for
+    from cya.inventory import activity_feed
 
-    events, _has_more = events_for(user, preview=True)
-    return events
+    return activity_feed.preview(user)

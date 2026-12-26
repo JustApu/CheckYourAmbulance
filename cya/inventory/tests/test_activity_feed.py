@@ -1,212 +1,263 @@
-"""Safe narrative projection of immutable Inventory audit events (issue #793)."""
+"""Inventory activity in plain words, from the audit events real commands write (issue #793)."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase
 
-from cya.inventory import activity_feed
+from cya.accounts.models import User
+from cya.core.models import AuditEvent
+from cya.inventory import activity_feed, holds
+from cya.inventory.activity_views import activity_list
+from cya.inventory.tests.test_transfers import TransferCase
+from cya.inventory.tests.test_withdrawals import WithdrawalCase
+from cya.routing.modules import INVENTORY, test_agency_modules
 
 
 def audit(**changes):
     values = {
-        "organization_id": "org",
-        "recorded_at": datetime(2026, 12, 26, 5, 30, tzinfo=timezone.utc),
+        "recorded_at": datetime(2026, 12, 26, 5, 30, tzinfo=UTC),
         "actor_user_id": None,
         "actor_user": None,
         "service_identity": None,
         "job_key": None,
         "target_type": None,
         "target_id": None,
-        "action": "UNKNOWN_INTERNAL_ACTION",
+        "action": "SYNTHETIC_INTERNAL_ACTION",
         "outcome": "SUCCEEDED",
         "new_snapshot": None,
     }
     return SimpleNamespace(**(values | changes))
 
 
-class ActivityProjectionTests(SimpleTestCase):
-    def test_unknown_malformed_event_is_a_safe_fallback(self):
-        event = audit(
-            action="SECRET_INTERNAL_ACTION",
-            new_snapshot={"schema_version": 1, "values": []},
-        )
-        with patch("cya.inventory.activity_feed.StorageLocation.objects.filter") as locations:
-            found = activity_feed.project_event(event, Mock(), timezone.utc)
-        locations.assert_not_called()
-        self.assertEqual(found.description, "Inventory activity recorded")
-        self.assertEqual(found.actor, "Unknown actor")
-        self.assertNotIn("SECRET_INTERNAL_ACTION", repr(found))
+def snapshot(**values):
+    return {"schema_version": 1, "values": values}
 
-    def test_system_and_human_actors_are_named_without_service_identifiers(self):
-        system = audit(service_identity="private-worker-name", job_key="secret-job")
-        human = audit(
-            actor_user_id="user-id",
-            actor_user=SimpleNamespace(
-                display_name="Synthetic Manager", email="hidden@example.test"
-            ),
-        )
-        self.assertEqual(activity_feed._actor(system), "Automated task")
-        self.assertEqual(activity_feed._actor(human), "Synthetic Manager")
-        self.assertNotIn("private-worker-name", activity_feed._actor(system))
-        self.assertNotIn("hidden@example.test", activity_feed._actor(human))
 
-    def test_known_event_uses_a_human_label_and_current_visible_location(self):
-        event = audit(
-            action="INVENTORY_RECEIPT_POST",
-            new_snapshot={"schema_version": 1, "values": {"location_id": "location"}},
-        )
-        location = SimpleNamespace(pk="location", name="Synthetic Station")
-        access = Mock()
-        access.may.return_value = True
-        with (
-            patch(
-                "cya.inventory.activity_feed.StorageLocation.objects.filter",
-                return_value=[location],
-            ),
-            patch("cya.inventory.activity_feed._line_details", return_value=()),
-        ):
-            found = activity_feed.project_event(event, access, timezone.utc)
-        self.assertEqual(found.description, "Stock received")
-        self.assertEqual(found.details, ("At Synthetic Station",))
-        self.assertIn("2026-12-26", found.at)
-        self.assertNotIn("INVENTORY_RECEIPT_POST", repr(found))
+class DescribeTests(SimpleTestCase):
+    def describe(self, event):
+        return activity_feed.describe(event, {"here": "Station"}, activity_feed._Known(), UTC)
 
-    def test_no_visible_location_hides_the_known_stock_action(self):
-        event = audit(
-            action="INVENTORY_WITHDRAWAL_POST",
-            new_snapshot={"schema_version": 1, "values": {"location_id": "hidden"}},
-        )
-        access = Mock()
-        access.may.return_value = False
-        with patch(
-            "cya.inventory.activity_feed.StorageLocation.objects.filter",
-            return_value=[SimpleNamespace(pk="hidden", name="Secret Station")],
-        ):
-            self.assertIsNone(activity_feed.project_event(event, access, timezone.utc))
-
-    def test_transfer_with_only_one_visible_location_is_omitted(self):
-        event = audit(
-            action="INVENTORY_TRANSFER_DISPATCH",
-            new_snapshot={
-                "schema_version": 1,
-                "values": {
-                    "source_location_id": "visible",
-                    "destination_location_id": "hidden",
-                    "lines": [],
-                },
-            },
-        )
-        locations = [
-            SimpleNamespace(pk="visible", name="Visible Station"),
-            SimpleNamespace(pk="hidden", name="Hidden Station"),
-        ]
-        access = Mock()
-        access.may.side_effect = lambda _permission, location_id: location_id == "visible"
-        with patch(
-            "cya.inventory.activity_feed.StorageLocation.objects.filter",
-            return_value=locations,
-        ):
-            self.assertIsNone(activity_feed.project_event(event, access, timezone.utc))
-    def test_line_details_use_permitted_human_labels_and_never_snapshot_costs_or_ids(self):
-        event = audit(
-            action="INVENTORY_RECEIPT_POST",
-            new_snapshot={
-                "schema_version": 1,
-                "values": {
-                    "lines": [
-                        {
-                            "item_id": "item-id",
-                            "variant_id": "variant-id",
-                            "location_id": "location",
-                            "base_quantity": 4,
-                            "unit_cost": "99999.00",
-                        }
-                    ]
-                },
-            },
-        )
-        location = SimpleNamespace(pk="location", name="Synthetic Station")
-        item = SimpleNamespace(
-            pk="item-id",
-            name="Synthetic gloves",
-            base_unit="pair",
-            internal_id="SKU-SECRET",
-        )
-        variant = SimpleNamespace(pk="variant-id", attributes={"Size": "M"})
-        access = Mock()
-        access.may.return_value = True
-        with (
-            patch(
-                "cya.inventory.activity_feed.StorageLocation.objects.filter",
-                return_value=[location],
-            ),
-            patch("cya.inventory.activity_feed.CatalogItem.objects.filter", return_value=[item]),
-            patch(
-                "cya.inventory.activity_feed.CatalogVariant.objects.filter",
-                return_value=[variant],
-            ),
-        ):
-            found = activity_feed.project_event(event, access, timezone.utc)
+    def test_an_unknown_action_says_nothing_of_its_code(self):
+        found = self.describe(audit(new_snapshot=snapshot(location_id="here")))
         self.assertEqual(
-            found.details,
-            ("Synthetic gloves · Size: M · per pair, 4 pair at Synthetic Station",),
+            (found.description, found.details, found.actor),
+            ("Inventory activity recorded", ("At Station",), "Unknown person"),
         )
-        self.assertNotIn("SKU-SECRET", repr(found))
-        self.assertNotIn("99999", repr(found))
+        self.assertNotIn("SYNTHETIC", repr(found))
 
-    def test_activity_permission_is_checked_before_any_audit_read(self):
-        user = object()
+    def test_a_missing_or_malformed_record_is_left_out(self):
+        for value in (
+            None,
+            [],
+            "x",
+            {"schema_version": 2, "values": {"location_id": "here"}},
+            {"schema_version": 1, "values": []},
+            snapshot(),
+            snapshot(location_id=7),
+            snapshot(location_id="elsewhere"),
+            snapshot(lines="x"),
+            snapshot(lines=[None, 3, {"location_id": ["here"]}]),
+            snapshot(source_location_id="here"),
+        ):
+            with self.subTest(value=value):
+                self.assertIsNone(self.describe(audit(new_snapshot=value)))
+
+    def test_an_automated_task_is_named_as_one_without_its_key(self):
+        found = self.describe(
+            audit(
+                service_identity="synthetic-worker",
+                job_key="synthetic-job",
+                new_snapshot=snapshot(location_id="here"),
+            )
+        )
+        self.assertEqual(found.actor, "Automated task")
+        self.assertNotIn("synthetic-", repr(found))
+
+    def test_an_action_that_did_not_happen_is_not_told_as_if_it_had(self):
+        found = self.describe(
+            audit(
+                action="INVENTORY_RECEIPT_POST",
+                outcome="REFUSED",
+                new_snapshot=snapshot(location_id="here"),
+            )
+        )
+        self.assertEqual(
+            (found.description, found.result), ("Attempted: stock received", "Not completed")
+        )
+
+    def test_the_report_permission_is_checked_before_any_audit_read(self):
         with (
             patch("cya.inventory.activity_feed.reports.available_reports", return_value={}),
             patch("cya.inventory.activity_feed.reports._user_activity_queryset") as query,
         ):
-            self.assertEqual(activity_feed.events_for(user), ((), False))
+            self.assertEqual(activity_feed.page(object()), activity_feed.Page())
+            self.assertEqual(activity_feed.preview(object()), ())
         query.assert_not_called()
 
-    def test_dashboard_preview_filters_visible_events_before_its_three_event_limit(self):
-        raw = [audit(job_key=f"job-{index}") for index in range(5)]
-        projected = [None] + [
-            activity_feed.Activity("time", "Manager", f"Event {i}", (), "Completed")
-            for i in range(4)
-        ]
 
-        class EventQuery:
-            def select_related(self, *_fields):
-                return self
+class FeedMixin:
+    def feed(self, user=None, **kwargs):
+        return activity_feed.page(user or self.admin, **kwargs).events
 
-            def order_by(self, *_fields):
-                return self
+    def told(self, description, user=None):
+        return [event for event in self.feed(user) if event.description.startswith(description)]
 
-            def __getitem__(self, _slice):
-                return raw
+    def limited_viewer(self):
+        """A person with the activity report who may see stock on the shelf only."""
+        self.allow("inventory_settings")
+        self.allow("view_stock", self.shelf)
+        return self.supervisor
 
-        queryset = EventQuery()
-        user = SimpleNamespace(
-            organization_id="org",
-            organization=SimpleNamespace(station_zone="UTC"),
+
+class WithdrawalActivityTests(FeedMixin, WithdrawalCase):
+    def withdraw(self, *lines):
+        withdrawal_id = self.wdraft(list(lines))
+        self.submit(withdrawal_id)
+        return withdrawal_id
+
+    def test_a_withdrawal_reads_in_plain_words(self):
+        group = self.stock(5, unit_cost="98765.4321")
+        withdrawal_id = self.withdraw(self.wline(2, [self.pick(group, 2)]))
+        (event,) = self.told("Stock issued")
+        self.assertEqual(event.description, "Stock issued for training")
+        self.assertEqual(len(event.details), 1)
+        self.assertIn("Synthetic exam glove", event.details[0])
+        self.assertIn(", 2 each at ", event.details[0])
+        self.assertEqual(event.actor, User.objects.get(pk=self.admin.pk).display_name)
+        for hidden in ("GLV-1", "98765", self.item_id, withdrawal_id, "INVENTORY_"):
+            self.assertNotIn(hidden, repr(self.feed()))
+
+    def test_only_lines_at_visible_locations_are_told(self):
+        here = self.stock(5)
+        there = self.stock(9, self.cabinet)
+        self.withdraw(
+            self.wline(7, [self.pick(there, 7)], self.cabinet),
+            self.wline(2, [self.pick(here, 2)]),
         )
+        viewer = self.limited_viewer()
+        (event,) = self.told("Stock issued", viewer)
+        self.assertEqual(len(event.details), 1)
+        self.assertIn(", 2 each at ", event.details[0])
+        self.assertNotIn("7 each", repr(event))
+
+    def test_a_withdrawal_elsewhere_is_left_out(self):
+        there = self.stock(9, self.cabinet)
+        self.withdraw(self.wline(7, [self.pick(there, 7)], self.cabinet))
+        self.assertEqual(self.told("Stock issued", self.limited_viewer()), [])
+
+    def test_long_documents_say_how_many_visible_lines_are_not_listed(self):
+        group = self.stock(50)
+        self.withdraw(*[self.wline(1, [self.pick(group, 1)]) for _ in range(7)])
+        (event,) = self.told("Stock issued")
+        self.assertEqual((len(event.details), event.details[-1]), (6, "and 2 more lines"))
+
+    def test_holds_are_told_with_their_place(self):
+        self.stock(5)
+        common = {"target_kind": "ITEM", "item_id": self.item_id, "reason": "Synthetic reason"}
+        self.invoke(holds.place_hold, scope="AGENCY", **common)
+        self.invoke(holds.place_hold, scope="LOCATION", location_id=self.shelf, **common)
+        found = [event.details[0] for event in self.told("Stock put on hold")]
+        self.assertEqual(len(found), 2)
+        self.assertNotIn("every location", found[0])
+        self.assertTrue(found[1].endswith("at every location"))
+        self.assertNotIn("Synthetic reason", repr(self.feed()))
+
+    def test_search_and_pages(self):
+        group = self.stock(50)
+        for _ in range(3):
+            self.withdraw(self.wline(1, [self.pick(group, 1)]))
+        self.assertEqual(len(self.feed(query="  ISSUED for ")), 3)
+        self.assertEqual(self.feed(query="nothing like this"), ())
+        self.assertEqual(self.feed(query="INVENTORY_WITHDRAWAL_POST"), ())
+        everything = self.feed()
+        with patch.object(activity_feed, "PAGE_SIZE", 2):
+            seen, start = [], 0
+            while start is not None:
+                found = activity_feed.page(self.admin, start=start)
+                self.assertLessEqual(len(found.events), 2)
+                seen.extend(found.events)
+                start = found.next_start
+        self.assertEqual(tuple(seen), everything)
+
+    def test_a_long_history_is_read_in_parts_and_never_makes_the_page_unavailable(self):
+        group = self.stock(50)
+        self.withdraw(self.wline(1, [self.pick(group, 1)]))
         with (
-            patch(
-                "cya.inventory.activity_feed.reports.available_reports",
-                return_value={"user_activity": "User activity"},
-            ),
-            patch(
-                "cya.inventory.activity_feed.reports._user_activity_queryset",
-                return_value=queryset,
-            ),
-            patch("cya.inventory.activity_feed.Access"),
-            patch(
-                "cya.inventory.activity_feed.project_event",
-                side_effect=projected,
-            ) as project,
+            patch.object(activity_feed, "SCAN_EVENTS", 3),
+            patch.object(activity_feed, "BATCH_EVENTS", 2),
         ):
-            events, more = activity_feed.events_for(user, preview=True)
+            found = activity_feed.page(self.admin, query="nothing like this")
+            self.assertEqual((found.events, found.next_start), ((), 3))
+            page = self.get("?q=nothing+like+this")
+        self.assertContains(page, "Older activity has not been searched yet")
+        self.assertContains(page, "?q=nothing%20like%20this&amp;start=3")
+
+    def test_reading_more_events_takes_no_more_queries(self):
+        group = self.stock(50)
+        self.withdraw(self.wline(1, [self.pick(group, 1)]))
+        with self.assertNumQueries(self.queries()):
+            self.feed()
+        before = self.queries()
+        for _ in range(4):
+            self.withdraw(self.wline(1, [self.pick(group, 1)]))
+        self.assertEqual(self.queries(), before)
+
+    def queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as found:
+            self.feed()
+        return len(found)
+
+    def test_the_preview_leaves_out_drafts_and_background_work(self):
+        group = self.stock(50)
+        self.withdraw(self.wline(1, [self.pick(group, 1)]))
+        self.wdraft([self.wline(1, [self.pick(group, 1)])])
         self.assertEqual(
-            [event.description for event in events], ["Event 0", "Event 1", "Event 2"]
+            [event.description for event in activity_feed.preview(self.admin)],
+            ["Stock issued for training"],
         )
-        self.assertTrue(more)
-        self.assertEqual(project.call_count, 5)
+
+    def get(self, query="", user=None):
+        request = RequestFactory().get(f"/inventory/activity/{query}")
+        request.cya_user = user or self.admin
+        with test_agency_modules({INVENTORY}):
+            return activity_list(request)
+
+    def test_the_page_shows_activity_and_ignores_a_bad_start(self):
+        group = self.stock(5)
+        self.withdraw(self.wline(2, [self.pick(group, 2)]))
+        for query in ("", "?start=x", "?start=-4", "?start=99999999999999"):
+            with self.subTest(query=query):
+                self.assertContains(self.get(query), "Stock issued for training")
+        self.assertContains(self.get("?q=%3Cb%3E"), "No activity to show for this search")
+
+    def test_the_page_needs_the_report_permission(self):
+        self.allow("view_stock", self.shelf)
+        self.assertEqual(self.get(user=self.supervisor).status_code, 403)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="VIEW_INVENTORY_ACTIVITY", outcome="DENIED", organization=self.org
+            ).exists()
+        )
+
+    def test_the_page_is_absent_when_the_module_is_off(self):
+        request = RequestFactory().get("/inventory/activity/")
+        request.cya_user = self.admin
+        with test_agency_modules(set()):
+            self.assertNotEqual(activity_list(request).status_code, 200)
 
 
+class TransferActivityTests(FeedMixin, TransferCase):
+    def test_a_transfer_is_told_only_to_those_who_may_see_both_ends(self):
+        group = self.stock(5)
+        self.submit(self.tdraft([self.tline(3, [self.pick(group, 3)])]))
+        (event,) = self.told("Stock transferred")
+        self.assertIn(", 3 each from ", event.details[0])
+        viewer = self.limited_viewer()
+        self.assertEqual(self.told("Stock transferred", viewer), [])
+        self.allow("view_stock", self.cabinet)
+        self.assertEqual(len(self.told("Stock transferred", viewer)), 1)

@@ -2,26 +2,27 @@
 {% block content %}
 {% if error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
 {% if not unavailable %}
-<p>Recent operational activity visible under your current Inventory access. Audit history is unchanged.</p>
-<form method="get" role="search" aria-label="Filter inventory activity">
-  <label for="activity-query">Search activity</label>
+<p>What people and automated tasks did in Inventory, newest first, at the locations where you may see stock.</p>
+<form method="get" role="search" aria-label="Search inventory activity">
+  <p><label for="activity-query">Search by person, item, location or action</label>
   <input id="activity-query" name="q" type="search" maxlength="200" value="{{ query }}">
-  <button type="submit" class="button">Search</button>
+  <button type="submit" class="button">Search</button></p>
 </form>
 {% if events %}
 <ol class="activity-feed">
   {% for event in events %}
-  <li class="panel">
-    <p><strong>{{ event.description }}</strong> <span>{{ event.result }}</span></p>
-    <p>{{ event.actor }} · <time>{{ event.at }}</time></p>
+  <li>
+    <p><strong>{{ event.description }}</strong>{% if event.result != "Completed" %} ({{ event.result }}){% endif %}</p>
     {% if event.details %}<ul>{% for detail in event.details %}<li>{{ detail }}</li>{% endfor %}</ul>{% endif %}
+    <p class="hint">{{ event.actor }}, {{ event.at }}</p>
   </li>
   {% endfor %}
 </ol>
-{% else %}<p role="status">No activity matches this filter.</p>{% endif %}
-{% if has_previous or has_next %}<nav aria-label="Activity pages"><p>
-  {% if has_previous %}<a class="button" rel="prev" href="?q={{ query|urlencode }}&amp;page={{ page|add:"-1" }}">Previous page</a>{% endif %}
-  {% if has_next %}<a class="button" rel="next" href="?q={{ query|urlencode }}&amp;page={{ page|add:"1" }}">Next page</a>{% endif %}
+{% elif next_start is not None %}<p role="status">Nothing found in this part of the history. Older activity has not been searched yet.</p>
+{% else %}<p role="status">No activity to show{% if query %} for this search{% endif %}.</p>{% endif %}
+{% if start or next_start is not None %}<nav aria-label="Activity pages"><p>
+  {% if start %}<a class="button" href="?q={{ query|urlencode }}">Newest activity</a>{% endif %}
+  {% if next_start is not None %}<a class="button" rel="next" href="?q={{ query|urlencode }}&amp;start={{ next_start }}">Older activity</a>{% endif %}
 </p></nav>{% endif %}
 {% endif %}
 {% endblock %}

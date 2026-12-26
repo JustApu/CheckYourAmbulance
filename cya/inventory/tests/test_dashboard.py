@@ -9,6 +9,7 @@ from django.test import RequestFactory, SimpleTestCase
 from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
+from cya.inventory.activity_feed import preview
 from cya.inventory.dashboard import (
     WIDGET_BY_KEY,
     InvalidDashboardLayout,
@@ -26,7 +27,6 @@ from cya.inventory.dashboard_preferences import get_layout, save_layout
 from cya.inventory.home_views import home, save_dashboard
 from cya.inventory.models import InventoryDashboardPreference
 from cya.inventory.registry import READABLE_WHILE_OFFBOARDING, VIEW_AS_READABLE
-from cya.inventory.activity_feed import events_for
 from cya.inventory.tests.test_catalog import CatalogCase
 from cya.routing.modules import INVENTORY, test_agency_modules
 
@@ -49,7 +49,7 @@ class DashboardLayoutTests(SimpleTestCase):
             patch("cya.inventory.activity_feed.reports.available_reports", return_value={}),
             patch("cya.inventory.activity_feed.reports._user_activity_queryset") as query,
         ):
-            self.assertEqual(events_for(user, preview=True), ((), False))
+            self.assertEqual(preview(user), ())
         query.assert_not_called()
 
     def test_quick_actions_follow_the_existing_page_permissions(self):

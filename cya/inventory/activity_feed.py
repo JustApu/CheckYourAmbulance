@@ -1,47 +1,82 @@
-"""Permission-filtered human-readable Inventory activity (issue #793).
+"""Inventory activity in plain words (issue #793).
 
-This is a presentation projection over immutable audit events. It never returns audit snapshots,
-actions, target identifiers or correlation identifiers to a template. Only the action allowlist
-below gets a specific description, and line details are built from a strict field allowlist after
-current location permissions are checked.
+A read-only view over the immutable audit events. It shows who did what, to which item, how much,
+where and when, for the locations where the viewer may see stock now (IAZ-5, IRP-2). It never
+passes on an audit snapshot, action code, identifier or cost (CST-4, AUD-1).
+
+An event is left out when nothing says where it happened, or when its place is not one the viewer
+may see. A transfer needs both of its locations: the narrow view a receiver has of one (IAZ-5)
+belongs to the transfer's own page. An action without a description here, at a visible location,
+reads "Inventory activity recorded".
+
+Events are read newest first in batches, and at most SCAN_EVENTS of them for one page, so the
+page stays available however long the history grows. A page that stops there offers to go on.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from zoneinfo import ZoneInfo
 
 from django.utils import timezone
 
 from cya.inventory import reports
-from cya.inventory.access import Access
 from cya.inventory.item_labels import item_label
-from cya.inventory.models import CatalogItem, CatalogVariant, InventoryDiscrepancy, StorageLocation
+from cya.inventory.models import (
+    CatalogItem,
+    CatalogVariant,
+    InventoryDestination,
+    InventoryDiscrepancy,
+    StorageLocation,
+    UnitConversion,
+)
+from cya.inventory.receiving import Access
 
-MAX_EVENTS = 5000
-PAGE_SIZE = 100
+PAGE_SIZE = 50
+PREVIEW_SIZE = 3
+BATCH_EVENTS = 200
+SCAN_EVENTS = 2000
+PREVIEW_SCAN_EVENTS = 600
+SHOWN_LINES = 5
+MAX_QUERY = 200
 
 ACTION_LABELS = {
     "INVENTORY_RECEIPT_POST": "Stock received",
     "INVENTORY_WITHDRAWAL_POST": "Stock issued",
+    "INVENTORY_RETURN_POST": "Stock returned",
     "INVENTORY_TRANSFER_POST": "Stock transferred",
-    "INVENTORY_TRANSFER_DISPATCH": "Stock transfer dispatched",
+    "INVENTORY_TRANSFER_DISPATCH": "Stock transfer sent",
     "INVENTORY_TRANSFER_RECEIVE": "Stock transfer received",
     "INVENTORY_TRANSFER_CLOSE": "Stock transfer closed",
-    "INVENTORY_COUNT_OPEN": "Stock count opened",
-    "INVENTORY_COUNT_RECORD": "Stock count updated",
+    "INVENTORY_COUNT_OPEN": "Stock count started",
+    "INVENTORY_COUNT_RECORD": "Stock counted",
+    "INVENTORY_COUNT_FINISH": "Stock count finished",
+    "INVENTORY_COUNT_CANCEL": "Stock count canceled",
     "INVENTORY_SPOT_COUNT": "Spot count recorded",
     "INVENTORY_DISCREPANCY_SET_STATUS": "Stock discrepancy updated",
-    "INVENTORY_DISPOSITION_POST": "Stock disposed",
-    "STOCK_HOLD_PLACE": "Stock held",
+    "INVENTORY_DISPOSITION_POST": "Stock disposed of",
+    "STOCK_HOLD_PLACE": "Stock put on hold",
     "STOCK_HOLD_RELEASE": "Stock hold released",
 }
-TRANSFER_ACTIONS = frozenset(
-    {
-        "INVENTORY_TRANSFER_POST",
-        "INVENTORY_TRANSFER_DISPATCH",
-        "INVENTORY_TRANSFER_RECEIVE",
-        "INVENTORY_TRANSFER_CLOSE",
-    }
-)
+UNKNOWN_ACTION = "Inventory activity recorded"
+RESULT_LABELS = {
+    "SUCCEEDED": "Completed",
+    "DENIED": "Not permitted",
+    "REFUSED": "Not completed",
+    "FAILED": "Failed",
+    "UNKNOWN": "Outcome unknown",
+}
+DESTINATIONS = {
+    "AMBULANCE": "for an ambulance",
+    "TRAINING": "for training",
+    "STATION": "for station use",
+    "EVENT": "for an event",
+    "DONATION": "as a donation",
+}
+DISCREPANCY_STATUSES = {
+    "OPEN": "now open",
+    "INVESTIGATING": "now being investigated",
+    "RESOLVED": "now resolved",
+    "DISMISSED": "now dismissed",
+}
 
 
 @dataclass(frozen=True)
@@ -53,32 +88,86 @@ class Activity:
     result: str
 
 
-class ActivityTooLarge(ValueError):
-    """The bounded read found more events than can be projected safely in one request."""
+@dataclass(frozen=True)
+class Page:
+    events: tuple = ()
+    # Where the next page starts, counted in events read; None when there is no older event.
+    next_start: int | None = None
+
+
+@dataclass
+class _Known:
+    """What a batch of events names, read once for the whole batch."""
+
+    items: dict = field(default_factory=dict)
+    variants: dict = field(default_factory=dict)
+    units: dict = field(default_factory=dict)
+    destinations: dict = field(default_factory=dict)
+    discrepancies: dict = field(default_factory=dict)
+
+
+# Reading an event ----------------------------------------------------------------------------
 
 
 def _values(event):
     snapshot = event.new_snapshot
     if not isinstance(snapshot, dict) or snapshot.get("schema_version") != 1:
-        return None
+        return {}
     values = snapshot.get("values")
-    return values if isinstance(values, dict) else None
+    return values if isinstance(values, dict) else {}
 
 
-def _location_ids(values):
-    found = set()
-    for key in ("location_id", "source_location_id", "destination_location_id"):
-        value = values.get(key)
-        if isinstance(value, str) and value:
-            found.add(value)
-    lines = values.get("lines", ())
-    if isinstance(lines, list):
-        for line in lines:
-            if isinstance(line, dict):
-                value = line.get("location_id")
-                if isinstance(value, str) and value:
-                    found.add(value)
-    return found
+def _text(values, key):
+    value = values.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def _whole(values, key):
+    value = values.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _lines(values):
+    """The event's lines: a document's, the holds placed, or the one hold released."""
+    found = []
+    for key in ("lines", "holds"):
+        rows = values.get(key)
+        if isinstance(rows, list):
+            found.extend(rows)
+    found.append(values.get("hold"))
+    return [line for line in found if isinstance(line, dict)]
+
+
+def _read(events, organization_id):
+    """The catalog and discrepancy rows ``events`` name, in one query for each kind."""
+    items, variants, units, destinations, discrepancies = set(), set(), set(), set(), set()
+    for event in events:
+        values = _values(event)
+        destinations.add(_text(values, "custom_destination_id"))
+        if event.target_type == "INVENTORY_DISCREPANCY" and event.target_id:
+            discrepancies.add(str(event.target_id))
+        for line in _lines(values):
+            items.add(_text(line, "item_id"))
+            variants.add(_text(line, "variant_id"))
+            units.add(_text(line, "unit_conversion_id"))
+
+    def rows(model, wanted, *related):
+        wanted.discard("")
+        if not wanted:
+            return {}
+        found = model.objects.filter(organization_id=organization_id, pk__in=wanted)
+        return {str(row.pk): row for row in found.select_related(*related)}
+
+    return _Known(
+        items=rows(CatalogItem, items),
+        variants=rows(CatalogVariant, variants, "item"),
+        units=rows(UnitConversion, units),
+        destinations=rows(InventoryDestination, destinations),
+        discrepancies=rows(InventoryDiscrepancy, discrepancies, "item", "variant"),
+    )
+
+
+# Describing it -------------------------------------------------------------------------------
 
 
 def _actor(event):
@@ -86,195 +175,174 @@ def _actor(event):
         return event.actor_user.display_name or event.actor_user.email or "A user"
     if event.service_identity or event.job_key:
         return "Automated task"
-    return "Unknown actor"
+    return "Unknown person"
 
 
-def _result(event):
-    return {
-        "SUCCEEDED": "Completed",
-        "DENIED": "Not permitted",
-        "REFUSED": "Not completed",
-        "FAILED": "Failed",
-        "UNKNOWN": "Outcome unknown",
-    }.get(event.outcome, "Outcome recorded")
+def _amount(line, item, known):
+    """``, 3 box`` as entered, or in base units; empty when the event does not say."""
+    base = _whole(line, "base_quantity")
+    unit_id = _text(line, "unit_conversion_id")
+    if base is not None or not unit_id:
+        amount = base
+        for key in ("quantity", "counted_quantity"):
+            amount = _whole(line, key) if amount is None else amount
+        return "" if amount is None else f", {amount} {item.base_unit}"
+    unit, amount = known.units.get(unit_id), _whole(line, "quantity")
+    return "" if unit is None or amount is None else f", {amount} {unit.unit}"
 
 
-def _line_details(values, visible_locations, organization_id, *, transfer=False):
-    lines = values.get("lines", ())
-    if not isinstance(lines, list):
-        return ()
-    item_ids = {
-        line.get("item_id")
-        for line in lines
-        if isinstance(line, dict) and isinstance(line.get("item_id"), str)
-    }
-    variant_ids = {
-        line.get("variant_id")
-        for line in lines
-        if isinstance(line, dict) and isinstance(line.get("variant_id"), str)
-    }
-    items = {
-        str(item.pk): item
-        for item in CatalogItem.objects.filter(
-            organization_id=organization_id, pk__in=[value for value in item_ids if value]
-        )
-    }
-    variants = {
-        str(variant.pk): variant
-        for variant in CatalogVariant.objects.filter(
-            organization_id=organization_id, pk__in=[value for value in variant_ids if value]
-        )
-    }
-    details = []
-    for line in lines[:5]:
-        if not isinstance(line, dict):
-            continue
-        location_id = line.get("location_id")
-        if location_id in visible_locations:
-            where = f"at {visible_locations[location_id].name}"
-        elif (
-            transfer
-            and values.get("source_location_id") in visible_locations
-            and values.get("destination_location_id") in visible_locations
-        ):
-            source = visible_locations[values["source_location_id"]].name
-            destination = visible_locations[values["destination_location_id"]].name
-            where = f"from {source} to {destination}"
+def _line_text(line, where, known):
+    item = known.items.get(_text(line, "item_id"))
+    label = item_label(item, known.variants.get(_text(line, "variant_id"))) if item else ""
+    return f"{label}{_amount(line, item, known)} {where}" if label else ""
+
+
+def _outcome_of(values, known):
+    """What the withdrawal was for, when the event says."""
+    destination = _text(values, "destination")
+    if destination == "CUSTOM":
+        found = known.destinations.get(_text(values, "custom_destination_id"))
+        return f" for {found.name}" if found else ""
+    return f" {DESTINATIONS[destination]}" if destination in DESTINATIONS else ""
+
+
+def _agency_hold(line):
+    """Whether the line is a hold on an item or lot at every location (MOV-12)."""
+    return line.get("scope") == "AGENCY" and line.get("target_kind") != "QUANTITY"
+
+
+def _placed(event, values, visible, known):
+    """``(place, details)`` for what the viewer may see of the event, or None to leave it out."""
+    if event.target_type == "INVENTORY_DISCREPANCY":
+        row = known.discrepancies.get(str(event.target_id))
+        if row is None or str(row.location_id) not in visible:
+            return None
+        where = f"at {visible[str(row.location_id)]}"
+        label = item_label(row.item, row.variant) if row.item else ""
+        status = DISCREPANCY_STATUSES.get(_text(values, "status"), "")
+        return f"{label} {where}".strip() + (f", {status}" if status else ""), ()
+    source, destination = (
+        _text(values, "source_location_id"),
+        _text(values, "destination_location_id"),
+    )
+    if source or destination:
+        if source not in visible or destination not in visible:
+            return None
+        where = f"from {visible[source]} to {visible[destination]}"
+        return where, [_line_text(line, where, known) for line in _lines(values)]
+    details, seen = [], False
+    header = _text(values, "location_id")
+    for line in _lines(values):
+        location_id = _text(line, "location_id")
+        if location_id in visible:
+            where = f"at {visible[location_id]}"
+        elif _agency_hold(line) and visible:
+            where = "at every location"
         else:
             continue
-        item = items.get(line.get("item_id"))
-        if item is None:
-            continue
-        variant = variants.get(line.get("variant_id")) if line.get("variant_id") else None
-        amount = next(
-            (
-                line.get(key)
-                for key in ("base_quantity", "quantity", "counted_quantity")
-                if isinstance(line.get(key), int) and not isinstance(line.get(key), bool)
-            ),
-            None,
-        )
-        if line.get("unit_conversion_id") and not isinstance(line.get("base_quantity"), int):
-            amount = None
-        label = item_label(item, variant)
-        if not label:
-            continue
-        quantity = f", {amount} {item.base_unit}" if amount is not None else ""
-        details.append(f"{label}{quantity} {where}")
-    if len(lines) > 5 and details:
-        details.append("Additional permitted lines")
-    return tuple(details)
+        seen = True
+        details.append(_line_text(line, where, known))
+    if header:
+        return (f"at {visible[header]}", details) if header in visible else None
+    return ("", details) if seen else None
 
 
-def project_event(event, access, zone):
-    """Project one current-organization event, or return None when its domain is not visible."""
+def describe(event, visible, known, zone):
+    """One event in plain words, or None when the viewer may not see where it happened.
+
+    ``visible`` maps the ids of the locations where the viewer may see stock to their names.
+    """
     values = _values(event)
-    action = event.action if event.action in ACTION_LABELS else ""
-    if values is None:
-        if action or getattr(event, "target_type", None) or getattr(event, "target_id", None):
-            return None
-        description, details = "Inventory activity recorded", ()
-    elif not action:
-        ids = _location_ids(values)
-        if event.target_type and not ids:
-            return None
-        known = {
-            str(row.pk): row
-            for row in StorageLocation.objects.filter(
-                organization_id=event.organization_id, pk__in=ids
-            )
-        }
-        if len(known) != len(ids):
-            return None
-        visible = {key: row for key, row in known.items() if access.may("view_stock", key)}
-        if ids and not visible:
-            return None
-        description = "Inventory activity recorded"
-        details = tuple(f"At {row.name}" for row in visible.values())
-    else:
-        ids = _location_ids(values)
-        if (
-            action == "INVENTORY_DISCREPANCY_SET_STATUS"
-            and not ids
-            and event.target_type == "INVENTORY_DISCREPANCY"
-            and event.target_id
-        ):
-            location_id = (
-                InventoryDiscrepancy.objects.filter(
-                    organization_id=event.organization_id, pk=event.target_id
-                )
-                .values_list("location_id", flat=True)
-                .first()
-            )
-            if location_id:
-                ids.add(str(location_id))
-        known = {
-            str(row.pk): row
-            for row in StorageLocation.objects.filter(
-                organization_id=event.organization_id, pk__in=ids
-            )
-        }
-        if len(known) != len(ids):
-            return None
-        visible = {key: row for key, row in known.items() if access.may("view_stock", key)}
-        if ids and not visible:
-            # IAZ-5's receive-only transfer exception does not expose quantities, actors or a
-            # unique reference through an activity feed. The transfer page retains that contract.
-            return None
-        if not ids:
-            return None
-        description = ACTION_LABELS[action]
-        if action in TRANSFER_ACTIONS and len(visible) != len(known):
-            # The receiver-only transfer listing has a narrowly defined four-field exception.
-            # This feed has no safe reference field, so it omits the event entirely.
-            return None
-        else:
-            details = _line_details(
-                values,
-                visible,
-                event.organization_id,
-                transfer=action in TRANSFER_ACTIONS,
-            )
-            if not details:
-                details = tuple(f"At {row.name}" for row in visible.values())
-    local = timezone.localtime(event.recorded_at, zone)
+    placed = _placed(event, values, visible, known)
+    if placed is None:
+        return None
+    place, details = placed
+    details = [text for text in details if text]
+    description = ACTION_LABELS.get(event.action, UNKNOWN_ACTION)
+    if event.outcome != "SUCCEEDED" and event.action in ACTION_LABELS:
+        description = f"Attempted: {description[0].lower()}{description[1:]}"
+    if event.action == "INVENTORY_WITHDRAWAL_POST":
+        description += _outcome_of(values, known)
+    more = len(details) - SHOWN_LINES
+    if more > 0:
+        details = [*details[:SHOWN_LINES], f"and {more} more line{'' if more == 1 else 's'}"]
+    elif not details and place:
+        details = [place[0].upper() + place[1:]]
     return Activity(
-        at=local.strftime("%Y-%m-%d %H:%M %Z"),
+        at=timezone.localtime(event.recorded_at, zone).strftime("%Y-%m-%d %H:%M %Z"),
         actor=_actor(event),
         description=description,
-        details=details,
-        result=_result(event),
+        details=tuple(details),
+        result=RESULT_LABELS.get(event.outcome, "Outcome recorded"),
     )
 
 
-def events_for(user, *, query="", page=1, preview=False):
-    """Return projected events, filtering current permission before any page/preview limit."""
-    if "user_activity" not in reports.available_reports(user):
-        return (), False
-    queryset = reports._user_activity_queryset(user.organization_id).select_related("actor_user")
-    raw = list(queryset.order_by("-recorded_at", "-id")[: MAX_EVENTS + 1])
-    if len(raw) > MAX_EVENTS:
-        raise ActivityTooLarge
+# Reading a page ------------------------------------------------------------------------------
+
+
+def _visible_locations(user):
     access = Access(user)
+    return {
+        str(pk): name
+        for pk, name in StorageLocation.objects.filter(
+            organization_id=user.organization_id
+        ).values_list("pk", "name")
+        if access.may("view_stock", pk)
+    }
+
+
+def _scan(user, queryset, *, start, size, limit, needle=""):
+    """The next ``size`` events the viewer may see that match, from ``start`` events in."""
+    visible = _visible_locations(user)
+    if not visible:
+        return Page()
     zone = ZoneInfo(user.organization.station_zone)
-    projected = []
-    needle = " ".join(query.split()).casefold()[:200]
-    for event in raw:
-        if (
-            preview
-            and event.outcome == "SUCCEEDED"
-            and event.actor_user_id is None
-            and event.job_key
-        ):
-            continue
-        item = project_event(event, access, zone)
-        if item is None:
-            continue
-        text = " ".join((item.actor, item.description, *item.details, item.result)).casefold()
-        if needle and needle not in text:
-            continue
-        projected.append(item)
-    if preview:
-        return tuple(projected[:3]), len(projected) > 3
-    start = (max(1, page) - 1) * PAGE_SIZE
-    return tuple(projected[start : start + PAGE_SIZE]), len(projected) > start + PAGE_SIZE
+    # One sort for the page; events are then read in batches. Ids are not all in time order.
+    order = list(
+        queryset.order_by("-recorded_at", "-id").values_list("pk", flat=True)[
+            start : start + limit + 1
+        ]
+    )
+    found = []
+    for first in range(0, min(len(order), limit), BATCH_EVENTS):
+        wanted = order[first : min(first + BATCH_EVENTS, limit)]
+        rows = queryset.select_related("actor_user").in_bulk(wanted)
+        known = _read(rows.values(), user.organization_id)
+        for offset, pk in enumerate(wanted, start=first):
+            activity = describe(rows[pk], visible, known, zone)
+            if activity is None:
+                continue
+            text = (activity.actor, activity.description, *activity.details, activity.result)
+            if needle not in " ".join(text).casefold():
+                continue
+            if len(found) == size:
+                return Page(tuple(found), start + offset)
+            found.append(activity)
+    return Page(tuple(found), start + limit if len(order) > limit else None)
+
+
+def page(user, *, query="", start=0):
+    """One page of activity for a viewer of the user-activity report (IRP-2, IRP-3)."""
+    if "user_activity" not in reports.available_reports(user):
+        return Page()
+    return _scan(
+        user,
+        reports._user_activity_queryset(user.organization_id),
+        start=max(0, start),
+        size=PAGE_SIZE,
+        limit=SCAN_EVENTS,
+        needle=" ".join(query.split()).casefold()[:MAX_QUERY],
+    )
+
+
+def preview(user):
+    """The latest completed stock work by people, for the dashboard.
+
+    Drafts, settings, refused attempts and background jobs stay on the full page.
+    """
+    if "user_activity" not in reports.available_reports(user):
+        return ()
+    queryset = reports._user_activity_queryset(user.organization_id).filter(
+        action__in=ACTION_LABELS, outcome="SUCCEEDED", actor_user__isnull=False
+    )
+    return _scan(user, queryset, start=0, size=PREVIEW_SIZE, limit=PREVIEW_SCAN_EVENTS).events

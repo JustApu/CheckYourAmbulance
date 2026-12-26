@@ -34,7 +34,7 @@
 <section class="home-section panel" aria-labelledby="dashboard-recent-activity">
   <h2 id="dashboard-recent-activity">Recent activity</h2>
   {% if block.events %}<ol class="activity-feed activity-feed-preview">
-    {% for event in block.events %}<li><strong>{{ event.description }}</strong> · {{ event.result }} · {{ event.actor }} · {{ event.at }}{% if event.details %}<ul>{% for detail in event.details %}<li>{{ detail }}</li>{% endfor %}</ul>{% endif %}</li>{% endfor %}
+    {% for event in block.events %}<li><strong>{{ event.description }}</strong>{% if event.details %}<ul>{% for detail in event.details %}<li>{{ detail }}</li>{% endfor %}</ul>{% endif %}<p class="hint">{{ event.actor }}, {{ event.at }}</p></li>{% endfor %}
   </ol>{% else %}<p>No recent inventory activity.</p>{% endif %}
   <p><a href="{% url block.widget.url_name %}">View recent activity</a></p>
 </section>
