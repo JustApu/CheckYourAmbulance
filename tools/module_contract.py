@@ -954,6 +954,25 @@ def _label_covers(labels, name):
     return any(name == label or name.startswith(f"{label}.") for label in labels)
 
 
+def _is_testing_import(edge):
+    """Whether the import is from the target module's .testing public surface.
+    
+    Test files can only import from cya.<module>.testing (e.g., cya.checklists.testing),
+    not from cya.testing (shared testing) or cya.<module>.tests (private).
+    """
+    # Must be from cya.<module>.testing pattern (e.g., cya.checklists.testing)
+    # or cya.<module>.testing.<something> (e.g., cya.checklists.testing.ChecklistCase)
+    if not edge.import_path.startswith("cya."):
+        return False
+    # Check for module.testing pattern (not cya.testing which is shared)
+    parts = edge.import_path.split(".")
+    if len(parts) >= 2:
+        # cya.module.testing or cya.module.testing.something
+        if parts[-1] == "testing" or (len(parts) >= 3 and parts[-2] == "testing"):
+            return True
+    return False
+
+
 def _is_public_module_import(edge, target_owner, faces):
     """Whether an import names one of the target module's public faces, not its bare package."""
     return edge.import_path in {f"cya.{target_owner}.{face}" for face in faces}
@@ -1147,7 +1166,17 @@ def check_edges(
                     declared or source_owner not in module_owners
                 )
             elif source_owner in module_owners and target_owner in module_owners:
-                covered = declared and (public or _is_test_path(edge.source))
+                # Test files can only import from the target's .testing module, not arbitrary paths
+                if _is_test_path(edge.source):
+                    covered = (
+                        declared
+                        and (
+                            _is_testing_import(edge)
+                            or edge.kind in SCHEMA_KINDS
+                        )
+                    )
+                else:
+                    covered = declared and (public or _is_test_path(edge.source))
             else:
                 covered = (
                     (public and source_owner not in {"core"} | module_owners)

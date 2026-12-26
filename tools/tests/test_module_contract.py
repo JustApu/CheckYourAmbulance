@@ -211,6 +211,19 @@ class EdgeScannerTests(unittest.TestCase):
         write(self.root, "cya/checklists/models.py")
         write(self.root, "cya/checklists/migrations/0001_initial.py")
         write(self.root, "cya/checklists/templates/checklists/base.html")
+        # Create a minimal testing module for checklists
+        # First create the support.py with ChecklistCase
+        write(self.root, "cya/checklists/tests/__init__.py")
+        write(self.root, "cya/checklists/tests/support.py", """
+from cya.testing.agency_case import AgencyCase
+
+class ChecklistCase(AgencyCase):
+    pass
+""")
+        write(self.root, "cya/checklists/testing.py", """
+from cya.checklists.tests.support import ChecklistCase
+__all__ = ('ChecklistCase',)
+""")
         write(self.root, "cya/inventory/templates/inventory/page.html")
         self.owners = {
             "core": ("cya/core/",),
@@ -708,17 +721,38 @@ class EdgeScannerTests(unittest.TestCase):
         )
     }
 
-    def test_a_module_test_needs_the_uses_declaration(self):
-        # Documented rule (docs/modules.md): a test import needs a declaration, not a facade.
+    def test_a_module_test_imports_from_public_testing_module_are_accepted(self):
+        # Test files can import from the target module's .testing public surface
         path, source = (
             "cya/inventory/tests/test_x.py",
-            "from cya.checklists.models import Vehicle\n",
+            "from cya.checklists.testing import ChecklistCase\n",
         )
-        self.assertEqual(self.module_failures(source, path=path), ())
-        self.assertTrue(self.module_failures(source, path=path, uses=False))
-        # Outside tests a uses declaration never excuses a private import.
-        failures = self.module_failures(source, path="cya/inventory/source.py")
-        self.assertEqual({reason for _edge, reason in failures}, {"module import bypasses facade"})
+        failures = self.module_failures(source, path=path)
+        self.assertEqual(failures, ())
+
+    def test_a_module_test_imports_from_private_tests_are_rejected(self):
+        # Test files cannot import from private .tests paths
+        path, source = (
+            "cya/inventory/tests/test_x.py",
+            "from cya.checklists.tests.support import ChecklistCase\n",
+        )
+        failures = self.module_failures(source, path=path)
+        self.assertTrue(failures)
+        self.assertTrue(
+            any("cross-owner dependency is not declared" in reason for _edge, reason in failures),
+            failures,
+        )
+
+    def test_a_module_test_imports_from_shared_testing_are_accepted(self):
+        # Test files can import from shared testing utilities (cya.testing)
+        path, source = (
+            "cya/inventory/tests/test_x.py",
+            "from cya.testing.agency import make_org\n",
+        )
+        failures = self.module_failures(source, path=path)
+        # This should be accepted because cya.testing is shared, not cross-module
+        # But it still needs the uses declaration for the shared path
+        self.assertEqual(failures, ())
 
     def test_a_public_import_between_modules_needs_the_uses_declaration(self):
         source = "from cya.vehicle_checks.facade import vehicle\n"

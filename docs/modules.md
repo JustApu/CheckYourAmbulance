@@ -94,8 +94,9 @@ strings, migration dependencies, and template includes/extends. The rules for a 
   the registry names and `cya.routing.registries` resolves.
 - A module, or the shared stored-file code, imports another module only through
   `cya.<key>.facade` or `cya.<key>.registry`. A `uses` declaration does not excuse a private import.
-  Test modules are the exception: a test of one module may import another module's code (and its
-  test support) when the first module declares `uses` for it.
+  Test modules have stricter rules: they may import from another module only through its public
+  test-support surface (`cya.<key>.testing`), not through private paths (`cya.<key>.tests`).
+  The shared testing utilities at `cya/testing/` are also accessible to test files.
 - A registered hook points into its own module's facade.
 
 The scanner reads these forms of a runtime import, each judged by the same rules (and, outside
@@ -199,6 +200,29 @@ full-suite and unowned paths, a changed manifest and an invalid contract run the
 prints a lane's labels for a local run, and `tools/host_check_plan.py` prints the advisory
 module-scoped host checks. The lane selects tests only: all module apps remain installed in every
 agency's Django project and migrations continue to run through the shared graph.
+
+## Public test-support surface
+
+Each module provides a public test-support surface at `cya.<key>.testing` (for example,
+`cya.checklists.testing`). This module re-exports test fixtures and helpers from the module's
+private test code (`cya.<key>.tests.support` and other test modules). Test files may import from
+this public surface, but may not import from private paths like `cya.<key>.tests`.
+
+The shared testing utilities at `cya/testing/` are also accessible to test files. These provide
+core fixtures like `AgencyCase` and `InventoryAuditCleanup` that are not tied to any single module.
+
+To add a new public test-support export:
+
+1. In `cya/<key>/tests/support.py` or other test modules, define the fixtures and test case classes
+2. In `cya/<key>/testing.py`, import and re-export them in `__all__`
+3. Add `cya/<key>/testing.py` to the module's `paths` in `cya/<key>/manifest.py`
+
+Test files should use the public surface like:
+
+```python
+from cya.checklists.testing import ChecklistCase, ids
+from cya.testing.agency_case import InventoryAuditCleanup
+```
 
 When adding a module, register its key in the catalogue and provide its literal manifest and
 registry. Keep ownership declarations and consumers explicit, add focused boundary and routing
