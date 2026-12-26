@@ -6,7 +6,7 @@ What people should have, may have and lack ([issue #618](https://github.com/Just
 
 Both need *inventory settings* at the agency root.
 
-- An **eligibility group** is a list of recipients. It has nothing to do with security roles. An inactive group has no effect.
+- An **eligibility group** is a list of recipients. It has nothing to do with security roles. An inactive group has no effect. Who is in a group comes from the recipient directory, so seeing or changing it needs *directory* as well.
 - An **issuance template** applies to one group, or to everyone: the agency's own people. An outside person or an organization is covered only through a group. Several may apply to one person. Each line names an item, or one of its variants, and is *required* (they should have it) or *optional* (they may have it), with:
   - a **quantity**: how many each person should or may have;
   - optionally a **replacement interval** in days: after it, an issue no longer counts against the quantity, so they may have a replacement;
@@ -31,7 +31,7 @@ A person sets their own sizes at `/inventory/my-sizes/` without a grant, for the
 
 | Page | Shows | Needs |
 |---|---|---|
-| `/inventory/eligibility-groups/` | groups, members and versions | inventory settings at the root |
+| `/inventory/eligibility-groups/` | groups and versions; members with *directory* as well | inventory settings at the root |
 | `/inventory/issuance-templates/` | templates, lines and versions | inventory settings at the root |
 | `/inventory/entitlements/` | each active person's missing, replaceable, over-limit and waived lines | property somewhere |
 | `/inventory/entitlements/<recipient>/` | one person's lines, suggestions, sizes and exceptions | property somewhere |

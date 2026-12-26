@@ -8,7 +8,9 @@
 <section aria-labelledby="members-heading">
   <h2 id="members-heading">Members</h2>
   {% if not group.active %}<p>This group is inactive, so templates for it apply to nobody.</p>{% endif %}
-  {% if members %}
+  {% if not may_see_people %}
+  <p>Seeing or changing who is in this group needs access to the recipient directory.</p>
+  {% elif members %}
   <ul>
   {% for person in members %}
     <li>{{ person.name }}{% if not person.active %} (inactive){% endif %}

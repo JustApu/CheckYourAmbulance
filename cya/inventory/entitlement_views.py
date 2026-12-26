@@ -1,6 +1,7 @@
 """Issuance policy and entitlement pages (SPEC 10.13 PROP-13, IAZ-2, IAZ-5; issue #618).
 
-``eligibility-groups/`` and ``issuance-templates/`` need *inventory settings* at the agency root.
+``eligibility-groups/`` and ``issuance-templates/`` need *inventory settings* at the agency root;
+a group's members are shown and changed only with *directory* as well (IAZ-2).
 ``entitlements/`` and a recipient's own entitlements page need *property* somewhere, count only
 what the viewer may manage, and say so. ``my-sizes/`` is a person's own size preferences and needs
 no grant. Nothing here issues property. Every write goes through cya.inventory.entitlements, which
@@ -330,16 +331,22 @@ def group_detail(request, group_id):
                 target = reverse("inventory-eligibility-group", args=[group_id])
                 return HttpResponseRedirect(target + "?saved=1")
             versions = _versions(EligibilityGroup, org_id, group_id)
-        rows = entitlements.memberships(org_id, group_id=group_id).values()
+        # Names come from the recipient directory, which has its own permission (IAZ-2, PROP-4).
+        may_see_people = stock.allowed_at_root(user, "directory")
+        rows = (
+            entitlements.memberships(org_id, group_id=group_id).values() if may_see_people else ()
+        )
         members = sorted(
             (row.recipient for row in rows if row.member),
             key=lambda row: (row.name.casefold(), str(row.pk)),
         )
-        others = Recipient.objects.filter(organization_id=org_id, active=True).exclude(
-            pk__in=[row.pk for row in members]
-        )
-        others = list(others.order_by("name", "id")[:CHOICE_LIMIT])
-    except DatabaseError as failure:
+        others = []
+        if may_see_people:
+            found = Recipient.objects.filter(organization_id=org_id, active=True).exclude(
+                pk__in=[row.pk for row in members]
+            )
+            others = list(found.order_by("name", "id")[:CHOICE_LIMIT])
+    except (DatabaseError, AuthorizationUnavailable, ValueError) as failure:
         logger.error("eligibility group unavailable (%s)", type(failure).__name__)
         return _unavailable(request, template)
     return render(
@@ -349,6 +356,7 @@ def group_detail(request, group_id):
             "title": versions[0].name,
             "group": versions[0],
             "versions": versions,
+            "may_see_people": may_see_people,
             "members": members,
             "others": others,
             "error": error,

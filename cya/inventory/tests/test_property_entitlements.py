@@ -234,6 +234,21 @@ class PolicyCommandTests(EntitlementMixin, AssignmentCase):
         self.assertEqual(AuditEvent.objects.filter(outcome="DENIED").count(), 4)
         self.assertEqual(EligibilityGroup.objects.count(), 1)
 
+    def test_changing_members_also_needs_the_directory(self):
+        group_id = self.make_group()
+        self.member(group_id)
+        self.allow("inventory_settings", role="CREW")
+        for recipient, member in ((self.unit, True), (self.person, False), (str(uuid4()), True)):
+            with self.subTest(member=member), self.assertRaises(CommandDenied):
+                self.member(group_id, member, recipient=recipient, actor=self.crew)
+        self.assertEqual(AuditEvent.objects.filter(outcome="DENIED").count(), 3)
+        self.assertEqual(EligibilityMembership.objects.count(), 1)
+        # The settings themselves need no directory grant.
+        self.make_group("Synthetic medics", self.crew, group_id=group_id, revision=1)
+        self.allow("directory", role="CREW")
+        self.member(group_id, False, actor=self.crew)
+        self.assertEqual(EligibilityMembership.objects.count(), 2)
+
     def test_a_replay_changes_nothing_more(self):
         context = self.context(self.admin)
         with test_agency_modules({INVENTORY}):
@@ -780,6 +795,31 @@ class EntitlementPageTests(EntitlementMixin, AssignmentCase):
         self.assertContains(page, 'value="Mine"')
         self.assertNotContains(page, "Someone-elses")
         self.assertContains(self.call(my_property, self.crew), "Your sizes")
+
+    def test_a_group_page_names_people_only_with_the_directory(self):
+        group_id = self.make_group()
+        self.member(group_id)
+        self.allow("inventory_settings", role="CREW")
+        page = self.call(pages.group_detail, self.crew, group_id=group_id)
+        self.assertContains(page, "needs access to the recipient directory")
+        for hidden in (
+            "Synthetic Medic",
+            "Synthetic Unit",
+            self.person,
+            self.unit,
+            "Person to add",
+        ):
+            self.assertNotContains(page, hidden)
+        add = {"action": "add", "recipient_id": self.unit}
+        refused = self.call(pages.group_detail, self.crew, data=add, group_id=group_id)
+        self.assertEqual(refused.status_code, 403)
+        save = {"action": "save", "revision": "1", "name": "Synthetic medics", "active": "1"}
+        saved = self.call(pages.group_detail, self.crew, data=save, group_id=group_id)
+        self.assertEqual(saved.status_code, 302)
+        self.allow("directory", role="CREW")
+        page = self.call(pages.group_detail, self.crew, group_id=group_id)
+        self.assertContains(page, "Remove Synthetic Medic")
+        self.assertContains(page, "Synthetic Unit")
 
     def test_each_page_needs_its_permission(self):
         group_id, template_id = self.make_group(), self.template(self.entry())

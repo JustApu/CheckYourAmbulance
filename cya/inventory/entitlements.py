@@ -2,8 +2,9 @@
 issue #618).
 
 **Setting up** (*inventory settings* at the agency root). An eligibility group is a list of
-recipients and has nothing to do with security roles. A template lists items a group, or everyone in the
-agency, should have (required) or may have (optional). Both are saved as whole new versions.
+recipients and has nothing to do with security roles; seeing or changing who is in it also needs
+*directory* (PROP-4). A template lists items a group, or everyone in the agency, should have
+(required) or may have (optional). Both are saved as whole new versions.
 
 **Deciding for one person** (*property* anywhere). An exception allows more, waives a required
 item or allows an early replacement, with a reason, until it ends or is revoked. A size preference
@@ -173,6 +174,12 @@ def _require_settings(actor):
         raise CommandDenied(actor)
 
 
+def _require_directory(actor):
+    """Who is in a group is the recipient directory's to show, not a setting (IAZ-2, PROP-4)."""
+    if not stock.allowed_at_root(actor.user, "directory"):
+        raise CommandDenied(actor)
+
+
 def _require_property(actor):
     if not assets.Access(actor.user).anywhere("property"):
         raise CommandDenied(actor)
@@ -320,6 +327,7 @@ def set_member(*, group_id, recipient_id, member, **context):
 
     def build(actor):
         _require_settings(actor)
+        _require_directory(actor)
         key = _text_id(group_id, "GROUP_NOT_FOUND")
         person = _text_id(recipient_id, "RECIPIENT_NOT_FOUND")
         _flag(member, "INVALID_MEMBER")
@@ -327,6 +335,7 @@ def set_member(*, group_id, recipient_id, member, **context):
         def apply(receipt, current):
             assets._lock(org_id)
             _require_settings(current)
+            _require_directory(current)
             group = groups_of(org_id).get(key)
             if group is None:
                 raise CommandRefused("GROUP_NOT_FOUND")
