@@ -1105,6 +1105,18 @@ def visible_transfers(user, status, *, limit=200, show_archived=True):
     return shown[:limit], len(shown) > limit or len(rows) == LIST_SCAN
 
 
+def in_transit_totals(user):
+    """How many transfers in transit ``user`` may see, and how many they may receive, in full."""
+    access = Access(user)
+    seen = receivable = 0
+    for row in InventoryTransfer.objects.filter(
+        organization_id=user.organization_id, status="IN_TRANSIT"
+    ).iterator():
+        seen += may_view(access, row)
+        receivable += may_receive(access, row)
+    return seen, receivable
+
+
 def reference(transfer_id):
     """A transfer's short reference, as its pages and its in-transit location name it."""
     return str(transfer_id)[:8]

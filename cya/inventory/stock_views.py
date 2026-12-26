@@ -94,7 +94,7 @@ def stock_list(request):
     item_id = _id(request.GET.get("item"))
     location_id = _id(request.GET.get("location"))
     expiry_filter = request.GET.get("expiry", "")
-    if expiry_filter not in ("", "attention"):
+    if expiry_filter not in ("", *stock.EXPIRY_FILTERS):
         expiry_filter = ""
     quarantine_filter = request.GET.get("quarantine", "")
     if quarantine_filter not in ("", "only"):
@@ -117,16 +117,10 @@ def stock_list(request):
             user,
             item_id=item.pk if item else None,
             location_id=location_id,
-            attention_only=expiry_filter == "attention",
+            expiry=expiry_filter or None,
             quarantine_only=quarantine_filter == "only",
         )
         today = stock.agency_today(user.organization)
-        if expiry_filter == "attention":
-            groups = [
-                group
-                for group in groups
-                if stock.is_expired(group.expiry, today) or group.warning_days is not None
-            ]
         here = thresholds.direct_statuses(user, groups)
     except (DatabaseError, AuthorizationUnavailable, ValueError) as error:
         logger.error("stock list unavailable (%s)", type(error).__name__)

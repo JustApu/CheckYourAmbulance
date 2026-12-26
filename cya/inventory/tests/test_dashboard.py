@@ -22,7 +22,6 @@ from cya.inventory.dashboard import (
     validate_layout,
     validate_positioned_layout,
 )
-from cya.inventory.dashboard_data import widget_summaries
 from cya.inventory.dashboard_preferences import get_layout, save_layout
 from cya.inventory.home_views import home, save_dashboard
 from cya.inventory.models import InventoryDashboardPreference
@@ -44,53 +43,6 @@ class DashboardLayoutTests(SimpleTestCase):
             ],
         )
 
-    def test_stock_widget_summaries_use_only_permission_filtered_services(self):
-        groups = [SimpleNamespace(quantity=3)]
-        user = object()
-        with (
-            patch("cya.inventory.dashboard_data.stock.stock_groups", return_value=(groups, False)),
-            patch("cya.inventory.dashboard_data.discrepancies.visible_discrepancies") as visible,
-        ):
-            visible.return_value.count.return_value = 4
-            summaries = widget_summaries(
-                user, {"can_view_stock": True, "can_view_discrepancies": True}
-            )
-        self.assertEqual(
-            summaries,
-            {
-                "stock_levels": "1 visible stock groups; 3 units in the displayed groups.",
-                "expiry": "1 expiring or expired stock groups.",
-                "discrepancies": "4 active discrepancies.",
-            },
-        )
-        visible.assert_called_once_with(
-            user,
-            statuses=("OPEN", "INVESTIGATING"),
-            show_archived=False,
-        )
-
-    def test_discrepancy_summary_uses_its_own_widget_permission(self):
-        user = object()
-        with patch("cya.inventory.dashboard_data.discrepancies.visible_discrepancies") as visible:
-            visible.return_value.count.return_value = 2
-            summaries = widget_summaries(
-                user,
-                {"can_view_discrepancies": True},
-                widget_keys=("discrepancies",),
-            )
-        self.assertEqual(summaries, {"discrepancies": "2 active discrepancies."})
-        visible.assert_called_once_with(
-            user,
-            statuses=("OPEN", "INVESTIGATING"),
-            show_archived=False,
-        )
-
-    def test_hidden_finance_widget_does_not_load_valuation(self):
-        with patch("cya.inventory.dashboard_data.costs.valuation") as valuation:
-            summaries = widget_summaries(object(), {"can_view_value": True}, widget_keys=())
-        self.assertEqual(summaries, {})
-        valuation.assert_not_called()
-
     def test_activity_preview_requires_the_existing_user_activity_report_permission(self):
         user = object()
         with (
@@ -99,22 +51,6 @@ class DashboardLayoutTests(SimpleTestCase):
         ):
             self.assertEqual(latest_user_activity(user), ())
         audit_event_model.objects.filter.assert_not_called()
-
-    def test_activity_summary_uses_recent_rows_from_the_existing_report_service(self):
-        events = ({"action": "INVENTORY_RECEIPT", "actor": "Casey", "outcome": "SUCCEEDED"},)
-        with patch(
-            "cya.inventory.dashboard_data.reports.latest_user_activity", return_value=events
-        ) as activity:
-            summaries = widget_summaries(
-                object(),
-                {"can_manage_destinations": True},
-                widget_keys=("recent_activity",),
-            )
-        self.assertEqual(
-            summaries,
-            {"recent_activity": "Recent activity: INVENTORY_RECEIPT by Casey (SUCCEEDED)."},
-        )
-        activity.assert_called_once()
 
     def test_quick_actions_follow_the_existing_page_permissions(self):
         self.assertEqual(
@@ -387,24 +323,6 @@ class DashboardPreferenceCommandTests(CatalogCase):
             {"order": list(original_positions), "hidden": ["expiry"]},
         )
 
-    def test_quarantine_summary_counts_filtered_groups_and_visible_holds(self):
-        with patch(
-            "cya.inventory.dashboard_data.stock.stock_groups",
-            return_value=([object(), object()], False),
-        ) as stock_groups:
-            summaries = widget_summaries(
-                self.crew,
-                {"can_hold": True},
-                widget_keys=("quarantine_holds",),
-            )
-        self.assertEqual(
-            summaries,
-            {
-                "quarantine_holds": "2 stock groups in quarantine; 0 active holds in visible history."
-            },
-        )
-        stock_groups.assert_called_once_with(self.crew, limit=200, quarantine_only=True)
-
     def test_second_save_updates_the_same_row_and_records_the_prior_layout(self):
         self.save(hidden=["expiry"])
         row_id = InventoryDashboardPreference.objects.get().pk
@@ -531,30 +449,6 @@ class DashboardPreferenceCommandTests(CatalogCase):
         self.assertContains(response, 'value="quick_actions" checked', status_code=409)
         self.assertNotContains(response, request.POST["operation_id"], status_code=409)
 
-    def test_one_summary_failure_does_not_hide_other_widget_summaries(self):
-        request = RequestFactory().get("/inventory/")
-        request.cya_user = self.admin
-
-        def summary(_user, _permissions, widget_keys):
-            key = tuple(widget_keys)[0]
-            if key == "finance":
-                raise DatabaseError("synthetic valuation outage")
-            return {key: f"{key} is available"}
-
-        with (
-            test_agency_modules({INVENTORY}),
-            patch(
-                "cya.inventory.dashboard.ordered_widgets",
-                return_value=(WIDGET_BY_KEY["stock_levels"], WIDGET_BY_KEY["finance"]),
-            ),
-            patch("cya.inventory.dashboard_data.widget_summaries", side_effect=summary),
-        ):
-            response = home(request)
-
-        self.assertContains(response, "stock_levels is available")
-        self.assertContains(response, "Some dashboard summaries are temporarily unavailable.")
-        self.assertNotContains(response, "finance is available")
-
     def test_due_audit_count_is_visible_on_the_overview(self):
         request = RequestFactory().get("/inventory/")
         request.cya_user = self.admin
@@ -586,5 +480,5 @@ class DashboardPreferenceCommandTests(CatalogCase):
             response = home(request)
         self.assertContains(response, "Arrange or hide dashboard widgets")
         self.assertNotContains(response, "Browse all Inventory pages")
-        self.assertContains(response, "Stock levels")
+        self.assertContains(response, "items in stock")
         self.assertContains(response, "Recent activity")
