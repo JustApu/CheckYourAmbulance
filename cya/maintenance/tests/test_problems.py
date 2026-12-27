@@ -9,18 +9,19 @@ from django.test.utils import CaptureQueriesContext
 from cya.accounts.models import Organization
 from cya.checklists.tests.support import ChecklistCase
 from cya.core.audit_commands import CommandDenied
-from cya.core.models import AuditEvent
+from cya.core.models import AuditEvent, CommandReceipt
 from cya.deficiencies.categories import ensure_default_categories
 from cya.deficiencies.commands import report_deficiency
 from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent, DeficiencyProjection
 from cya.deficiencies.severity import ensure_default_severities
-from cya.maintenance import problems, readings
+from cya.maintenance import problems, readings, work
 from cya.maintenance.models import MaintenanceProblemLink
 from cya.maintenance.tests.test_grants import BOTH
 from cya.maintenance.tests.test_readings import ReadingCase, day
 from cya.maintenance.tests.test_work import WorkCase
 from cya.maintenance.vehicles import problems as vehicle_problems
 from cya.maintenance.vehicles import readings_history
+from cya.odometer.models import OdometerEntry
 from cya.routing.modules import VEHICLE_CHECKS, test_agency_modules
 
 
@@ -243,3 +244,54 @@ class HistoryTests(ProblemCase):
             (total, rows[0].unit, rows[0].current.value), (1, "engine_hours", Decimal("120.5"))
         )
         self.assertEqual(self.history(), ([], 0))
+
+
+class ModuleOffTests(ProblemCase):
+    def test_every_command_is_refused_and_audited_without_the_module(self):
+        """AC-57(3), for someone who holds every permission of the module."""
+        work_id, problem = self.post()["work_id"], self.problem()
+        linked = self.problem()
+        self.do(problems.link_problem, work_id=work_id, problem_id=linked)
+        entry = str(OdometerEntry.objects.get().pk)
+        vehicle = {"vehicle_id": str(self.medic1.pk)}
+        draft = self.do(work.save_draft, **vehicle, text=self.text())["draft_id"]
+        revision = {"expected_revision": 1}
+        reading = {**vehicle, "kind": "odometer", "reading_id": entry, "reason": "x"}
+        given = {"readings": {"odometer": (Decimal(40001), "mi")}}
+        calls = (
+            (work.save_draft, {**vehicle, "text": self.text()}),
+            (work.cancel_draft, {"draft_id": draft, **revision}),
+            (work.post_work, {**vehicle, "text": self.text()}),
+            (
+                work.correct_work,
+                {"work_id": work_id, **revision, "text": self.text(), "reason": "x"},
+            ),
+            (work.void_work, {"work_id": work_id, **revision, "reason": "x"}),
+            (problems.link_problem, {"work_id": work_id, "problem_id": problem}),
+            (problems.unlink_problem, {"work_id": work_id, "problem_id": linked}),
+            (readings.record_readings, {**vehicle, **given}),
+            (
+                readings.correct_reading,
+                {**reading, "expected_tip_id": entry, "value": Decimal(40001)},
+            ),
+            (
+                readings.replace_readings,
+                {
+                    **vehicle,
+                    **given,
+                    "replacing": {"odometer": entry},
+                    "taken_at": day(1, 9),
+                    "reason": "x",
+                },
+            ),
+            (readings.invalidate_reading, reading),
+        )
+        receipts = CommandReceipt.objects.count()
+        self.with_modules(VEHICLE_CHECKS)
+        for command, values in calls:
+            with self.subTest(command=command.__name__):
+                denied = AuditEvent.objects.filter(outcome="DENIED").count()
+                with self.assertRaises(CommandDenied):
+                    self.do(command, **values)
+                self.assertEqual(AuditEvent.objects.filter(outcome="DENIED").count(), denied + 1)
+        self.assertEqual(CommandReceipt.objects.count(), receipts)
