@@ -400,7 +400,15 @@ def post_work(*, vehicle_id, text, draft_id=None, expected_revision=None, confir
                 reading_ids=readings.entries,
             )
             if draft_id is not None:
-                _write_draft(draft_id, receipt, current, state="POSTED", work_id=work_id)
+                # The closed draft says what was posted, also when that was never saved before.
+                _write_draft(
+                    draft_id,
+                    receipt,
+                    current,
+                    state="POSTED",
+                    work_id=work_id,
+                    **_draft_columns(text),
+                )
 
         return Plan(
             response_body={

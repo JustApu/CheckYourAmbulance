@@ -156,7 +156,11 @@ class WorkPageTests(ProblemCase):
         self.assertRedirects(
             page, f"{self.url('work', MaintenanceWorkVersion.objects.get().work_id)}?saved=1"
         )
-        self.assertContains(self.client.get(url), "This draft was posted.")
+        closed = self.client.get(url)
+        self.assertContains(closed, "This draft was posted.")
+        # What was posted, not what was last saved: the time and the odometer were added then.
+        for words in ("2026-01-10 07:30", "Station 1 garage", "40,000 mi"):
+            self.assertContains(closed, words)
         self.post_work(new, do="draft")
         other = MaintenanceWorkDraft.objects.get(state="OPEN")
         url = self.url("draft", other.pk)
