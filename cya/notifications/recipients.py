@@ -109,7 +109,9 @@ def _channel_flags():
             or (fixed_daily and available != ("EMAIL",))
             or not isinstance(raw_detail_fields, list)
             or (detail_fields and (not fixed_daily or "EMAIL" not in available))
-            or any(not isinstance(field, str) or not field.isidentifier() for field in detail_fields)
+            or any(
+                not isinstance(field, str) or not field.isidentifier() for field in detail_fields
+            )
         ):
             raise ValueError(f"default_recipients.json: bad channels for {event}")
         found[event] = (available, fixed_daily, detail_fields)

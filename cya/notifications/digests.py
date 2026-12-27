@@ -83,7 +83,9 @@ def render(user, rows, base_url):
     for row in rows:
         fields = recipients.digest_fields(row.event_type)
         values = [row.payload.get(field) for field in fields]
-        if fields and all(isinstance(value, str) and value for value in values):
+        if fields and all(isinstance(value, str) for value in values):
+            values = [" ".join(value.split()) for value in values]
+        if fields and all(values):
             link = f"{base_url.rstrip('/')}{row.deep_link}" if base_url else row.deep_link
             details.append(f"- {' — '.join(values)}: {link}")
         else:

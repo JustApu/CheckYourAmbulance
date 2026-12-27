@@ -103,9 +103,12 @@ class EnqueueTests(NotificationCase):
         self.assertIsNotNone(rows[0].digest_due_at)
         self.assertEqual(
             rows[0].digest_due_at,
-            enqueue.digest_due(
-                rows[0].recorded_at, ZoneInfo(self.org.station_zone), "DAILY"
-            ),
+            enqueue.fixed_daily_due(rows[0].recorded_at, ZoneInfo(self.org.station_zone)),
+        )
+        self.assertEqual(rows[0].digest_due_at.hour, 7)
+        self.assertEqual(
+            rows[0].digest_due_at.date(),
+            rows[0].recorded_at.astimezone(ZoneInfo(self.org.station_zone)).date(),
         )
         self.assertEqual(self.outbox(source_event_id=source).count(), 1)
 

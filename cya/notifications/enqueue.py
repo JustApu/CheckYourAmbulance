@@ -86,6 +86,12 @@ def digest_due(instant, zone, frequency):
         day += timedelta(days=1)
 
 
+def fixed_daily_due(instant, zone):
+    """The current agency day's 07:00 boundary for an event whose cadence is fixed daily."""
+    local = instant.astimezone(zone)
+    return datetime.combine(local.date(), DIGEST_HOUR, tzinfo=zone)
+
+
 def _digest_frequencies(organization_id, event_type, user_ids):
     """{user id: DAILY or WEEKLY} for this event's email, read when the row is written."""
     from cya.notifications.recipients import digestible
@@ -155,7 +161,7 @@ def enqueue(
         if recipient_rules.fixed_daily(event_type):
             zone = ZoneInfo(Organization.objects.get(pk=organization_id).station_zone)
             held = {
-                user.pk: digest_due(receipt.recorded_at, zone, "DAILY") for user in recipients
+                user.pk: fixed_daily_due(receipt.recorded_at, zone) for user in recipients
             }
         else:
             frequencies = _digest_frequencies(
