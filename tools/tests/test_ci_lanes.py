@@ -30,8 +30,11 @@ SCRIPT = "cya/inspections/templates/inspections/workflows.js"
 CONTRACT, CONTRACT_ERROR = ci_lanes.load_contract()
 INVENTORY_LABELS = ci_lanes.lane_labels("inventory")
 INVENTORY_DOCUMENTS = frozenset(CONTRACT.modules["inventory"]["documents"])
-# An Inventory change also runs the Ambulance checks tests that import Inventory code.
-INVENTORY_RUN_LABELS = INVENTORY_LABELS
+# An Inventory change also runs the Purchasing tests that need Inventory's code or tables.
+INVENTORY_RUN_LABELS = (
+    *INVENTORY_LABELS,
+    *CONTRACT.modules["purchasing"]["uses"]["inventory"],
+)
 
 
 def classify(paths, **kwargs):
@@ -497,7 +500,7 @@ class InventoryLaneTests(unittest.TestCase):
         self.assertIn("cya/tests/test_audit_integrity_db.py", tagged)
         for module in tagged:
             with self.subTest(module=module):
-                self.assertTrue(any(_label_covers(label, module) for label in INVENTORY_LABELS))
+                self.assertTrue(any(_label_covers(label, module) for label in INVENTORY_RUN_LABELS))
 
     def test_inventory_with_a_core_path_runs_the_full_suite(self):
         for other in (
@@ -1426,7 +1429,7 @@ class RepositoryLaneTests(unittest.TestCase):
 
         inventory = classify(["cya/inventory/receiving.py"])["django-labels"]
         checks = classify(["cya/checks/models.py"])["django-labels"]
-        self.assertEqual(inventory, INVENTORY_LABELS)
+        self.assertEqual(inventory, INVENTORY_RUN_LABELS)
         self.assertFalse([name for name in inventory if covered(name, "vehicle_checks")])
         self.assertFalse([name for name in checks if covered(name, "inventory")])
         self.assertEqual(CONTRACT.modules["inventory"]["uses"]["vehicle_checks"], ())

@@ -13,10 +13,18 @@ MANIFEST = {
         "browser_scripts": (),
         "browser_css": (),
     },
-    "migration_test_inputs": (),
+    "migration_test_inputs": (
+        "cya/purchasing/tests/support.py",
+        "cya/purchasing/tests/test_migrations.py",
+    ),
     # An allocation or a purchasing location may name a storage location while the agency has
     # Inventory (SPEC 20.0.0 PAL-1, PAL-4). Tests that need its records run in the full install.
-    "uses": {"inventory": ("cya.purchasing.tests.test_references",)},
+    "uses": {
+        "inventory": (
+            "cya.purchasing.tests.test_migrations",
+            "cya.purchasing.tests.test_references",
+        ),
+    },
     "integration_tests": (
         "cya.tests.test_cross_organization_isolation",
         "cya.view_as.test_routes",
