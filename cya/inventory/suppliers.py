@@ -30,7 +30,7 @@ from cya.inventory.models import (
     SupplierEvent,
     SupplierQuote,
 )
-from cya.routing.modules import SUPPLIER_DIRECTORY
+from cya.routing.modules import MAINTENANCE, SUPPLIER_DIRECTORY, module_is_subscribed
 
 # The directory itself; an item's suppliers and prices stay Inventory's (CAT-8).
 DIRECTORY_COMMANDS = frozenset({"SUPPLIER_CREATE", "SUPPLIER_UPDATE", "SUPPLIER_SET_ACTIVE"})
@@ -48,7 +48,8 @@ FIELDS = {
     "notes": (2000, True),
 }
 # Whether the supplier does maintenance work (MVN-1). A caller that does not name it leaves it as it
-# is: imports and the receiving page's form know nothing of it.
+# is: imports and the receiving page's form know nothing of it. Naming it is refused while the
+# agency has no maintenance module (AC-57(3)); a mark set before stays as it is.
 VENDOR = "service_vendor"
 CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -71,7 +72,8 @@ MAX_NAME_KEY = 600
 
 
 def _values(values):
-    if not isinstance(values, dict) or set(values) - {*FIELDS, VENDOR}:
+    known = {*FIELDS, VENDOR} if module_is_subscribed(MAINTENANCE) else set(FIELDS)
+    if not isinstance(values, dict) or set(values) - known:
         raise CommandRefused("INVALID_SUPPLIER")
     cleaned = {}
     for field, (limit, multiline) in FIELDS.items():

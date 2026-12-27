@@ -19,7 +19,7 @@ from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import CatalogEvent, CatalogSupplierItem, Supplier, SupplierEvent
 from cya.inventory.supplier_views import supplier_detail, supplier_list
 from cya.inventory.tests.test_catalog import CatalogCase
-from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.routing.modules import INVENTORY, VEHICLE_MAINTENANCE, test_agency_modules
 from cya.testing.agency_case import ids, other_agency
 
 ACME = {
@@ -196,7 +196,39 @@ class SupplierCommandTests(CatalogCase):
             "NO_CHANGE",
         )
 
+    def modules(self, *names):
+        """Give the agency only these modules for the rest of the test."""
+        self.enterContext(test_agency_modules(set(names)))
+        self.enterContext(test_agency_modules(set(names), agency_id=str(self.org.pk)))
+
+    def test_the_mark_can_be_named_only_while_a_maintenance_module_is_on(self):
+        # AC-57(3). A mark set before the module went off stays (MNT-11).
+        self.modules(INVENTORY, VEHICLE_MAINTENANCE)
+        supplier_id = self.create(service_vendor=True)
+        self.modules(INVENTORY)
+        for mark in (True, False):
+            values = {**ACME, "service_vendor": mark}
+            self.assertEqual(
+                self.refusal(suppliers.create_supplier, values={**values, "name": "Garage"}),
+                "INVALID_SUPPLIER",
+            )
+            self.assertEqual(
+                self.refusal(
+                    suppliers.update_supplier, supplier_id=supplier_id, revision=1, values=values
+                ),
+                "INVALID_SUPPLIER",
+            )
+        self.invoke(
+            suppliers.update_supplier,
+            supplier_id=supplier_id,
+            revision=1,
+            values={**ACME, "phone": "555-0199"},
+        )
+        row = Supplier.objects.get()
+        self.assertEqual((row.service_vendor, row.revision), (True, 2))
+
     def test_the_service_vendor_mark_is_kept_until_a_change_names_it(self):
+        self.modules(INVENTORY, VEHICLE_MAINTENANCE)
         # MVN-1, issue #809: imports and the receiving page's form do not know the mark.
         supplier_id = self.create()
         change = {"supplier_id": supplier_id}
@@ -232,6 +264,7 @@ class SupplierCommandTests(CatalogCase):
         )
 
     def test_a_malformed_service_vendor_mark_is_refused(self):
+        self.modules(INVENTORY, VEHICLE_MAINTENANCE)
         for value in (None, "1", 1, "", []):
             with self.subTest(value=value):
                 self.assertEqual(
@@ -244,6 +277,7 @@ class SupplierCommandTests(CatalogCase):
 
     def test_the_database_refuses_a_mark_its_event_does_not_record(self):
         # An event that says something else about the mark than the row does.
+        self.modules(INVENTORY, VEHICLE_MAINTENANCE)
         supplier_id = self.create()
         wrong = suppliers.snapshot
         with (
