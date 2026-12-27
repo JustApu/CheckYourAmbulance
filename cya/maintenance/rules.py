@@ -259,7 +259,7 @@ def _module(module):
     return module
 
 
-def _authorizer(organization_id, actor_id, module, *, agency_lock):
+def _authorizer(organization_id, actor_id, module, *, agency_lock, group, role):
     backend = DatabaseRoleBackend()
 
     def authorize(_organization):
@@ -275,14 +275,14 @@ def _authorizer(organization_id, actor_id, module, *, agency_lock):
                 Role.CREW if role == Role.EMT else role for role in load_state(backend, user).grants
             }
             actor = Actor(user=user, roles=tuple(sorted(role.value for role in roles)))
-            if not has_group(user, module, GROUP):
+            if (role is not None and role not in roles) or not has_group(user, module, group):
                 raise CommandDenied(actor)
             return actor
 
     return authorize
 
 
-def _run(command_type, module, request, prepare, *, agency_lock, context):
+def _run(command_type, module, request, prepare, *, agency_lock, context, group=GROUP, role=None):
     # Refused while the agency does not have the module (AC-57(3)).
     prepare.cya_module = module
     return run_command(
@@ -293,7 +293,12 @@ def _run(command_type, module, request, prepare, *, agency_lock, context):
         correlation_id=context["correlation_id"],
         request_attempt_id=context["request_attempt_id"],
         authorize=_authorizer(
-            context["organization_id"], context["actor_id"], module, agency_lock=agency_lock
+            context["organization_id"],
+            context["actor_id"],
+            module,
+            agency_lock=agency_lock,
+            group=group,
+            role=role,
         ),
         prepare=prepare,
     )

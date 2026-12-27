@@ -3,7 +3,17 @@
 Core reaches them only through the VEHICLE_RECORDS hooks (docs/modules.md).
 """
 
+from cya.core.audit_commands import CommandRefused
 from cya.routing.registries import registered_hooks
+
+
+class ReadingRefused(CommandRefused):
+    """A reading that may not be written: the kind or field it is about, and what was found."""
+
+    def __init__(self, reason_code, field=None, detail=None):
+        super().__init__(reason_code)
+        self.field = field
+        self.detail = detail
 
 
 def vehicles(organization_id, vehicle_ids=None, *, active_only=False, lock=False):
@@ -19,3 +29,24 @@ def latest_readings(organization_id, vehicle_ids):
     Every id asked for is in the result. The number of queries does not depend on how many.
     """
     return registered_hooks("VEHICLE_RECORDS")["latest_readings"](organization_id, vehicle_ids)
+
+
+def plan_readings(organization_id, actor_user_id, vehicle_id, readings, **options):
+    """What adding these readings writes; for a command that holds the vehicle's row (MTR-1)."""
+    return registered_hooks("VEHICLE_RECORDS")["plan_readings"](
+        organization_id, actor_user_id, vehicle_id, readings, **options
+    )
+
+
+def plan_correction(organization_id, actor_user_id, vehicle_id, kind, root_id, **options):
+    """What correcting one's own maintenance reading writes; same terms as plan_readings()."""
+    return registered_hooks("VEHICLE_RECORDS")["plan_correction"](
+        organization_id, actor_user_id, vehicle_id, kind, root_id, **options
+    )
+
+
+def plan_invalidation(organization_id, actor_user_id, vehicle_id, kind, root_id, **options):
+    """What invalidating another user's maintenance reading writes (ODO-5)."""
+    return registered_hooks("VEHICLE_RECORDS")["plan_invalidation"](
+        organization_id, actor_user_id, vehicle_id, kind, root_id, **options
+    )

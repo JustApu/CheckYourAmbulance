@@ -258,6 +258,24 @@ def vehicle_latest_readings(organization_id, vehicle_ids):
     return found
 
 
+def vehicle_plan_readings(*args, **options):
+    from cya.odometer.maintenance import plan_readings
+
+    return plan_readings(*args, **options)
+
+
+def vehicle_plan_invalidation(*args, **options):
+    from cya.odometer.maintenance import plan_invalidation
+
+    return plan_invalidation(*args, **options)
+
+
+def vehicle_plan_correction(*args, **options):
+    from cya.odometer.maintenance import plan_correction
+
+    return plan_correction(*args, **options)
+
+
 @_finds_nothing_uninstalled(dict)
 def vehicle_labels(organization_id, vehicle_ids):
     """Display names for this agency's requested vehicle IDs, without exposing model relations."""

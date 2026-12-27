@@ -612,6 +612,9 @@ VEHICLE_RECORDS = MappingProxyType(
     {
         "vehicles": "cya.vehicle_checks.facade.vehicle_records",
         "latest_readings": "cya.vehicle_checks.facade.vehicle_latest_readings",
+        "plan_correction": "cya.vehicle_checks.facade.vehicle_plan_correction",
+        "plan_invalidation": "cya.vehicle_checks.facade.vehicle_plan_invalidation",
+        "plan_readings": "cya.vehicle_checks.facade.vehicle_plan_readings",
     }
 )
 

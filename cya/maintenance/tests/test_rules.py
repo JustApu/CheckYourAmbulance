@@ -58,7 +58,7 @@ class RuleCase(GrantCase):
             organization=organization or self.org, display_name=name, **values
         )
 
-    def reading(self, vehicle, value, unit="mi", engine_hours=None, **values):
+    def reading(self, vehicle, value, unit="mi", engine_hours=None, actor=None, **values):
         modules = {*BOTH, VEHICLE_CHECKS}
         with (
             test_agency_modules(modules),
@@ -70,7 +70,7 @@ class RuleCase(GrantCase):
                 unit=unit,
                 engine_hours=engine_hours,
                 **values,
-                **self.context(self.crew),
+                **self.context(actor or self.crew),
             )
 
     def do(self, command, *, actor=None, **values):
