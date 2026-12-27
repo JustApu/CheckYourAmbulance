@@ -6,3 +6,11 @@ class MaintenanceConfig(AppConfig):
 
     name = "cya.maintenance"
     label = "cya_maintenance"
+
+    def ready(self):
+        # Work owns stored files (PHO-11): the shared archive, retention, restore and purge jobs
+        # find them through this registration.
+        from cya.deficiencies.stored_file_owners import register_files
+        from cya.maintenance.files import FILES
+
+        register_files(FILES)

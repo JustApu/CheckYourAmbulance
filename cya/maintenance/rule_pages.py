@@ -90,10 +90,11 @@ def _page(request, template, module, groups, context, *, status=200, current="")
     return render(request, f"maintenance/{template}.html", context, status=status)
 
 
-def _save(request, user, command, *, refused=None, **values):
+def _save(request, user, command, *, refused=None, result_of=None, **values):
     """Run one change. (result, None), or (None, (status, message, refusal or None)).
 
     ``refused`` words a refusal for the page; without it, one of a rule or template.
+    ``result_of`` is given the whole result of a command that ran.
     """
     operation_id = admin_pages.operation_id_from(request)
     if operation_id is None:
@@ -110,6 +111,8 @@ def _save(request, user, command, *, refused=None, **values):
         return None, (503, UNAVAILABLE, None)
     if result.operation_reused:
         return None, (409, forms.REFUSALS["INVALID_RULE"], None)
+    if result_of is not None:
+        result_of(result)
     return result.body, None
 
 

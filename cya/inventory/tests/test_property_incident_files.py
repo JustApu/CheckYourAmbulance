@@ -56,7 +56,7 @@ class IncidentFileCase(IncidentCase):
         settings.enable()
         self.addCleanup(settings.disable)
         for target, value in (
-            ("cya.inventory.incident_file_views.process_upload", (JPEG, 640, 480)),
+            ("cya.deficiencies.record_uploads.process_upload", (JPEG, 640, 480)),
             ("cya.deficiencies.photo_scan.scan_upload", None),
         ):
             patcher = mock.patch(target, return_value=value)
@@ -401,7 +401,7 @@ class IncidentFileLifecycleTests(IncidentFileCase):
         )
         self.assertEqual(self.stored_names(), [])
         with mock.patch(
-            "cya.inventory.incident_file_views.fetch_archive_file", return_value=PDF
+            "cya.deficiencies.record_uploads.fetch_archive_file", return_value=PDF
         ) as fetched:
             served = self.fetch(self.admin, file_id)
         self.assertEqual(served.content, PDF)
@@ -410,7 +410,7 @@ class IncidentFileLifecycleTests(IncidentFileCase):
         offboarding = SimpleNamespace(offboarding_id=str(uuid4()))
         with (
             mock.patch("cya.routing.context.selected", return_value=offboarding),
-            mock.patch("cya.inventory.incident_file_views.fetch_archive_file") as fetched,
+            mock.patch("cya.deficiencies.record_uploads.fetch_archive_file") as fetched,
         ):
             refused = self.fetch(self.admin, file_id)
         self.assertEqual(refused.status_code, 503)

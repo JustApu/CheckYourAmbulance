@@ -13,7 +13,8 @@ from django.views.decorators.http import require_http_methods
 from cya.authorization.policy import Role
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused
-from cya.maintenance import problems, rule_forms
+from cya.deficiencies.record_uploads import FILE_WARNING
+from cya.maintenance import files, problems, rule_forms
 from cya.maintenance import readings as reading_commands
 from cya.maintenance import work as commands
 from cya.maintenance import work_forms as forms
@@ -235,11 +236,10 @@ def draft(request, draft_id):
     user, groups, refused = _enter(request)
     if refused:
         return refused
-    found = commands.current_draft(str(user.organization_id), str(draft_id))
-    if found is None:
-        raise Http404
-    subject, failed = _vehicle(user, found.vehicle_id), None
+    found = _draft_or_404(user, draft_id)
+    failed = None
     if request.method == "POST":
+        subject = _vehicle(user, found.vehicle_id)
         try:
             if request.POST.get("do") == "cancel":
                 body, failed = _save(
@@ -257,8 +257,21 @@ def draft(request, draft_id):
             return _forbidden(request)
         if answer:
             return answer
-        found = commands.current_draft(str(user.organization_id), str(draft_id))
-    status, error, wrong = failed or NO_FAILURE
+    return draft_page(request, user, groups, draft_id, failed)
+
+
+def _draft_or_404(user, draft_id):
+    found = commands.current_draft(str(user.organization_id), str(draft_id))
+    if found is None:
+        raise Http404
+    return found
+
+
+def draft_page(request, user, groups, draft_id, failed=None, *, file_failed=None):
+    """The draft with what failed: a change of it, or one of its files (``file_pages``)."""
+    found = _draft_or_404(user, draft_id)
+    subject = _vehicle(user, found.vehicle_id)
+    status, error, wrong = failed or file_failed or NO_FAILURE
     costs = from_json(found.costs) if COSTS in groups else NOTHING
     context = {
         "title": "Draft work",
@@ -268,6 +281,10 @@ def draft(request, draft_id):
         "revision": _revision(request) if failed else found.revision,
         "cancel_operation_id": admin_pages.new_operation_id(),
     }
+    if found.state != "POSTED":  # then the work record shows them
+        context["files"] = _files(
+            request, user, groups, draft_id=str(found.pk), open_record=found.state == "OPEN"
+        )
     if found.state != "OPEN" or RECORD not in groups:
         text = commands.draft_text(found)
         context.update(
@@ -344,7 +361,7 @@ def work(request, work_id):
     user, groups, refused = _enter(request)
     if refused:
         return refused
-    version, subject = _work_or_404(user, work_id)
+    _work_or_404(user, work_id)
     failed, action = None, request.POST.get("do", "")
     if request.method == "POST":
         try:
@@ -353,8 +370,13 @@ def work(request, work_id):
             return _forbidden(request)
         if body:
             return _back("work", work_id)
-        version, subject = _work_or_404(user, work_id)
-    status, error, wrong = failed or NO_FAILURE
+    return work_page(request, user, groups, work_id, failed)
+
+
+def work_page(request, user, groups, work_id, failed=None, *, file_failed=None):
+    """The work record with what failed: a change of it, or one of its files (``file_pages``)."""
+    version, subject = _work_or_404(user, work_id)
+    status, error, wrong = failed or file_failed or NO_FAILURE
     organization_id = str(user.organization_id)
     linked = problems.problems_of(organization_id, str(work_id))
     taken = {row.pk for row in linked}
@@ -379,12 +401,68 @@ def work(request, work_id):
         ],
         "error": error,
         "error_field": getattr(wrong, "field", None),
-        "reason": request.POST.get("reason", ""),
+        "reason": request.POST.get("reason", "") if failed else "",
+        "files": _files(
+            request, user, groups, work_id=str(work_id), open_record=version.event != "VOIDED"
+        ),
         "operation_ids": {
             name: admin_pages.new_operation_id() for name in ("void", "link", "unlink")
         },
     }
     return _page(request, "work", MODULE, groups, context, status=status, current="work-list")
+
+
+def _files(request, user, groups, *, open_record, **owner):
+    """The files section of a work record or draft (PHO-11), as this user may see it."""
+    shown, removed, hidden = [], [], 0
+    viewing_as = getattr(request, "cya_view_as_context", None) is not None
+    administrator = Role.ADMINISTRATOR in navigation.roles_for(user)
+    for state in files.file_states(str(user.organization_id), **owner):
+        may_open = files.may_open(groups, state)
+        may_remove = files.may_remove(user, groups, state) and not viewing_as
+        if not may_open and not (may_remove and not state.removed):
+            hidden += not state.removed
+            continue
+        kind = forms.FILE_LABELS[state.row.stored_file.kind]
+        entry = {
+            "id": state.row.pk,
+            "name": f"{'Invoice' if state.invoice else kind} {state.row.sequence}",
+            "kind": kind,
+            "state": state,
+            "who": _who(state.row.actor_user),
+            "may_open": may_open and not viewing_as,
+            "photo": state.row.stored_file.kind == "JPEG",
+            "may_remove": may_remove,
+            "may_mark": files.may_mark(groups, state)
+            and not viewing_as
+            and (not state.invoice or COSTS in groups),
+            "may_purge": administrator and not state.purged and not viewing_as,
+            "operation_ids": {
+                name: admin_pages.new_operation_id() for name in ("remove", "mark", "purge")
+            },
+        }
+        if state.removed:
+            by = state.removed.actor_user
+            entry["removed_by"] = _who(by) if by else "the restore process"
+            by = state.purged and state.purged.actor_user
+            entry["purged_by"] = _who(by) if by else "the restore process"
+        (removed if state.removed else shown).append(entry)
+    may_add = open_record and RECORD in groups and not viewing_as
+    count = len(shown) + hidden
+    page = "draft-files" if "draft_id" in owner else "work-files"
+    return {
+        "shown": shown,
+        "removed": removed,
+        "hidden": hidden,
+        "max": files.MAX_FILES,
+        "full": may_add and count >= files.MAX_FILES,
+        "may_add": may_add and count < files.MAX_FILES,
+        "add_url": _url(MODULE, page, *owner.values()),
+        "operation_id": admin_pages.new_operation_id(),
+        "warning": FILE_WARNING,
+        "viewing_as": viewing_as,
+        "draft": "draft_id" in owner,
+    }
 
 
 def _change_work(request, user, work_id, action):

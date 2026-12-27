@@ -37,7 +37,7 @@ from cya.deficiencies.photo_purge_spool import (
     replace_record,
 )
 from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
-from cya.deficiencies.stored_file_owners import lock_registered_owner
+from cya.deficiencies.stored_file_owners import files_of, lock_registered_owner
 from cya.routing.modules import CORE
 from cya.stored_files.models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 from cya.vehicle_checks.facade import (
@@ -558,6 +558,8 @@ def archive_pending_photos(organization_id, *, limit=ARCHIVE_PAGE):
                         "DEFICIENCY_PHOTO_ARCHIVE_DELETE_RETRY",
                         "PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE",
                         "PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE_RETRY",
+                        "MAINTENANCE_FILE_ARCHIVE_DELETE",
+                        "MAINTENANCE_FILE_ARCHIVE_DELETE_RETRY",
                     ),
                     target_type="stored_file",
                     target_id=stored_file_id,
@@ -866,13 +868,14 @@ def remove_expired_server_copies(organization_id, *, now=None, limit=RETENTION_P
 def _purge_owner(organization_id, outbox):
     """``(lock, expected content hash)`` for the outbox's owner, or None when its row is gone.
 
-    ``lock`` takes the owner's row lock: the deficiency's, or the incident's for an incident
-    file (PHO-10), which orders this with that owner's other file writers.
+    ``lock`` takes the owner's row lock: the deficiency's, or that of the record that owns the
+    file (PHO-10, PHO-11), which orders this with that owner's other file writers.
     """
-    if outbox.incident_file_id is not None:
-        from cya.inventory.facade import incident_file_owner
+    from cya.deficiencies.photo_purge import DEFICIENCY_PHOTO, _outbox_owner
 
-        return incident_file_owner(organization_id, outbox.incident_file_id)
+    owner_kind, owner_id = _outbox_owner(outbox)
+    if owner_kind != DEFICIENCY_PHOTO:
+        return files_of(owner_kind).purge_owner(organization_id, owner_id)
     photo = DeficiencyPhoto.objects.filter(
         organization_id=organization_id, pk=outbox.photo_id
     ).first()

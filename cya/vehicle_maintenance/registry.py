@@ -5,7 +5,17 @@ no settings. Core collects the names listed in cya.routing.registries; a name th
 registers nothing.
 """
 
-ROUTES = frozenset(
+# A file's content is never served while viewing as someone else (PHO-6).
+FILE = frozenset({"vehicle-maintenance-file"})
+# Forms with no page of their own.
+POSTED = frozenset(
+    {
+        "vehicle-maintenance-draft-files",
+        "vehicle-maintenance-file-change",
+        "vehicle-maintenance-work-files",
+    }
+)
+PAGES = frozenset(
     {
         "vehicle-maintenance",
         "vehicle-maintenance-apply",
@@ -27,9 +37,10 @@ ROUTES = frozenset(
         "vehicle-maintenance-work-new",
     }
 )
+ROUTES = PAGES | FILE | POSTED
 URL_NAMES = ROUTES
 # Every page is read with GET; a change is refused in both read-only modes by its method.
-VIEW_AS_READABLE = ROUTES
-READABLE_WHILE_OFFBOARDING = ROUTES
+VIEW_AS_READABLE = PAGES
+READABLE_WHILE_OFFBOARDING = PAGES | FILE
 APPS = frozenset({"cya.vehicle_maintenance"})
 URLCONFS = (("", "cya.vehicle_maintenance.urls"),)

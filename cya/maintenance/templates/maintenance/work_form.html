@@ -50,10 +50,11 @@
   <p><button type="submit" class="button primary">Save the correction</button>{% if costs %} <button type="submit" class="button" name="do" value="parts" formnovalidate>Add part lines</button>{% endif %} <a class="button" href="{{ back }}">Cancel</a></p>
   {% else %}
   <p><button type="submit" class="button primary" name="do" value="post">Post the work</button> <button type="submit" class="button" name="do" value="draft">Save as a draft</button>{% if costs %} <button type="submit" class="button" name="do" value="parts">Add part lines</button>{% endif %} <a class="button" href="{{ back }}">{% if draft %}Back to work{% else %}Cancel{% endif %}</a></p>
-  <p>Posted work is kept. It can be corrected or voided, with a reason.</p>
+  <p>Posted work is kept. It can be corrected or voided, with a reason.{% if not draft %} Photos and documents can be added once it is saved as a draft or posted.{% endif %}</p>
   {% endif %}
 </form>
 {% if draft %}
+{% include "maintenance/_files.html" %}
 <h2 id="cancel-heading">Cancel this draft</h2>
 <form method="post" aria-labelledby="cancel-heading">
   {% csrf_token %}

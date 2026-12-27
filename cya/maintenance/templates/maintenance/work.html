@@ -16,6 +16,7 @@
 {% if not may_see_costs %}<p>Costs are not shown to you.</p>
 {% elif costs %}{% if voided %}<p>This record is voided, so its costs do not count.</p>{% endif %}{% include "maintenance/_costs.html" with label="Costs" %}
 {% else %}<p>No costs were entered.</p>{% endif %}
+{% include "maintenance/_files.html" %}
 {% if can_record_work and not voided %}<p><a class="button" href="{% url 'vehicle-maintenance-work-correct' version.work_id %}">Correct</a></p>{% endif %}
 {% if problems or open_problems and can_record_work and not voided %}
 <h2>Problems</h2>

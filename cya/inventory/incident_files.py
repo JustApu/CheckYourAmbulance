@@ -36,31 +36,23 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import current_custom_role_ids
 from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
+from cya.deficiencies.record_files import store_file, write_event, write_purge
+from cya.deficiencies.record_uploads import valid_file
 from cya.inventory import property as assets
+from cya.inventory.incident_file_lifecycle import FILES
 from cya.inventory.incidents import _incident, _run, _subject_home, is_own
 from cya.inventory.models import (
     MAX_INCIDENT_REASON,
     PROPERTY_INCIDENT_MAX_FILES,
-    PropertyIncident,
     PropertyIncidentFile,
     PropertyIncidentFileEvent,
 )
-from cya.stored_files.models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 
 ADD = "PROPERTY_INCIDENT_FILE_ADD"
 REMOVE = "PROPERTY_INCIDENT_FILE_REMOVE"
 PURGE = "PROPERTY_INCIDENT_FILE_PURGE"
 COMMAND_TYPES = (ADD, REMOVE, PURGE)
 TARGET = "PROPERTY_INCIDENT_FILE"
-KINDS = (StoredFile.JPEG, StoredFile.PDF)
-MAX_FILE_BYTES = 20_000_000
-MAX_EDGE = 2048
-
-
-def _sha256(value, code):
-    if not isinstance(value, str) or len(value) != 64 or value.strip("0123456789abcdef"):
-        raise CommandRefused(code)
-    return value
 
 
 def _reason(value):
@@ -70,16 +62,6 @@ def _reason(value):
     if len(text) > MAX_INCIDENT_REASON:
         raise CommandRefused("REASON_TOO_LONG")
     return text
-
-
-def _dimensions(kind, width, height):
-    if kind == StoredFile.PDF:
-        if width is not None or height is not None:
-            raise CommandRefused("INVALID_FILE")
-        return
-    for value in (width, height):
-        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_EDGE:
-            raise CommandRefused("INVALID_FILE")
 
 
 def _removed():
@@ -190,17 +172,8 @@ def add_file(
     request = {"incident_id": incident_id, "original_sha256": original_sha256}
 
     def build(actor):
-        _sha256(original_sha256, "INVALID_FILE")
-        _sha256(content_hash, "INVALID_FILE")
-        if kind not in KINDS:
+        if not valid_file(kind, (original_sha256, content_hash), size_bytes, width, height):
             raise CommandRefused("INVALID_FILE")
-        if (
-            isinstance(size_bytes, bool)
-            or not isinstance(size_bytes, int)
-            or not 1 <= size_bytes <= MAX_FILE_BYTES
-        ):
-            raise CommandRefused("INVALID_FILE")
-        _dimensions(kind, width, height)
         row = _incident(org_id, incident_id)
         _require_see(actor, row)
 
@@ -221,18 +194,15 @@ def add_file(
                 or 0
             ) + 1
             roles = list(current.roles)
-            StoredFile.objects.create(
-                id=stored_file_id,
-                organization_id=org_id,
-                content_hash=content_hash,
+            store_file(
+                receipt,
+                current,
+                stored_file_id=stored_file_id,
                 kind=kind,
+                content_hash=content_hash,
                 size_bytes=size_bytes,
                 width=width,
                 height=height,
-                command=receipt,
-                recorded_at=receipt.recorded_at,
-                actor_user=current.user,
-                actor_roles_at_time=roles,
             )
             PropertyIncidentFile.objects.create(
                 id=file_id,
@@ -291,19 +261,7 @@ def remove_file(*, file_id, reason, **context):
             _require_remove(current, locked, row)
             if is_removed(locked):
                 raise CommandRefused("FILE_REMOVED")
-            PropertyIncidentFileEvent.objects.create(
-                organization_id=org_id,
-                file=locked,
-                command=receipt,
-                operation_id=context["operation_id"],
-                sequence=1,
-                event_type="REMOVE",
-                reason=text,
-                actor_user=current.user,
-                actor_roles_at_time=list(current.roles),
-                actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
-                recorded_at=receipt.recorded_at,
-            )
+            write_event(FILES, locked, receipt, current, "REMOVE", text, context["operation_id"])
 
         return Plan(
             response_body={"incident_id": str(file_row.incident_id), "file_id": file_id},
@@ -342,52 +300,14 @@ def purge_file(*, file_id, reason, **context):
                 raise CommandRefused("FILE_NOT_REMOVED")
             if is_purged(locked):
                 raise CommandRefused("FILE_PURGED")
-            stored_file = StoredFile.objects.select_for_update().get(
-                organization_id=org_id, pk=locked.stored_file_id
-            )
-            file_sequence = (
-                StoredFileEvent.objects.filter(organization_id=org_id, stored_file=stored_file)
-                .order_by("-sequence")
-                .values_list("sequence", flat=True)
-                .first()
-                or 0
-            ) + 1
-            roles = list(current.roles)
-            PropertyIncidentFileEvent.objects.create(
-                organization_id=org_id,
-                file=locked,
-                command=receipt,
-                operation_id=context["operation_id"],
-                sequence=2,
-                event_type="PURGE",
-                reason=text,
-                actor_user=current.user,
-                actor_roles_at_time=roles,
-                actor_custom_roles_at_time=sorted(current_custom_role_ids(current.user)),
-                recorded_at=receipt.recorded_at,
-            )
-            StoredFileEvent.objects.create(
-                organization_id=org_id,
-                stored_file=stored_file,
-                command=receipt,
-                operation_id=context["operation_id"],
-                sequence=file_sequence,
-                event_type=StoredFileEvent.PURGED,
-                recorded_at=receipt.recorded_at,
-                actor_user=current.user,
-                actor_roles_at_time=roles,
-            )
-            PhotoPurgeOutbox.objects.create(
-                organization_id=org_id,
-                incident_file_id=locked.pk,
-                stored_file=stored_file,
-                operation_id=context["operation_id"],
+            write_purge(
+                FILES,
+                locked,
+                receipt,
+                current,
+                text,
+                context["operation_id"],
                 request_actor_id=current.user.pk,
-                reason=text,
-                command=receipt,
-                recorded_at=receipt.recorded_at,
-                actor_user=current.user,
-                actor_roles_at_time=roles,
             )
 
         return Plan(
@@ -399,21 +319,3 @@ def purge_file(*, file_id, reason, **context):
         )
 
     return _run(context, PURGE, request, build)
-
-
-def lock_file_owner(organization_id, stored_file_id):
-    """The archive job's owner lock for an incident's stored file (``stored_file_owners``):
-    lock the incident, or return False when the file is not an incident's."""
-    incident_id = (
-        PropertyIncidentFile.objects.filter(
-            organization_id=organization_id, stored_file_id=stored_file_id
-        )
-        .values_list("incident_id", flat=True)
-        .first()
-    )
-    if incident_id is None:
-        return False
-    PropertyIncident.objects.select_for_update().filter(
-        organization_id=organization_id, pk=incident_id
-    ).first()
-    return True

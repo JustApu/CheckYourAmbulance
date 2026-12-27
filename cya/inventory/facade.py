@@ -236,38 +236,3 @@ def add_shared_asset_to_inventory(
         condition_id=condition_id,
         **context,
     )
-
-
-def incident_file_owner(organization_id, incident_file_id):
-    """``(lock, expected content hash)`` for an incident file's owner, or None when its row is gone.
-
-    ``lock`` takes the incident's row lock, which orders a purge with that incident's other file
-    writers (PHO-10). The lock is taken only when the caller calls it, under its own transaction.
-    """
-    from cya.inventory.models import PropertyIncident, PropertyIncidentFile
-
-    file_row = (
-        PropertyIncidentFile.objects.select_related("stored_file")
-        .filter(organization_id=organization_id, pk=incident_file_id)
-        .first()
-    )
-    if file_row is None:
-        return None
-
-    def lock_incident():
-        return (
-            PropertyIncident.objects.select_for_update()
-            .filter(organization_id=organization_id, pk=file_row.incident_id)
-            .first()
-        )
-
-    return lock_incident, file_row.stored_file.content_hash
-
-
-def replay_restore_purge(organization_id, payload, source_operation_id, recorded_at):
-    """Apply one routing purge marker for an incident file to the fenced agency database."""
-    from cya.inventory import incident_file_purge
-
-    return incident_file_purge.replay_restore_purge(
-        organization_id, payload, source_operation_id, recorded_at
-    )

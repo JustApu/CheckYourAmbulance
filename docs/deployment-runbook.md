@@ -1293,7 +1293,9 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   event absent and retries on the next run. The service can write only the private photo store.
   The same pass also removes the server copies of files on property incidents resolved 30 days
   ago or more, once archived (`PROPERTY_INCIDENT_FILE_SERVER_COPY_REMOVE`, PHO-10, issue #617),
-  up to `--limit` more per agency per pass.
+  and of files on maintenance work posted, or drafts cancelled, 30 days ago or more
+  (`MAINTENANCE_FILE_SERVER_COPY_REMOVE`, PHO-11, issue #809), up to `--limit` more of each per
+  agency per pass.
 - **Photo server-copy restoration** (FS-4, issue #343): run
   `manage.py for_agencies --all-agencies -- restore_open_deficiency_photo_copies
   --organization-id {agency} --limit 100` every 5 minutes (`cya-photo-restore`). For active
@@ -1305,8 +1307,10 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   that folder and the private photo store, never the purge spool (issue #558).
   The same pass also fetches the missing server copies of files on open property incidents and on
   incidents resolved within the last 30 days, checked by SHA-256 and their JPEG or PDF signature
-  (`PROPERTY_INCIDENT_FILE_SERVER_COPY_RESTORE`, FS-8, issue #617), up to `--limit` more per
-  agency per pass. A purged file is never fetched.
+  (`PROPERTY_INCIDENT_FILE_SERVER_COPY_RESTORE`, FS-8, issue #617), and those of maintenance
+  drafts that are open and of work posted within 30 days
+  (`MAINTENANCE_FILE_SERVER_COPY_RESTORE`, issue #809), up to `--limit` more of each per agency
+  per pass. A purged file is never fetched.
 - **Photo purge replay during restore** (PHO-7, issue #343): before a restored agency is
   reachable, keep its routing maintenance reason at `MANUAL` for the entire replay. From the
   routing deployment, export that agency's committed purge markers to the private shared spool;
@@ -2983,11 +2987,11 @@ synthetic data and release `036d45c`. The installed files are in
      --operator-label "<operator identity and ticket>"
    ```
 
-   The marker's file kind names the object: `.jpg` for a deficiency photo or an incident photo,
-   `.pdf` for an incident document (issue #617). The routing action follows the owner:
+   The marker's file kind names the object: `.jpg` for a photo, `.pdf` for a document (issue #617). The routing action follows the owner:
    `DEFICIENCY_PHOTO_ARCHIVE_DELETE` for a deficiency photo, `PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE`
-   for an incident file (each with `_RETRY` for a recheck), and an incident file's snapshot also
-   names its owner kind, incident file id and file kind.
+   for an incident file and `MAINTENANCE_FILE_ARCHIVE_DELETE` for a maintenance file (issue #809),
+   each with `_RETRY` for a recheck. The snapshot of either file also names its owner kind, file id
+   and file kind.
 
    The command deletes one deterministic archive object, verifies that it is absent, then records
    an append-only routing audit event and deletion receipt. A replay after deletion is safe; an

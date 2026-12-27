@@ -13,6 +13,9 @@ Such an app also registers its server-copy retention job, which the deficiency p
 command runs after its own (FS-4): ``job(organization_id, *, limit)`` returns a report with
 ``removed``, ``already``, ``skipped`` and ``errors`` counts.
 
+Another app's files are described by a ``record_files.RecordFiles``, which provides all of these;
+``register_files`` registers it once, and the purge pipeline finds it by its owner kind.
+
 Its server-copy restore job, which the deficiency photo restore command runs after its own
 (FS-8), is ``job(organization_id, *, limit)`` returning a report with ``restored``,
 ``already``, ``skipped`` and ``errors`` counts.
@@ -21,6 +24,20 @@ Its server-copy restore job, which the deficiency photo restore command runs aft
 _LOCKERS = []
 _RETENTION_JOBS = []
 _RESTORE_JOBS = []
+_FILES = {}
+
+
+def register_files(files):
+    """Register one kind of record's files: its locker, its two jobs and its purge owner."""
+    register(files.lock_stored_file)
+    register_retention(files.remove_expired_copies)
+    register_restore(files.restore_copies)
+    _FILES[files.kind] = files
+
+
+def files_of(owner_kind):
+    """The ``RecordFiles`` of a purge's owner kind; LookupError when its app is not installed."""
+    return _FILES[owner_kind]
 
 
 def register(locker):

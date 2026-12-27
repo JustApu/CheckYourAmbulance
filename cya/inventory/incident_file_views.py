@@ -20,7 +20,6 @@ Anyone outside the incident's audience gets a not-found answer (IAZ-5). The comm
 import logging
 import uuid
 
-from django.conf import settings
 from django.db import DatabaseError
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.urls import reverse
@@ -30,22 +29,13 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
-from cya.deficiencies.photo_archive import PhotoArchiveUnavailable, fetch_archive_file
-from cya.deficiencies.photo_processing import (
-    PDF_SIGNATURE,
-    PhotoProcessingUnavailable,
-    PhotoRefusedByScan,
-    PhotoRejected,
-    PhotoScanUnavailable,
-    PhotoTooLarge,
-    PhotoTooManyPixels,
-    PhotoTypeNotAccepted,
-    is_pdf,
-    original_upload_sha256,
-    process_upload,
-    stage_document,
+from cya.deficiencies.photo_archive import PhotoArchiveUnavailable
+from cya.deficiencies.record_uploads import (
+    INVALID_UPLOAD,
+    add_upload,
+    content_of,
+    file_response,
 )
-from cya.deficiencies.photo_store import PhotoStoreError, delete_file, read_file, write_file
 from cya.inventory import incident_files
 from cya.inventory.catalog_views import _context, _operation_id, _run
 from cya.inventory.incident_views import (
@@ -56,13 +46,10 @@ from cya.inventory.incident_views import (
     load_incident,
 )
 from cya.inventory.models import PropertyIncidentFile
-from cya.routing import context as routing_context
 from cya.routing.modules import INVENTORY, require_module
-from cya.stored_files.models import StoredFile, StoredFileEvent
 
 logger = logging.getLogger(__name__)
 
-MAX_CONTENT_LENGTH = incident_files.MAX_FILE_BYTES + 64_000
 REFUSALS = {
     "INCIDENT_NOT_FOUND": "That incident was not found.",
     "INCIDENT_RESOLVED": "This incident is resolved and takes no new files.",
@@ -75,22 +62,6 @@ REFUSALS = {
     "REASON_TOO_LONG": "Give a reason of up to 2,000 characters.",
     "INVALID_FILE": INVALID,
 }
-# Upload failures before the command: (status, message).
-UPLOAD_FAILURES = (
-    (PhotoTooLarge, 413, "The file is larger than 20 MB."),
-    (PhotoTypeNotAccepted, 415, "Add a JPEG, PNG or HEIC photo, or a PDF document."),
-    (
-        PhotoScanUnavailable,
-        503,
-        "The file could not be checked for malware just now, so it was not added. Try again later.",
-    ),
-    (PhotoProcessingUnavailable, 503, "Files can't be processed just now. Try again later."),
-    (PhotoRefusedByScan, 422, "The malware check refused this file, so it was not added."),
-    (PhotoTooManyPixels, 422, "The photo has too many pixels to add."),
-    (PhotoRejected, 422, "The file could not be read."),
-    (PhotoStoreError, 503, "Files can't be stored just now. Try again later."),
-)
-UPLOAD_ERRORS = tuple(error for error, _status, _message in UPLOAD_FAILURES)
 
 
 def _incident_for_files(request, incident_id):
@@ -105,50 +76,6 @@ def _incident_for_files(request, incident_id):
 
 def _saved(row, what):
     return HttpResponseRedirect(reverse("inventory-incident", args=[row.pk]) + f"?saved={what}")
-
-
-def _peek_is_pdf(source):
-    position = source.tell()
-    try:
-        source.seek(0)
-        return is_pdf(source.read(len(PDF_SIGNATURE)))
-    finally:
-        source.seek(position)
-
-
-def _process(source):
-    """``(kind, content, width, height)`` for an accepted upload."""
-    if _peek_is_pdf(source):
-        content = stage_document(source, scanner_socket=settings.CYA_CLAMD_SOCKET)
-        return StoredFile.PDF, content, None, None
-    content, width, height = process_upload(
-        source,
-        scanner_socket=settings.CYA_CLAMD_SOCKET,
-        decoder_socket=settings.CYA_PHOTO_DECODE_SOCKET,
-    )
-    return StoredFile.JPEG, content, width, height
-
-
-def _upload(request):
-    """The one uploaded file, or None for a malformed request."""
-    content_length = request.META.get("CONTENT_LENGTH", "")
-    if content_length:
-        try:
-            length = int(content_length)
-        except ValueError:
-            return None
-        if length < 0:
-            return None
-        if length > MAX_CONTENT_LENGTH:
-            raise PhotoTooLarge("upload exceeds the size limit")
-    if not (request.content_type or "").startswith("multipart/form-data"):
-        return None
-    if set(request.FILES) != {"file"} or len(request.FILES.getlist("file")) != 1:
-        return None
-    source = request.FILES["file"]
-    if source.size > incident_files.MAX_FILE_BYTES:
-        raise PhotoTooLarge("upload exceeds the size limit")
-    return source
 
 
 @never_cache
@@ -171,102 +98,25 @@ def incident_file_add(request, incident_id):
             request, user, access, row, may_resolve, error=message, status=status
         )
 
-    stored_file_id = str(uuid.uuid4())
-    file_kind = StoredFile.JPEG
-    written = False
     try:
-        operation_id = _operation_id(request)
-        source = _upload(request)
-        if source is None:
-            return failed(INVALID, 400)
-        original_hash = original_upload_sha256(source)
-        file_kind, content, width, height = _process(source)
-        content_hash, size_bytes = write_file(
-            settings.CYA_PHOTO_STORE_ROOT,
-            user.organization_id,
-            stored_file_id,
-            content,
-            kind=file_kind,
-        )
-        written = True
-        context = _context(user, operation_id)
-        error, status, result = _run(
-            request,
-            user,
-            lambda: incident_files.add_file(
-                incident_id=str(row.pk),
-                stored_file_id=stored_file_id,
-                kind=file_kind,
-                original_sha256=original_hash,
-                content_hash=content_hash,
-                size_bytes=size_bytes,
-                width=width,
-                height=height,
-                **context,
-            ),
-            REFUSALS,
-        )
-        if status == 503:
-            # The command may have committed; keep the file, which the orphan sweep owns if not.
-            written = False
-        elif result is not None and not result.replayed:
-            written = False  # the committed command owns the file
-        if status == 403:
-            return _forbidden(request)
-        if error is not None:
-            return failed(error, status)
-        return _saved(row, "file")
+        context = _context(user, _operation_id(request))
     except CommandRefused:
         return failed(INVALID, 400)
-    except UPLOAD_ERRORS as failure:
-        if isinstance(failure, PhotoStoreError):
-            logger.exception("incident file store unavailable")
-        status, message = next(
-            (status, message)
-            for error, status, message in UPLOAD_FAILURES
-            if isinstance(failure, error)
-        )
-        return failed(message, status)
-    finally:
-        if written:
-            try:
-                delete_file(
-                    settings.CYA_PHOTO_STORE_ROOT,
-                    user.organization_id,
-                    stored_file_id,
-                    kind=file_kind,
-                )
-            except PhotoStoreError:
-                logger.exception("failed to clean an uncommitted incident file")
-
-
-def _content(organization_id, file_row):
-    """The file's bytes: the server copy, or the archive's once that copy is gone."""
-    stored = file_row.stored_file
-    try:
-        content, content_hash = read_file(
-            settings.CYA_PHOTO_STORE_ROOT, organization_id, stored.pk, kind=stored.kind
-        )
-    except PhotoStoreError:
-        content, content_hash = None, None
-    if content_hash == stored.content_hash:
-        return content
-    archived = (
-        StoredFileEvent.objects.filter(
-            organization_id=organization_id,
-            stored_file_id=stored.pk,
-            event_type=StoredFileEvent.ARCHIVED,
-        )
-        .order_by("-sequence")
-        .first()
+    error, status = add_upload(
+        request,
+        user.organization_id,
+        lambda **values: _run(
+            request,
+            user,
+            lambda: incident_files.add_file(incident_id=str(row.pk), **values, **context),
+            REFUSALS,
+        ),
     )
-    if archived is None or not archived.archive_file_id:
-        raise PhotoArchiveUnavailable("no confirmed archive copy")
-    selection = routing_context.selected()
-    if selection is not None and selection.offboarding_id is not None:
-        # An offboarding agency makes no outbound call (TEN-14): only a kept server copy is read.
-        raise PhotoArchiveUnavailable("archive reads are refused while the agency offboards")
-    return fetch_archive_file(archived.archive_file_id, stored.content_hash)
+    if status == 403:
+        return _forbidden(request)
+    if error is not None:
+        return failed(INVALID if error == INVALID_UPLOAD else error, status)
+    return _saved(row, "file")
 
 
 @never_cache
@@ -294,7 +144,7 @@ def incident_file(request, incident_id, file_id):
             return HttpResponse(
                 "This file was removed.", status=410, content_type="text/plain; charset=utf-8"
             )
-        content = _content(user.organization_id, file_row)
+        content = content_of(user.organization_id, file_row)
     except ValueError:
         raise Http404 from None
     except (DatabaseError, AuthorizationUnavailable, PhotoArchiveUnavailable) as failure:
@@ -304,20 +154,12 @@ def incident_file(request, incident_id, file_id):
             status=503,
             content_type="text/plain; charset=utf-8",
         )
-    if file_row.stored_file.kind == StoredFile.PDF:
-        response = HttpResponse(content, content_type="application/pdf")
-        disposition = f'attachment; filename="incident-file-{file_row.sequence}.pdf"'
-    else:
-        response = HttpResponse(content, content_type="image/jpeg")
-        disposition = (
-            f'attachment; filename="incident-file-{file_row.sequence}.jpg"'
-            if request.GET.get("download") == "1"
-            else "inline"
-        )
-    response["Content-Disposition"] = disposition
-    response["X-Content-Type-Options"] = "nosniff"
-    response["Content-Security-Policy"] = "default-src 'none'; sandbox"
-    return response
+    return file_response(
+        file_row,
+        content,
+        f"incident-file-{file_row.sequence}",
+        download=request.GET.get("download") == "1",
+    )
 
 
 @never_cache

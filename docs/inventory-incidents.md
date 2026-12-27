@@ -8,7 +8,7 @@ Code:
 - `cya/inventory/property.py` and `cya/inventory/assignment.py`: recording an asset's condition;
 - migrations `0054_property_conditions_incidents` and `0055_property_condition_incident_rules`;
 - `cya/inventory/incident_files.py`, `cya/inventory/incident_file_views.py` and `cya/inventory/incident_file_lifecycle.py`: an incident's files, with migrations `0058_property_incident_files`, `0059_property_incident_file_rules` and `cya_deficiencies` `0011_stored_file_documents`.
-- `cya/inventory/incident_file_purge.py`: replaying a purge after a restore, with migrations `0060_property_incident_file_purge`, `cya_deficiencies` `0012_incident_file_purge_outbox` and `cya_routing` `0008_routing_purge_owner`.
+- `cya/deficiencies/record_files.py` and `cya/deficiencies/record_uploads.py`: receiving, copying, restoring and purging, shared with maintenance files (issue #809). The purge came with migrations `0060_property_incident_file_purge`, `cya_deficiencies` `0012_incident_file_purge_outbox` and `cya_routing` `0008_routing_purge_owner`.
 
 ## Condition values
 
@@ -94,7 +94,7 @@ An open incident takes photos and PDF documents (SPEC PHO-10), from the incident
 
 **Copies.** The archive job copies each file from upload, as for deficiency photos, under an object name ending `.jpg` or `.pdf`. The server copy is kept while the incident is open and for 30 days after it is resolved; then the retention command removes it (`PROPERTY_INCIDENT_FILE_SERVER_COPY_REMOVE`, a `SERVER_COPY_REMOVED` event). `prune_closed_deficiency_photo_copies` runs this as well. After that the file is read from the archive. The archive and retention commands are core housekeeping (TEN-7): they run whatever modules the agency has, so an Inventory-only agency's files are archived and a copy is still removed on schedule after the agency ends Inventory.
 
-**Purging** (PHO-7, PHO-10). An Administrator can purge a removed file, with a reason, from the incident page; it can't be undone, and a file is purged once. The purge is not offered under view-as and is refused there (`403`). It uses the deficiency photo purge pipeline (FS-6), whose outbox row now names exactly one owner, a deficiency photo or an incident file:
+**Purging** (PHO-7, PHO-10). An Administrator can purge a removed file, with a reason, from the incident page; it can't be undone, and a file is purged once. The purge is not offered under view-as and is refused there (`403`). It uses the deficiency photo purge pipeline (FS-6), whose outbox row names exactly one owner, a deficiency photo, an incident file or a maintenance file:
 - the purge command writes the file's `PURGE` event, the stored file's `PURGED` event and an outbox row in one transaction;
 - `export_deficiency_photo_purges`, `record_deficiency_photo_purges` and `acknowledge_deficiency_photo_purges` carry it to a routing marker (`RoutingPhotoPurge`, with `owner_kind` `PROPERTY_INCIDENT_FILE` and `file_kind` `JPEG` or `PDF`) and back as a delivery;
 - the purge cleanup then deletes the server copy, and the operator deletes the archive object (`delete_deficiency_photo_archive_copy`, which uses the marker's file kind to name the `.jpg` or `.pdf` object).

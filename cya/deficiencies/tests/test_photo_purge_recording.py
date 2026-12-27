@@ -149,13 +149,13 @@ class PurgeOwnerTests(unittest.TestCase):
     def test_a_record_without_owner_fields_is_a_deficiency_photo(self):
         self.assertEqual(photo_purge._owner({"photo_id": PHOTO_ID}), ("DEFICIENCY_PHOTO", "JPEG"))
 
-    def test_an_incident_file_may_be_a_photo_or_a_document(self):
-        for kind in ("JPEG", "PDF"):
-            with self.subTest(kind=kind):
-                self.assertEqual(
-                    photo_purge._owner({"owner_kind": "PROPERTY_INCIDENT_FILE", "file_kind": kind}),
-                    ("PROPERTY_INCIDENT_FILE", kind),
-                )
+    def test_another_records_file_may_be_a_photo_or_a_document(self):
+        for owner in ("PROPERTY_INCIDENT_FILE", "MAINTENANCE_FILE"):
+            for kind in ("JPEG", "PDF"):
+                with self.subTest(owner=owner, kind=kind):
+                    self.assertEqual(
+                        photo_purge._owner({"owner_kind": owner, "file_kind": kind}), (owner, kind)
+                    )
 
     def test_an_unknown_owner_or_kind_is_refused(self):
         for payload in (
@@ -188,12 +188,20 @@ class PurgeOwnerTests(unittest.TestCase):
             photo_purge._marker_snapshot("PROPERTY_INCIDENT_FILE", "PDF", PHOTO_ID, values),
             {"incident_file_id": PHOTO_ID, "file_kind": "PDF", "reason": "Synthetic"},
         )
+        self.assertEqual(
+            photo_purge._marker_snapshot("MAINTENANCE_FILE", "PDF", PHOTO_ID, values),
+            {"maintenance_file_id": PHOTO_ID, "file_kind": "PDF", "reason": "Synthetic"},
+        )
 
     def test_an_outbox_row_names_its_owner(self):
         photo = SimpleNamespace(incident_file_id=None, photo_id=PHOTO_ID)
         incident = SimpleNamespace(incident_file_id=FILE_ID, photo_id=None)
         self.assertEqual(photo_purge._outbox_owner(photo), ("DEFICIENCY_PHOTO", PHOTO_ID))
         self.assertEqual(photo_purge._outbox_owner(incident), ("PROPERTY_INCIDENT_FILE", FILE_ID))
+        maintenance = SimpleNamespace(
+            incident_file_id=None, photo_id=None, maintenance_file_id=FILE_ID
+        )
+        self.assertEqual(photo_purge._outbox_owner(maintenance), ("MAINTENANCE_FILE", FILE_ID))
 
 
 if __name__ == "__main__":
