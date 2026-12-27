@@ -55,3 +55,20 @@ def plan_invalidation(organization_id, actor_user_id, vehicle_id, kind, root_id,
 def current_readings(organization_id, root_ids):
     """{kind: {reading id: what it says now}}; an invalidated reading is absent (AC-59(5))."""
     return registered_hooks("VEHICLE_RECORDS")["current_readings"](organization_id, root_ids)
+
+
+def problems(organization_id, *, vehicle_id=None, problem_ids=None):
+    """A vehicle's problems that are not closed, or those with these ids; newest first (MWK-7).
+
+    Every user of the agency may view them. There are none without Ambulance checks.
+    """
+    return registered_hooks("VEHICLE_RECORDS")["problems"](
+        organization_id, vehicle_id=vehicle_id, problem_ids=problem_ids
+    )
+
+
+def readings_history(organization_id, vehicle_id, **options):
+    """A vehicle's readings of one kind with where each came from and what became of it (MTR-4)."""
+    return registered_hooks("VEHICLE_RECORDS")["readings_history"](
+        organization_id, vehicle_id, **options
+    )
