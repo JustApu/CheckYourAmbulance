@@ -4,11 +4,13 @@
 warning margins and the due list of the Vehicle maintenance module, and templates and margins of
 Equipment maintenance (SPEC 19.0.0 §11.3, §11.4). Equipment gets rules with its shared assets (issues
 #811 and #812). [Issue #808](https://github.com/JustApu/CheckYourAmbulance/issues/808) adds readings
-and work records (§11.5).
+and work records (§11.5). [Issue #809](https://github.com/JustApu/CheckYourAmbulance/issues/809) adds
+service vendors and costs (§11.6).
 
 Code, all in `cya/maintenance/`: `rules.py` (commands), `due_state.py` (the calculation),
 `due_list.py` (reading what is due), `readings.py`, `work.py` and `problems.py` (commands of issue
-#808), and the pages: `rule_pages.py`, `rule_forms.py`, `work_pages.py` and `work_forms.py`. The two module
+#808), `costs.py` and `vendors.py` (issue #809), and the pages: `rule_pages.py`, `rule_forms.py`,
+`work_pages.py`, `work_forms.py` and `vendor_pages.py`. The two module
 packages hold their routes and first page. Vehicles and readings come from Ambulance checks through the
 `VEHICLE_RECORDS` hooks (`vehicles.py`), and `cya_module_links` holds a rule's key to its vehicle
 ([modules](modules.md)). Tables: [data model contracts](data-model-contracts.md).
@@ -78,6 +80,25 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
   after a warning. That part is Unknown until a correction adds the reading (MWK-5).
 - Problems exist only with Ambulance checks. Without that module nothing can be linked, and earlier
   links are not shown. A link changes neither the problem nor the work (MWK-7).
+
+## Costs and vendors
+
+- A work version may have part lines, labor, other costs, tax, a total and an invoice number
+  (MCS-1). What was not entered is unknown, never zero. The entered total is kept. When every line
+  that was entered has an amount and they add up to something else, the page shows the difference.
+- Costs are lines of their own (`maintenance_work_line`), apart from what the work says, so code
+  that reads the work cannot show them by accident. Only the **costs** group sees or changes them,
+  also in a draft (MCS-2). For everyone else the page says that costs are not shown, a save sends
+  none, and the command keeps what is there. Costs that are sent anyway are refused and audited.
+- The audit says that costs were recorded or changed, not what they are: its readers need not have
+  the costs group.
+- Parts are text. They touch no stock and are no purchase (MCS-3).
+- Work is done by the agency, named in text, or by one service vendor: a supplier with that mark
+  (MVN-1). The supplier directory is reached through the `VENDOR_RECORDS` hooks. A vendor that is no
+  longer in use, or no longer marked, stays on its records and cannot be chosen for new ones; a draft
+  that names one can be saved but not posted.
+- Everyone with a permission of either module sees the **Vendors** page with contact details. The
+  account number and the notes need catalog management (MAZ-5).
 
 ## Reading what is due
 

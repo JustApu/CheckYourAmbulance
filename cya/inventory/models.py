@@ -451,6 +451,8 @@ class Supplier(models.Model):
     website = models.CharField(max_length=300, default="", blank=True)
     account_number = models.CharField(max_length=100, default="", blank=True)
     notes = models.TextField(default="", blank=True)
+    # Does maintenance work (SPEC 19.0.0 MVN-1, issue #809); such a supplier may sell goods too.
+    service_vendor = models.BooleanField(default=False, db_default=False)
     active = models.BooleanField(default=True)
     revision = models.PositiveIntegerField(default=1)
 

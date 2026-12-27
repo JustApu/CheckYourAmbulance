@@ -2242,6 +2242,9 @@ class SharedAssetMigrationTests(PropertyCase):
         executor = MigrationExecutor(connection)
         current = ("cya_module_links", "0004_shared_asset_vehicle_places")
         previous = ("cya_module_links", "0003_maintenance_work")
+        # Later migrations are taken out here; other tests need them back.
+        leaves = executor.loader.graph.leaf_nodes()
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(leaves))
         executor.migrate([current])
 
         vehicle_id = record_vehicle(

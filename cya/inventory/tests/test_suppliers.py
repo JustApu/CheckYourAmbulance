@@ -19,7 +19,12 @@ from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import CatalogEvent, CatalogSupplierItem, Supplier, SupplierEvent
 from cya.inventory.supplier_views import supplier_detail, supplier_list
 from cya.inventory.tests.test_catalog import CatalogCase
-from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.routing.modules import (
+    EQUIPMENT_MAINTENANCE,
+    INVENTORY,
+    VEHICLE_MAINTENANCE,
+    test_agency_modules,
+)
 from cya.testing.agency_case import ids, other_agency
 
 ACME = {
@@ -63,6 +68,17 @@ def foreign_supplier(name=ACME["name"]):
 
 
 class SupplierCommandTests(CatalogCase):
+    subscribed = frozenset({INVENTORY})
+
+    def modules(self, *names):
+        """Give the agency only these modules for the rest of the test."""
+        self.subscribed = frozenset(names)
+        self.enterContext(test_agency_modules(self.subscribed, agency_id=str(self.org.pk)))
+
+    def invoke(self, command, actor=None, **kwargs):
+        with test_agency_modules(self.subscribed):
+            return command(**kwargs, **self.context(actor or self.admin))
+
     def create(self, actor=None, **overrides):
         return self.invoke(suppliers.create_supplier, actor, values={**ACME, **overrides}).body[
             "supplier_id"
@@ -195,6 +211,105 @@ class SupplierCommandTests(CatalogCase):
             ),
             "NO_CHANGE",
         )
+
+    def test_the_mark_can_be_named_only_while_a_maintenance_module_is_on(self):
+        # AC-57(3). A mark set before the module went off stays (MNT-11).
+        for on in ({INVENTORY, EQUIPMENT_MAINTENANCE}, {EQUIPMENT_MAINTENANCE}):
+            self.modules(*on)
+            with self.subTest(on=on):
+                name = " ".join(sorted(on))
+                row = Supplier.objects.get(pk=self.create(name=name, service_vendor=True))
+                self.assertTrue(row.service_vendor)
+        self.modules(INVENTORY, VEHICLE_MAINTENANCE)
+        supplier_id = self.create(service_vendor=True)
+        self.modules(INVENTORY)
+        for mark in (True, False):
+            values = {**ACME, "service_vendor": mark}
+            self.assertEqual(
+                self.refusal(suppliers.create_supplier, values={**values, "name": "Garage"}),
+                "INVALID_SUPPLIER",
+            )
+            self.assertEqual(
+                self.refusal(
+                    suppliers.update_supplier, supplier_id=supplier_id, revision=1, values=values
+                ),
+                "INVALID_SUPPLIER",
+            )
+        self.invoke(
+            suppliers.update_supplier,
+            supplier_id=supplier_id,
+            revision=1,
+            values={**ACME, "phone": "555-0199"},
+        )
+        row = Supplier.objects.get(pk=supplier_id)
+        self.assertEqual((row.service_vendor, row.revision), (True, 2))
+
+    def test_the_service_vendor_mark_is_kept_until_a_change_names_it(self):
+        self.modules(INVENTORY, VEHICLE_MAINTENANCE)
+        # MVN-1, issue #809: imports and the receiving page's form do not know the mark.
+        supplier_id = self.create()
+        change = {"supplier_id": supplier_id}
+
+        def update(revision, **values):
+            self.invoke(
+                suppliers.update_supplier, revision=revision, values={**ACME, **values}, **change
+            )
+            return Supplier.objects.get(pk=supplier_id).service_vendor
+
+        self.assertFalse(Supplier.objects.get(pk=supplier_id).service_vendor)
+        self.assertTrue(update(1, service_vendor=True))
+        self.assertTrue(update(2, phone="555-0111"))
+        self.invoke(suppliers.set_supplier_active, revision=3, active=False, **change)
+        self.invoke(suppliers.set_supplier_active, revision=4, active=True, **change)
+        self.assertEqual(
+            self.refusal(
+                suppliers.update_supplier,
+                revision=5,
+                values={**ACME, "phone": "555-0111", "service_vendor": True},
+                **change,
+            ),
+            "NO_CHANGE",
+        )
+        self.assertFalse(update(5, service_vendor=False))
+        marks = SupplierEvent.objects.filter(supplier_id=supplier_id).order_by("sequence")
+        self.assertEqual(
+            [event.snapshot["service_vendor"] for event in marks],
+            [False, True, True, True, True, False],
+        )
+        self.assertTrue(
+            Supplier.objects.get(pk=self.create(name="Garage", service_vendor=True)).service_vendor
+        )
+
+    def test_a_malformed_service_vendor_mark_is_refused(self):
+        self.modules(INVENTORY, VEHICLE_MAINTENANCE)
+        for value in (None, "1", 1, "", []):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.refusal(
+                        suppliers.create_supplier, values={**ACME, "service_vendor": value}
+                    ),
+                    "INVALID_SUPPLIER_SERVICE_VENDOR",
+                )
+        self.assertFalse(Supplier.objects.exists())
+
+    def test_the_database_refuses_a_mark_its_event_does_not_record(self):
+        # An event that says something else about the mark than the row does.
+        self.modules(INVENTORY, VEHICLE_MAINTENANCE)
+        supplier_id = self.create()
+        wrong = suppliers.snapshot
+        with (
+            mock.patch.object(
+                suppliers, "snapshot", lambda row: {**wrong(row), "service_vendor": False}
+            ),
+            self.assertRaises(DatabaseError),
+        ):
+            self.invoke(
+                suppliers.update_supplier,
+                supplier_id=supplier_id,
+                revision=1,
+                values={**ACME, "service_vendor": True},
+            )
+        self.assertFalse(Supplier.objects.get(pk=supplier_id).service_vendor)
 
     def test_managing_suppliers_needs_the_agency_root_catalog_grant(self):
         with self.assertRaises(CommandDenied):
@@ -706,6 +821,8 @@ class SupplierDatabaseTests(CatalogCase):
             "name_key='other supply'",
             *(f"{field}='Changed'" for field in suppliers.FIELDS if field not in ("name", "notes")),
             "notes='Synthetic notés'",  # an accent only
+            "service_vendor=1",
+            "service_vendor=1, revision=revision+1",
             "active=0",
             "revision=revision+1",
             "phone='555-0199', revision=revision+1",
@@ -724,7 +841,13 @@ class SupplierDatabaseTests(CatalogCase):
                 self.execute_refused(sql, params, "identity is fixed")
         self.assertEqual(
             suppliers.snapshot(self.row(supplier_id)),
-            {**ACME, "name_key": suppliers.name_key(ACME["name"]), "active": True, "revision": 1},
+            {
+                **ACME,
+                "service_vendor": False,
+                "name_key": suppliers.name_key(ACME["name"]),
+                "active": True,
+                "revision": 1,
+            },
         )
 
         # The commands still change it, and an earlier event cannot be replayed.
@@ -855,7 +978,13 @@ class SupplierDatabaseTests(CatalogCase):
         live = suppliers.snapshot(self.row(supplier_id))
         self.assertEqual(
             live,
-            {**ACME, "name_key": suppliers.name_key(ACME["name"]), "active": True, "revision": 1},
+            {
+                **ACME,
+                "service_vendor": False,
+                "name_key": suppliers.name_key(ACME["name"]),
+                "active": True,
+                "revision": 1,
+            },
         )
         for label, snapshot in (
             ("another name", {**live, "name": "Other Supply"}),
@@ -863,6 +992,9 @@ class SupplierDatabaseTests(CatalogCase):
             ("a name key of another case", {**live, "name_key": ACME["name"]}),
             ("another case", {**live, "name": ACME["name"].upper()}),
             ("another address", {**live, "address": "1 Example Way"}),
+            ("a service vendor", {**live, "service_vendor": True}),
+            ("a mark that is no boolean", {**live, "service_vendor": "false"}),
+            ("no mark", {k: v for k, v in live.items() if k != "service_vendor"}),
             ("inactive", {**live, "active": False}),
             ("the next revision", {**live, "revision": 2}),
         ):

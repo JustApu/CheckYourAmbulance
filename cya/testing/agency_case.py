@@ -124,6 +124,7 @@ class InventoryAuditCleanup:
                     "maintenance_work_draft",
                     "maintenance_problem_link",
                     "maintenance_completion",
+                    "maintenance_work_line",
                     "maintenance_work_version",
                     "maintenance_work",
                     "maintenance_rule_version",

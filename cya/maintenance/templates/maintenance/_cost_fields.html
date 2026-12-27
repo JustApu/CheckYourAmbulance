@@ -1,0 +1,21 @@
+<h2>Costs</h2>
+{% if costs %}
+<input type="hidden" name="costs_shown" value="1">
+<p id="costs-help">Leave empty what you do not know. An empty field is unknown, not zero. Parts are not taken from stock.</p>
+<div class="table-scroll" role="region" aria-label="Parts" tabindex="0">
+<table aria-label="Parts" aria-describedby="costs-help">
+  <thead><tr><th scope="col">Part</th><th scope="col">Quantity</th><th scope="col">Cost of one</th></tr></thead>
+  <tbody>{% for part in costs.parts %}{% with n=forloop.counter|stringformat:"d" %}<tr>
+    <td><input name="part_description" value="{{ part.description }}" maxlength="4000" aria-label="Part {{ n }}"{% with name="part_description_"|add:n %}{% include "maintenance/_invalid.html" %}{% endwith %}></td>
+    <td><input name="part_quantity" value="{{ part.quantity }}" inputmode="decimal" size="8" aria-label="Quantity of part {{ n }}"{% with name="part_quantity_"|add:n %}{% include "maintenance/_invalid.html" %}{% endwith %}></td>
+    <td><input name="part_unit_cost" value="{{ part.unit_cost }}" inputmode="decimal" size="10" aria-label="Cost of one of part {{ n }}"{% with name="part_unit_cost_"|add:n %}{% include "maintenance/_invalid.html" %}{% endwith %}></td>
+  </tr>{% endwith %}{% endfor %}</tbody>
+</table>
+</div>
+<p><label for="labor_hours">Hours of labor</label><br><input id="labor_hours" name="labor_hours" value="{{ costs.labor_hours }}" inputmode="decimal" size="12"{% include "maintenance/_invalid.html" with name="labor_hours" %}></p>
+<p><label for="labor_cost">Cost of labor</label><br><input id="labor_cost" name="labor_cost" value="{{ costs.labor_cost }}" inputmode="decimal" size="12"{% include "maintenance/_invalid.html" with name="labor_cost" %}></p>
+<p><label for="other">Other costs</label><br><input id="other" name="other" value="{{ costs.other }}" inputmode="decimal" size="12"{% include "maintenance/_invalid.html" with name="other" %}></p>
+<p><label for="tax">Tax</label><br><input id="tax" name="tax" value="{{ costs.tax }}" inputmode="decimal" size="12"{% include "maintenance/_invalid.html" with name="tax" %}></p>
+<p><label for="total">Total</label><br><input id="total" name="total" value="{{ costs.total }}" inputmode="decimal" size="12"{% include "maintenance/_invalid.html" with name="total" %}></p>
+<p><label for="invoice">Invoice number</label><br><input id="invoice" name="invoice" value="{{ costs.invoice }}" maxlength="200"{% include "maintenance/_invalid.html" with name="invoice" %}></p>
+{% else %}<p>Costs are not shown to you.{% if draft or correcting %} Any that were entered stay as they are.{% endif %}</p>{% endif %}

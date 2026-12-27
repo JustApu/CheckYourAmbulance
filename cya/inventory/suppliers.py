@@ -30,7 +30,7 @@ from cya.inventory.models import (
     SupplierEvent,
     SupplierQuote,
 )
-from cya.routing.modules import SUPPLIER_DIRECTORY
+from cya.routing.modules import MAINTENANCE, SUPPLIER_DIRECTORY, module_is_subscribed
 
 # The directory itself; an item's suppliers and prices stay Inventory's (CAT-8).
 DIRECTORY_COMMANDS = frozenset({"SUPPLIER_CREATE", "SUPPLIER_UPDATE", "SUPPLIER_SET_ACTIVE"})
@@ -47,6 +47,10 @@ FIELDS = {
     "account_number": (100, False),
     "notes": (2000, True),
 }
+# Whether the supplier does maintenance work (MVN-1). A caller that does not name it leaves it as it
+# is: imports and the receiving page's form know nothing of it. Naming it is refused while the
+# agency has no maintenance module (AC-57(3)); a mark set before stays as it is.
+VENDOR = "service_vendor"
 CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 WEBSITE = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
@@ -68,7 +72,8 @@ MAX_NAME_KEY = 600
 
 
 def _values(values):
-    if not isinstance(values, dict) or set(values) - set(FIELDS):
+    known = {*FIELDS, VENDOR} if module_is_subscribed(MAINTENANCE) else set(FIELDS)
+    if not isinstance(values, dict) or set(values) - known:
         raise CommandRefused("INVALID_SUPPLIER")
     cleaned = {}
     for field, (limit, multiline) in FIELDS.items():
@@ -90,6 +95,10 @@ def _values(values):
         raise CommandRefused("INVALID_SUPPLIER_EMAIL")
     if cleaned["website"] and not WEBSITE.match(cleaned["website"]):
         raise CommandRefused("INVALID_SUPPLIER_WEBSITE")
+    if VENDOR in values:
+        if not isinstance(values[VENDOR], bool):
+            raise CommandRefused("INVALID_SUPPLIER_SERVICE_VENDOR")
+        cleaned[VENDOR] = values[VENDOR]
     return cleaned
 
 
@@ -130,11 +139,13 @@ def _run(context, command_type, request, build):
 
 
 def snapshot(row):
-    """The complete record after a change: the fields, name_key, active and revision. The database
+    """The complete record after a change: the fields, the service vendor mark, name_key, active and
+    revision. The database
     binds every key to the row (``0032_supplier_rules``), name_key included, so a change cannot
     commit a matching key its history does not record (issue #675). Events written before #675
-    have no name_key."""
-    return {field: getattr(row, field) for field in (*FIELDS, "name_key", "active", "revision")}
+    have no name_key, and those before #809 no service_vendor."""
+    keys = (*FIELDS, VENDOR, "name_key", "active", "revision")
+    return {field: getattr(row, field) for field in keys}
 
 
 def _write_event(receipt, actor, row, event_type):
@@ -170,6 +181,34 @@ def _plan(supplier_id, apply, values):
         target_id=supplier_id,
         new_snapshot={"schema_version": 1, "values": values},
     )
+
+
+# What anyone with a maintenance permission may see of a service vendor (MAZ-5). The account number,
+# the notes and prices stay with those who manage the catalog.
+VENDOR_CONTACT = ("name", "contact_person", "email", "phone", "address", "website")
+
+
+def service_vendors(organization_id):
+    """The agency's service vendors by name, those in use first, as plain contact records."""
+    rows = Supplier.objects.filter(organization_id=organization_id, service_vendor=True)
+    return [
+        {**row, "id": str(row["id"])}
+        for row in rows.order_by("-active", "name", "id").values("id", "active", *VENDOR_CONTACT)
+    ]
+
+
+def hold_vendor(organization_id, supplier_id):
+    return (
+        Supplier.objects.select_for_update()
+        .filter(organization_id=organization_id, pk=supplier_id)
+        .values("active", "service_vendor")
+        .first()
+    )
+
+
+def vendor_names(organization_id, supplier_ids):
+    rows = Supplier.objects.filter(organization_id=organization_id, pk__in=supplier_ids)
+    return {str(supplier_id): name for supplier_id, name in rows.values_list("id", "name")}
 
 
 def create_supplier(*, values, **context):

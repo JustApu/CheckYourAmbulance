@@ -10,7 +10,11 @@
   <dt>Kind of work</dt><dd>{{ kind }}</dd>
   <dt>When it was done</dt><dd>{% if text.performed_at %}{{ text.performed_at|station_time }}{% else %}Not filled in{% endif %}</dd>
   <dt>What was done</dt><dd>{{ text.description|linebreaksbr|default:"Not filled in" }}</dd>
-  <dt>Who did it</dt><dd>{{ text.performed_by|default:"Not filled in" }}</dd>
+  <dt>Who did it</dt><dd>{{ performer|default:"Not filled in" }}</dd>
   {% for label, value in readings %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
 </dl>
+<h2>Costs</h2>
+{% if not may_see_costs %}<p>Costs are not shown to you.</p>
+{% elif costs %}{% include "maintenance/_costs.html" with label="Costs" %}
+{% else %}<p>No costs were entered.</p>{% endif %}
 {% endblock %}

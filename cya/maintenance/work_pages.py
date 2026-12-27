@@ -17,6 +17,8 @@ from cya.maintenance import problems, rule_forms
 from cya.maintenance import readings as reading_commands
 from cya.maintenance import work as commands
 from cya.maintenance import work_forms as forms
+from cya.maintenance.costs import GROUP as COSTS
+from cya.maintenance.costs import NOTHING, costs_of, from_json
 from cya.maintenance.due_list import vehicle_items
 from cya.maintenance.models import MaintenanceWorkDraft, MaintenanceWorkVersion
 from cya.maintenance.rule_pages import (
@@ -33,6 +35,7 @@ from cya.maintenance.rules import UNSET_NAME, version_names
 from cya.maintenance.vehicles import problems as vehicle_problems
 from cya.maintenance.vehicles import readings_history
 from cya.maintenance.vehicles import vehicles as agency_vehicles
+from cya.maintenance.vendors import service_vendors, vendor_names
 from cya.routing.modules import VEHICLE_MAINTENANCE
 from cya.shell import navigation
 
@@ -61,7 +64,27 @@ def _text(value, unit):
     return rule_forms.amount_text(value, unit)
 
 
+def _performer(record, names):
+    """Who did it: the vendor's name today, or the text."""
+    if record.vendor_id:
+        return names.get(str(record.vendor_id), UNSET_NAME)
+    return record.performed_by
+
+
 # The form of a draft, of new work and of a correction
+
+
+def _vendor_choices(organization_id, chosen, kept):
+    """Vendors in use, and the one the record already names, whatever became of it (MVN-1)."""
+    rows = [
+        {"id": row["id"], "name": row["name"]}
+        for row in service_vendors(organization_id)
+        if row["active"]
+    ]
+    if kept and kept not in {row["id"] for row in rows}:
+        for vendor_id, name in vendor_names(organization_id, [kept]).items():
+            rows.append({"id": vendor_id, "name": f"{name} (no longer in use)"})
+    return [{**row, "chosen": row["id"] == chosen} for row in rows]
 
 
 def _rule_choices(user, vehicle_id, chosen):
@@ -82,12 +105,20 @@ def _rule_choices(user, vehicle_id, chosen):
     return rows
 
 
-def _work_form(request, user, groups, subject, form, failed, context, *, kept=()):
-    """``kept`` names the meters that the work already has a reading for."""
+def _work_form(
+    request, user, groups, subject, form, failed, context, *, kept=(), costs=NOTHING, vendor=None
+):
+    """``kept`` names the meters that the work already has a reading for.
+
+    ``costs`` and ``vendor`` are those the record has now.
+    """
     status, error, refused = failed
     posted = request.method == "POST"
-    if error and "description" in request.POST:
+    cost_form = forms.cost_values(costs) if COSTS in groups else None
+    if posted and "description" in request.POST:
         form = forms.posted_values(request.POST)
+        if cost_form and request.POST.get("costs_shown") == "1":
+            cost_form = forms.posted_costs(request.POST)
     latest = _latest(str(user.organization_id), [str(subject.pk)])[str(subject.pk)]
     if not form.get("odometer_unit"):
         form["odometer_unit"] = latest.get("odometer", {}).get("unit", "mi")
@@ -95,6 +126,8 @@ def _work_form(request, user, groups, subject, form, failed, context, *, kept=()
     context = {
         "vehicle": subject,
         "form": form,
+        "costs": cost_form,
+        "vendors": _vendor_choices(str(user.organization_id), form.get("vendor"), vendor),
         "kinds": forms.KIND_LABELS,
         "distance_units": tuple(rule_forms.DISTANCE_LABELS.items()),
         "latest": latest,
@@ -133,12 +166,15 @@ def _submit(request, user, subject, *, draft=None):
     """Post the work or save the draft: (the answer to send, None), or (None, what failed)."""
     vehicle_id = str(subject.pk)
     known = {}
+    if request.POST.get("do") == "parts":  # the same form with more part lines; nothing is saved
+        return None, NO_FAILURE
     if draft is not None:
         known = {"draft_id": str(draft.pk), "expected_revision": _revision(request)}
     try:
         text = forms.read_work(
             request.POST, stored_at=draft.performed_at if draft is not None else None
         )
+        known["costs"] = forms.read_costs(request.POST)
     except CommandRefused as refused:
         return None, forms.refusal(refused)
     if request.POST.get("do") == "draft":
@@ -223,6 +259,7 @@ def draft(request, draft_id):
             return answer
         found = commands.current_draft(str(user.organization_id), str(draft_id))
     status, error, wrong = failed or NO_FAILURE
+    costs = from_json(found.costs) if COSTS in groups else NOTHING
     context = {
         "title": "Draft work",
         "draft": found,
@@ -239,10 +276,23 @@ def draft(request, draft_id):
             kind=dict(forms.KIND_LABELS)[text.kind],
             error=error,
             readings=_draft_readings(text),
+            performer=_performer(found, vendor_names(str(user.organization_id), [found.vendor_id])),
+            may_see_costs=COSTS in groups,
+            costs=forms.costs_shown(costs),
         )
         return _page(request, "draft", MODULE, groups, context, status=status, current="work-list")
     form = forms.form_values(commands.draft_text(found))
-    return _work_form(request, user, groups, subject, form, (status, error, wrong), context)
+    return _work_form(
+        request,
+        user,
+        groups,
+        subject,
+        form,
+        (status, error, wrong),
+        context,
+        costs=costs,
+        vendor=found.vendor_id,
+    )
 
 
 def _draft_readings(text):
@@ -308,6 +358,7 @@ def work(request, work_id):
     organization_id = str(user.organization_id)
     linked = problems.problems_of(organization_id, str(work_id))
     taken = {row.pk for row in linked}
+    history = _work_history(organization_id, str(work_id), costs=COSTS in groups)
     context = {
         "title": "Work record",
         "vehicle": subject,
@@ -315,7 +366,10 @@ def work(request, work_id):
         "kind": dict(forms.KIND_LABELS)[version.kind],
         "voided": version.event == "VOIDED",
         "readings": _work_readings(user, version),
-        "history": _work_history(organization_id, str(work_id)),
+        "history": history,
+        "performer": history[0]["performer"],
+        "may_see_costs": COSTS in groups,
+        "costs": history[0]["costs"],
         "rules": version_names(organization_id, commands.rules_of(version)),
         "problems": linked,
         "open_problems": [
@@ -353,7 +407,8 @@ def _change_work(request, user, work_id, action):
     return _save(request, user, command, refused=forms.refusal, work_id=work_id, **values)
 
 
-def _work_history(organization_id, work_id):
+def _work_history(organization_id, work_id, *, costs):
+    """Every version, newest first; what each cost only when ``costs`` says so (MCS-2)."""
     versions = list(
         MaintenanceWorkVersion.objects.filter(organization_id=organization_id, work_id=work_id)
         .select_related("actor_user")
@@ -362,6 +417,8 @@ def _work_history(organization_id, work_id):
     )
     named = {str(link.rule_id) for version in versions for link in version.rules.all()}
     names = {row["id"]: row["name"] for row in version_names(organization_id, named)}
+    vendors = vendor_names(organization_id, {version.vendor_id for version in versions})
+    found = costs_of(organization_id, [version.pk for version in versions]) if costs else {}
     label = {"POSTED": "Posted", "CORRECTED": "Corrected", "VOIDED": "Voided"}
     return [
         {
@@ -369,6 +426,8 @@ def _work_history(organization_id, work_id):
             "event": label[version.event],
             "kind": dict(forms.KIND_LABELS)[version.kind],
             "who": _who(version.actor_user),
+            "performer": _performer(version, vendors),
+            "costs": forms.costs_shown(found.get(str(version.pk), NOTHING)),
             "rules": sorted(
                 names.get(str(link.rule_id), UNSET_NAME) for link in version.rules.all()
             ),
@@ -390,7 +449,10 @@ def correct_work(request, work_id):
     failed = None
     has = [row for row in _work_readings(user, version) if row["text"]]
     kept = {row["kind"] for row in has}
-    if request.method == "POST":
+    more_parts = request.POST.get("do") == "parts"
+    if more_parts:
+        failed = NO_FAILURE
+    elif request.method == "POST":
         replace = tuple(kind for kind in kept if request.POST.get(f"replace_{kind}") == "1")
         # A reading that stays is not sent on, whatever its field holds.
         given = tuple(kind for kind in forms.METERS if kind not in kept or kind in replace)
@@ -406,6 +468,7 @@ def correct_work(request, work_id):
                     work_id=str(work_id),
                     expected_revision=_revision(request),
                     text=text,
+                    costs=forms.read_costs(request.POST),
                     reason=request.POST.get("reason", ""),
                     replace=replace,
                     confirm=forms.confirmed(request.POST),
@@ -424,6 +487,7 @@ def correct_work(request, work_id):
             version.performed_by,
             {},
             commands.rules_of(version),
+            version.vendor_id,
         )
     )
     for row in has:
@@ -437,8 +501,20 @@ def correct_work(request, work_id):
         "revision": _revision(request) if failed else version.revision,
         "back": _url(MODULE, "work", work_id),
     }
+    costs = NOTHING
+    if COSTS in groups:
+        costs = costs_of(str(user.organization_id), [version.pk])[str(version.pk)]
     return _work_form(
-        request, user, groups, subject, form, failed or NO_FAILURE, context, kept=kept
+        request,
+        user,
+        groups,
+        subject,
+        form,
+        failed or NO_FAILURE,
+        context,
+        kept=kept,
+        costs=costs,
+        vendor=version.vendor_id,
     )
 
 
@@ -463,6 +539,7 @@ def work_list(request):
         request.GET.get("page")
     )
     kinds = dict(forms.KIND_LABELS)
+    names = vendor_names(organization_id, {row.vendor_id for row in page})
     context = {
         "title": "Work",
         "top": True,
@@ -479,6 +556,7 @@ def work_list(request):
                 "vehicle": fleet[row.work.vehicle_id],
                 "kind": kinds[row.kind],
                 "voided": row.event == "VOIDED",
+                "performer": _performer(row, names),
             }
             for row in page
         ],

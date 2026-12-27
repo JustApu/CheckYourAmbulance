@@ -57,6 +57,32 @@ __all__ = (
 set_inventory_grant = inventory_grants.set_inventory_grant
 
 
+def service_vendors(organization_id):
+    """Every service vendor's name and contact details (MVN-1), and nothing else of its record."""
+    from cya.inventory import suppliers
+
+    return suppliers.service_vendors(organization_id)
+
+
+def hold_vendor(organization_id, supplier_id):
+    """{active, service_vendor} of a supplier with its row held, or None. In a transaction."""
+    from cya.inventory import suppliers
+
+    return suppliers.hold_vendor(organization_id, supplier_id)
+
+
+def vendor_names(organization_id, supplier_ids):
+    """{id: name} of the suppliers that other modules' records name, active or not."""
+    from cya.inventory import suppliers
+
+    return suppliers.vendor_names(organization_id, supplier_ids)
+
+
+def may_manage_suppliers(user):
+    """Whether ``user`` may open the supplier directory and change it (CAT-8)."""
+    return effective_access(user=user, permission="catalog").allowed
+
+
 def links_offered(organization_id):
     """Whether the agency has both modules, so problem pages may link to stock (INT-1)."""
     from cya.inventory import withdrawals

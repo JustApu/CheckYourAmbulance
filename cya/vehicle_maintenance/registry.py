@@ -18,6 +18,7 @@ ROUTES = frozenset(
         "vehicle-maintenance-setup",
         "vehicle-maintenance-template",
         "vehicle-maintenance-template-new",
+        "vehicle-maintenance-vendors",
         "vehicle-maintenance-vehicle",
         "vehicle-maintenance-vehicles",
         "vehicle-maintenance-work",

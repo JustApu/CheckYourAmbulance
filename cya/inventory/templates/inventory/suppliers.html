@@ -19,7 +19,7 @@
     {% for supplier in suppliers %}
       <tr>
         <th scope="row"><a href="{% url 'inventory-supplier' supplier.pk %}">{{ supplier.name }}</a></th>
-        <td>{{ supplier.supplier_type }}</td>
+        <td>{{ supplier.supplier_type }}{% if maintenance and supplier.service_vendor %}{% if supplier.supplier_type %}, {% endif %}service vendor{% endif %}</td>
         <td>{{ supplier.contact_person }}</td>
         <td>{{ supplier.phone }}</td>
         <td>{% if supplier.active %}Active{% else %}Inactive{% endif %}</td>
@@ -38,6 +38,7 @@
   <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
     {% include "inventory/supplier_fields.html" with prefix="new" values=form %}
+    {% if maintenance %}{% include "inventory/supplier_vendor_field.html" with prefix="new" values=form %}{% endif %}
     <button type="submit" class="button primary">Add supplier</button>
   </form>
 </section>

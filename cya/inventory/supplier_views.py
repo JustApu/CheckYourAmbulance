@@ -32,6 +32,7 @@ from cya.inventory.catalog_views import (
 from cya.inventory.models import CatalogSupplierItem, Supplier, SupplierEvent
 from cya.routing.modules import (
     INVENTORY,
+    MAINTENANCE,
     SUPPLIER_DIRECTORY,
     module_is_subscribed,
     require_module,
@@ -42,10 +43,12 @@ logger = logging.getLogger(__name__)
 
 def _shown_snapshot(snapshot):
     """An event's record as the history shows it: the matching key is derived from the name and
-    is not shown (snapshots from issue #675 on carry it; older ones do not)."""
+    is not shown (snapshots from issue #675 on carry it; older ones do not). The service vendor mark
+    is shown only where maintenance is used, as its box is."""
     if not isinstance(snapshot, dict):
         return snapshot
-    return {key: value for key, value in snapshot.items() if key != "name_key"}
+    hidden = {"name_key"} if module_is_subscribed(MAINTENANCE) else {"name_key", suppliers.VENDOR}
+    return {key: value for key, value in snapshot.items() if key not in hidden}
 
 
 PAGE_SIZE = 100
@@ -66,6 +69,7 @@ REFUSALS = {
     "INVALID_SUPPLIER_ADDRESS": "Enter an address of up to 1,000 characters.",
     "INVALID_SUPPLIER_ACCOUNT_NUMBER": "Enter an account number of up to 100 characters.",
     "INVALID_SUPPLIER_NOTES": "Enter notes of up to 2,000 characters.",
+    "INVALID_SUPPLIER_SERVICE_VENDOR": "Reload the page and say again whether this is a service vendor.",
     "STALE_REVISION": "Someone else changed this supplier. Reload the page and try again.",
     "NO_CHANGE": "Nothing was changed.",
     "SUPPLIER_NOT_FOUND": "That supplier was not found.",
@@ -93,7 +97,16 @@ def _unavailable(request):
 
 
 def _form(post):
-    return {field: post.get(field, "") for field in suppliers.FIELDS}
+    """The posted fields. A browser sends nothing for an unticked box, so the form says when it
+    showed the service vendor box; without that the mark is left as it is (MVN-1). A malformed
+    answer goes on as None: the command refuses it and records the refusal."""
+    values = {field: post.get(field, "") for field in suppliers.FIELDS}
+    shown, ticked = post.getlist("service_vendor_shown"), post.getlist("service_vendor")
+    if shown not in ([], ["1"]) or ticked not in ([], ["1"]) or (ticked and not shown):
+        values[suppliers.VENDOR] = None
+    elif shown:
+        values[suppliers.VENDOR] = bool(ticked)
+    return values
 
 
 @never_cache
@@ -114,10 +127,10 @@ def supplier_list(request):
         form = request.POST
         try:
             operation_id = _operation_id(request)
+            values = _form(request.POST)
         except CommandRefused:
             error, status = "The request was not valid. Reload the page and try again.", 400
         else:
-            values = _form(request.POST)
             error, status, result = _run(
                 request,
                 user,
@@ -165,6 +178,7 @@ def supplier_list(request):
             "show_inactive": show_inactive,
             "error": error,
             "form": form,
+            "maintenance": module_is_subscribed(MAINTENANCE),
             "operation_id": str(uuid.uuid4()),
         },
         status=status or 200,
@@ -203,6 +217,7 @@ def supplier_detail(request, supplier_id):
                 raise ValueError("unknown action")
             # Exactly "1" or "0": a missing or malformed state never deactivates a supplier.
             active = _active(request.POST) if action == "set_active" else None
+            values = _form(request.POST) if action == "update" else None
         except (CommandRefused, ValueError):
             error, status = "The request was not valid. Reload the page and try again.", 400
         else:
@@ -214,7 +229,6 @@ def supplier_detail(request, supplier_id):
                         supplier_id=str(row.pk), revision=revision, active=active, **context
                     )
             else:
-                values = _form(request.POST)
 
                 def command():
                     return suppliers.update_supplier(
@@ -267,6 +281,7 @@ def supplier_detail(request, supplier_id):
             **history,
             "items": items,
             "inventory": inventory,
+            "maintenance": module_is_subscribed(MAINTENANCE),
             "error": error,
             "operation_id": str(uuid.uuid4()),
         },

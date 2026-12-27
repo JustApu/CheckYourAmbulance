@@ -14,6 +14,7 @@ ROUTES = frozenset(
         "equipment-assets",
         "equipment-asset-new",
         "equipment-asset",
+        "equipment-maintenance-vendors",
     }
 )
 URL_NAMES = ROUTES
