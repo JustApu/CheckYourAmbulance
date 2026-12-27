@@ -74,10 +74,7 @@ def _trigger_operations():
     )
     prior = inventory_migration._asset_triggers()
     triggers = _asset_vehicle_triggers()
-    return tuple(
-        replace_trigger(name, prior[name], triggers[name])
-        for name in ASSET_TRIGGER_NAMES
-    )
+    return tuple(replace_trigger(name, prior[name], triggers[name]) for name in ASSET_TRIGGER_NAMES)
 
 
 class Migration(migrations.Migration):

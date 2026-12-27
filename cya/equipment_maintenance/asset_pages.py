@@ -75,8 +75,12 @@ def _open(request, group="view"):
         return None, None, sign_in_redirect(request)
     groups = user_groups(user, EQUIPMENT_MAINTENANCE)
     if group not in groups:
-        return None, None, deny_section(
-            request, user, navigation.roles_for(user), f"{group}_EQUIPMENT_MAINTENANCE".upper()
+        return (
+            None,
+            None,
+            deny_section(
+                request, user, navigation.roles_for(user), f"{group}_EQUIPMENT_MAINTENANCE".upper()
+            ),
         )
     return user, groups, None
 
@@ -91,8 +95,10 @@ def _run(request, user, command, **values):
     except CommandDenied:
         return None, (403, "Not permitted.")
     except CommandRefused as refusal:
-        return None, (409 if refusal.reason_code in {"STALE_REVISION", "NO_CHANGE"} else 400,
-                      REFUSALS.get(refusal.reason_code, "The request was not valid."))
+        return None, (
+            409 if refusal.reason_code in {"STALE_REVISION", "NO_CHANGE"} else 400,
+            REFUSALS.get(refusal.reason_code, "The request was not valid."),
+        )
     except (OperationConflict, ValueError):
         return None, (409, "Reload the page and try again.")
     except admin_pages.UNAVAILABLE as error:
@@ -145,9 +151,7 @@ def asset_list(request):
         offset = max(0, int(request.GET.get("offset", "0")))
     except ValueError:
         offset = 0
-    rows = assets.asset_options(
-        user, active_only=False, limit=PAGE_SIZE + 1, offset=offset
-    )
+    rows = assets.asset_options(user, active_only=False, limit=PAGE_SIZE + 1, offset=offset)
     has_more = len(rows) > PAGE_SIZE
     rows = rows[:PAGE_SIZE]
     custody = assets.custody_contexts(user, [row.id for row in rows])
@@ -159,14 +163,18 @@ def asset_list(request):
         }
         for row in rows
     ]
-    return _page(request, "asset_list", {
-        "title": "Equipment assets",
-        "rows": rows,
-        "has_custody": bool(custody),
-        "offset": offset,
-        "next_offset": offset + PAGE_SIZE if has_more else None,
-        "groups": groups,
-    })
+    return _page(
+        request,
+        "asset_list",
+        {
+            "title": "Equipment assets",
+            "rows": rows,
+            "has_custody": bool(custody),
+            "offset": offset,
+            "next_offset": offset + PAGE_SIZE if has_more else None,
+            "groups": groups,
+        },
+    )
 
 
 @never_cache
@@ -182,7 +190,10 @@ def asset_new(request):
             for key in ("asset_tag", "name", "category", "serial_number", "make", "model_name")
         }
         body, failure = _run(
-            request, user, assets.create_equipment_asset, values=values,
+            request,
+            user,
+            assets.create_equipment_asset,
+            values=values,
             confirm_duplicate=request.POST.get("confirm_duplicate") == "yes",
         )
         if failure is None:
@@ -192,13 +203,18 @@ def asset_new(request):
         status, error = failure
         if status == 403:
             return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
-    return _page(request, "asset_form", {
-        "title": "Add equipment asset",
-        "new": True,
-        "form": request.POST if request.method == "POST" else {},
-        "error": error,
-        "groups": groups,
-    }, status=(status if request.method == "POST" and error else 200))
+    return _page(
+        request,
+        "asset_form",
+        {
+            "title": "Add equipment asset",
+            "new": True,
+            "form": request.POST if request.method == "POST" else {},
+            "error": error,
+            "groups": groups,
+        },
+        status=(status if request.method == "POST" and error else 200),
+    )
 
 
 @never_cache
@@ -211,12 +227,10 @@ def asset_detail(request, asset_id):
         asset_id = str(uuid.UUID(asset_id))
     except ValueError:
         raise Http404 from None
-    organization_id = str(user.organization_id)
     record = assets.asset_contexts(user, [asset_id]).get(asset_id)
     if record is None:
         raise Http404
     error = None
-    saved = False
     if request.method == "POST":
         action = request.POST.get("action", "")
         revision = _revision(request)
@@ -232,14 +246,20 @@ def asset_detail(request, asset_id):
                     "model_name",
                 )
             }
-            command, kwargs = assets.update_equipment_asset, {
-                "asset_id": asset_id, "revision": revision, "values": values,
-                "confirm_duplicate": request.POST.get("confirm_duplicate") == "yes",
-            }
+            command, kwargs = (
+                assets.update_equipment_asset,
+                {
+                    "asset_id": asset_id,
+                    "revision": revision,
+                    "values": values,
+                    "confirm_duplicate": request.POST.get("confirm_duplicate") == "yes",
+                },
+            )
         elif action == "move":
             try:
                 kwargs = {
-                    "asset_id": asset_id, "revision": revision,
+                    "asset_id": asset_id,
+                    "revision": revision,
                     "place_kind": request.POST.get("place_kind", ""),
                     "location_id": _optional_uuid(request.POST.get("location_id")),
                     "vehicle_id": _optional_uuid(request.POST.get("vehicle_id")),
@@ -250,17 +270,28 @@ def asset_detail(request, asset_id):
                 kwargs = None
             command = assets.move_equipment_asset
         elif action == "retire":
-            command, kwargs = assets.retire_equipment_asset, {
-                "asset_id": asset_id, "revision": revision, "reason": request.POST.get("reason", "")
-            }
+            command, kwargs = (
+                assets.retire_equipment_asset,
+                {
+                    "asset_id": asset_id,
+                    "revision": revision,
+                    "reason": request.POST.get("reason", ""),
+                },
+            )
         elif action == "restore":
-            command, kwargs = assets.restore_equipment_asset, {
-                "asset_id": asset_id, "revision": revision, "reason": request.POST.get("reason", "")
-            }
+            command, kwargs = (
+                assets.restore_equipment_asset,
+                {
+                    "asset_id": asset_id,
+                    "revision": revision,
+                    "reason": request.POST.get("reason", ""),
+                },
+            )
         elif action == "add_to_inventory":
             try:
                 kwargs = {
-                    "asset_id": asset_id, "revision": revision,
+                    "asset_id": asset_id,
+                    "revision": revision,
                     "item_id": str(uuid.UUID(request.POST.get("item_id", ""))),
                     "home_location_id": str(uuid.UUID(request.POST.get("home_location_id", ""))),
                     "variant_id": _optional_uuid(request.POST.get("variant_id")),
@@ -288,15 +319,27 @@ def asset_detail(request, asset_id):
     history = assets.place_history(user, asset_id)
     custody = assets.custody_contexts(user, [asset_id]).get(asset_id)
     place_options = assets.equipment_place_options(user)
-    return _page(request, "asset_detail", {
-        "title": record.name, "record": record, "history": history, "custody": custody,
-        "status_label": STATUS_LABELS.get(record.status, record.status),
-        "inventory_options": inventory_options,
-        "equipment_editable": not (record.in_inventory and inventory_options["enabled"]),
-        "vehicles": place_options["vehicles"],
-        "storage_places": place_options["storage"],
-        "named_places": place_options["named"],
-        "show_add_to_inventory": bool(inventory_options["homes"] and inventory_options["items"]),
-        "groups": groups, "error": error, "form": request.POST if request.method == "POST" else {},
-        "saved": request.method == "GET" and request.GET.get("saved") == "1",
-    }, status=(status if request.method == "POST" and error else 200))
+    return _page(
+        request,
+        "asset_detail",
+        {
+            "title": record.name,
+            "record": record,
+            "history": history,
+            "custody": custody,
+            "status_label": STATUS_LABELS.get(record.status, record.status),
+            "inventory_options": inventory_options,
+            "equipment_editable": not (record.in_inventory and inventory_options["enabled"]),
+            "vehicles": place_options["vehicles"],
+            "storage_places": place_options["storage"],
+            "named_places": place_options["named"],
+            "show_add_to_inventory": bool(
+                inventory_options["homes"] and inventory_options["items"]
+            ),
+            "groups": groups,
+            "error": error,
+            "form": request.POST if request.method == "POST" else {},
+            "saved": request.method == "GET" and request.GET.get("saved") == "1",
+        },
+        status=(status if request.method == "POST" and error else 200),
+    )

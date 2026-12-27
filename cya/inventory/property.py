@@ -195,15 +195,9 @@ def _values(values):
         field: _text(field, values.get(field), limit, required)
         for field, (limit, required) in FIELDS.items()
     }
-    cleaned["name"] = (
-        None
-        if "name" not in values
-        else _text("name", values.get("name"), 200, True)
-    )
+    cleaned["name"] = None if "name" not in values else _text("name", values.get("name"), 200, True)
     cleaned["category"] = (
-        None
-        if "category" not in values
-        else _text("category", values.get("category"), 100, False)
+        None if "category" not in values else _text("category", values.get("category"), 100, False)
     )
     cleaned["barcode"] = _barcode(values.get("barcode"))
     cleaned["acquired_on"] = _date(values.get("acquired_on"))
@@ -516,9 +510,11 @@ def add_to_inventory(
         def apply(receipt, current):
             _lock(org_id)
             locked_home = _home(org_id, home_location_id)
-            row = PropertyAsset.objects.select_for_update().filter(
-                organization_id=org_id, pk=asset_id
-            ).first()
+            row = (
+                PropertyAsset.objects.select_for_update()
+                .filter(organization_id=org_id, pk=asset_id)
+                .first()
+            )
             if row is None:
                 raise CommandRefused("ASSET_NOT_FOUND")
             _require(current, "property", locked_home.pk)
@@ -659,8 +655,12 @@ def _typed_place(org_id, *, place_kind, location_id=None, vehicle_id=None, place
         place = _place(org_id, location_id)
         if place is None:
             raise CommandRefused("INVALID_PLACE")
-        return {"place_kind": "STORAGE", "location_id": place.pk,
-                "place_vehicle_id": None, "place_name": None}
+        return {
+            "place_kind": "STORAGE",
+            "location_id": place.pk,
+            "place_vehicle_id": None,
+            "place_name": None,
+        }
     if place_kind == "VEHICLE":
         if vehicle_id is None or location_id is not None or place_name is not None:
             raise CommandRefused("INVALID_PLACE")
@@ -671,25 +671,45 @@ def _typed_place(org_id, *, place_kind, location_id=None, vehicle_id=None, place
             raise CommandRefused("VEHICLE_NOT_FOUND")
         if not found.active:
             raise CommandRefused("VEHICLE_INACTIVE")
-        return {"place_kind": "VEHICLE", "location_id": None,
-                "place_vehicle_id": found.pk, "place_name": None}
+        return {
+            "place_kind": "VEHICLE",
+            "location_id": None,
+            "place_vehicle_id": found.pk,
+            "place_name": None,
+        }
     if place_kind == "NAMED":
         if location_id is not None or vehicle_id is not None:
             raise CommandRefused("INVALID_PLACE")
         name = _text("place", place_name, 200, True)
-        return {"place_kind": "NAMED", "location_id": None,
-                "place_vehicle_id": None, "place_name": name}
+        return {
+            "place_kind": "NAMED",
+            "location_id": None,
+            "place_vehicle_id": None,
+            "place_name": name,
+        }
     if place_kind == "UNKNOWN":
         if any(value is not None for value in (location_id, vehicle_id, place_name)):
             raise CommandRefused("INVALID_PLACE")
-        return {"place_kind": "UNKNOWN", "location_id": None,
-                "place_vehicle_id": None, "place_name": None}
+        return {
+            "place_kind": "UNKNOWN",
+            "location_id": None,
+            "place_vehicle_id": None,
+            "place_name": None,
+        }
     raise CommandRefused("INVALID_PLACE")
 
 
 def move_asset(
-    *, asset_id, revision, location_id=None, place_kind=None, vehicle_id=None,
-    place_name=None, note="", condition_id=None, **context
+    *,
+    asset_id,
+    revision,
+    location_id=None,
+    place_kind=None,
+    vehicle_id=None,
+    place_name=None,
+    note="",
+    condition_id=None,
+    **context,
 ):
     """Record one typed place transition in the asset's existing history (EQA-3, PROP-2).
 
@@ -711,8 +731,11 @@ def move_asset(
     def change(receipt, actor, row):
         _open(row)
         place = _typed_place(
-            org_id, place_kind=place_kind, location_id=location_id,
-            vehicle_id=vehicle_id, place_name=place_name
+            org_id,
+            place_kind=place_kind,
+            location_id=location_id,
+            vehicle_id=vehicle_id,
+            place_name=place_name,
         )
         if all(getattr(row, key) == value for key, value in place.items()):
             raise CommandRefused("NO_CHANGE")

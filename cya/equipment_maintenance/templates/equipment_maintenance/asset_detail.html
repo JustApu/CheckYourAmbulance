@@ -36,4 +36,3 @@
 {% endif %}
 <section aria-labelledby="place-history"><h2 id="place-history">Place history</h2>{% if history %}<ol>{% for event in history %}<li>{{ event.recorded_at }}: {{ event.from_place.label }} → {{ event.to_place.label }}{% if event.note %} — {{ event.note }}{% endif %}</li>{% endfor %}</ol>{% else %}<p>No recorded moves.</p>{% endif %}</section>
 {% endblock %}
-

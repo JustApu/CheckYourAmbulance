@@ -1781,7 +1781,7 @@ class PropertyAsset(models.Model):
     )
     place_kind = models.CharField(max_length=12, default="UNKNOWN")
     place_vehicle_id = IdentityIDField(null=True)
-    place_name = models.CharField(max_length=200, null=True)
+    place_name = models.CharField(max_length=200, null=True)  # noqa: DJ001 (no named place)
     custodian = models.ForeignKey(Recipient, null=True, on_delete=models.PROTECT, related_name="+")
     responsible = models.ForeignKey(
         Recipient, null=True, on_delete=models.PROTECT, related_name="+"
@@ -1802,7 +1802,9 @@ class PropertyAsset(models.Model):
             models.CheckConstraint(
                 condition=models.Q(asset_tag__regex=r"\S"), name="property_asset_tag_text"
             ),
-            models.CheckConstraint(condition=models.Q(name__regex=r"\S"), name="property_asset_name"),
+            models.CheckConstraint(
+                condition=models.Q(name__regex=r"\S"), name="property_asset_name"
+            ),
             models.CheckConstraint(
                 condition=models.Q(barcode__isnull=True) | models.Q(barcode__regex=r"^[!-~]+$"),
                 name="property_asset_barcode_code",
@@ -1900,7 +1902,7 @@ class PropertyAssetEvent(models.Model):
     )
     place_kind = models.CharField(max_length=12, default="UNKNOWN")
     place_vehicle_id = IdentityIDField(null=True)
-    place_name = models.CharField(max_length=200, null=True)
+    place_name = models.CharField(max_length=200, null=True)  # noqa: DJ001 (no named place)
     custodian = models.ForeignKey(Recipient, null=True, on_delete=models.PROTECT, related_name="+")
     responsible = models.ForeignKey(
         Recipient, null=True, on_delete=models.PROTECT, related_name="+"

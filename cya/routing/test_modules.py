@@ -368,9 +368,7 @@ class SharedRecordMarkTests(SimpleTestCase):
                 "add_to_inventory",
             },
         )
-        self.assertEqual(
-            hooks["contexts"].__module__, "cya.inventory.facade"
-        )
+        self.assertEqual(hooks["contexts"].__module__, "cya.inventory.facade")
 
     @requires_full_install
     def test_shared_routes_and_actions_are_registered_and_marked_once(self):

@@ -18,9 +18,10 @@ from cya.testing.vehicles import create_vehicle, set_vehicle_active
 
 class EquipmentSharedAssetTests(GrantCase):
     def test_equipment_asset_commands_keep_one_place_history(self):
-        with test_agency_modules(
-            {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-        ), test_agency_modules({EQUIPMENT_MAINTENANCE}):
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
             created = assets.create_equipment_asset(
                 values={
                     "asset_tag": "EQA-SHARED-1",
@@ -79,9 +80,10 @@ class EquipmentSharedAssetTests(GrantCase):
             self.assertTrue(assets.asset_contexts(self.admin, [asset_id])[asset_id].active)
 
     def test_equipment_commands_require_the_manage_equipment_group(self):
-        with test_agency_modules(
-            {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-        ), test_agency_modules({EQUIPMENT_MAINTENANCE}):
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
             with self.assertRaises(CommandDenied):
                 assets.create_equipment_asset(
                     values={"asset_tag": "EQA-DENIED", "name": "Synthetic asset"},
@@ -89,9 +91,10 @@ class EquipmentSharedAssetTests(GrantCase):
                 )
 
     def test_create_refuses_invalid_input_and_replays_one_operation(self):
-        with test_agency_modules(
-            {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-        ), test_agency_modules({EQUIPMENT_MAINTENANCE}):
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
             with self.assertRaises(CommandRefused) as caught:
                 assets.create_equipment_asset(
                     values={"asset_tag": "EQA-BAD", "name": "   "}, **self.context()
@@ -106,7 +109,8 @@ class EquipmentSharedAssetTests(GrantCase):
                 values={"asset_tag": "EQA-REPLAY", "name": "Synthetic asset"}, **context
             )
             same_tag = [
-                row for row in assets.asset_options(self.admin, active_only=False, limit=500)
+                row
+                for row in assets.asset_options(self.admin, active_only=False, limit=500)
                 if row.asset_tag == "EQA-REPLAY"
             ]
         self.assertFalse(first.replayed)
@@ -115,9 +119,10 @@ class EquipmentSharedAssetTests(GrantCase):
         self.assertEqual(len(same_tag), 1)
 
     def test_duplicate_serial_in_the_same_make_and_model_needs_confirmation(self):
-        with test_agency_modules(
-            {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-        ), test_agency_modules({EQUIPMENT_MAINTENANCE}):
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
             common = {
                 "serial_number": "SN-DUPLICATE",
                 "make": "Synthetic",
@@ -132,9 +137,7 @@ class EquipmentSharedAssetTests(GrantCase):
                     values={"asset_tag": "EQA-DUP-2", "name": "Second", **common},
                     **self.context(),
                 )
-            self.assertEqual(
-                caught.exception.reason_code, "DUPLICATE_SERIAL_CONFIRMATION_REQUIRED"
-            )
+            self.assertEqual(caught.exception.reason_code, "DUPLICATE_SERIAL_CONFIRMATION_REQUIRED")
             confirmed = assets.create_equipment_asset(
                 values={"asset_tag": "EQA-DUP-2", "name": "Second", **common},
                 confirm_duplicate=True,
@@ -143,9 +146,10 @@ class EquipmentSharedAssetTests(GrantCase):
         self.assertTrue(confirmed.body["asset_id"])
 
     def test_equipment_only_agency_can_use_shared_vehicle_identity_as_a_place(self):
-        with test_agency_modules(
-            {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-        ), test_agency_modules({EQUIPMENT_MAINTENANCE}):
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
             vehicle_id = create_vehicle(
                 organization=self.org,
                 user=self.admin,
@@ -183,11 +187,13 @@ class EquipmentSharedAssetTests(GrantCase):
 
     def test_concurrent_edits_at_one_revision_have_one_winner(self):
         from concurrent.futures import ThreadPoolExecutor
+
         from django.db import connections
 
-        with test_agency_modules(
-            {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-        ), test_agency_modules({EQUIPMENT_MAINTENANCE}):
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
             created = assets.create_equipment_asset(
                 values={"asset_tag": "EQA-RACE", "name": "Original"}, **self.context()
             )
@@ -199,9 +205,7 @@ class EquipmentSharedAssetTests(GrantCase):
             def update(choice):
                 name, context = choice
                 try:
-                    with test_agency_modules(
-                        {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-                    ):
+                    with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
                         return assets.update_equipment_asset(
                             asset_id=start.id,
                             revision=start.revision,
@@ -215,31 +219,39 @@ class EquipmentSharedAssetTests(GrantCase):
 
             choices = [("First edit", contexts[0]), ("Second edit", contexts[1])]
             with ThreadPoolExecutor(max_workers=2) as pool:
-                futures = [
-                    pool.submit(copy_context().run, update, choice) for choice in choices
-                ]
+                futures = [pool.submit(copy_context().run, update, choice) for choice in choices]
                 results = [future.result() for future in futures]
         self.assertEqual(sum(not isinstance(result, str) for result in results), 1)
         self.assertIn("STALE_REVISION", results)
 
     def test_equipment_asset_command_refuses_when_module_is_off(self):
-        with test_agency_modules(
-            {VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)
-        ), test_agency_modules({VEHICLE_MAINTENANCE}):
-            with self.assertRaises(CommandRefused) as caught:
+        with (
+            test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({VEHICLE_MAINTENANCE}),
+        ):
+            with self.assertRaises(CommandDenied):
                 assets.create_equipment_asset(
                     values={"asset_tag": "EQA-OFF", "name": "Synthetic asset"},
                     **self.context(),
                 )
-        self.assertEqual(caught.exception.reason_code, "MODULE_UNAVAILABLE")
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
+            self.assertFalse(
+                any(
+                    row.asset_tag == "EQA-OFF"
+                    for row in assets.asset_options(self.admin, active_only=False, limit=500)
+                )
+            )
 
     def test_asset_identity_and_commands_are_scoped_to_the_agency(self):
         other, other_admin = other_agency()
-        with test_agency_modules(
-            {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-        ), test_agency_modules(
-            {EQUIPMENT_MAINTENANCE}, agency_id=str(other.pk)
-        ), test_agency_modules({EQUIPMENT_MAINTENANCE}):
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(other.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
             bootstrap_maintenance_access(str(other.pk), EQUIPMENT_MAINTENANCE)
             created = assets.create_equipment_asset(
                 values={"asset_tag": "EQA-TENANT", "name": "Synthetic asset"},
@@ -259,4 +271,3 @@ class EquipmentSharedAssetTests(GrantCase):
                     request_attempt_id=str(uuid4()),
                 )
         self.assertEqual(caught.exception.reason_code, "ASSET_NOT_FOUND")
-

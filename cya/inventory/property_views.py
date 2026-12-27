@@ -809,9 +809,7 @@ def property_detail(request, asset_id):
 
         vehicles = vehicle_options(user.organization_id, active_only=True, limit=CHOICE_LIMIT)
         named_places = list(
-            PropertyAsset.objects.filter(
-                organization_id=user.organization_id, place_kind="NAMED"
-            )
+            PropertyAsset.objects.filter(organization_id=user.organization_id, place_kind="NAMED")
             .exclude(place_name="")
             .order_by("place_name", "id")
             .values_list("place_name", flat=True)

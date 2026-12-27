@@ -36,13 +36,13 @@ END IF;"""
         "IF NEW.place_kind='VEHICLE' THEN SIGNAL SQLSTATE '45000' "
         "SET MESSAGE_TEXT = 'vehicle places require module link rules'; END IF;\n"
     )
-    variant_check = "IF NEW.variant_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catalog_variant v\n"
+    variant_check = (
+        "IF NEW.variant_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catalog_variant v\n"
+    )
     result["cya_property_asset_bi"] = replace(
         result["cya_property_asset_bi"], variant_check, vehicle_guard + variant_check
     )
-    create_receipt = (
-        "AND r.command_type='PROPERTY_ASSET_CREATE' AND IFNULL(json_type(json_extract(r.response_body,'$.asset_id'))='STRING' AND BINARY json_unquote(json_extract(r.response_body,'$.asset_id')) = BINARY NEW.id, FALSE))"
-    )
+    create_receipt = "AND r.command_type='PROPERTY_ASSET_CREATE' AND IFNULL(json_type(json_extract(r.response_body,'$.asset_id'))='STRING' AND BINARY json_unquote(json_extract(r.response_body,'$.asset_id')) = BINARY NEW.id, FALSE))"
     shared_create_receipt = (
         "AND ((r.command_type='PROPERTY_ASSET_CREATE' AND NEW.item_id IS NOT NULL AND NEW.home_location_id IS NOT NULL) OR "
         "(r.command_type='EQUIPMENT_ASSET_CREATE' AND NEW.item_id IS NULL AND NEW.home_location_id IS NULL)) "
@@ -152,7 +152,12 @@ END IF;"""
         "AND BINARY json_unquote(json_extract(r.response_body,'$.condition_id')) = BINARY NEW.condition_id), FALSE)\n"
         ") THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'asset inventory addition is not bound'; END IF;\n"
     )
-    event = replace(event, "IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id\n", add_event_guard + "IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id\n")
+    event = replace(
+        event,
+        "IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id\n",
+        add_event_guard
+        + "IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id\n",
+    )
     event = replace(
         event,
         "AND NEW.location_id <=> a.location_id\n",
@@ -203,7 +208,9 @@ END IF;"""
         "BINARY json_unquote(json_extract(NEW.snapshot,'$.variant_id')) = BINARY a.variant_id)), FALSE)"
     )
     event = replace(event, variant_snapshot, variant_snapshot_add, count=2)
-    event = replace(event, "json_length(NEW.snapshot) = 9", "json_length(NEW.snapshot) = 11", count=2)
+    event = replace(
+        event, "json_length(NEW.snapshot) = 9", "json_length(NEW.snapshot) = 11", count=2
+    )
     event = replace(
         event,
         "IFNULL(json_type(json_extract(NEW.snapshot,'$.asset_tag'))='STRING' AND BINARY json_unquote(json_extract(NEW.snapshot,'$.asset_tag')) = BINARY a.asset_tag, FALSE)",
@@ -257,7 +264,9 @@ def _forward_shared_asset_data(apps, schema_editor):
         asset.place_kind = "STORAGE" if asset.location_id else "UNKNOWN"
         asset.place_vehicle_id = None
         asset.place_name = None
-        asset.save(update_fields=["name", "category", "place_kind", "place_vehicle_id", "place_name"])
+        asset.save(
+            update_fields=["name", "category", "place_kind", "place_vehicle_id", "place_name"]
+        )
     for event in PropertyAssetEvent.objects.iterator():
         event.place_kind = "STORAGE" if event.location_id else "UNKNOWN"
         event.place_vehicle_id = None
@@ -289,8 +298,7 @@ def _preflight_reverse_shared_asset_data(apps, schema_editor):
     PropertyAsset = apps.get_model("cya_inventory", "PropertyAsset")
     PropertyAssetEvent = apps.get_model("cya_inventory", "PropertyAssetEvent")
     if PropertyAssetEvent.objects.filter(
-        models.Q(place_kind__in=("NAMED", "VEHICLE"))
-        | models.Q(event_type="ADDED_TO_INVENTORY")
+        models.Q(place_kind__in=("NAMED", "VEHICLE")) | models.Q(event_type="ADDED_TO_INVENTORY")
     ).exists():
         raise RuntimeError("Cannot reverse shared assets while non-Inventory asset data exists")
     # Complete the entire data-loss preflight before touching trigger DDL. Some
@@ -307,9 +315,10 @@ def _preflight_reverse_shared_asset_data(apps, schema_editor):
             raise RuntimeError("Cannot reverse shared assets while non-Inventory asset data exists")
         events = PropertyAssetEvent.objects.filter(asset_id=asset.pk)
         for event in events.iterator():
-            if event.snapshot.get("name", asset.name) != asset.item.name or event.snapshot.get(
-                "category", asset.item.category
-            ) != asset.item.category:
+            if (
+                event.snapshot.get("name", asset.name) != asset.item.name
+                or event.snapshot.get("category", asset.item.category) != asset.item.category
+            ):
                 raise RuntimeError("Cannot reverse shared assets without losing identity history")
 
 
@@ -498,9 +507,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="propertyassetevent",
             constraint=models.CheckConstraint(
-                condition=models.Q(
-                    event_type__in=cya.inventory.models.PROPERTY_ASSET_EVENT_TYPES
-                ),
+                condition=models.Q(event_type__in=cya.inventory.models.PROPERTY_ASSET_EVENT_TYPES),
                 name="property_asset_evt_type",
             ),
         ),
@@ -587,8 +594,5 @@ class Migration(migrations.Migration):
         # On reversal this must run before constraints and fields are changed. In particular,
         # the old event-type constraint cannot be restored while an ADDED_TO_INVENTORY event
         # exists, and that refusal must happen before any schema or trigger DDL.
-        migrations.RunPython(
-            migrations.RunPython.noop, _preflight_reverse_shared_asset_data
-        ),
+        migrations.RunPython(migrations.RunPython.noop, _preflight_reverse_shared_asset_data),
     ]
-

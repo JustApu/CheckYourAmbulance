@@ -141,9 +141,7 @@ def asset_record_options(user, *, active_only=True, limit=500, offset=0):
         raise ValueError("asset option limit must be from 1 to 500")
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
         raise ValueError("asset option offset must be a non-negative integer")
-    rows = PropertyAsset.objects.select_related("location").filter(
-        organization_id=organization_id
-    )
+    rows = PropertyAsset.objects.select_related("location").filter(organization_id=organization_id)
     if active_only:
         rows = rows.exclude(status__in=("RETIRED", "WRITTEN_OFF"))
     found = list(rows.order_by("asset_tag", "id")[offset : offset + limit])
@@ -224,9 +222,11 @@ def asset_custody_contexts(user, asset_ids):
 def asset_place_history(user, asset_id):
     """Place transitions only, with their prior and new place, time and optional note."""
     organization_id = str(user.organization_id)
-    asset = PropertyAsset.objects.filter(
-        organization_id=organization_id, pk=asset_id
-    ).only("item_id", "home_location_id").first()
+    asset = (
+        PropertyAsset.objects.filter(organization_id=organization_id, pk=asset_id)
+        .only("item_id", "home_location_id")
+        .first()
+    )
     rows = list(
         PropertyAssetEvent.objects.select_related("location")
         .filter(organization_id=organization_id, asset_id=asset_id)
@@ -278,9 +278,7 @@ def asset_place_history(user, asset_id):
                     "from_place": from_place,
                     "to_place": to_place,
                     "note": (
-                        ""
-                        if hidden_storage(previous) or hidden_storage(event)
-                        else event.reason
+                        "" if hidden_storage(previous) or hidden_storage(event) else event.reason
                     ),
                 }
             )
@@ -299,9 +297,7 @@ def inventory_add_options(user):
     access = property_assets.Access(user)
     homes = [
         {"id": str(row.pk), "name": row.name}
-        for row in StorageLocation.objects.filter(
-            organization_id=organization_id, state="ACTIVE"
-        )
+        for row in StorageLocation.objects.filter(organization_id=organization_id, state="ACTIVE")
         .exclude(kind="IN_TRANSIT")
         .order_by("name", "id")
         if access.allows("property", row.pk)
@@ -312,8 +308,7 @@ def inventory_add_options(user):
             kind="INVENTORY",
             tracking_mode="INDIVIDUAL",
             active=True,
-        )
-        .order_by("name", "id")
+        ).order_by("name", "id")
     )
     variants = list(
         CatalogVariant.objects.filter(organization_id=organization_id, active=True)
@@ -332,8 +327,7 @@ def inventory_add_options(user):
         and str(row.item_id) in selectable_item_ids
     ]
     variant_choices, variants_ambiguous = safe_choice_options(
-        ItemChoice(str(row.pk), row.item, variant=row)
-        for row in selectable_variants
+        ItemChoice(str(row.pk), row.item, variant=row) for row in selectable_variants
     )
     variants_by_id = {str(row.pk): row for row in selectable_variants}
     return {
@@ -358,9 +352,7 @@ def equipment_place_options(user):
         return {"storage": [], "vehicles": [], "named": []}
     storage = []
     named = list(
-        PropertyAsset.objects.filter(
-            organization_id=organization_id, place_kind="NAMED"
-        )
+        PropertyAsset.objects.filter(organization_id=organization_id, place_kind="NAMED")
         .exclude(place_name="")
         .order_by("place_name")
         .values_list("place_name", flat=True)
@@ -376,8 +368,7 @@ def equipment_place_options(user):
                 organization_id=organization_id, state="ACTIVE"
             )
             .exclude(kind="IN_TRANSIT")
-            .order_by("name", "id")
-            [:PLACE_CHOICE_LIMIT]
+            .order_by("name", "id")[:PLACE_CHOICE_LIMIT]
             if access.allows("property", row.pk)
         ]
     vehicles = [
@@ -437,13 +428,16 @@ def _confirm_duplicate(value):
 
 
 def _duplicate_confirmation(organization_id, values, *, exclude_id, confirm):
-    if duplicate_serial_in_model(
-        organization_id,
-        serial_number=values.get("serial_number", ""),
-        make=values.get("make", ""),
-        model_name=values.get("model_name", ""),
-        exclude_id=exclude_id,
-    ) and not confirm:
+    if (
+        duplicate_serial_in_model(
+            organization_id,
+            serial_number=values.get("serial_number", ""),
+            make=values.get("make", ""),
+            model_name=values.get("model_name", ""),
+            exclude_id=exclude_id,
+        )
+        and not confirm
+    ):
         raise CommandRefused("DUPLICATE_SERIAL_CONFIRMATION_REQUIRED")
 
 
@@ -489,9 +483,7 @@ def create_equipment_asset(*, values, confirm_duplicate=False, **context):
     )
 
 
-def update_equipment_asset(
-    *, asset_id, revision, values, confirm_duplicate=False, **context
-):
+def update_equipment_asset(*, asset_id, revision, values, confirm_duplicate=False, **context):
     """Edit shared identity only while Inventory is absent or the row is equipment-only."""
     canonical_id(asset_id)
     organization_id = str(context["organization_id"])
@@ -513,9 +505,11 @@ def update_equipment_asset(
 
             Organization.objects.select_for_update().get(pk=organization_id)
             _equipment_actor(current)
-            row = PropertyAsset.objects.select_for_update().filter(
-                organization_id=organization_id, pk=asset_id
-            ).first()
+            row = (
+                PropertyAsset.objects.select_for_update()
+                .filter(organization_id=organization_id, pk=asset_id)
+                .first()
+            )
             if row is None:
                 raise CommandRefused("ASSET_NOT_FOUND")
             if has_module(agency_modules(organization_id), INVENTORY) and row.item_id is not None:
@@ -537,9 +531,14 @@ def update_equipment_asset(
                     exclude_id=row.pk,
                     confirm=confirm_duplicate,
                 )
-            if "asset_tag" in changed and PropertyAsset.objects.filter(
-                organization_id=organization_id, asset_tag=cleaned["asset_tag"]
-            ).exclude(pk=row.pk).exists():
+            if (
+                "asset_tag" in changed
+                and PropertyAsset.objects.filter(
+                    organization_id=organization_id, asset_tag=cleaned["asset_tag"]
+                )
+                .exclude(pk=row.pk)
+                .exists()
+            ):
                 raise CommandRefused("ASSET_TAG_EXISTS")
             for field in changed:
                 setattr(row, field, cleaned[field])
@@ -562,8 +561,15 @@ def update_equipment_asset(
 
 
 def move_equipment_asset(
-    *, asset_id, revision, place_kind, location_id=None, vehicle_id=None,
-    place_name=None, note="", **context
+    *,
+    asset_id,
+    revision,
+    place_kind,
+    location_id=None,
+    vehicle_id=None,
+    place_name=None,
+    note="",
+    **context,
 ):
     """Move an equipment-managed record to one EQA-3 place, keeping its single event stream."""
     canonical_id(asset_id)
@@ -594,9 +600,11 @@ def move_equipment_asset(
 
             Organization.objects.select_for_update().get(pk=organization_id)
             _equipment_actor(current)
-            row = PropertyAsset.objects.select_for_update().filter(
-                organization_id=organization_id, pk=asset_id
-            ).first()
+            row = (
+                PropertyAsset.objects.select_for_update()
+                .filter(organization_id=organization_id, pk=asset_id)
+                .first()
+            )
             if row is None:
                 raise CommandRefused("ASSET_NOT_FOUND")
             if has_module(agency_modules(organization_id), INVENTORY) and row.item_id is not None:
@@ -633,8 +641,12 @@ def move_equipment_asset(
             for field, value in place.items():
                 setattr(row, field, value)
             property_assets._save(
-                receipt, current, row,
-                ["location", "place_kind", "place_vehicle_id", "place_name"], "MOVED", note
+                receipt,
+                current,
+                row,
+                ["location", "place_kind", "place_vehicle_id", "place_name"],
+                "MOVED",
+                note,
             )
 
         return property_assets._plan(asset_id, apply, {"equipment_asset_moved": True})
@@ -689,9 +701,11 @@ def _change_equipment_status(*, asset_id, revision, status, reason, **context):
 
             Organization.objects.select_for_update().get(pk=organization_id)
             _equipment_actor(current)
-            row = PropertyAsset.objects.select_for_update().filter(
-                organization_id=organization_id, pk=asset_id
-            ).first()
+            row = (
+                PropertyAsset.objects.select_for_update()
+                .filter(organization_id=organization_id, pk=asset_id)
+                .first()
+            )
             if row is None:
                 raise CommandRefused("ASSET_NOT_FOUND")
             if has_module(agency_modules(organization_id), INVENTORY) and row.item_id is not None:
@@ -714,7 +728,8 @@ def _change_equipment_status(*, asset_id, revision, status, reason, **context):
             property_assets._save(receipt, current, row, ["status"], "STATUS_CHANGED", reason)
 
         return property_assets._plan(
-            asset_id, apply,
+            asset_id,
+            apply,
             {"status": status or "RESTORED", "reason": reason},
             {"status": status or "RESTORED"},
         )
@@ -726,4 +741,3 @@ def _change_equipment_status(*, asset_id, revision, status, reason, **context):
         {"asset_id": str(asset_id), "revision": revision, "reason": reason},
         build,
     )
-

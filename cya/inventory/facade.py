@@ -142,9 +142,7 @@ def create_equipment_asset(*, values, confirm_duplicate=False, **context):
     )
 
 
-def update_equipment_asset(
-    *, asset_id, revision, values, confirm_duplicate=False, **context
-):
+def update_equipment_asset(*, asset_id, revision, values, confirm_duplicate=False, **context):
     from cya.inventory import shared_assets
 
     return shared_assets.update_equipment_asset(
@@ -157,8 +155,15 @@ def update_equipment_asset(
 
 
 def move_equipment_asset(
-    *, asset_id, revision, place_kind, location_id=None, vehicle_id=None,
-    place_name=None, note="", **context
+    *,
+    asset_id,
+    revision,
+    place_kind,
+    location_id=None,
+    vehicle_id=None,
+    place_name=None,
+    note="",
+    **context,
 ):
     from cya.inventory import shared_assets
 

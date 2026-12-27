@@ -37,4 +37,3 @@ class EquipmentMaintenanceRegistryTests(SimpleTestCase):
                 modules.MAINTENANCE,
             },
         )
-

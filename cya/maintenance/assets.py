@@ -21,9 +21,7 @@ def asset_contexts(user, asset_ids):
 
 
 def asset_options(user, *, active_only=True, limit=100, offset=0):
-    return _hook("options")(
-        user, active_only=active_only, limit=limit, offset=offset
-    )
+    return _hook("options")(user, active_only=active_only, limit=limit, offset=offset)
 
 
 def custody_contexts(user, asset_ids):
@@ -53,14 +51,10 @@ def duplicate_serial_in_model(organization_id, *, serial_number, make, model_nam
 
 
 def create_equipment_asset(*, values, confirm_duplicate=False, **context):
-    return _hook("create")(
-        values=values, confirm_duplicate=confirm_duplicate, **context
-    )
+    return _hook("create")(values=values, confirm_duplicate=confirm_duplicate, **context)
 
 
-def update_equipment_asset(
-    *, asset_id, revision, values, confirm_duplicate=False, **context
-):
+def update_equipment_asset(*, asset_id, revision, values, confirm_duplicate=False, **context):
     return _hook("update")(
         asset_id=asset_id,
         revision=revision,
@@ -71,8 +65,15 @@ def update_equipment_asset(
 
 
 def move_equipment_asset(
-    *, asset_id, revision, place_kind, location_id=None, vehicle_id=None,
-    place_name=None, note="", **context
+    *,
+    asset_id,
+    revision,
+    place_kind,
+    location_id=None,
+    vehicle_id=None,
+    place_name=None,
+    note="",
+    **context,
 ):
     return _hook("move")(
         asset_id=asset_id,
