@@ -215,6 +215,49 @@ def vehicles(organization_id):
     return Vehicle.objects.filter(organization_id=organization_id)
 
 
+class VehicleRecord(NamedTuple):
+    pk: object
+    display_name: str
+    number: str | None
+    active: bool
+
+
+def vehicle_records(organization_id, vehicle_ids=None, *, active_only=False, lock=False):
+    """The agency's vehicles for maintenance, by name; ``lock`` holds the rows, in id order."""
+    from cya.checklists.models import Vehicle
+
+    rows = Vehicle.objects.filter(organization_id=organization_id)
+    if vehicle_ids is not None:
+        rows = rows.filter(pk__in={str(value) for value in vehicle_ids})
+    if active_only:
+        rows = rows.filter(active=True)
+    if lock:
+        rows = rows.select_for_update().order_by("pk")
+    else:
+        rows = rows.order_by("display_name", "pk")
+    return [VehicleRecord(*row) for row in rows.values_list(*VehicleRecord._fields)]
+
+
+class LatestReading(NamedTuple):
+    value: object
+    unit: str
+    at: object
+
+
+def vehicle_latest_readings(organization_id, vehicle_ids):
+    """{vehicle id: {"odometer" or "hours": its newest effective reading}}, in two queries."""
+    from cya.odometer.models import EngineHoursEntry, OdometerEntry
+    from cya.odometer.readings import latest_readings
+
+    ids = [str(value) for value in vehicle_ids]
+    found = {vehicle_id: {} for vehicle_id in ids}
+    for vehicle_id, row in latest_readings(OdometerEntry, organization_id, ids).items():
+        found[vehicle_id]["odometer"] = LatestReading(row.value, row.unit, row.seq_at)
+    for vehicle_id, row in latest_readings(EngineHoursEntry, organization_id, ids).items():
+        found[vehicle_id]["hours"] = LatestReading(row.value, "engine_hours", row.seq_at)
+    return found
+
+
 @_finds_nothing_uninstalled(dict)
 def vehicle_labels(organization_id, vehicle_ids):
     """Display names for this agency's requested vehicle IDs, without exposing model relations."""

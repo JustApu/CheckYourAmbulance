@@ -1,4 +1,4 @@
-"""The maintenance permissions page and the first page of each module (SPEC 19.0.0 §11.2)."""
+"""The maintenance permissions page (SPEC 19.0.0 §11.2)."""
 
 import logging
 
@@ -6,18 +6,15 @@ from django.http import HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET, require_http_methods
+from django.views.decorators.http import require_http_methods
 
-from cya.accounts.returns import sign_in_redirect
 from cya.authorization.models import CustomRole
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
-from cya.maintenance.access import current_grants, module_groups, user_groups
+from cya.maintenance.access import current_grants, module_groups
 from cya.maintenance.grants import ACTION, set_role_groups
 from cya.maintenance.models import GRANT_MODULES
-from cya.routing.modules import VEHICLE_MAINTENANCE, module_is_subscribed
-from cya.shell import navigation
-from cya.shell.views import deny_section
+from cya.routing.modules import module_is_subscribed
 
 logger = logging.getLogger(__name__)
 
@@ -140,22 +137,3 @@ def maintenance_access(request):
     if result.operation_reused:
         return _access_page(request, user, status=409, error=INVALID)
     return HttpResponseRedirect(reverse("maintenance-access") + "?saved=1")
-
-
-@never_cache
-@require_GET
-def module_home(request, module):
-    """The module's first page: what to set up before there is anything to show."""
-    user = request.cya_user
-    if user is None:
-        return sign_in_redirect(request)
-    roles = navigation.roles_for(user)
-    if "view" not in user_groups(user, module):
-        return deny_section(request, user, roles, f"VIEW_{module.upper()}")
-    context = {
-        "title": MODULE_LABELS[module],
-        "vehicles": module == VEHICLE_MAINTENANCE,
-        "can_manage_vehicles": admin_pages.can(user, roles, "manage_vehicles"),
-        "can_manage_access": admin_pages.can(user, roles, ACTION),
-    }
-    return render(request, "maintenance/home.html", context)

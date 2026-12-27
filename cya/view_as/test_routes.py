@@ -191,6 +191,11 @@ def _route_path(name, pattern, route_values=None):
         kwargs["item_id"] = route_values.get("kit_content_item_id", kwargs["item_id"])
     for key, value_key in INVENTORY_ROUTE_KWARGS.get(name, ()):
         kwargs[key] = route_values.get(value_key, kwargs[key])
+    if name.startswith(("vehicle-maintenance", "equipment-maintenance")):
+        # Their rules and templates are not the checklists' (issue #807).
+        module = name.split("-")[0]
+        for key in {"rule_id", "template_id"} & set(kwargs):
+            kwargs[key] = route_values.get(f"{module}_maintenance_{key}", kwargs[key])
     path = reverse(name, kwargs=kwargs)
     query = dict(ROUTE_QUERY.get(name, {}))
     if name == "inspection-paper-entry-new":
@@ -496,7 +501,10 @@ class ReadableRouteViewAsTests(ScopeCase):
         ensure_inventory_access_bootstrap(str(self.org.pk))
         for module in STARTING_GRANTS:
             bootstrap_maintenance_access(str(self.org.pk), module)
-        self.route_values = self._seed_route_family_fixtures()
+        self.route_values = {
+            **self._seed_route_family_fixtures(),
+            **self._seed_maintenance_fixtures(),
+        }
         self.routes = dict(_named_routes())
         if installed("inventory"):
             self.assertEqual(set(self.routes), URL_ROUTE_NAMES)
@@ -515,6 +523,36 @@ class ReadableRouteViewAsTests(ScopeCase):
                 interactive=False,
                 reset_sequences=True,
             )
+
+    def _seed_maintenance_fixtures(self):
+        """One rule, and one template of each maintenance module (issue #807)."""
+        from cya.maintenance import rules
+        from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE
+
+        text = rules.RuleText(name="Synthetic service", time_amount=1, time_unit="years")
+
+        def run(command, **values):
+            return command(
+                organization_id=str(self.org.pk),
+                actor_id=str(self.agency_admin.pk),
+                **command_ids(),
+                **values,
+            ).body
+
+        def template(module):
+            return run(rules.create_template, module=module, text=text)["template_id"]
+
+        rule = run(
+            rules.create_rule,
+            vehicle_id=str(self.vehicles[0].pk),
+            text=text,
+            start=rules.Start(timezone.now().date()),
+        )
+        return {
+            "vehicle_maintenance_rule_id": rule["rules"][0]["rule_id"],
+            "vehicle_maintenance_template_id": template(VEHICLE_MAINTENANCE),
+            "equipment_maintenance_template_id": template(EQUIPMENT_MAINTENANCE),
+        }
 
     def _seed_route_family_fixtures(self):
         """Synthetic, cross-linked checklist, kit, session, paper and deficiency rows."""

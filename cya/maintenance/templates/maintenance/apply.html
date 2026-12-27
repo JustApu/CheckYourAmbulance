@@ -1,0 +1,28 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{{ form_url }}">Choose other vehicles</a> · {{ interval }}</p>
+{% include "maintenance/_messages.html" %}
+<p>For each vehicle, enter when the work was last done. If that is not known, choose a date to count from.</p>
+<form method="post" action="{{ form_url }}" class="admin-form">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="revision" value="{{ revision }}">
+  {% for row in rows %}{% with id=row.vehicle.pk %}
+  <fieldset>
+    <legend>{{ row.vehicle.display_name }}</legend>
+    <input type="hidden" name="vehicle" value="{{ id }}">
+    {% if row.error %}<p class="field-error" id="error-{{ id }}">{{ row.error }}</p>{% endif %}
+    <p><label for="start_on-{{ id }}">Date</label><br><input id="start_on-{{ id }}" type="date" name="start_on-{{ id }}" value="{{ row.form.start_on }}" min="1900-01-01" max="2199-12-31" required{% if row.error %} aria-describedby="error-{{ id }}"{% endif %}></p>
+    {% if row.other_unit %}
+    <p>This vehicle's readings are in {{ row.other_unit_label }}, and the template is in {{ template_unit }}. Enter this vehicle's distance in {{ row.other_unit_label }}.</p>
+    <p><label for="distance-{{ id }}">Every, in {{ row.other_unit_label }}</label><br><input id="distance-{{ id }}" name="distance-{{ id }}" value="{{ row.form.distance }}" inputmode="decimal" size="12" required></p>
+    <p><label for="distance_margin-{{ id }}">Warn before, in {{ row.other_unit_label }} (optional)</label><br><input id="distance_margin-{{ id }}" name="distance_margin-{{ id }}" value="{{ row.form.distance_margin }}" inputmode="decimal" size="12"></p>
+    {% endif %}
+    {% if template.distance_amount %}<p><label for="start_odometer-{{ id }}">Odometer then, if known</label><br><input id="start_odometer-{{ id }}" name="start_odometer-{{ id }}" value="{{ row.form.start_odometer }}" inputmode="decimal" size="12"{% if row.latest.odometer %} aria-describedby="odometer-help-{{ id }}"{% endif %}>{% if row.latest.odometer %}<br><span id="odometer-help-{{ id }}">Latest: {{ row.latest.odometer.text }}, {{ row.latest.odometer.at|station_time }}.</span>{% endif %}</p>{% endif %}
+    {% if template.hours_amount %}<p><label for="start_hours-{{ id }}">Engine hours then, if known</label><br><input id="start_hours-{{ id }}" name="start_hours-{{ id }}" value="{{ row.form.start_hours }}" inputmode="decimal" size="12"{% if row.latest.hours %} aria-describedby="hours-help-{{ id }}"{% endif %}>{% if row.latest.hours %}<br><span id="hours-help-{{ id }}">Latest: {{ row.latest.hours.text }}, {{ row.latest.hours.at|station_time }}.</span>{% endif %}</p>{% endif %}
+  </fieldset>
+  {% endwith %}{% endfor %}
+  <p><button type="submit" class="button primary">Add {{ rows|length }} rule{{ rows|length|pluralize }}</button> <a class="button" href="{{ back }}">Cancel</a></p>
+</form>
+{% endblock %}

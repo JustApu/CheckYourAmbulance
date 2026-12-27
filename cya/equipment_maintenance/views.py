@@ -1,8 +1,7 @@
-"""Equipment maintenance pages (SPEC 19.0.0 §11)."""
+"""Equipment maintenance pages (SPEC 19.0.0 §11). The rest are in cya/maintenance/rule_pages.py."""
 
-from cya.maintenance.views import module_home
-from cya.routing.modules import EQUIPMENT_MAINTENANCE
+from cya.maintenance.rule_pages import equipment_home
 
 
 def home(request):
-    return module_home(request, EQUIPMENT_MAINTENANCE)
+    return equipment_home(request)

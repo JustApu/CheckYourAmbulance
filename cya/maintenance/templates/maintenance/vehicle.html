@@ -1,0 +1,17 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'vehicle-maintenance-vehicles' %}">All vehicles</a>{% if vehicle.number %} · Number {{ vehicle.number }}{% endif %}</p>
+{% if not vehicle.active %}<p>This vehicle is inactive, so its rules are not listed as due. They count again when it is active.</p>{% endif %}
+<dl>
+  <dt>Odometer</dt><dd>{% if latest.odometer %}{{ latest.odometer.text }}, {{ latest.odometer.at|station_time }}{% else %}No reading yet{% endif %}</dd>
+  <dt>Engine hours</dt><dd>{% if latest.hours %}{{ latest.hours.text }}, {{ latest.hours.at|station_time }}{% else %}No reading yet{% endif %}</dd>
+</dl>
+<h2>Rules</h2>
+{% if rows %}
+{% include "maintenance/_rows.html" with label="Rules" %}
+{% else %}<p>No active rules.</p>{% endif %}
+{% if can_manage_rules %}<p><a class="button{% if not rows %} primary{% endif %}" href="{% url 'vehicle-maintenance-rule-new' vehicle.pk %}">Add a rule</a></p>{% endif %}
+{% if ended %}<h2>Ended rules</h2>
+<ul>{% for row in ended %}<li><a href="{% url 'vehicle-maintenance-rule' row.rule_id %}">{{ row.name }}</a>: {{ row.interval }}</li>{% endfor %}</ul>{% endif %}
+{% endblock %}

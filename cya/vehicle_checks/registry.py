@@ -607,6 +607,14 @@ ZONE_CHANGE = MappingProxyType(
     }
 )
 
+# Vehicles and readings for core's maintenance records (SPEC 19.0.0 MNT-9, issue #807).
+VEHICLE_RECORDS = MappingProxyType(
+    {
+        "vehicles": "cya.vehicle_checks.facade.vehicle_records",
+        "latest_readings": "cya.vehicle_checks.facade.vehicle_latest_readings",
+    }
+)
+
 # Route fixtures -------------------------------------------------------------------------------
 
 # This module has no route fixtures yet.

@@ -1,8 +1,12 @@
 """Records of both maintenance modules (SPEC 19.0.0 §11, §18). Core owns them (TEN-7)."""
 
+from datetime import date
+
 from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
+from cya.core.evidence import MAX_TEXT
+from cya.core.fields import non_blank
 
 GRANT_MODULES = ("vehicle_maintenance", "equipment_maintenance")
 GRANT_ROLES = ("CREW", "SUPERVISOR", "SUPPLY_OFFICER", "VEHICLE_OFFICER", "ADMINISTRATOR")
@@ -15,6 +19,9 @@ GRANT_GROUPS = (
     "manage_equipment",
 )
 GRANT_EFFECTS = ("ALLOW", "NONE")
+# As the readings of Ambulance checks, which core does not import; a test compares them.
+READING_DIGITS = 10
+READING_LIMIT = 10_000_000
 
 
 class MaintenanceGrant(models.Model):
@@ -87,3 +94,264 @@ class MaintenanceGrant(models.Model):
     def __str__(self):
         role = self.built_in_role or self.custom_role_id
         return f"MaintenanceGrant {self.module}/{role}/{self.group}/{self.revision}"
+
+
+TIME_UNITS = ("days", "weeks", "months", "years")
+DISTANCE_UNITS = ("mi", "km")
+# About a hundred years in each unit: past any real interval, and safe for date arithmetic.
+MAX_TIME_AMOUNT = {"days": 36_500, "weeks": 5_200, "months": 1_200, "years": 100}
+FIRST_START, LAST_START = date(1900, 1, 1), date(2199, 12, 31)
+MAX_NAME = 120
+
+
+def _usage_field(**options):
+    return models.DecimalField(max_digits=READING_DIGITS, decimal_places=1, null=True, **options)
+
+
+class _Revision(models.Model):
+    """One append-only revision with its command and its actor; the newest one is current."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    revision = models.PositiveIntegerField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        abstract = True
+
+
+class _RuleText(models.Model):
+    """What a template or a rule says (MRL-2, MRL-5, MRL-8): at most one interval of each kind.
+
+    A margin is the rule's own; null means the agency's.
+    """
+
+    name = models.CharField(max_length=MAX_NAME)
+    instructions = models.CharField(max_length=MAX_TEXT, default="")
+    time_amount = models.PositiveIntegerField(null=True)
+    time_unit = models.CharField(max_length=6, null=True)  # noqa: DJ001 (no interval)
+    time_margin_days = models.PositiveIntegerField(null=True)
+    distance_amount = _usage_field()
+    distance_unit = models.CharField(max_length=2, null=True)  # noqa: DJ001 (no interval)
+    distance_margin = _usage_field()
+    hours_amount = _usage_field()
+    hours_margin = _usage_field()
+    fixed_calendar = models.BooleanField(default=False)
+    active = models.BooleanField(default=True)
+    # Why it was made inactive, ended or restarted (MRL-7).
+    reason = models.CharField(max_length=MAX_TEXT, null=True)  # noqa: DJ001 (none given)
+
+    class Meta:
+        abstract = True
+
+
+def _rule_text_constraints(prefix):
+    q = models.Q
+    time_limits = q(time_amount__isnull=True, time_unit__isnull=True)
+    for unit, most in MAX_TIME_AMOUNT.items():
+        time_limits |= q(time_unit=unit, time_amount__gte=1, time_amount__lte=most)
+    # Months and years are checked exactly by the command, on their shortest possible length.
+    time_margin = q(time_margin_days__isnull=True)
+    for unit, days in {"days": 1, "weeks": 7, "months": 31, "years": 366}.items():
+        time_margin |= q(time_unit=unit, time_margin_days__lt=models.F("time_amount") * days)
+
+    def usage(kind):
+        amount, margin = f"{kind}_amount", f"{kind}_margin"
+        return q(**{f"{amount}__isnull": True, f"{margin}__isnull": True}) | (
+            q(**{f"{amount}__gt": 0, f"{amount}__lt": READING_LIMIT})
+            & (
+                q(**{f"{margin}__isnull": True})
+                | q(**{f"{margin}__gte": 0, f"{margin}__lt": models.F(amount)})
+            )
+        )
+
+    return [
+        models.UniqueConstraint(fields=["organization", "id"], name=f"{prefix}_org_id"),
+        models.CheckConstraint(condition=non_blank("name"), name=f"{prefix}_name"),
+        models.CheckConstraint(
+            condition=q(reason__isnull=True) | non_blank("reason"), name=f"{prefix}_reason"
+        ),
+        models.CheckConstraint(condition=q(revision__gte=1), name=f"{prefix}_revision"),
+        models.CheckConstraint(
+            condition=q(time_amount__isnull=False)
+            | q(distance_amount__isnull=False)
+            | q(hours_amount__isnull=False),
+            name=f"{prefix}_interval",
+        ),
+        models.CheckConstraint(condition=time_limits, name=f"{prefix}_time"),
+        models.CheckConstraint(condition=time_margin, name=f"{prefix}_time_margin"),
+        models.CheckConstraint(
+            condition=q(distance_amount__isnull=True, distance_unit__isnull=True)
+            | q(distance_amount__isnull=False, distance_unit__in=DISTANCE_UNITS),
+            name=f"{prefix}_distance_unit",
+        ),
+        models.CheckConstraint(condition=usage("distance"), name=f"{prefix}_distance"),
+        models.CheckConstraint(condition=usage("hours"), name=f"{prefix}_hours"),
+        models.CheckConstraint(
+            condition=q(fixed_calendar=False) | q(time_amount__isnull=False),
+            name=f"{prefix}_fixed",
+        ),
+    ]
+
+
+class MaintenanceTemplate(_Revision, _RuleText):
+    """A rule template (MRL-1). ``template_key`` is the template; each row is one revision."""
+
+    template_key = IdentityIDField()
+    module = models.CharField(max_length=32)
+
+    class Meta:
+        db_table = "maintenance_template"
+        constraints = [
+            *_rule_text_constraints("maint_tpl"),
+            models.UniqueConstraint(
+                fields=["organization", "template_key", "revision"], name="maint_tpl_key_revision"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(module__in=GRANT_MODULES), name="maint_tpl_module"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(module="vehicle_maintenance")
+                | models.Q(distance_amount__isnull=True, hours_amount__isnull=True),
+                name="maint_tpl_equipment_time",
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceTemplate {self.template_key}/{self.revision}"
+
+
+class MaintenanceRule(models.Model):
+    """A rule's identity: one vehicle for good (MRL-1). Issue #811 adds assets."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    # Another module's row: cya_module_links holds the key (docs/modules.md).
+    vehicle_id = IdentityIDField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "maintenance_rule"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_rule_org_id"),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceRule {self.pk}"
+
+
+class MaintenanceRuleVersion(_Revision, _RuleText):
+    """One version of a rule, with the point it counts from (MRL-4, MRL-7).
+
+    ``event`` says what made it. An ended rule is inactive and can only be restarted, which
+    gives it a new starting point.
+    """
+
+    EVENTS = ("CREATED", "CHANGED", "ENDED", "RESTARTED")
+
+    rule = models.ForeignKey(MaintenanceRule, on_delete=models.PROTECT, related_name="versions")
+    event = models.CharField(max_length=9)
+    # The template revision it was made from, for history only: the rule never follows it.
+    source_template = models.ForeignKey(
+        MaintenanceTemplate, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    start_on = models.DateField()
+    start_odometer = _usage_field()
+    start_odometer_unit = models.CharField(max_length=2, null=True)  # noqa: DJ001 (not known)
+    start_hours = _usage_field()
+
+    class Meta:
+        db_table = "maintenance_rule_version"
+        constraints = [
+            *_rule_text_constraints("maint_rule_v"),
+            models.UniqueConstraint(
+                fields=["organization", "rule", "revision"], name="maint_rule_v_rule_revision"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event="CREATED", revision=1, active=True)
+                | models.Q(event__in=("CHANGED", "RESTARTED"), revision__gt=1, active=True)
+                | models.Q(event="ENDED", revision__gt=1, active=False, reason__isnull=False),
+                name="maint_rule_v_event",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(start_on__gte=FIRST_START, start_on__lte=LAST_START),
+                name="maint_rule_v_start_on",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(start_odometer__isnull=True, start_odometer_unit__isnull=True)
+                | models.Q(
+                    start_odometer__gte=0,
+                    start_odometer__lt=READING_LIMIT,
+                    start_odometer_unit__in=DISTANCE_UNITS,
+                ),
+                name="maint_rule_v_start_odo",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(start_hours__isnull=True)
+                | models.Q(start_hours__gte=0, start_hours__lt=READING_LIMIT),
+                name="maint_rule_v_start_hours",
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceRuleVersion {self.rule_id}/{self.revision}"
+
+
+class MaintenanceSetting(_Revision):
+    """The agency's warning margins for one module (MRL-8). No row means the starting margins."""
+
+    module = models.CharField(max_length=32)
+    time_margin_days = models.PositiveIntegerField()
+    # Vehicle maintenance only: equipment rules have no usage interval (MRL-2).
+    margin_mi = _usage_field()
+    margin_km = _usage_field()
+    margin_hours = _usage_field()
+
+    class Meta:
+        db_table = "maintenance_setting"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_set_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "module", "revision"], name="maint_set_module_revision"
+            ),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="maint_set_revision"),
+            models.CheckConstraint(
+                condition=models.Q(time_margin_days__lte=MAX_TIME_AMOUNT["days"]),
+                name="maint_set_days",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    module="vehicle_maintenance",
+                    margin_mi__gte=0,
+                    margin_mi__lt=READING_LIMIT,
+                    margin_km__gte=0,
+                    margin_km__lt=READING_LIMIT,
+                    margin_hours__gte=0,
+                    margin_hours__lt=READING_LIMIT,
+                )
+                | models.Q(
+                    module="equipment_maintenance",
+                    margin_mi__isnull=True,
+                    margin_km__isnull=True,
+                    margin_hours__isnull=True,
+                ),
+                name="maint_set_margins",
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceSetting {self.module}/{self.revision}"

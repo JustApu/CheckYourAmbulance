@@ -7,8 +7,8 @@ checks, obligations or paper entry, so it works for an agency without Ambulance 
 
 from decimal import Decimal
 
-from django.db.models import Q
-from django.db.models.functions import Coalesce
+from django.db.models import F, Q, Window
+from django.db.models.functions import Coalesce, RowNumber
 
 from cya.odometer.models import (
     DEFAULT_MAX_INCREASE,
@@ -27,7 +27,7 @@ def sequence_key(root):
     return (root.performed_at or root.recorded_at, root.recorded_at, str(root.pk))
 
 
-def _effective_tips(model, organization_id, vehicle_id):
+def _effective_tips(model, organization_id, **vehicles):
     root_field = "root_odometer_id" if model is OdometerEntry else "root_hours_id"
     invalidated = ReadingEvent.objects.filter(
         organization_id=organization_id,
@@ -38,7 +38,7 @@ def _effective_tips(model, organization_id, vehicle_id):
         organization_id=organization_id, predecessor_entry__isnull=False
     ).values("predecessor_entry_id")
     return (
-        model.objects.filter(organization_id=organization_id, vehicle_id=vehicle_id)
+        model.objects.filter(organization_id=organization_id, **vehicles)
         .exclude(root_entry_id__in=invalidated)
         .exclude(pk__in=superseded)
         .annotate(seq_at=Coalesce("root_entry__performed_at", "root_entry__recorded_at"))
@@ -67,17 +67,37 @@ def previous_reading(model, organization_id, vehicle_id, *, before_root=None, be
     place in the odometer sequence: order by the root's sequence_key, not the current chain
     tip's timestamp.
     """
-    rows = _effective_tips(model, organization_id, vehicle_id)
+    rows = _effective_tips(model, organization_id, vehicle_id=vehicle_id)
     key = sequence_key(before_root) if before_root is not None else before
     if key is not None:
         rows = rows.filter(_relative(key, before=True))
     return rows.order_by("-seq_at", "-root_entry__recorded_at", "-root_entry_id").first()
 
 
+def latest_readings(model, organization_id, vehicle_ids):
+    """{vehicle id: its newest effective reading}, in one query for any number of vehicles.
+
+    The same reading as previous_reading() gives for each. ``seq_at`` on it is when it was taken.
+    """
+    newest_first = Window(
+        RowNumber(),
+        partition_by=F("vehicle_id"),
+        order_by=[
+            F("seq_at").desc(),
+            F("root_entry__recorded_at").desc(),
+            F("root_entry_id").desc(),
+        ],
+    )
+    rows = _effective_tips(model, organization_id, vehicle_id__in=list(vehicle_ids))
+    return {str(row.vehicle_id): row for row in rows.annotate(place=newest_first).filter(place=1)}
+
+
 def next_reading(model, organization_id, vehicle_id, *, after_root=None, after=None):
     """The oldest effective reading in sequence order strictly after one root or key."""
     key = sequence_key(after_root) if after_root is not None else after
-    rows = _effective_tips(model, organization_id, vehicle_id).filter(_relative(key, before=False))
+    rows = _effective_tips(model, organization_id, vehicle_id=vehicle_id).filter(
+        _relative(key, before=False)
+    )
     return rows.order_by("seq_at", "root_entry__recorded_at", "root_entry_id").first()
 
 

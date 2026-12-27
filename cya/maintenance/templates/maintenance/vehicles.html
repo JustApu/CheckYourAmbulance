@@ -1,0 +1,18 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if rows %}
+<p>Open a vehicle to see its rules{% if can_manage_rules %} or add one{% endif %}.</p>
+<div class="table-scroll" role="region" aria-label="Vehicles" tabindex="0">
+<table aria-label="Vehicles" data-sortable data-filter-label="Filter this list">
+  <thead><tr><th scope="col">Vehicle</th><th scope="col">Number</th><th scope="col">Maintenance</th><th scope="col">Active rules</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr><td><a href="{% url 'vehicle-maintenance-vehicle' row.vehicle.pk %}">{{ row.vehicle.display_name }}</a></td><td>{{ row.vehicle.number|default:"" }}</td><td><span class="pill pill-{{ row.tone }}">{{ row.label }}</span></td><td>{% if row.rules is not None %}{{ row.rules }}{% else %}Not counted{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% elif can_manage_vehicles %}
+<p>No vehicles yet.</p><p><a class="button primary" href="{% url 'vehicle-admin-list' %}">Add the first vehicle</a></p>
+{% else %}{% include "shell/empty_state.html" with message="No vehicles yet." hint="A Supervisor or an Administrator adds vehicles." %}{% endif %}
+{% endblock %}

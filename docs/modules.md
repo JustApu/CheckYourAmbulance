@@ -12,7 +12,7 @@ Registries expose plain data for routes, view-as access, actions, notification e
 apps and jobs, combined-module marks, audit target models and table classifications, test
 truncation order, URL configurations, organization seeders, route fixtures, schema links, role
 guards, role bootstrap hooks, navigation access, after-command hooks, home panels, troubleshooting
-sections, live-update authorizers, notification recipients, notification visibility hooks (which let core ask an event's owner whether a held digest row is still visible to its recipient), and zone changes. Values that need
+sections, live-update authorizers, notification recipients, notification visibility hooks (which let core ask an event's owner whether a held digest row is still visible to its recipient), zone changes, and the vehicles and readings that the maintenance records use (`VEHICLE_RECORDS`). Values that need
 application imports use dotted paths and are resolved only when the integration runs. Duplicate
 keys or marks fail collection instead of silently overriding another module.
 
@@ -29,7 +29,7 @@ Two apps let each module's tables be built without the other's
   `stored_file`, `stored_file_event` and `photo_purge_outbox`. It depends on core only.
   `cya.deficiencies.models` still exports the three models.
 - `cya_module_links` (`cya/module_links/`) has no models. It depends on both modules and holds every
-  foreign key from one module's table, or a shared table, to the other module's, and the full text
+  foreign key from one module's table, a shared table or core's maintenance rules to another module's, and the full text
   of the four triggers that read another module's table.
 
 A module's model names another module's row by a plain identifier (`vehicle_id`, `deficiency_id`,
@@ -102,7 +102,7 @@ use it; an agency has the mark while it has at least one of them:
 
 `cya/maintenance/` is core's: both maintenance modules use the same grants, rules and work records
 (MNT-9). `cya/vehicle_maintenance/` and `cya/equipment_maintenance/` hold only what each registers.
-Neither is a separate install. "Alone" for them means an agency that subscribes to that module only,
+What they do is in [Maintenance rules and due state](maintenance.md). Neither is a separate install. "Alone" for them means an agency that subscribes to that module only,
 in a service that has every app.
 
 ## Manifests and ownership

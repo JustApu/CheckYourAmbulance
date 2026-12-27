@@ -122,6 +122,8 @@ MANIFEST = {
         "cya.authorization.test_custom_roles",
         "cya.live_updates.test_groups",
         "cya.live_updates.tests",
+        "cya.maintenance.tests.test_rule_pages",
+        "cya.maintenance.tests.test_rules",
         "cya.notifications.tests",
         "cya.routing.test_module_console",
         "cya.routing.test_troubleshoot_scope",

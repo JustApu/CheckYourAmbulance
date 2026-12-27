@@ -5,7 +5,14 @@ no settings. Core collects the names listed in cya.routing.registries; a name th
 registers nothing.
 """
 
-ROUTES = frozenset({"equipment-maintenance"})
+ROUTES = frozenset(
+    {
+        "equipment-maintenance",
+        "equipment-maintenance-setup",
+        "equipment-maintenance-template",
+        "equipment-maintenance-template-new",
+    }
+)
 URL_NAMES = ROUTES
 # Every page is read with GET; a change is refused in both read-only modes by its method.
 VIEW_AS_READABLE = ROUTES

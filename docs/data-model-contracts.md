@@ -79,6 +79,10 @@ actor, roles and `recorded_at`.
 | `custom_role_event` | A | custom_role_id ref, command_id ref, actor_user_id ref, actor built-in and custom role snapshots, sequence, event_type (`CREATED`, `RENAMED`, `RETIRED`), name, active, recorded_at; update/delete refused |
 | `custom_role_assignment` | A | custom_role_id ref, user_id ref, command_id ref, actor_user_id ref, actor built-in and custom role snapshots, sequence (per user and role), action (`GRANT`, `REVOKE`), prior_grant_id? ref, recorded_at; revocation is a new row, never a filled-in revoked_at |
 | `maintenance_grant` | A | module (`vehicle_maintenance`, `equipment_maintenance`), group (`view`, `record_work`, `manage_rules`, `costs`, `contracts`, and `manage_equipment` for Equipment maintenance only), exactly one built-in role or custom_role_id ref, effect (`ALLOW`, `NONE` tombstone; there is no deny), revision (consecutive per role, module and group), prior_grant_id? ref, command_id ref, actor_user_id? ref, actor roles and custom role IDs at time, recorded_at; every revision is append-only |
+| `maintenance_template` | A | template_key (the template's identity), module (kept by every revision; Equipment maintenance has time intervals only), name, instructions, time_amount? with time_unit (`days`, `weeks`, `months`, `years`) and time_margin_days?, distance_amount? with distance_unit (`mi`, `km`) and distance_margin?, hours_amount? and hours_margin? (at least one interval; a margin is shorter than its interval; null means the agency margin), fixed_calendar, active, reason?, revision (consecutive per template_key), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; every revision is append-only (MRL-1) |
+| `maintenance_rule` | A | vehicle_id ref (the key is in `cya_module_links`; assets come with issue #811), command_id ref, actor_user_id ref, recorded_at; the identity only, never changed |
+| `maintenance_rule_version` | A | rule_id ref, event (`CREATED`, `CHANGED`, `ENDED`, `RESTARTED`; an ended rule can only be restarted), source_template_id? ref (history only), name, instructions, time_amount? with time_unit (`days`, `weeks`, `months`, `years`) and time_margin_days?, distance_amount? with distance_unit (`mi`, `km`) and distance_margin?, hours_amount? and hours_margin? (at least one interval; a margin is shorter than its interval; null means the agency margin), fixed_calendar, active, reason?, starting point: start_on, start_odometer? with start_odometer_unit, start_hours?; revision (consecutive per rule), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; due state is derived and never stored (MDUE-1) |
+| `maintenance_setting` | A | module, time_margin_days, margin_mi?, margin_km?, margin_hours? (all three for Vehicle maintenance, none for Equipment maintenance), revision (consecutive per module), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; no row means the starting margins (MRL-8) |
 | `inventory_grant` | A | exactly one built-in role or custom_role_id ref, location_id? ref (NULL is the agency root), permission, effect (`ALLOW`, `DENY`, `NONE` tombstone), revision (consecutive per role/location/permission), prior_grant_id? ref, command_id ref, actor_user_id? ref, actor roles and custom role IDs at time, recorded_at; every revision is append-only |
 | `user_preference` | M | user_id ref unique, preferred_view, needs_attention_only; per crew member across devices |
 | `vehicle` | M | display_name, number?, active, key? (the VIN: 17 characters without I, O or Q, uppercase, unique per organization, set once and then immutable; SPEC 2.1.0 IMP-6); operational status is not stored here as authority |
@@ -716,6 +720,10 @@ references a command receipt with an authorized `command_type`:
 | `custom_role_event` | `cya_custom_role_event_bi` | `'CUSTOM_ROLE_CREATE'`, `'CUSTOM_ROLE_RENAME'`, `'CUSTOM_ROLE_RETIRE'` |
 | `custom_role_assignment` | `cya_custom_assign_bi` | `'CUSTOM_ROLE_ASSIGN'`, `'CUSTOM_ROLE_REVOKE'` |
 | `maintenance_grant` | `cya_maintenance_grant_bi` | `'MAINTENANCE_GRANT_SET'`; `'MAINTENANCE_ACCESS_BOOTSTRAP'` from service identity `maintenance.access.bootstrap` |
+| `maintenance_template` | `cya_maintenance_template_bi` | `'MAINTENANCE_TEMPLATE_SAVE'`, `'MAINTENANCE_TEMPLATE_SET_ACTIVE'` |
+| `maintenance_rule` | `cya_maintenance_rule_bi` | `'MAINTENANCE_RULE_CREATE'`, `'MAINTENANCE_TEMPLATE_APPLY'` |
+| `maintenance_rule_version` | `cya_maintenance_rule_version_bi` | `'MAINTENANCE_RULE_CREATE'` or `'MAINTENANCE_TEMPLATE_APPLY'` (`CREATED`), `'MAINTENANCE_RULE_CHANGE'`, `'MAINTENANCE_RULE_END'`, `'MAINTENANCE_RULE_RESTART'`, each matched to its event |
+| `maintenance_setting` | `cya_maintenance_setting_bi` | `'MAINTENANCE_MARGINS_SET'` |
 | `inventory_grant` | `cya_inventory_grant_bi` | `'INVENTORY_GRANT_SET'`; `'INVENTORY_ACCESS_BOOTSTRAP'` from service identity `inventory.access.bootstrap` |
 | `catalog_event` | `cya_catalog_evt_bi` | `INVENTORY_IMPORT` for the item ids in its response; otherwise `'CATALOG_ITEM_CREATE'`, `'CATALOG_ITEM_UPDATE'`, `'CATALOG_ITEM_SET_ACTIVE'`, `'CATALOG_VARIANT_CREATE'`, `'CATALOG_VARIANT_UPDATE'`, `'CATALOG_VARIANT_SET_ACTIVE'`, `'CATALOG_BARCODE_ADD'`, `'CATALOG_BARCODE_RETIRE'`, `'CATALOG_SOURCE_ADD'`, `'CATALOG_SOURCE_UPDATE'`, `'CATALOG_SOURCE_SET_ACTIVE'` (issue #582), each matched to its event type |
 | `supplier` | `cya_supplier_bi` | `'SUPPLIER_CREATE'` of the row's agency, whose response `supplier_id` is the row's id, while it runs (no `supplier_event` names it yet); the row starts active at revision 1 (issue #675). `INVENTORY_IMPORT` may insert each supplier its response names, active at revision 1, while it runs |
@@ -1007,9 +1015,9 @@ no roster participation prerequisite. Replays do not bypass revocation.
 
 Reserve the same UUID/organization key convention and typed extension points:
 `equipment_asset(id, organization_id)` registry stub for nullable check asset
-FKs; `vendor`, `maintenance_rule`, `service_contract`, `reg_requirement` and
+FKs; `vendor`, `service_contract`, `reg_requirement` and
 their immutable version/event identities for later releases. Only the asset
-identity stub is needed in R1; no maintenance fields/workflow are implemented.
+identity stub is needed in R1. Maintenance rules came later (issue #807, section 2).
 Future links point **to** immutable R1 checks, deficiencies, vehicles and audit
 events using their existing IDs; do not add/update backlinks in old records.
 Kit movement and asset assignment histories append effective intervals and
