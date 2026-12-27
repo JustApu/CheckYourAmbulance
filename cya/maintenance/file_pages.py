@@ -64,7 +64,7 @@ def _add(request, find, **owner):
             commands.add_file,
             refused=forms.refusal,
             result_of=results.append,
-            invoice=request.POST.get("invoice") == "1",
+            invoice={"1": True, "0": False}.get(request.POST.get("invoice")),
             **owner,
             **values,
         )

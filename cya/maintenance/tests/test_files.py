@@ -387,6 +387,7 @@ class PageTests(FileStore, WorkPageCase):
                 "csrfmiddlewaretoken": token,
                 "operation_id": operation_id,
                 "file": SimpleUploadedFile("untrusted name.exe", content),
+                "invoice": "0",
                 **data,
             },
         )
@@ -486,6 +487,18 @@ class PageTests(FileStore, WorkPageCase):
         self.assertNotContains(self.harness.sign_in("admin")[0].get(url), note)
         self.assertNotContains(page, f'href="{self.url("file", own)}')
         self.assertEqual(self.client.get(self.url("file", own)).status_code, 404)
+
+    def test_a_file_is_not_added_until_someone_says_whether_it_is_an_invoice(self):
+        """Forgetting it must not show an invoice to everyone (MCS-2)."""
+        url = self.url("work", self.made())
+        for said in ("", "yes"):
+            with self.subTest(said=said):
+                response = self.add(url, invoice=said)
+                self.assertContains(response, "Say whether the file is an invoice", status_code=400)
+                self.assertContains(
+                    response, 'name="invoice" required aria-invalid="true"', status_code=400
+                )
+        self.assertFalse(MaintenanceFile.objects.exists())
 
     def test_an_invoice_in_the_last_place_is_not_told_either(self):
         """The page of someone without costs is the same; only an attempt is refused."""

@@ -77,6 +77,7 @@ REFUSALS = {
     "READING_CHANGED": "This reading was corrected meanwhile. Reload the page, then try again.",
     "REASON_REQUIRED": FIELD_ERRORS["reason"],
     "FILE_LIMIT_REACHED": f"This work can take no more files. It holds up to {MAX_FILES}, with any invoices.",
+    "INVOICE_NOT_SAID": "Say whether the file is an invoice, and choose the file again.",
     "FILE_NOT_FOUND": "That file was not found.",
     "FILE_REMOVED": "That file was already removed.",
     "FILE_NOT_REMOVED": "Remove the file before you purge it.",

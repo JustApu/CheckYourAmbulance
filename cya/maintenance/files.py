@@ -212,7 +212,7 @@ def add_file(
     height=None,
     draft_id=None,
     work_id=None,
-    invoice=False,
+    invoice=None,
     **context,
 ):
     """Record a file already written to the agency's file store as ``stored_file_id``.
@@ -220,8 +220,10 @@ def add_file(
     The page removes the file from the store if this refuses or replays (``record_uploads``).
     """
     organization_id = context["organization_id"]
-    if (draft_id is None) == (work_id is None) or not isinstance(invoice, bool):
+    if (draft_id is None) == (work_id is None):
         raise WorkRefused("INVALID_REQUEST")
+    if not isinstance(invoice, bool):  # never assumed: "no" shows the file to everyone with view
+        raise WorkRefused("INVOICE_NOT_SAID", "invoice")
     draft_id = None if draft_id is None else str(canonical_id(draft_id))
     work_id = None if work_id is None else str(canonical_id(work_id))
     stored_file_id = str(canonical_id(stored_file_id))

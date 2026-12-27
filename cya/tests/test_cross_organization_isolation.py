@@ -465,6 +465,7 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                 original_sha256="a" * 64,
                 content_hash="b" * 64,
                 size_bytes=100,
+                invoice=False,
                 **self.context(self.admin),
             )
             for name in ("file", "file-change"):
