@@ -1794,7 +1794,9 @@
         "decide_level_concurrently",
         "submit_around_threshold",
         "split_purchase_under_threshold",
-        "change_approval_setting_while_waiting"
+        "change_approval_setting_while_waiting",
+        "order_within_and_outside_approved_request",
+        "submit_with_amount_per_item"
       ],
       "assert": [
         "own_request_not_approved",
@@ -1807,7 +1809,9 @@
         "no_approval_needed_recorded",
         "threshold_measures_whole_total",
         "possible_split_warned_not_blocked",
-        "setting_change_clears_nothing_by_itself"
+        "setting_change_clears_nothing_by_itself",
+        "order_within_request_uses_its_approval",
+        "item_total_measured_per_item"
       ],
       "requirements": [
         "PRQ-1",
