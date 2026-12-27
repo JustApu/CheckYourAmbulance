@@ -233,7 +233,16 @@ class EquipmentSharedAssetTests(GrantCase):
             created = assets.create_equipment_asset(
                 values={"asset_tag": "EQA-OFF", "name": "Synthetic asset"}, **self.context()
             )
-        asset_id = created.body["asset_id"]
+            asset_id = created.body["asset_id"]
+            assets.move_equipment_asset(
+                asset_id=asset_id,
+                revision=1,
+                place_kind="NAMED",
+                place_name="Room 1",
+                **self.context(),
+            )
+            history = assets.place_history(self.admin, asset_id)
+            self.assertTrue(history)
         with (
             test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)),
             test_agency_modules({VEHICLE_MAINTENANCE}),
@@ -245,46 +254,42 @@ class EquipmentSharedAssetTests(GrantCase):
                 ),
                 (
                     assets.update_equipment_asset,
-                    {"asset_id": asset_id, "revision": 1, "values": {"name": "Changed"}},
+                    {"asset_id": asset_id, "revision": 2, "values": {"name": "Changed"}},
                 ),
                 (
                     assets.move_equipment_asset,
                     {
                         "asset_id": asset_id,
-                        "revision": 1,
+                        "revision": 2,
                         "place_kind": "NAMED",
                         "place_name": "Room 2",
                     },
                 ),
                 (
                     assets.retire_equipment_asset,
-                    {"asset_id": asset_id, "revision": 1, "reason": "Test"},
+                    {"asset_id": asset_id, "revision": 2, "reason": "Test"},
                 ),
                 (
                     assets.restore_equipment_asset,
-                    {"asset_id": asset_id, "revision": 1, "reason": "Test"},
+                    {"asset_id": asset_id, "revision": 2, "reason": "Test"},
                 ),
                 (
                     assets.add_asset_to_inventory,
                     {
                         "asset_id": asset_id,
-                        "revision": 1,
+                        "revision": 2,
                         "item_id": str(uuid4()),
                         "home_location_id": str(uuid4()),
                     },
                 ),
             )
             receipts = CommandReceipt.objects.count()
-            history = assets.place_history(self.admin, asset_id)
             for command, values in calls:
                 denied = AuditEvent.objects.filter(outcome="DENIED").count()
                 with self.subTest(command=command.__name__), self.assertRaises(CommandDenied):
                     command(**values, **self.context())
                 self.assertEqual(AuditEvent.objects.filter(outcome="DENIED").count(), denied + 1)
             self.assertEqual(CommandReceipt.objects.count(), receipts)
-            current = assets.asset_contexts(self.admin, [asset_id])[asset_id]
-            self.assertEqual(len(assets.place_history(self.admin, asset_id)), len(history))
-            self.assertEqual(current.name, "Synthetic asset")
         with (
             test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
             test_agency_modules({EQUIPMENT_MAINTENANCE}),
@@ -295,6 +300,9 @@ class EquipmentSharedAssetTests(GrantCase):
                 if row.asset_tag == "EQA-OFF"
             ]
             self.assertEqual(len(rows), 1)
+            current = assets.asset_contexts(self.admin, [asset_id])[asset_id]
+            self.assertEqual((current.name, current.revision), ("Synthetic asset", 2))
+            self.assertEqual(len(assets.place_history(self.admin, asset_id)), len(history))
 
     def test_asset_identity_and_commands_are_scoped_to_the_agency(self):
         other, other_admin = other_agency()

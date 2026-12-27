@@ -1295,10 +1295,17 @@ class SharedAssetRecordTests(PropertyCase):
 
     @requires_module(EQUIPMENT_MAINTENANCE)
     def test_closed_inventory_assets_can_be_edited_and_moved_only_when_inventory_is_off(self):
-        self.allow_equipment_management_for_supervisor()
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
+            self.allow_equipment_management_for_supervisor()
         for status in ("RETIRED", "WRITTEN_OFF"):
             with self.subTest(status=status):
-                asset_id = self.add(location_id=self.station)
+                asset_id = self.add(
+                    location_id=self.station,
+                    values={"asset_tag": f"A-{status}", "serial_number": f"SN-{status}"},
+                )
                 incident = self.invoke(
                     incidents.report_incident,
                     kind="DAMAGE",
@@ -1395,7 +1402,11 @@ class SharedAssetRecordTests(PropertyCase):
 
     @requires_module(EQUIPMENT_MAINTENANCE)
     def test_closed_equipment_only_asset_remains_refused_while_inventory_is_on(self):
-        self.allow_equipment_management_for_supervisor()
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
+            self.allow_equipment_management_for_supervisor()
         asset = record_asset(
             organization=self.org,
             user=self.admin,
