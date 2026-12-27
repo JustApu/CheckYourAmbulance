@@ -1418,9 +1418,7 @@ class SharedAssetRecordTests(PropertyCase):
             )
         retired = self.row(str(asset.pk))
         with (
-            test_agency_modules(
-                {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-            ),
+            test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
             test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}),
         ):
             for command, values in (

@@ -220,9 +220,7 @@ class EquipmentAssetPageTests(GrantCase):
             request.cya_user = self.admin
             with (
                 self.subTest(status=status),
-                test_agency_modules(
-                    {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-                ),
+                test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
             ):
                 response = self.render_detail(request, record, inventory_enabled=True)
             self.assertContains(response, "cannot be changed here")
