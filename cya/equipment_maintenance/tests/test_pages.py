@@ -212,3 +212,23 @@ class EquipmentAssetPageTests(GrantCase):
                 response = self.render_detail(request, record, inventory_enabled=True)
             self.assertNotContains(response, "Save details")
             self.assertNotContains(response, "Save place")
+
+    def test_closed_equipment_only_asset_stays_immutable_while_inventory_is_on(self):
+        for status in ("RETIRED", "WRITTEN_OFF"):
+            record = self.asset_record(status=status)
+            request = RequestFactory().get(f"/equipment-maintenance/assets/{record.id}/")
+            request.cya_user = self.admin
+            with (
+                self.subTest(status=status),
+                test_agency_modules(
+                    {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+                ),
+            ):
+                response = self.render_detail(request, record, inventory_enabled=True)
+            self.assertContains(response, "cannot be changed here")
+            self.assertNotContains(response, "Save details")
+            self.assertNotContains(response, "Save place")
+            if status == "RETIRED":
+                self.assertContains(response, "Restore asset")
+            else:
+                self.assertNotContains(response, "Restore asset")
