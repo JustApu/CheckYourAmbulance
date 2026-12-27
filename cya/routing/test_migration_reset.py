@@ -80,6 +80,9 @@ class InitialOnlyTests(TestCase):
         # Notifications 0003 (#602) adds the digest frequency and the digest due time.
         live["notification_pref"].discard("frequency")
         live["notification_outbox"].discard("digest_due_at")
+        # Odometer 0004 (#808) adds the reading that a maintenance reading takes the place of.
+        live["odometer_entry"].discard("replaces_entry_id")
+        live["engine_hours_entry"].discard("replaces_entry_id")
         with mock.patch.object(migration_reset, "_live_columns", return_value=live):
             self.assertIsNone(switch_record(connection))
         self.assertEqual(recorded(), INITIAL_ONLY)
