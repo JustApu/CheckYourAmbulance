@@ -115,6 +115,17 @@ def _optional_uuid(value):
     return str(uuid.UUID(value)) if value else None
 
 
+def _posted_place(post):
+    """The place of the chosen kind. The form sends every place field, the old place's too."""
+    kind = post.get("place_kind", "")
+    return {
+        "place_kind": kind,
+        "location_id": _optional_uuid(post.get("location_id")) if kind == "STORAGE" else None,
+        "vehicle_id": _optional_uuid(post.get("vehicle_id")) if kind == "VEHICLE" else None,
+        "place_name": (post.get("place_name", "").strip() or None) if kind == "NAMED" else None,
+    }
+
+
 def _revision(request):
     raw = request.POST.get("revision", "")
     return int(raw) if raw.isascii() and raw.isdigit() and len(raw) < 10 else -1
@@ -266,10 +277,7 @@ def asset_detail(request, asset_id):
                 kwargs = {
                     "asset_id": asset_id,
                     "revision": revision,
-                    "place_kind": request.POST.get("place_kind", ""),
-                    "location_id": _optional_uuid(request.POST.get("location_id")),
-                    "vehicle_id": _optional_uuid(request.POST.get("vehicle_id")),
-                    "place_name": request.POST.get("place_name", "").strip() or None,
+                    **_posted_place(request.POST),
                     "note": request.POST.get("note", ""),
                 }
             except ValueError:
