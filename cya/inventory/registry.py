@@ -407,6 +407,26 @@ AUDIT_TARGET_MODELS = MappingProxyType(
     }
 )
 
+# Core maintenance accesses shared identity and place through this face; the hooks never return
+# Inventory-only custody, responsibility, cost, condition or home-location fields (issue #811).
+ASSET_RECORDS = MappingProxyType(
+    {
+        "contexts": "cya.inventory.facade.asset_record_contexts",
+        "options": "cya.inventory.facade.asset_record_options",
+        "place_history": "cya.inventory.facade.asset_place_history",
+        "inventory_add_options": "cya.inventory.facade.inventory_add_options",
+        "equipment_place_options": "cya.inventory.facade.equipment_place_options",
+        "duplicate_serial_in_model": "cya.inventory.facade.duplicate_asset_serial_in_model",
+        "custody_contexts": "cya.inventory.facade.asset_custody_contexts",
+        "create": "cya.inventory.facade.create_equipment_asset",
+        "update": "cya.inventory.facade.update_equipment_asset",
+        "move": "cya.inventory.facade.move_equipment_asset",
+        "retire": "cya.inventory.facade.retire_equipment_asset",
+        "restore": "cya.inventory.facade.restore_equipment_asset",
+        "add_to_inventory": "cya.inventory.facade.add_shared_asset_to_inventory",
+    }
+)
+
 # The audit classification of inventory's tables (tools/audit_enforcement.py; the A and M rows of
 # docs/data-model-contracts.md; the V row for VERSIONED_TABLES). The database guards themselves
 # stay migration-owned (cya/inventory/migrations).

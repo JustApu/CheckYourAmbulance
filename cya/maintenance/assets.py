@@ -1,0 +1,108 @@
+"""Core-facing operations over the shared asset-record hook (SPEC 19.0.0 §11.7, #811).
+
+This module keeps Equipment maintenance independent from Inventory's models. The owning module
+registers the persistence and command hooks, which enforce the permissions appropriate to each
+operation.
+"""
+
+from cya.routing.registries import registered_hooks
+
+
+def _hook(name):
+    hooks = registered_hooks("ASSET_RECORDS")
+    try:
+        return hooks[name]
+    except KeyError:
+        raise RuntimeError(f"asset-record hook is unavailable: {name}") from None
+
+
+def asset_contexts(user, asset_ids):
+    return _hook("contexts")(user, asset_ids)
+
+
+def asset_options(user, *, active_only=True, limit=100, offset=0):
+    return _hook("options")(
+        user, active_only=active_only, limit=limit, offset=offset
+    )
+
+
+def custody_contexts(user, asset_ids):
+    return _hook("custody_contexts")(user, asset_ids)
+
+
+def place_history(user, asset_id):
+    return _hook("place_history")(user, asset_id)
+
+
+def inventory_add_options(user):
+    return _hook("inventory_add_options")(user)
+
+
+def equipment_place_options(user):
+    return _hook("equipment_place_options")(user)
+
+
+def duplicate_serial_in_model(organization_id, *, serial_number, make, model_name, exclude_id=None):
+    return _hook("duplicate_serial_in_model")(
+        organization_id,
+        serial_number=serial_number,
+        make=make,
+        model_name=model_name,
+        exclude_id=exclude_id,
+    )
+
+
+def create_equipment_asset(*, values, confirm_duplicate=False, **context):
+    return _hook("create")(
+        values=values, confirm_duplicate=confirm_duplicate, **context
+    )
+
+
+def update_equipment_asset(
+    *, asset_id, revision, values, confirm_duplicate=False, **context
+):
+    return _hook("update")(
+        asset_id=asset_id,
+        revision=revision,
+        values=values,
+        confirm_duplicate=confirm_duplicate,
+        **context,
+    )
+
+
+def move_equipment_asset(
+    *, asset_id, revision, place_kind, location_id=None, vehicle_id=None,
+    place_name=None, note="", **context
+):
+    return _hook("move")(
+        asset_id=asset_id,
+        revision=revision,
+        place_kind=place_kind,
+        location_id=location_id,
+        vehicle_id=vehicle_id,
+        place_name=place_name,
+        note=note,
+        **context,
+    )
+
+
+def retire_equipment_asset(*, asset_id, revision, reason, **context):
+    return _hook("retire")(asset_id=asset_id, revision=revision, reason=reason, **context)
+
+
+def restore_equipment_asset(*, asset_id, revision, reason="", **context):
+    return _hook("restore")(asset_id=asset_id, revision=revision, reason=reason, **context)
+
+
+def add_asset_to_inventory(
+    *, asset_id, revision, item_id, home_location_id, variant_id=None, condition_id=None, **context
+):
+    return _hook("add_to_inventory")(
+        asset_id=asset_id,
+        revision=revision,
+        item_id=item_id,
+        home_location_id=home_location_id,
+        variant_id=variant_id,
+        condition_id=condition_id,
+        **context,
+    )

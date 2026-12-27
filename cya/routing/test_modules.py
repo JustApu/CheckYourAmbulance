@@ -323,6 +323,7 @@ class SharedRecordMarkTests(SimpleTestCase):
         modules.VEHICLE_RECORDS: {"vehicle_checks", "vehicle_maintenance", "equipment_maintenance"},
         modules.METER_READINGS: {"vehicle_checks", "vehicle_maintenance"},
         modules.SUPPLIER_DIRECTORY: {"inventory", "vehicle_maintenance", "equipment_maintenance"},
+        modules.ASSET_RECORDS: {"inventory", "equipment_maintenance"},
         modules.MAINTENANCE: {"vehicle_maintenance", "equipment_maintenance"},
     }
 
@@ -346,6 +347,30 @@ class SharedRecordMarkTests(SimpleTestCase):
                 self.assertNotIn(mark, provisioning.SUBSCRIBABLE_MODULES)
                 # A subscription named like the mark gives nothing.
                 self.assertFalse(modules.has_module({mark}, mark))
+
+    def test_asset_record_hooks_are_registered_as_the_public_inventory_face(self):
+        hooks = registries.registered_hooks("ASSET_RECORDS")
+        self.assertEqual(
+            set(hooks),
+            {
+                "contexts",
+                "options",
+                "place_history",
+                "inventory_add_options",
+                "equipment_place_options",
+                "duplicate_serial_in_model",
+                "custody_contexts",
+                "create",
+                "update",
+                "move",
+                "retire",
+                "restore",
+                "add_to_inventory",
+            },
+        )
+        self.assertEqual(
+            hooks["contexts"].__module__, "cya.inventory.facade"
+        )
 
     @requires_full_install
     def test_shared_routes_and_actions_are_registered_and_marked_once(self):

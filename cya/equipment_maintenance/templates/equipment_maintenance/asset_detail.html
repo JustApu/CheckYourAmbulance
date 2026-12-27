@@ -1,0 +1,37 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{% url 'equipment-assets' %}">Back to equipment assets</a></p>
+{% if saved %}<p class="notice success" role="status">The asset was saved.</p>{% endif %}
+{% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+<dl><dt>Asset ID</dt><dd>{{ record.asset_tag }}</dd><dt>Name</dt><dd>{{ record.name }}</dd><dt>Category</dt><dd>{{ record.category|default:"Not recorded" }}</dd><dt>Serial number</dt><dd>{{ record.serial_number|default:"Not recorded" }}</dd><dt>Make</dt><dd>{{ record.make|default:"Not recorded" }}</dd><dt>Model</dt><dd>{{ record.model_name|default:"Not recorded" }}</dd><dt>Place</dt><dd>{{ record.place_label }}</dd><dt>Status</dt><dd>{{ status_label }}</dd></dl>
+{% if record.in_inventory and inventory_options.enabled %}<p>This asset is linked to Inventory. Its identity, custody and Inventory details are managed there.</p>{% endif %}
+{% if custody %}<section aria-labelledby="inventory-custody"><h2 id="inventory-custody">Inventory custody</h2><p>Custodian {{ custody.custodian|default:"None" }}. Responsible {{ custody.responsible|default:"None" }}.</p><p><a href="{% url 'inventory-property-asset' record.id %}">Open in Inventory</a></p></section>{% endif %}
+{% if can_manage_equipment and equipment_editable %}
+<section aria-labelledby="edit-asset"><h2 id="edit-asset">Asset details</h2>
+<form method="post">{% csrf_token %}<input type="hidden" name="action" value="update"><input type="hidden" name="operation_id" value="{{ operation_ids.update }}"><input type="hidden" name="revision" value="{{ record.revision }}">
+<label for="asset-tag">Asset ID</label><input id="asset-tag" name="asset_tag" maxlength="64" required value="{{ form.asset_tag|default:record.asset_tag }}">
+<label for="name">Name</label><input id="name" name="name" maxlength="200" required value="{{ form.name|default:record.name }}">
+<label for="category">Category</label><input id="category" name="category" maxlength="100" value="{{ form.category|default:record.category }}">
+<label for="serial-number">Serial number</label><input id="serial-number" name="serial_number" maxlength="100" value="{{ form.serial_number|default:record.serial_number }}">
+<label for="make">Make</label><input id="make" name="make" maxlength="100" value="{{ form.make|default:record.make }}">
+<label for="model-name">Model</label><input id="model-name" name="model_name" maxlength="100" value="{{ form.model_name|default:record.model_name }}">
+<label><input type="checkbox" name="confirm_duplicate" value="yes"> Confirm if this serial number is already used for the same make and model</label>
+<button type="submit">Save details</button></form></section>
+<section aria-labelledby="move-asset"><h2 id="move-asset">Record a place</h2><p>Choose the asset's current physical place. This does not change Inventory home or custody.</p>
+<form method="post">{% csrf_token %}<input type="hidden" name="action" value="move"><input type="hidden" name="operation_id" value="{{ operation_ids.move }}"><input type="hidden" name="revision" value="{{ record.revision }}">
+<label for="place-kind">Place type</label><select id="place-kind" name="place_kind"><option value="UNKNOWN">Not recorded</option><option value="NAMED">Named place</option><option value="VEHICLE">Vehicle</option>{% if storage_places %}<option value="STORAGE">Storage location</option>{% endif %}</select>
+<label for="place-name">Named place</label><input id="place-name" name="place_name" maxlength="200" list="equipment-named-places" value="{{ form.place_name|default:'' }}" placeholder="Choose a place or enter a new one"><datalist id="equipment-named-places">{% for place in named_places %}<option value="{{ place }}">{% endfor %}</datalist>
+<label for="vehicle-id">Vehicle</label><select id="vehicle-id" name="vehicle_id"><option value="">Choose a vehicle</option>{% for vehicle in vehicles %}<option value="{{ vehicle.id }}">{{ vehicle.label }}</option>{% endfor %}</select>
+{% if storage_places %}<label for="location-id">Storage location</label><select id="location-id" name="location_id"><option value="">Choose a location</option>{% for place in storage_places %}<option value="{{ place.id }}">{{ place.name }}</option>{% endfor %}</select>{% endif %}
+<label for="move-note">Note</label><textarea id="move-note" name="note" maxlength="2000">{{ form.note|default:'' }}</textarea><button type="submit">Save place</button></form></section>
+{% if record.status == "IN_SERVICE" or record.status == "OUT_OF_SERVICE" %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="retire"><input type="hidden" name="operation_id" value="{{ operation_ids.retire }}"><input type="hidden" name="revision" value="{{ record.revision }}"><label for="retire-reason">Reason for retiring</label><input id="retire-reason" name="reason" maxlength="2000" required><button type="submit">Retire asset</button></form>{% elif record.status == "RETIRED" %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="restore"><input type="hidden" name="operation_id" value="{{ operation_ids.restore }}"><input type="hidden" name="revision" value="{{ record.revision }}"><label for="restore-reason">Reason for restoring</label><input id="restore-reason" name="reason" maxlength="2000"><button type="submit">Restore asset</button></form>{% endif %}
+{% if show_add_to_inventory %}<section aria-labelledby="add-to-inventory"><h2 id="add-to-inventory">Add to Inventory</h2><p>This links the asset to a catalog item. Its current place and place history stay unchanged.</p>
+<form method="post">{% csrf_token %}<input type="hidden" name="action" value="add_to_inventory"><input type="hidden" name="operation_id" value="{{ operation_ids.add_to_inventory }}"><input type="hidden" name="revision" value="{{ record.revision }}">
+<label for="item-id">Catalog item</label><select id="item-id" name="item_id" required><option value="">Choose an item</option>{% for item in inventory_options.items %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}</select>
+<label for="home-location-id">Inventory home</label><select id="home-location-id" name="home_location_id" required><option value="">Choose a home</option>{% for home in inventory_options.homes %}<option value="{{ home.id }}">{{ home.name }}</option>{% endfor %}</select>
+<label for="variant-id">Variant, if required</label><select id="variant-id" name="variant_id"><option value="">No variant</option>{% for variant in inventory_options.variants %}<option value="{{ variant.id }}">{{ variant.name }}</option>{% endfor %}</select>
+<label for="condition-id">Condition, if used</label><select id="condition-id" name="condition_id"><option value="">Not recorded</option>{% for condition in inventory_options.conditions %}<option value="{{ condition.id }}">{{ condition.name }}</option>{% endfor %}</select>
+<button type="submit">Add to Inventory</button></form></section>{% endif %}
+{% endif %}
+<section aria-labelledby="place-history"><h2 id="place-history">Place history</h2>{% if history %}<ol>{% for event in history %}<li>{{ event.recorded_at }}: {{ event.from_place.label }} → {{ event.to_place.label }}{% if event.note %} — {{ event.note }}{% endif %}</li>{% endfor %}</ol>{% else %}<p>No recorded moves.</p>{% endif %}</section>
+{% endblock %}

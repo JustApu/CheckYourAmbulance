@@ -189,7 +189,12 @@ def _report_subject(request, user, access):
             uuid.UUID(asset_id)
             asset = (
                 PropertyAsset.objects.select_related("item")
-                .filter(organization_id=user.organization_id, pk=asset_id)
+                .filter(
+                    organization_id=user.organization_id,
+                    pk=asset_id,
+                    item__isnull=False,
+                    home_location__isnull=False,
+                )
                 .first()
             )
             if asset is None or not access.allows("property", asset.home_location_id):

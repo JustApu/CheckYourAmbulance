@@ -11,7 +11,7 @@
     <dt>Item</dt><dd>{{ asset|inventory_label }}</dd>
     <dt>Status</dt><dd>{{ asset.status_label }}</dd>
     <dt>Home location</dt><dd>{{ asset.home_location.name }}</dd>
-    <dt>Where it is</dt><dd>{% if asset.location %}{{ asset.location.name }}{% else %}Not recorded{% endif %}</dd>
+    <dt>Where it is</dt><dd>{{ current_place }}</dd>
     <dt>Custodian</dt><dd>{% if asset.custodian %}{{ asset.custodian.name }}{% if not asset.custodian.active %} (inactive){% endif %}{% else %}No one{% endif %}</dd>
     <dt>Responsible party</dt><dd>{% if asset.responsible %}{{ asset.responsible.name }}{% if not asset.responsible.active %} (inactive){% endif %}{% else %}No one{% endif %}</dd>
     <dt>Attached to</dt><dd>{% if asset.parent %}{% if parent_visible %}<a href="{% url 'inventory-property-asset' asset.parent.pk %}">{{ asset.parent.asset_tag }}</a>{% else %}An asset you may not view{% endif %}{% else %}Nothing{% endif %}</dd>
@@ -37,8 +37,16 @@
   <h2 id="asset-place-heading">Where it is, who has it and who is accountable</h2>
   <form class="admin-form inventory-form" method="post">
     {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="action" value="move"><input type="hidden" name="revision" value="{{ asset.revision }}">
-    <p><label for="move-location">Where it is</label>
-    <select id="move-location" name="location_id"><option value="">Not recorded</option>{% for location in locations %}<option value="{{ location.pk }}"{% if asset.location_id == location.pk %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
+    <p><label for="move-place-kind">Place type</label>
+    <select id="move-place-kind" name="place_kind"><option value="STORAGE"{% if asset.place_kind == "STORAGE" %} selected{% endif %}>Storage location</option><option value="VEHICLE"{% if asset.place_kind == "VEHICLE" %} selected{% endif %}>Vehicle</option><option value="NAMED"{% if asset.place_kind == "NAMED" %} selected{% endif %}>Named place</option><option value="UNKNOWN"{% if asset.place_kind == "UNKNOWN" %} selected{% endif %}>Not known</option></select></p>
+    <p><label for="move-location">Storage location</label>
+    <select id="move-location" name="location_id"><option value="">Choose a location</option>{% for location in locations %}<option value="{{ location.pk }}"{% if asset.location_id == location.pk %} selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></p>
+    <p><label for="move-vehicle">Vehicle</label>
+    <select id="move-vehicle" name="vehicle_id"><option value="">Choose a vehicle</option>{% for vehicle in vehicles %}<option value="{{ vehicle.pk }}"{% if asset.place_vehicle_id == vehicle.pk %} selected{% endif %}>{{ vehicle.display_name }}</option>{% endfor %}</select></p>
+    <p><label for="move-place-name">Named place</label>
+    <input id="move-place-name" name="place_name" maxlength="200" list="known-places" value="{% if asset.place_kind == 'NAMED' %}{{ asset.place_name }}{% endif %}">
+    <datalist id="known-places">{% for place in named_places %}<option value="{{ place }}">{% endfor %}</datalist></p>
+    <p><label for="move-note">Move note (optional)</label><input id="move-note" name="note" maxlength="2000"></p>
     <p><label for="move-condition">Condition on arrival (optional)</label>
     <select id="move-condition" name="condition_id"><option value="">Leave as it is</option>{% for value in conditions %}<option value="{{ value.pk }}">{{ value.name }}</option>{% endfor %}</select></p>
     <button type="submit" class="button">Record where it is</button>

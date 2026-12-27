@@ -384,7 +384,7 @@ def _recorded(event, names, show_cost):
     shown = [
         ("Status", STATUS_LABELS.get(event.status, event.status)),
         ("Home location", names.get(str(event.home_location_id), "(a location)")),
-        ("Physical location", _name(names, event.location_id)),
+        ("Physical location", _place_name(event, names)),
         ("Custodian", _name(names, event.custodian_id)),
         ("Responsible party", _name(names, event.responsible_id)),
         ("Attached to", _name(names, event.parent_id)),
@@ -409,6 +409,16 @@ def _recorded(event, names, show_cost):
     return shown
 
 
+def _place_name(event, names):
+    if event.place_kind == "VEHICLE":
+        return names.get(("vehicle", str(event.place_vehicle_id)), "(vehicle not shown)")
+    if event.place_kind == "NAMED":
+        return event.place_name or "(none)"
+    if event.place_kind == "UNKNOWN":
+        return "Not recorded"
+    return _name(names, event.location_id)
+
+
 def _condition_name(names, event):
     # The value's name when the event was recorded (PROP-12), keyed as conditions.names_at keys it.
     if event.condition_id is None:
@@ -424,12 +434,14 @@ def _name(names, pk):
 
 def _names(organization_id, events, access):
     """Names for the locations, recipients and assets the events refer to."""
-    locations, recipients, parents, values = set(), set(), set(), set()
+    locations, recipients, parents, vehicles, values = set(), set(), set(), set(), set()
     for event in events:
         if event.condition_id:
             values.add((event.condition_id, event.recorded_at))
         locations.update(pk for pk in (event.home_location_id, event.location_id) if pk)
         recipients.update(pk for pk in (event.custodian_id, event.responsible_id) if pk)
+        if event.place_vehicle_id:
+            vehicles.add(event.place_vehicle_id)
         if event.parent_id:
             parents.add(event.parent_id)
     names = {
@@ -448,9 +460,16 @@ def _names(organization_id, events, access):
     # as it was named when each event was recorded (PROP-12).
     names.update(conditions.names_at(organization_id, values))
     names.update(
+        (("vehicle", str(pk)), label)
+        for pk, label in vehicle_labels(organization_id, vehicles).items()
+    )
+    names.update(
         (str(pk), tag)
         for pk, tag, home in PropertyAsset.objects.filter(
-            organization_id=organization_id, pk__in=parents
+            organization_id=organization_id,
+            pk__in=parents,
+            item__isnull=False,
+            home_location__isnull=False,
         ).values_list("pk", "asset_tag", "home_location_id")
         if access.allows("property", home)
     )
@@ -470,7 +489,11 @@ def _assignment_context(user, access, row):
         terms(current, assignments.latest_event(current))
         names = {}
         if current.target_asset_id:
-            target = PropertyAsset.objects.filter(pk=current.target_asset_id).first()
+            target = PropertyAsset.objects.filter(
+                pk=current.target_asset_id,
+                item__isnull=False,
+                home_location__isnull=False,
+            ).first()
             if target is not None and access.allows("property", target.home_location_id):
                 names[str(target.pk)] = target.asset_tag
         vehicles = vehicle_labels(org_id, [current.vehicle_id])
@@ -512,9 +535,32 @@ def _asset_command(request, user, access, row):
         return lambda: assets.update_asset(values=values, **common)
     if action == "move":
         location_id = _optional(post.get("location_id"))
+        place_kind = post.get("place_kind", "STORAGE")
+        vehicle_id = _optional(post.get("vehicle_id"))
+        place_name = post.get("place_name", "")
+        note = post.get("note", "")
+        if place_kind == "NAMED":
+            location_id = None
+            vehicle_id = None
+        elif place_kind == "VEHICLE":
+            location_id = None
+            place_name = None
+        elif place_kind == "UNKNOWN":
+            location_id = None
+            vehicle_id = None
+            place_name = None
+        elif place_kind == "STORAGE":
+            vehicle_id = None
+            place_name = None
         condition_id = _optional(post.get("condition_id"))
         return lambda: assets.move_asset(
-            location_id=location_id, condition_id=condition_id, **common
+            location_id=location_id,
+            place_kind=place_kind,
+            vehicle_id=vehicle_id,
+            place_name=place_name,
+            note=note,
+            condition_id=condition_id,
+            **common,
         )
     if action == "condition":
         condition_id = _optional(post.get("condition_id"))
@@ -531,7 +577,12 @@ def _asset_command(request, user, access, row):
         if not tag or len(tag) > 64:
             raise CommandRefused("ASSET_NOT_FOUND")
         parent = (
-            PropertyAsset.objects.filter(organization_id=user.organization_id, asset_tag=tag)
+            PropertyAsset.objects.filter(
+                organization_id=user.organization_id,
+                asset_tag=tag,
+                item__isnull=False,
+                home_location__isnull=False,
+            )
             .values_list("pk", "home_location_id")
             .first()
         )
@@ -640,7 +691,12 @@ def _assignee_values(post, user, access):
         if not tag or len(tag) > 64:
             raise CommandRefused("ASSIGNEE_ASSET_NOT_FOUND")
         target = (
-            PropertyAsset.objects.filter(organization_id=user.organization_id, asset_tag=tag)
+            PropertyAsset.objects.filter(
+                organization_id=user.organization_id,
+                asset_tag=tag,
+                item__isnull=False,
+                home_location__isnull=False,
+            )
             .values_list("pk", "home_location_id")
             .first()
         )
@@ -689,7 +745,12 @@ def property_detail(request, asset_id):
                 "parent",
                 "condition",
             )
-            .filter(organization_id=user.organization_id, pk=asset_id)
+            .filter(
+                organization_id=user.organization_id,
+                pk=asset_id,
+                item__isnull=False,
+                home_location__isnull=False,
+            )
             .first()
         )
         # An asset whose home location does not grant property reads as not found (IAZ-5).
@@ -744,6 +805,18 @@ def property_detail(request, asset_id):
         )
         names = _names(user.organization_id, events, access)
         locations = _locations(user.organization_id)
+        from cya.vehicle_checks.facade import vehicle_options
+
+        vehicles = vehicle_options(user.organization_id, active_only=True, limit=CHOICE_LIMIT)
+        named_places = list(
+            PropertyAsset.objects.filter(
+                organization_id=user.organization_id, place_kind="NAMED"
+            )
+            .exclude(place_name="")
+            .order_by("place_name", "id")
+            .values_list("place_name", flat=True)
+            .distinct()[:CHOICE_LIMIT]
+        )
         homes = _homes(access, locations)
         recipients = list(
             Recipient.objects.filter(organization_id=user.organization_id, active=True).order_by(
@@ -808,6 +881,19 @@ def property_detail(request, asset_id):
             "events": events,
             **history,
             "locations": locations,
+            "vehicles": vehicles,
+            "named_places": named_places,
+            "current_place": (
+                row.location.name
+                if row.place_kind == "STORAGE" and row.location_id
+                else vehicle_labels(user.organization_id, [row.place_vehicle_id]).get(
+                    str(row.place_vehicle_id), "(vehicle not shown)"
+                )
+                if row.place_kind == "VEHICLE"
+                else row.place_name
+                if row.place_kind == "NAMED"
+                else "Not recorded"
+            ),
             "homes": homes,
             "recipients": recipients,
             # A permanent issue is made through an assignment (PROP-6, #613).

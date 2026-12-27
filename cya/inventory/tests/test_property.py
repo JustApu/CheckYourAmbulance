@@ -8,15 +8,19 @@ from uuid import uuid4
 from django.db import DatabaseError, connection, transaction
 from django.db.models import F
 from django.http import Http404
-from django.test import RequestFactory
+from django.test import RequestFactory, tag
 
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.inventory import catalog, conditions, incidents, ledger, navigation, recipients
+from cya.inventory import catalog, conditions, facade, incidents, ledger, navigation, recipients
 from cya.inventory import property as assets
+from cya.maintenance import assets as equipment_assets
+from cya.maintenance.access import current_grants
+from cya.maintenance.bootstrap import bootstrap_maintenance_access
+from cya.maintenance.grants import set_role_groups
 from cya.inventory.commands import create_location, retire_location
 from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import (
@@ -28,9 +32,12 @@ from cya.inventory.models import (
 )
 from cya.inventory.property_views import property_detail, property_list
 from cya.inventory.tests.test_catalog import GLOVES, CatalogCase
-from cya.routing.modules import INVENTORY, test_agency_modules
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, test_agency_modules
+from cya.testing.installed import requires_module
 from cya.testing.pages import page_text
 from cya.testing.property import record_asset
+from cya.testing.vehicles import create_vehicle as record_vehicle
+from cya.testing.vehicles import set_vehicle_active as set_vehicle_activity
 from cya.testing.transfers import dispatch_two_stage_transfer
 
 MONITOR = {
@@ -117,6 +124,49 @@ class PropertyCase(CatalogCase):
 
 
 class PropertyCommandTests(PropertyCase):
+    def test_add_to_inventory_keeps_shared_place_and_records_no_move(self):
+        from cya.inventory.property import add_to_inventory
+
+        equipment_asset = record_asset(
+            organization=self.org,
+            user=self.admin,
+            asset_tag="EQA-ADD-1",
+            name="Synthetic pump",
+            category="Medical equipment",
+            item=None,
+            home_location=None,
+            location=None,
+            place_kind="NAMED",
+            place_name="Training room",
+        )
+        result = self.change(
+            add_to_inventory,
+            str(equipment_asset.pk),
+            item_id=self.item_id,
+            home_location_id=self.station,
+            condition_id=self.good,
+        )
+        row = self.row(str(equipment_asset.pk))
+        self.assertEqual((str(row.item_id), str(row.home_location_id)),
+                         (self.item_id, self.station))
+        self.assertEqual((row.place_kind, row.place_name, row.location_id),
+                         ("NAMED", "Training room", None))
+        self.assertEqual(
+            list(PropertyAssetEvent.objects.filter(asset=row).values_list("event_type", flat=True)),
+            ["CREATED", "ADDED_TO_INVENTORY"],
+        )
+        self.assertEqual(result.body["asset_id"], str(equipment_asset.pk))
+        self.assertEqual(
+            self.refused(
+                add_to_inventory,
+                str(equipment_asset.pk),
+                item_id=self.item_id,
+                home_location_id=self.station,
+                condition_id=self.good,
+            ),
+            "ALREADY_IN_INVENTORY",
+        )
+
     def test_an_asset_keeps_its_identity_and_complete_history(self):
         asset_id = self.add(
             values={"barcode": "ASSET-BC-1", "acquired_on": "2026-01-02"},
@@ -163,7 +213,6 @@ class PropertyCommandTests(PropertyCase):
         self.assertEqual(str(row.custodian_id), self.person)
         self.assertEqual(str(row.responsible_id), self.unit)
         self.assertEqual(str(row.home_location_id), self.station)
-
         self.change(assets.set_custodian, asset_id, recipient_id=None)
         row = self.row(asset_id)
         self.assertIsNone(row.custodian_id)
@@ -183,6 +232,66 @@ class PropertyCommandTests(PropertyCase):
         )
         last = PropertyAssetEvent.objects.get(asset_id=asset_id, sequence=6)
         self.assertEqual((last.location_id, str(last.responsible_id)), (None, self.unit))
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_equipment_place_history_hides_storage_locations_without_property_access(self):
+        self.allow("property", self.station)
+        asset_id = self.add()
+        self.change(assets.move_asset, asset_id, location_id=self.other_station)
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ):
+            history = facade.asset_place_history(self.supervisor, asset_id)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["from_place"]["label"], "Synthetic station 1")
+        self.assertEqual(history[0]["to_place"]["label"], "Storage location not visible")
+
+    def test_named_and_unknown_places_are_recorded_in_the_same_history(self):
+        asset_id = self.add()
+        self.change(
+            assets.move_asset, asset_id, place_kind="NAMED", place_name="  Training room  "
+        )
+        row = self.row(asset_id)
+        self.assertEqual(
+            (row.place_kind, row.place_name, row.location_id),
+            ("NAMED", "Training room", None),
+        )
+        self.change(assets.move_asset, asset_id, place_kind="UNKNOWN")
+        events = list(
+            PropertyAssetEvent.objects.filter(asset_id=asset_id).order_by("sequence")
+        )
+        self.assertEqual([event.event_type for event in events], ["CREATED", "MOVED", "MOVED"])
+        self.assertEqual((events[1].place_kind, events[1].place_name), ("NAMED", "Training room"))
+        self.assertEqual((events[2].place_kind, events[2].place_name), ("UNKNOWN", None))
+        self.assertEqual(
+            self.refused(assets.move_asset, asset_id, place_kind="NAMED", place_name=" \t "),
+            "INVALID_ASSET_PLACE",
+        )
+
+    @requires_module("vehicle_checks")
+    def test_vehicle_place_is_same_agency_and_active(self):
+        asset_id = self.add()
+        vehicle_id = record_vehicle(
+            organization=self.org,
+            user=self.admin,
+            vin="1HGCM82633A004352",
+            display_name="Synthetic unit",
+        )
+        self.change(assets.move_asset, asset_id, place_kind="VEHICLE", vehicle_id=vehicle_id)
+        self.assertEqual(self.row(asset_id).place_kind, "VEHICLE")
+        self.assertEqual(str(self.row(asset_id).place_vehicle_id), vehicle_id)
+        set_vehicle_activity(
+            organization=self.org, user=self.admin, vehicle_id=vehicle_id, active=False
+        )
+        self.assertEqual(
+            self.refused(
+                assets.move_asset,
+                asset_id,
+                place_kind="VEHICLE",
+                vehicle_id=vehicle_id,
+            ),
+            "VEHICLE_INACTIVE",
+        )
 
     def test_invalid_input_is_refused_with_a_reason(self):
         cases = {
@@ -1040,6 +1149,15 @@ class PropertyPageTests(PropertyCase):
         self.assertContains(self.detail(self.supervisor, here), "<dd>777.0000</dd>")
         self.assertContains(self.get(property_list, self.supervisor), "<strong>777.00</strong>")
 
+    def test_asset_detail_shows_current_storage_with_property_at_the_home(self):
+        asset_id = self.add(location=self.station)
+        self.change(assets.move_asset, asset_id, location_id=self.other_station)
+        self.allow("property", self.station)
+
+        page = self.detail(self.supervisor, asset_id)
+
+        self.assertContains(page, "Synthetic station 2")
+
     def test_a_cost_correction_reason_shows_only_with_the_cost(self):
         asset_id = self.add(acquisition_cost="12")
         self.change(
@@ -1115,3 +1233,602 @@ class PropertyPageTests(PropertyCase):
         self.assertEqual(missing.status_code, 409)
         with self.assertRaises(Http404):
             self.detail(self.admin, "not-a-uuid")
+
+
+class SharedAssetRecordTests(PropertyCase):
+    """Issue #811: shared hooks expose identity/place without Inventory-only fields."""
+
+    def allow_equipment_management_for_supervisor(self):
+        bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
+        grants = current_grants(str(self.org.pk), EQUIPMENT_MAINTENANCE)
+        current = {group for group, holders in grants.items() if "SUPERVISOR" in holders}
+        set_role_groups(
+            module=EQUIPMENT_MAINTENANCE,
+            role_id="SUPERVISOR",
+            expected_groups=current,
+            groups={"view", "manage_equipment"},
+            **self.context(self.admin),
+        )
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_equipment_only_asset_has_one_shared_identity_without_inventory_data(self):
+        from cya.inventory.shared_assets import asset_record_contexts, asset_record_options
+
+        asset = record_asset(
+            organization=self.org,
+            user=self.admin,
+            asset_tag="EQA-1",
+            name="Synthetic monitor",
+            category="Monitoring",
+            item=None,
+            home_location=None,
+            location=None,
+            place_kind="UNKNOWN",
+        )
+        with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+            found = asset_record_contexts(self.admin, [asset.pk])
+            options = asset_record_options(self.admin)
+        self.assertEqual(found[str(asset.pk)].name, "Synthetic monitor")
+        self.assertEqual(found[str(asset.pk)].category, "Monitoring")
+        self.assertEqual(found[str(asset.pk)].place_kind, "UNKNOWN")
+        self.assertEqual({row.id for row in options}, {str(asset.pk)})
+        self.assertNotIn("home_location_id", found[str(asset.pk)]._fields)
+        self.assertNotIn("custodian_id", found[str(asset.pk)]._fields)
+        self.assertNotIn("acquisition_cost", found[str(asset.pk)]._fields)
+        self.assertFalse(assets.visible_assets(self.admin).filter(pk=asset.pk).exists())
+
+    def test_shared_record_hooks_refuse_when_no_module_has_asset_records(self):
+        from cya.inventory.shared_assets import asset_record_contexts, asset_record_options
+
+        asset = self.add()
+        with test_agency_modules(set()):
+            self.assertEqual(asset_record_contexts(self.admin, [asset]), {})
+            self.assertEqual(asset_record_options(self.admin), [])
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_equipment_storage_choices_only_include_property_visible_locations(self):
+        self.allow("property", self.station)
+        with test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+            choices = facade.equipment_place_options(self.supervisor)
+        visible_ids = {row["id"] for row in choices["storage"]}
+        self.assertIn(self.station, visible_ids)
+        self.assertNotIn(self.other_station, visible_ids)
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_equipment_inventory_asset_place_uses_its_home_property_access(self):
+        from cya.inventory.shared_assets import asset_record_contexts, asset_record_options
+
+        self.allow("property", self.station)
+        asset_id = self.add(location=self.station)
+        self.change(assets.move_asset, asset_id, location_id=self.other_station)
+        with test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+            viewer = asset_record_contexts(self.supervisor, [asset_id])[asset_id]
+            listed = next(
+                row
+                for row in asset_record_options(self.supervisor, active_only=False)
+                if row.id == asset_id
+            )
+            history = facade.asset_place_history(self.supervisor, asset_id)
+        self.assertEqual(viewer.place_label, "Synthetic station 2")
+        self.assertEqual(listed.place_label, "Synthetic station 2")
+        self.assertEqual(history[0]["from_place"]["label"], "Synthetic station 1")
+        self.assertEqual(history[0]["to_place"]["label"], "Synthetic station 2")
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_equipment_inventory_asset_hides_place_without_home_property_access(self):
+        from cya.inventory.shared_assets import asset_record_contexts
+
+        self.allow("property", self.other_station)
+        asset_id = self.add(location=self.station)
+        self.change(assets.move_asset, asset_id, location_id=self.other_station)
+        with test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+            viewer = asset_record_contexts(self.supervisor, [asset_id])[asset_id]
+            history = facade.asset_place_history(self.supervisor, asset_id)
+        self.assertEqual(viewer.place_label, "Storage location not visible")
+        self.assertEqual(history[0]["from_place"]["label"], "Storage location not visible")
+        self.assertEqual(history[0]["to_place"]["label"], "Storage location not visible")
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_equipment_only_asset_place_uses_current_storage_property_access(self):
+        from cya.inventory.shared_assets import asset_record_contexts
+
+        asset = record_asset(
+            organization=self.org,
+            user=self.admin,
+            asset_tag="EQA-STORAGE-SCOPE",
+            name="Equipment-only asset",
+            location=StorageLocation.objects.get(pk=self.other_station),
+            place_kind="STORAGE",
+        )
+        self.allow("property", self.station)
+        with test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+            hidden = asset_record_contexts(self.supervisor, [asset.pk])[str(asset.pk)]
+        self.assertEqual(hidden.place_label, "Storage location not visible")
+
+        self.allow("property", self.other_station)
+        with test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+            visible = asset_record_contexts(self.supervisor, [asset.pk])[str(asset.pk)]
+        self.assertEqual(visible.place_label, "Synthetic station 2")
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_inventory_off_shows_stored_places_but_keeps_custody_hidden(self):
+        from cya.inventory.shared_assets import asset_record_contexts
+
+        asset_id = self.add(location=self.station)
+        self.change(assets.move_asset, asset_id, location_id=self.other_station)
+        with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+            record = asset_record_contexts(self.supervisor, [asset_id])[asset_id]
+            history = facade.asset_place_history(self.supervisor, asset_id)
+            custody = facade.asset_custody_contexts(self.supervisor, [asset_id])
+            choices = facade.equipment_place_options(self.supervisor)
+        self.assertEqual(record.place_label, "Synthetic station 2")
+        self.assertEqual(history[0]["from_place"]["label"], "Synthetic station 1")
+        self.assertEqual(history[0]["to_place"]["label"], "Synthetic station 2")
+        self.assertEqual(custody, {})
+        self.assertEqual(choices["storage"], [])
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_equipment_move_answers_the_same_for_hidden_and_unknown_storage_ids(self):
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ):
+            self.allow_equipment_management_for_supervisor()
+            created = equipment_assets.create_equipment_asset(
+                values={"asset_tag": "EQA-HIDDEN-PLACE", "name": "Synthetic asset"},
+                **self.context(self.admin),
+            )
+            asset_id = created.body["asset_id"]
+            revision = equipment_assets.asset_contexts(self.admin, [asset_id])[asset_id].revision
+            refusal_codes = []
+            for location_id in (self.other_station, str(uuid4())):
+                with self.assertRaises(CommandRefused) as caught:
+                    equipment_assets.move_equipment_asset(
+                        asset_id=asset_id,
+                        revision=revision,
+                        place_kind="STORAGE",
+                        location_id=location_id,
+                        **self.context(self.supervisor),
+                    )
+                refusal_codes.append(caught.exception.reason_code)
+        self.assertEqual(refusal_codes, ["LOCATION_INVALID", "LOCATION_INVALID"])
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_inventory_off_on_and_off_again_preserves_custody_and_latest_place(self):
+        self.allow("property", self.station)
+        asset_id = self.add(location=self.station)
+        self.change(assets.set_custodian, asset_id, recipient_id=self.person)
+        self.change(assets.set_responsible, asset_id, recipient_id=self.unit)
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ):
+            self.allow_equipment_management_for_supervisor()
+            initial = assets.asset_contexts(self.admin, [asset_id])[asset_id]
+            self.assertTrue(initial.in_inventory)
+
+        with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+            equipment_assets.move_equipment_asset(
+                asset_id=asset_id,
+                revision=initial.revision,
+                place_kind="NAMED",
+                place_name="Calibration room",
+                note="Inventory module paused",
+                **self.context(self.supervisor),
+            )
+
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ):
+            row = self.row(asset_id)
+            self.assertEqual(
+                (row.item_id, str(row.home_location_id)), (self.item_id, self.station)
+            )
+            self.assertEqual(
+                (str(row.custodian_id), str(row.responsible_id)), (self.person, self.unit)
+            )
+            current = assets.asset_contexts(self.admin, [asset_id])[asset_id]
+            self.assertEqual(
+                (current.place_kind, current.place_label), ("NAMED", "Calibration room")
+            )
+            event_types = list(
+                PropertyAssetEvent.objects.filter(asset_id=asset_id)
+                .order_by("sequence")
+                .values_list("event_type", flat=True)
+            )
+            self.assertEqual(
+                event_types,
+                ["CREATED", "CUSTODY_CHANGED", "RESPONSIBILITY_CHANGED", "MOVED"],
+            )
+
+        with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+            final = assets.asset_contexts(self.admin, [asset_id])[asset_id]
+        self.assertEqual((final.place_kind, final.place_label), ("NAMED", "Calibration room"))
+        row = self.row(asset_id)
+        self.assertEqual((str(row.custodian_id), str(row.responsible_id)), (self.person, self.unit))
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_equipment_add_to_inventory_keeps_place_and_appends_no_move(self):
+        self.allow("property", self.station)
+        equipment_asset = record_asset(
+            organization=self.org,
+            user=self.admin,
+            asset_tag="EQA-ADD-INVENTORY",
+            name="Synthetic monitor",
+            category="Medical equipment",
+            item=None,
+            home_location=None,
+            location=None,
+            place_kind="NAMED",
+            place_name="Calibration room",
+        )
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ):
+            bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
+            result = equipment_assets.add_asset_to_inventory(
+                asset_id=str(equipment_asset.pk),
+                revision=equipment_asset.revision,
+                item_id=self.item_id,
+                home_location_id=self.station,
+                condition_id=self.good,
+                **self.context(self.admin),
+            )
+        row = self.row(str(equipment_asset.pk))
+        self.assertEqual(result.body["asset_id"], str(equipment_asset.pk))
+        self.assertEqual(
+            (str(row.item_id), str(row.home_location_id)), (self.item_id, self.station)
+        )
+        self.assertEqual(
+            (row.place_kind, row.place_name, row.location_id),
+            ("NAMED", "Calibration room", None),
+        )
+        self.assertEqual(
+            list(
+                PropertyAssetEvent.objects.filter(asset=row)
+                .order_by("sequence")
+                .values_list("event_type", flat=True)
+            ),
+            ["CREATED", "ADDED_TO_INVENTORY"],
+        )
+
+
+@tag("migration_rollback")
+class SharedAssetMigrationTests(PropertyCase):
+    """Issue #811: the legacy Inventory shape round trips, and new-only rows block reversal."""
+
+    migration = ("cya_inventory", "0015_shared_asset_identity_and_places")
+    previous = ("cya_inventory", "0014_issuance_entitlement_rules")
+
+    def trigger_definitions(self):
+        definitions = {}
+        with connection.cursor() as cursor:
+            for name in (
+                "cya_property_asset_bi",
+                "cya_property_asset_bu",
+                "cya_property_asset_evt_bi",
+                "cya_property_asset_evt_update",
+            ):
+                cursor.execute(f"SHOW CREATE TRIGGER `{name}`")
+                definitions[name] = cursor.fetchone()[2]
+        return definitions
+
+    def reverse_shared_asset_data(self):
+        from importlib import import_module
+
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+
+        migration = import_module(
+            "cya.inventory.migrations.0015_shared_asset_identity_and_places"
+        )
+        apps = MigrationExecutor(connection).loader.project_state([self.migration]).apps
+        with connection.schema_editor() as schema_editor:
+            migration._reverse_shared_asset_data(apps, schema_editor)
+
+    def test_installed_shared_asset_trigger_bodies_contain_the_new_guards(self):
+        with connection.cursor() as cursor:
+            for name in (
+                "cya_property_asset_bi",
+                "cya_property_asset_bu",
+                "cya_property_asset_evt_bi",
+                "cya_property_asset_evt_update",
+            ):
+                with self.subTest(trigger=name):
+                    cursor.execute(f"SHOW CREATE TRIGGER `{name}`")
+                    row = cursor.fetchone()
+                    self.assertIsNotNone(row)
+                    self.assertIn("CREATE", row[2].upper())
+                    if name != "cya_property_asset_evt_update":
+                        self.assertIn("place_kind", row[2])
+            cursor.execute("SHOW CREATE TRIGGER `cya_property_asset_evt_bi`")
+            event_body = cursor.fetchone()[2]
+            for required in (
+                "ADDED_TO_INVENTORY",
+                "EQUIPMENT_ASSET_CREATE",
+                "EQUIPMENT_ASSET_MOVE",
+                "NEW.place_kind",
+            ):
+                self.assertIn(required, event_body)
+
+    def test_module_link_migration_replaces_each_vehicle_guard_and_adds_both_keys(self):
+        from importlib import import_module
+
+        migration = import_module(
+            "cya.module_links.migrations.0003_shared_asset_vehicle_places"
+        )
+        triggers = migration._asset_vehicle_triggers()
+        self.assertEqual(set(triggers), set(migration.ASSET_TRIGGER_NAMES))
+        for name, sql in triggers.items():
+            with self.subTest(trigger=name):
+                self.assertNotIn(migration.VEHICLE_GUARD, sql)
+                self.assertEqual(sql.count(migration.VEHICLE_VALIDATION), 1)
+        self.assertEqual(
+            {table for table, _name, _sql in migration.VEHICLE_KEYS},
+            {"property_asset", "property_asset_event"},
+        )
+
+    def test_inventory_identity_and_place_round_trip(self):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+
+        asset_id = self.add(location_id=self.other_station)
+        try:
+            MigrationExecutor(connection).migrate([self.previous])
+            old_apps = MigrationExecutor(connection).loader.project_state([self.previous]).apps
+            OldAsset = old_apps.get_model("cya_inventory", "PropertyAsset")
+            old = OldAsset.objects.get(pk=asset_id)
+            self.assertEqual((str(old.item_id), str(old.home_location_id)),
+                             (self.item_id, self.station))
+            self.assertEqual(str(old.location_id), self.other_station)
+
+            MigrationExecutor(connection).migrate([self.migration])
+            row = PropertyAsset.objects.get(pk=asset_id)
+            event = PropertyAssetEvent.objects.get(asset_id=asset_id, sequence=row.revision)
+            catalog_category = CatalogItem.objects.get(pk=self.item_id).category
+            self.assertEqual((row.name, row.category), (MONITOR["name"], catalog_category))
+            self.assertEqual((row.place_kind, row.location_id), ("STORAGE", self.other_station))
+            self.assertEqual(event.snapshot["name"], MONITOR["name"])
+            self.assertEqual(event.snapshot["category"], catalog_category)
+            self.assertEqual(len(event.snapshot), 11)
+        finally:
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
+
+    def test_equipment_only_asset_refuses_reverse_migration(self):
+        equipment_asset = record_asset(
+            organization=self.org,
+            user=self.admin,
+            asset_tag="EQA-REVERSE-GUARD",
+            name="Synthetic asset",
+            item=None,
+            home_location=None,
+            location=None,
+            place_kind="UNKNOWN",
+        )
+        with self.assertRaisesRegex(RuntimeError, "non-Inventory asset data"):
+            self.reverse_shared_asset_data()
+        row = PropertyAsset.objects.get(pk=equipment_asset.pk)
+        self.assertIsNone(row.item_id)
+        self.assertEqual(row.place_kind, "UNKNOWN")
+
+    def test_reverse_refuses_historical_named_place_before_changing_triggers(self):
+        asset_id = record_asset(
+            organization=self.org,
+            user=self.admin,
+            asset_tag="EQA-REVERSE-HISTORY",
+            name=MONITOR["name"],
+            category=MONITOR["category"],
+            item=CatalogItem.objects.get(pk=self.item_id),
+            home_location=StorageLocation.objects.get(pk=self.station),
+            location=None,
+            place_kind="NAMED",
+            place_name="Calibration room",
+        ).pk
+        self.allow("property", self.station)
+        self.change(assets.move_asset, str(asset_id), location_id=self.station)
+        event = PropertyAssetEvent.objects.get(asset_id=asset_id, sequence=1)
+        before_event = (event.place_kind, event.place_name, dict(event.snapshot))
+        before_triggers = self.trigger_definitions()
+
+        with self.assertRaisesRegex(RuntimeError, "non-Inventory asset data"):
+            self.reverse_shared_asset_data()
+
+        row = PropertyAsset.objects.get(pk=asset_id)
+        event.refresh_from_db()
+        self.assertEqual((row.place_kind, row.place_name), ("STORAGE", None))
+        self.assertEqual((event.place_kind, event.place_name, dict(event.snapshot)), before_event)
+        self.assertEqual(self.trigger_definitions(), before_triggers)
+
+    def test_reverse_refuses_added_to_inventory_history_before_changing_triggers(self):
+        from django.db import connection
+        from cya.inventory.property import add_to_inventory
+
+        equipment_asset = record_asset(
+            organization=self.org,
+            user=self.admin,
+            asset_tag="EQA-REVERSE-ADDED",
+            name=MONITOR["name"],
+            category=MONITOR["category"],
+            item=None,
+            home_location=None,
+            location=None,
+            place_kind="UNKNOWN",
+        )
+        self.change(
+            add_to_inventory,
+            str(equipment_asset.pk),
+            item_id=self.item_id,
+            home_location_id=self.station,
+            condition_id=self.good,
+        )
+        before = list(
+            PropertyAssetEvent.objects.filter(asset_id=equipment_asset.pk)
+            .order_by("sequence")
+            .values_list("event_type", "place_kind", "snapshot")
+        )
+        before_row = PropertyAsset.objects.get(pk=equipment_asset.pk)
+        before_identity = (
+            before_row.item_id,
+            before_row.home_location_id,
+            before_row.name,
+            before_row.category,
+            before_row.place_kind,
+            before_row.place_vehicle_id,
+            before_row.place_name,
+        )
+        before_triggers = self.trigger_definitions()
+
+        with self.assertRaisesRegex(RuntimeError, "non-Inventory asset data"):
+            self.reverse_shared_asset_data()
+
+        self.assertEqual(
+            list(
+                PropertyAssetEvent.objects.filter(asset_id=equipment_asset.pk)
+                .order_by("sequence")
+                .values_list("event_type", "place_kind", "snapshot")
+            ),
+            before,
+        )
+        after_row = PropertyAsset.objects.get(pk=equipment_asset.pk)
+        self.assertEqual(
+            (
+                after_row.item_id,
+                after_row.home_location_id,
+                after_row.name,
+                after_row.category,
+                after_row.place_kind,
+                after_row.place_vehicle_id,
+                after_row.place_name,
+            ),
+            before_identity,
+        )
+        self.assertEqual(self.trigger_definitions(), before_triggers)
+
+    def test_reverse_migration_preflight_refuses_added_history_before_schema_or_trigger_ddl(self):
+        from importlib import import_module
+
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        from cya.inventory.property import add_to_inventory
+
+        equipment_asset = record_asset(
+            organization=self.org,
+            user=self.admin,
+            asset_tag="EQA-REVERSE-OP-GUARD",
+            name=MONITOR["name"],
+            category=MONITOR["category"],
+            item=None,
+            home_location=None,
+            location=None,
+            place_kind="UNKNOWN",
+        )
+        self.change(
+            add_to_inventory,
+            str(equipment_asset.pk),
+            item_id=self.item_id,
+            home_location_id=self.station,
+            condition_id=self.good,
+        )
+        before_events = list(
+            PropertyAssetEvent.objects.filter(asset_id=equipment_asset.pk)
+            .order_by("sequence")
+            .values_list("event_type", "place_kind", "snapshot")
+        )
+        before_row = PropertyAsset.objects.get(pk=equipment_asset.pk)
+        before_identity = (
+            before_row.item_id,
+            before_row.home_location_id,
+            before_row.name,
+            before_row.category,
+            before_row.place_kind,
+            before_row.place_vehicle_id,
+            before_row.place_name,
+        )
+        before_triggers = self.trigger_definitions()
+
+        migration = import_module(
+            "cya.inventory.migrations.0015_shared_asset_identity_and_places"
+        )
+        operation = migration.Migration.operations[-1]
+        state = MigrationExecutor(connection).loader.project_state([self.migration])
+        with connection.schema_editor() as schema_editor:
+            with self.assertRaisesRegex(RuntimeError, "non-Inventory asset data"):
+                operation.database_backwards(
+                    "cya_inventory", schema_editor, state, state
+                )
+
+        self.assertEqual(
+            list(
+                PropertyAssetEvent.objects.filter(asset_id=equipment_asset.pk)
+                .order_by("sequence")
+                .values_list("event_type", "place_kind", "snapshot")
+            ),
+            before_events,
+        )
+        after_row = PropertyAsset.objects.get(pk=equipment_asset.pk)
+        self.assertEqual(
+            (
+                after_row.item_id,
+                after_row.home_location_id,
+                after_row.name,
+                after_row.category,
+                after_row.place_kind,
+                after_row.place_vehicle_id,
+                after_row.place_name,
+            ),
+            before_identity,
+        )
+        self.assertEqual(self.trigger_definitions(), before_triggers)
+
+    @requires_module("vehicle_checks")
+    def test_module_link_reverse_refuses_vehicle_places_before_changing_guards_or_keys(self):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+
+        executor = MigrationExecutor(connection)
+        current = ("cya_module_links", "0003_shared_asset_vehicle_places")
+        previous = ("cya_module_links", "0002_maintenance_rule_vehicle")
+        executor.migrate([current])
+
+        vehicle_id = record_vehicle(
+            organization=self.org,
+            user=self.admin,
+            vin="1HGCM82633A004353",
+            display_name="Synthetic reverse guard unit",
+        )
+        asset_id = self.add()
+        self.change(
+            assets.move_asset,
+            asset_id,
+            place_kind="VEHICLE",
+            vehicle_id=vehicle_id,
+        )
+        before_triggers = self.trigger_definitions()
+        with connection.cursor() as cursor:
+            asset_constraints = connection.introspection.get_constraints(cursor, "property_asset")
+            event_constraints = connection.introspection.get_constraints(
+                cursor, "property_asset_event"
+            )
+        self.assertIn("cya_asset_place_vehicle_org_fk", asset_constraints)
+        self.assertIn("cya_asset_evt_vehicle_org_fk", event_constraints)
+
+        with self.assertRaisesRegex(RuntimeError, "names a vehicle"):
+            MigrationExecutor(connection).migrate([previous])
+
+        row = PropertyAsset.objects.get(pk=asset_id)
+        self.assertEqual((row.place_kind, str(row.place_vehicle_id)), ("VEHICLE", vehicle_id))
+        self.assertEqual(
+            PropertyAssetEvent.objects.filter(
+                asset_id=asset_id, place_kind="VEHICLE", place_vehicle_id=vehicle_id
+            ).count(),
+            1,
+        )
+        self.assertEqual(self.trigger_definitions(), before_triggers)
+        with connection.cursor() as cursor:
+            self.assertIn(
+                "cya_asset_place_vehicle_org_fk",
+                connection.introspection.get_constraints(cursor, "property_asset"),
+            )
+            self.assertIn(
+                "cya_asset_evt_vehicle_org_fk",
+                connection.introspection.get_constraints(cursor, "property_asset_event"),
+            )

@@ -6,6 +6,17 @@ from cya.routing.registries import REGISTRIES
 
 
 class EquipmentMaintenanceRegistryTests(SimpleTestCase):
+    def test_asset_workflow_routes_are_registered(self):
+        self.assertEqual(
+            registry.ROUTES,
+            {
+                "equipment-maintenance",
+                "equipment-assets",
+                "equipment-asset-new",
+                "equipment-asset",
+            },
+        )
+
     def test_core_collects_this_registry(self):
         self.assertIs(dict(REGISTRIES)["equipment_maintenance"], registry)
 

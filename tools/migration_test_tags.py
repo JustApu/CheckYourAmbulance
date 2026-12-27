@@ -81,7 +81,7 @@ def scan(root: Path) -> list[str]:
     offenders = []
     for path in test_modules(root):
         for name in untagged_classes(path.read_text(encoding="utf-8")):
-            offenders.append(f"{path.relative_to(root)}::{name}")
+            offenders.append(f"{path.relative_to(root).as_posix()}::{name}")
     return offenders
 
 

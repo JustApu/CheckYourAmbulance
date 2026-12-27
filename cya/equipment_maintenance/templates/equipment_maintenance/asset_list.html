@@ -1,0 +1,20 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p>Equipment identity and current place are shared with Inventory when an asset is added there.</p>
+{% if saved %}<p class="notice success" role="status">The asset was saved.</p>{% endif %}
+{% if can_manage_equipment %}<p><a class="button primary" href="{% url 'equipment-asset-new' %}">Add equipment asset</a></p>{% endif %}
+{% if rows %}
+<div class="table-wrap"><table>
+<caption>Equipment assets</caption>
+<thead><tr><th scope="col">Asset ID</th><th scope="col">Name</th><th scope="col">Serial number</th><th scope="col">Place</th><th scope="col">Status</th>{% if has_custody %}<th scope="col">Inventory custody</th>{% endif %}</tr></thead>
+<tbody>
+{% for row in rows %}<tr>
+<th scope="row"><a href="{% url 'equipment-asset' row.record.id %}">{{ row.record.asset_tag }}</a></th>
+<td>{{ row.record.name }}</td><td>{{ row.record.serial_number|default:"Not recorded" }}</td><td>{{ row.record.place_label }}</td>
+<td>{{ row.status_label }}</td>
+{% if has_custody %}<td>{% if row.custody %}{{ row.custody.custodian|default:"No custodian" }}{% if row.custody.responsible %}. Responsible {{ row.custody.responsible }}{% endif %}{% else %}—{% endif %}</td>{% endif %}
+</tr>{% endfor %}
+</tbody></table></div>
+{% if next_offset is not None %}<p><a href="?offset={{ next_offset }}">Show more assets</a></p>{% endif %}
+{% else %}<p>No equipment assets have been added.</p>{% endif %}
+{% endblock %}

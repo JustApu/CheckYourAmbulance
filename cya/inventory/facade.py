@@ -78,6 +78,135 @@ def may_map_items(user):
     return item_catalog_map.may_map(user)
 
 
+def asset_record_contexts(user, asset_ids):
+    """The EQA-2 identity and EQA-3 place for requested assets, without Inventory fields."""
+    from cya.inventory import shared_assets
+
+    return shared_assets.asset_record_contexts(user, asset_ids)
+
+
+def asset_record_options(user, *, active_only=True, limit=500, offset=0):
+    """Bounded identity/place choices for Equipment maintenance."""
+    from cya.inventory import shared_assets
+
+    return shared_assets.asset_record_options(
+        user, active_only=active_only, limit=limit, offset=offset
+    )
+
+
+def duplicate_asset_serial_in_model(
+    organization_id, *, serial_number, make, model_name, exclude_id=None
+):
+    """EQA-2 duplicate confirmation predicate, scoped to the current agency."""
+    from cya.inventory import shared_assets
+
+    return shared_assets.duplicate_serial_in_model(
+        organization_id,
+        serial_number=serial_number,
+        make=make,
+        model_name=model_name,
+        exclude_id=exclude_id,
+    )
+
+
+def asset_custody_contexts(user, asset_ids):
+    """Custody names only where Inventory property access permits them (EQA-5)."""
+    from cya.inventory import shared_assets
+
+    return shared_assets.asset_custody_contexts(user, asset_ids)
+
+
+def asset_place_history(user, asset_id):
+    from cya.inventory import shared_assets
+
+    return shared_assets.asset_place_history(user, asset_id)
+
+
+def inventory_add_options(user):
+    from cya.inventory import shared_assets
+
+    return shared_assets.inventory_add_options(user)
+
+
+def equipment_place_options(user):
+    from cya.inventory import shared_assets
+
+    return shared_assets.equipment_place_options(user)
+
+
+def create_equipment_asset(*, values, confirm_duplicate=False, **context):
+    from cya.inventory import shared_assets
+
+    return shared_assets.create_equipment_asset(
+        values=values, confirm_duplicate=confirm_duplicate, **context
+    )
+
+
+def update_equipment_asset(
+    *, asset_id, revision, values, confirm_duplicate=False, **context
+):
+    from cya.inventory import shared_assets
+
+    return shared_assets.update_equipment_asset(
+        asset_id=asset_id,
+        revision=revision,
+        values=values,
+        confirm_duplicate=confirm_duplicate,
+        **context,
+    )
+
+
+def move_equipment_asset(
+    *, asset_id, revision, place_kind, location_id=None, vehicle_id=None,
+    place_name=None, note="", **context
+):
+    from cya.inventory import shared_assets
+
+    return shared_assets.move_equipment_asset(
+        asset_id=asset_id,
+        revision=revision,
+        place_kind=place_kind,
+        location_id=location_id,
+        vehicle_id=vehicle_id,
+        place_name=place_name,
+        note=note,
+        **context,
+    )
+
+
+def retire_equipment_asset(*, asset_id, revision, reason, **context):
+    from cya.inventory import shared_assets
+
+    return shared_assets.retire_equipment_asset(
+        asset_id=asset_id, revision=revision, reason=reason, **context
+    )
+
+
+def restore_equipment_asset(*, asset_id, revision, reason="", **context):
+    from cya.inventory import shared_assets
+
+    return shared_assets.restore_equipment_asset(
+        asset_id=asset_id, revision=revision, reason=reason, **context
+    )
+
+
+def add_shared_asset_to_inventory(
+    *, asset_id, revision, item_id, home_location_id, variant_id=None, condition_id=None, **context
+):
+    """Add one shared asset to Inventory using Inventory's property permission (EQA-5)."""
+    from cya.inventory.property import add_to_inventory
+
+    return add_to_inventory(
+        asset_id=asset_id,
+        revision=revision,
+        item_id=item_id,
+        home_location_id=home_location_id,
+        variant_id=variant_id,
+        condition_id=condition_id,
+        **context,
+    )
+
+
 def incident_file_owner(organization_id, incident_file_id):
     """``(lock, expected content hash)`` for an incident file's owner, or None when its row is gone.
 

@@ -607,7 +607,14 @@ def _asset_by_code(org_id, code):
     if not code:
         raise CommandRefused("ASSET_NOT_FOUND")
     for field in ("asset_tag", "barcode", "serial_number"):
-        rows = list(PropertyAsset.objects.filter(organization_id=org_id, **{field: code})[:2])
+        rows = list(
+            PropertyAsset.objects.filter(
+                organization_id=org_id,
+                item__isnull=False,
+                home_location__isnull=False,
+                **{field: code},
+            )[:2]
+        )
         if len(rows) == 1:
             return rows[0]
     raise CommandRefused("ASSET_NOT_FOUND")
@@ -695,7 +702,10 @@ def _plan_finding(org_id, access, actor, row, entry, expected_by, current, seen)
     asset = assignment = None
     if named[0] == "asset_id":
         asset = PropertyAsset.objects.filter(
-            organization_id=org_id, pk=_id(entry["asset_id"], "ASSET_NOT_FOUND")
+            organization_id=org_id,
+            pk=_id(entry["asset_id"], "ASSET_NOT_FOUND"),
+            item__isnull=False,
+            home_location__isnull=False,
         ).first()
         if asset is None:
             raise CommandRefused("ASSET_NOT_FOUND")

@@ -28,6 +28,11 @@ Two apps let each module's tables be built without the other's
 - `cya_stored_files` (`cya/stored_files/`, shared) owns the records both modules use:
   `stored_file`, `stored_file_event` and `photo_purge_outbox`. It depends on core only.
   `cya.deficiencies.models` still exports the three models.
+- `property_asset` and `property_asset_event` remain in Inventory's app and migration graph, and
+  keep the existing property identity and one place history. The `ASSET_RECORDS` shared mark makes
+  that same row available to Inventory and Equipment maintenance without an Inventory subscription.
+  Equipment maintenance uses only the public asset-record hooks and never reads Inventory-only
+  custody, responsibility, cost or home-location fields when Inventory is unavailable.
 - `cya_module_links` (`cya/module_links/`) has no models. It depends on both modules and holds every
   foreign key from one module's table, a shared table or core's maintenance rules to another module's, and the full text
   of the four triggers that read another module's table.
@@ -90,6 +95,7 @@ use it; an agency has the mark while it has at least one of them:
 | `VEHICLE_RECORDS` | Ambulance checks, Vehicle maintenance, Equipment maintenance | `vehicle`, `vehicle_activity_event` |
 | `METER_READINGS` | Ambulance checks, Vehicle maintenance | `odometer_entry`, `engine_hours_entry` and their corrections |
 | `SUPPLIER_DIRECTORY` | Inventory, Vehicle maintenance, Equipment maintenance | `supplier`, `supplier_event` |
+| `ASSET_RECORDS` | Inventory, Equipment maintenance | `property_asset`, `property_asset_event` |
 | `MAINTENANCE` | Vehicle maintenance, Equipment maintenance | the tables of `cya/maintenance/` |
 
 - The module that owns the code still registers the route or action. `SHARED_ROUTES` and

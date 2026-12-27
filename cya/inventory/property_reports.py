@@ -281,7 +281,9 @@ def _assignment_row(ctx, fact, cache):
 def property_rows(ctx, filters):
     """Every asset, with where it is, who has it and who is responsible for it."""
     queryset = PropertyAsset.objects.filter(
-        organization_id=ctx.organization_id, home_location_id__in=_homes(ctx, filters)
+        organization_id=ctx.organization_id,
+        item__isnull=False,
+        home_location_id__in=_homes(ctx, filters),
     )
     items = reports._matching_item_ids(ctx, filters.get("item"))
     if items is not None:
@@ -593,7 +595,9 @@ def search(ctx, text):
     about = _about(ctx, text)
     found = list(
         PropertyAsset.objects.filter(
-            organization_id=ctx.organization_id, home_location_id__in=homes
+            organization_id=ctx.organization_id,
+            item__isnull=False,
+            home_location_id__in=homes,
         )
         .filter(
             about("") | Q(custodian__name__icontains=text) | Q(responsible__name__icontains=text)

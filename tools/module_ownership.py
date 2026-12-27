@@ -74,6 +74,13 @@ MODULE_FULL_USES = {
         "cya/testing/agency_case.py",
         "cya/testing/installed.py",
         "cya/testing/notifications.py",
+        "cya/testing/vehicles.py",
+        "cya/maintenance/access.py",
+        "cya/maintenance/assets.py",
+        "cya/maintenance/bootstrap.py",
+        "cya/maintenance/grants.py",
+        # Inventory's historical migration tests traverse the shared vehicle-place link.
+        "cya/module_links/migrations/0003_shared_asset_vehicle_places.py",
     ),
     "vehicle_checks": (
         "cya/testing/agency.py",
@@ -107,9 +114,12 @@ TOOLING_CONSUMES = (
 # are intentional dependencies of the dispatcher, not core runtime imports.
 FULL_CONSUMES = (
     "cya/conditions/evaluator.py",
+    "cya/operations/vehicles.py",
     "cya/testing/inspections.py",
     "cya/testing/obligations.py",
     "cya/testing/resolution.py",
+    # The full shared-link migration builds its guards from Inventory's frozen migration.
+    "cya/inventory/migrations/0015_shared_asset_identity_and_places.py",
 )
 
 # Runtime imports excused from the registry-or-facade rule (issue #724). The list ended empty and

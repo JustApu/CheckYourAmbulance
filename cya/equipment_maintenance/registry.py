@@ -11,10 +11,13 @@ ROUTES = frozenset(
         "equipment-maintenance-setup",
         "equipment-maintenance-template",
         "equipment-maintenance-template-new",
+        "equipment-assets",
+        "equipment-asset-new",
+        "equipment-asset",
     }
 )
 URL_NAMES = ROUTES
-# Every page is read with GET; a change is refused in both read-only modes by its method.
+# Asset pages are readable in both read-only modes. POST mutations use the normal module grants.
 VIEW_AS_READABLE = ROUTES
 READABLE_WHILE_OFFBOARDING = ROUTES
 APPS = frozenset({"cya.equipment_maintenance"})
