@@ -717,3 +717,11 @@ JOBS = frozenset(
         "send_inventory_digests",
     }
 )
+
+# The supplier directory as both maintenance modules use it (SPEC 19.0.0 MVN-1, issue #809).
+VENDOR_RECORDS = MappingProxyType(
+    {
+        "service_vendors": "cya.inventory.facade.service_vendors",
+        "may_manage": "cya.inventory.facade.may_manage_suppliers",
+    }
+)

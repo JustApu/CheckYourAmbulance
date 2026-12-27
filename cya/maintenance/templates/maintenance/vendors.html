@@ -1,0 +1,18 @@
+{% extends "shell/base.html" %}
+{% block main_class %} class="main-wide"{% endblock %}
+{% block content %}
+{% if vendors %}
+<p>Suppliers that do maintenance work.</p>
+<div class="table-scroll" role="region" aria-label="Service vendors" tabindex="0">
+<table aria-label="Service vendors" data-sortable data-filter-label="Filter this list">
+  <thead><tr><th scope="col">Name</th><th scope="col">Contact person</th><th scope="col">Phone</th><th scope="col">Email</th><th scope="col">Address</th><th scope="col">Website</th></tr></thead>
+  <tbody>
+  {% for vendor in vendors %}
+    <tr><th scope="row">{% if can_manage_suppliers %}<a href="{% url 'inventory-supplier' vendor.id %}">{{ vendor.name }}</a>{% else %}{{ vendor.name }}{% endif %}{% if not vendor.active %} <span class="pill pill-neutral">Inactive</span>{% endif %}</th><td>{{ vendor.contact_person }}</td><td>{{ vendor.phone }}</td><td>{{ vendor.email }}</td><td>{{ vendor.address|linebreaksbr }}</td><td>{{ vendor.website }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}{% include "shell/empty_state.html" with message="No service vendors yet." hint="Someone who manages the supplier directory marks a supplier as a service vendor." %}{% endif %}
+{% if can_manage_suppliers %}<p><a class="button" href="{% url 'inventory-suppliers' %}">Manage suppliers</a></p>{% endif %}
+{% endblock %}

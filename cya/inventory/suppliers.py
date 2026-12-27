@@ -181,6 +181,20 @@ def _plan(supplier_id, apply, values):
     )
 
 
+# What anyone with a maintenance permission may see of a service vendor (MAZ-5). The account number,
+# the notes and prices stay with those who manage the catalog.
+VENDOR_CONTACT = ("name", "contact_person", "email", "phone", "address", "website")
+
+
+def service_vendors(organization_id):
+    """The agency's service vendors by name, those in use first, as plain contact records."""
+    rows = Supplier.objects.filter(organization_id=organization_id, service_vendor=True)
+    return [
+        {**row, "id": str(row["id"])}
+        for row in rows.order_by("-active", "name", "id").values("id", "active", *VENDOR_CONTACT)
+    ]
+
+
 def create_supplier(*, values, **context):
     org_id = context["organization_id"]
     supplier_id = new_id()

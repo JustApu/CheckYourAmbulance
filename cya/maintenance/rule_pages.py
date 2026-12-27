@@ -62,6 +62,7 @@ def module_nav(module, groups, current="", *, top=False):
         pages = [("", "What is due"), ("vehicles", "Vehicles"), ("work-list", "Work")]
     else:
         pages = [("", "Overview"), ("assets", "Assets")]
+    pages.append(("vendors", "Vendors"))
     if rules.GROUP in groups:
         pages.append(("setup", "Templates and warnings"))
     return {

@@ -4,6 +4,7 @@ from django.urls import path
 
 from cya.equipment_maintenance import asset_pages, views
 from cya.maintenance import rule_pages as pages
+from cya.maintenance import vendors
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
 MODULE = {"module": EQUIPMENT_MAINTENANCE}
@@ -11,6 +12,12 @@ SETUP = "equipment-maintenance/setup/"
 
 urlpatterns = [
     path("equipment-maintenance/", views.home, name="equipment-maintenance"),
+    path(
+        "equipment-maintenance/vendors/",
+        vendors.vendor_list,
+        MODULE,
+        name="equipment-maintenance-vendors",
+    ),
     path(SETUP, pages.setup, MODULE, name="equipment-maintenance-setup"),
     path(
         f"{SETUP}templates/new/",
