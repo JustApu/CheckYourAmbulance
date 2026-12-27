@@ -148,7 +148,7 @@ def asset_list(request):
     if response:
         return response
     try:
-        offset = max(0, int(request.GET.get("offset", "0")))
+        offset = min(max(0, int(request.GET.get("offset", "0"))), 1_000_000)
     except ValueError:
         offset = 0
     rows = assets.asset_options(user, active_only=False, limit=PAGE_SIZE + 1, offset=offset)
