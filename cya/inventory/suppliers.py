@@ -195,6 +195,20 @@ def service_vendors(organization_id):
     ]
 
 
+def hold_vendor(organization_id, supplier_id):
+    return (
+        Supplier.objects.select_for_update()
+        .filter(organization_id=organization_id, pk=supplier_id)
+        .values("active", "service_vendor")
+        .first()
+    )
+
+
+def vendor_names(organization_id, supplier_ids):
+    rows = Supplier.objects.filter(organization_id=organization_id, pk__in=supplier_ids)
+    return {str(supplier_id): name for supplier_id, name in rows.values_list("id", "name")}
+
+
 def create_supplier(*, values, **context):
     org_id = context["organization_id"]
     supplier_id = new_id()

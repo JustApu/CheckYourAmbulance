@@ -64,6 +64,20 @@ def service_vendors(organization_id):
     return suppliers.service_vendors(organization_id)
 
 
+def hold_vendor(organization_id, supplier_id):
+    """{active, service_vendor} of a supplier with its row held, or None. In a transaction."""
+    from cya.inventory import suppliers
+
+    return suppliers.hold_vendor(organization_id, supplier_id)
+
+
+def vendor_names(organization_id, supplier_ids):
+    """{id: name} of the suppliers that other modules' records name, active or not."""
+    from cya.inventory import suppliers
+
+    return suppliers.vendor_names(organization_id, supplier_ids)
+
+
 def may_manage_suppliers(user):
     """Whether ``user`` may open the supplier directory and change it (CAT-8)."""
     return effective_access(user=user, permission="catalog").allowed

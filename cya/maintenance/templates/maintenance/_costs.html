@@ -1,0 +1,16 @@
+<div class="table-scroll" role="region" aria-label="{{ label }}" tabindex="0">
+<table aria-label="{{ label }}">
+  <thead><tr><th scope="col">Cost</th><th scope="col">Quantity</th><th scope="col">Cost of one</th><th scope="col">Amount</th></tr></thead>
+  <tbody>
+  {% for part in costs.parts %}<tr><td>{{ part.description }}</td><td>{{ part.quantity }}</td><td>{{ part.unit_cost }}</td><td>{{ part.amount }}</td></tr>{% endfor %}
+  <tr><td>Labor</td><td>{% if costs.labor_hours == "Unknown" %}Unknown{% else %}{{ costs.labor_hours }} hours{% endif %}</td><td></td><td>{{ costs.labor_cost }}</td></tr>
+  <tr><td>Other costs</td><td></td><td></td><td>{{ costs.other }}</td></tr>
+  <tr><td>Tax</td><td></td><td></td><td>{{ costs.tax }}</td></tr>
+  <tr><th scope="row">Total</th><td></td><td></td><td><strong>{{ costs.total }}</strong></td></tr>
+  </tbody>
+</table>
+</div>
+{% if costs.invoice %}<p>Invoice number: {{ costs.invoice }}</p>{% endif %}
+{% if costs.incomplete %}<p>A line has no amount, so the lines cannot be added up.</p>
+{% elif costs.difference %}<p>The lines entered add up to {{ costs.lines }}. The total is {{ costs.difference }} {% if costs.more %}more{% else %}less{% endif %}, and it stays as it was entered.</p>
+{% elif costs.lines and costs.total == "Unknown" %}<p>The lines entered add up to {{ costs.lines }}. No total was entered.</p>{% endif %}

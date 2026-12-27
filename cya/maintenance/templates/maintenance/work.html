@@ -8,10 +8,14 @@
   <dt>Kind of work</dt><dd>{{ kind }}</dd>
   <dt>When it was done</dt><dd>{{ version.performed_at|station_time }}</dd>
   <dt>What was done</dt><dd>{{ version.description|linebreaksbr }}</dd>
-  <dt>Who did it</dt><dd>{{ version.performed_by }}</dd>
+  <dt>Who did it</dt><dd>{{ performer }}</dd>
   {% for row in readings %}<dt>{{ row.label }}</dt><dd>{% if row.text %}{{ row.text }}{% if row.other_time %}, taken {{ row.taken_at|station_time }}{% endif %}. {% else %}The reading was invalidated. {% endif %}<a href="{% url 'vehicle-maintenance-reading' vehicle.pk row.kind row.id %}">{{ row.label }} reading</a></dd>{% empty %}<dt>Readings</dt><dd>None recorded with it</dd>{% endfor %}
   <dt>Rules it completes</dt><dd>{% if voided %}None{% else %}{% for rule in rules %}<a href="{% url 'vehicle-maintenance-rule' rule.id %}">{{ rule.name }}</a>{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}{% endif %}</dd>
 </dl>
+<h2>Costs</h2>
+{% if not may_see_costs %}<p>Costs are not shown to you.</p>
+{% elif costs %}{% if voided %}<p>This record is voided, so its costs do not count.</p>{% endif %}{% include "maintenance/_costs.html" with label="Costs" %}
+{% else %}<p>No costs were entered.</p>{% endif %}
 {% if can_record_work and not voided %}<p><a class="button" href="{% url 'vehicle-maintenance-work-correct' version.work_id %}">Correct</a></p>{% endif %}
 {% if problems or open_problems and can_record_work and not voided %}
 <h2>Problems</h2>
@@ -32,7 +36,7 @@
 <div class="table-scroll" role="region" aria-label="History" tabindex="0">
 <table aria-label="History">
   <thead><tr><th scope="col">Entered</th><th scope="col">What</th><th scope="col">By</th><th scope="col">Details</th><th scope="col">Rules</th></tr></thead>
-  <tbody>{% for entry in history %}<tr><td>{{ entry.version.recorded_at|station_time }}</td><td>{{ entry.event }}{% if entry.version.reason %}: {{ entry.version.reason }}{% endif %}</td><td>{{ entry.who }}</td><td>{{ entry.kind }}, done {{ entry.version.performed_at|station_time }} by {{ entry.version.performed_by }}.<br>{{ entry.version.description|linebreaksbr }}</td><td>{{ entry.rules|join:", "|default:"None" }}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for entry in history %}<tr><td>{{ entry.version.recorded_at|station_time }}</td><td>{{ entry.event }}{% if entry.version.reason %}: {{ entry.version.reason }}{% endif %}</td><td>{{ entry.who }}</td><td>{{ entry.kind }}, done {{ entry.version.performed_at|station_time }} by {{ entry.performer }}.<br>{{ entry.version.description|linebreaksbr }}{% if entry.costs %}<details><summary>Costs in this version</summary>{% include "maintenance/_costs.html" with costs=entry.costs label="Costs in this version" %}</details>{% endif %}</td><td>{{ entry.rules|join:", "|default:"None" }}</td></tr>{% endfor %}</tbody>
 </table>
 </div>
 {% if can_record_work and not voided %}

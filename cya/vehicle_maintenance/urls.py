@@ -3,7 +3,7 @@
 from django.urls import path
 
 from cya.maintenance import rule_pages as pages
-from cya.maintenance import vendors, work_pages
+from cya.maintenance import vendor_pages, work_pages
 from cya.routing.modules import VEHICLE_MAINTENANCE
 from cya.vehicle_maintenance import views
 
@@ -62,7 +62,7 @@ urlpatterns = [
     ),
     path(
         "vehicle-maintenance/vendors/",
-        vendors.vendor_list,
+        vendor_pages.vendor_list,
         MODULE,
         name="vehicle-maintenance-vendors",
     ),

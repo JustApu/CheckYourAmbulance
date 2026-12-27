@@ -273,6 +273,7 @@ class AuditIntegrityTests(TestCase):
             "maintenance_grant",  # issue #806: maintenance permission revisions
             "maintenance_problem_link",  # issue #808
             "maintenance_completion",  # issue #808
+            "maintenance_work_line",  # issue #809
             "maintenance_work_version",  # issue #808
             "maintenance_work",  # issue #808
             "maintenance_rule_version",  # issue #807
@@ -497,6 +498,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "maintenance_grant",
                         "maintenance_problem_link",
                         "maintenance_completion",
+                        "maintenance_work_line",
                         "maintenance_work_version",
                         "maintenance_work",
                         "maintenance_rule_version",
@@ -640,6 +642,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "maintenance_grant",
                     "maintenance_problem_link",
                     "maintenance_completion",
+                    "maintenance_work_line",
                     "maintenance_work_version",
                     "maintenance_work",
                     "maintenance_rule_version",

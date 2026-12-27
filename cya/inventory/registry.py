@@ -722,6 +722,8 @@ JOBS = frozenset(
 VENDOR_RECORDS = MappingProxyType(
     {
         "service_vendors": "cya.inventory.facade.service_vendors",
+        "hold": "cya.inventory.facade.hold_vendor",
+        "names": "cya.inventory.facade.vendor_names",
         "may_manage": "cya.inventory.facade.may_manage_suppliers",
     }
 )

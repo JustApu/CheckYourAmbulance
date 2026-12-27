@@ -1,7 +1,11 @@
 """Reading the work and reading forms, and saying in words why one was refused (issue #808)."""
 
+import re
+from decimal import Decimal
+
 from cya.core import admin_pages
 from cya.maintenance import rule_forms
+from cya.maintenance.costs import AMOUNTS, MAX_PARTS, CostRefused, Part, WorkCosts
 from cya.maintenance.rules import RuleRefused
 from cya.maintenance.vehicles import ReadingRefused
 from cya.maintenance.work import WorkText
@@ -36,12 +40,25 @@ FIELD_ERRORS = {
     "odometer": "Enter the odometer reading as a number with at most one decimal place.",
     "hours": "Enter the engine hours as a number with at most one decimal place.",
     "problem": "Choose a problem of this vehicle.",
+    "part_description": "Name the part, or empty the whole line.",
+    "part_quantity": "Enter the quantity as a number above zero with at most three decimal places.",
+    "part_unit_cost": "Enter the cost of one as a number with at most four decimal places.",
+    "labor_hours": "Enter the hours of labor as a number with at most three decimal places.",
+    "labor_cost": "Enter the cost of labor as a number with at most four decimal places.",
+    "other": "Enter other costs as a number with at most four decimal places.",
+    "tax": "Enter the tax as a number with at most four decimal places.",
+    "total": "Enter the total as a number with at most four decimal places.",
+    "invoice": "Enter the invoice number in at most 200 characters.",
 }
 REFUSALS = {
     "DONE_IN_FUTURE": "The work cannot have been done in the future. Check the date and time.",
     "TAKEN_IN_FUTURE": "The reading cannot be from the future. Check the date and time.",
     "RULE_NOT_FOUND": FIELD_ERRORS["rules"],
     "RULE_ENDED": "One of the chosen rules has ended. Restart it first, or leave it out.",
+    "VENDOR_NOT_FOUND": "Choose the vendor again. This one is no longer a service vendor.",
+    "VENDOR_INACTIVE": "This vendor is no longer in use. Choose another, or enter who did it.",
+    "TWO_PERFORMERS": "Choose a vendor or enter who did it, not both.",
+    "TOO_MANY_PARTS": f"A work record holds at most {MAX_PARTS} part lines.",
     "DRAFT_NOT_FOUND": "This draft is no longer available.",
     "DRAFT_CLOSED": "This draft was already posted or cancelled.",
     "STALE_DRAFT": "Someone else changed this draft. Reload the page to see it, then try again.",
@@ -75,7 +92,7 @@ CONFLICTS = frozenset(
         "WORK_VOIDED",
     }
 )
-INVALID = ("INVALID_WORK", "INVALID_READING", "INVALID_TIME")
+INVALID = ("INVALID_WORK", "INVALID_READING", "INVALID_TIME", "INVALID_COST")
 
 
 def refusal(refused):
@@ -90,6 +107,8 @@ def refusal(refused):
     elif code == "UNIT_MISMATCH":
         unit = rule_forms.DISTANCE_LABELS.get(refused.detail, "its earlier unit")
         words = f"This vehicle's odometer readings are in {unit}. Enter the reading in {unit}."
+    elif getattr(refused, "line", None):
+        words = f"Part line {refused.line}: {FIELD_ERRORS[refused.name]}"
     elif code in INVALID and field in FIELD_ERRORS:
         words = FIELD_ERRORS[field]
     else:
@@ -148,7 +167,123 @@ def read_work(post, *, stored_at=None, kinds=tuple(METERS)):
         performed_by=post.get("performed_by", ""),
         readings=read_readings(post, kinds),
         rule_ids=tuple(post.getlist("rules")),
+        vendor_id=post.get("vendor") or None,
     )
+
+
+# Costs. The form has them only for someone who may see them, and then says so with costs_shown:
+# without it the command keeps what is there.
+
+PART_FIELDS = ("description", "quantity", "unit_cost")
+SPARE_PARTS = 3
+AMOUNT = re.compile(r"\d{1,10}(\.\d+)?|\.\d+", re.ASCII)
+
+
+def _amount(value, field, line=None):
+    value = value.strip()
+    if re.fullmatch(r"[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?", value):
+        value = value.replace(",", "")
+    if not value:
+        return None
+    if not AMOUNT.fullmatch(value):
+        raise CostRefused("INVALID_COST", field, line)
+    return Decimal(value)
+
+
+def _part_rows(post):
+    columns = [post.getlist(f"part_{name}") for name in PART_FIELDS]
+    if len({len(column) for column in columns}) != 1:
+        raise CostRefused("INVALID_REQUEST")
+    return list(zip(*columns, strict=True))
+
+
+def read_costs(post):
+    if post.get("costs_shown") != "1":
+        return None
+    return WorkCosts(
+        parts=tuple(
+            Part(
+                description.strip(),
+                _amount(quantity, "part_quantity", line),
+                _amount(unit_cost, "part_unit_cost", line),
+            )
+            for line, (description, quantity, unit_cost) in enumerate(_part_rows(post), 1)
+        ),
+        labor_hours=_amount(post.get("labor_hours", ""), "labor_hours"),
+        invoice=post.get("invoice", ""),
+        **{name: _amount(post.get(name, ""), name) for name in AMOUNTS},
+    )
+
+
+def _cost_form(parts, values, *, spare):
+    rows = [dict(zip(PART_FIELDS, part, strict=True)) for part in parts]
+    rows += [dict.fromkeys(PART_FIELDS, "")] * spare
+    return {"parts": rows[: MAX_PARTS + SPARE_PARTS], **values}
+
+
+def cost_values(costs):
+    """What the form shows for stored costs."""
+    plain = rule_forms.plain
+    return _cost_form(
+        [(part.description, plain(part.quantity), plain(part.unit_cost)) for part in costs.parts],
+        {
+            "labor_hours": plain(costs.labor_hours),
+            "invoice": costs.invoice,
+            **{name: plain(getattr(costs, name)) for name in AMOUNTS},
+        },
+        spare=SPARE_PARTS,
+    )
+
+
+def posted_costs(post):
+    try:
+        parts = _part_rows(post)
+    except CostRefused:
+        parts = []
+    names = ("labor_hours", "invoice", *AMOUNTS)
+    return _cost_form(
+        parts,
+        {name: post.get(name, "") for name in names},
+        spare=SPARE_PARTS if post.get("do") == "parts" or not parts else 0,
+    )
+
+
+def money(value):
+    """An amount with its cents, and with more places only when it has them."""
+    places = max(2, -value.normalize().as_tuple().exponent)
+    return f"{value:,.{places}f}"
+
+
+def costs_shown(costs):
+    """The costs of a record as a page shows them; None when none were entered."""
+    if not costs:
+        return None
+
+    def known(value):
+        return "Unknown" if value is None else money(value)
+
+    lines, difference = costs.lines_total, costs.difference
+    return {
+        "parts": [
+            {
+                "description": part.description,
+                "quantity": rule_forms.plain(part.quantity) or "Unknown",
+                "unit_cost": known(part.unit_cost),
+                "amount": known(part.amount),
+            }
+            for part in costs.parts
+        ],
+        "labor_hours": rule_forms.plain(costs.labor_hours) or "Unknown",
+        "labor_cost": known(costs.labor_cost),
+        "other": known(costs.other),
+        "tax": known(costs.tax),
+        "total": known(costs.total),
+        "invoice": costs.invoice,
+        "lines": None if lines is None else money(lines),
+        "incomplete": costs.incomplete,
+        "difference": money(abs(difference)) if difference else None,
+        "more": bool(difference) and difference > 0,
+    }
 
 
 # What was confirmed is one reading at one time: changing either asks again.
@@ -186,6 +321,7 @@ WORK_FIELDS = (
     "performed_at",
     "description",
     "performed_by",
+    "vendor",
     "odometer",
     "odometer_unit",
     "hours",
@@ -210,6 +346,7 @@ def form_values(text):
         "performed_at": local_input(text.performed_at),
         "description": text.description,
         "performed_by": text.performed_by,
+        "vendor": text.vendor_id or "",
         "odometer": rule_forms.plain(odometer),
         "odometer_unit": unit,
         "hours": rule_forms.plain(text.readings.get("hours")),

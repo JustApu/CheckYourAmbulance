@@ -34,8 +34,7 @@ FORM = {
 CONFIRM = r'name="(confirm_\w+)" value="([^"]*)"'
 
 
-@override_settings(**real_collaborator_settings())
-class WorkPageTests(ProblemCase):
+class WorkPageCase(ProblemCase):
     def setUp(self):
         super().setUp()
         Organization.objects.filter(pk=self.org.pk).update(station_zone="America/New_York")
@@ -73,6 +72,9 @@ class WorkPageTests(ProblemCase):
     def post_work(self, url, **values):
         return self.post(url, {**FORM, "rules": [self.oil], **values})
 
+
+@override_settings(**real_collaborator_settings())
+class WorkPageTests(WorkPageCase):
     def test_work_is_recorded_and_read(self):
         new = self.url("work-new", self.medic1.pk)
         self.assertContains(

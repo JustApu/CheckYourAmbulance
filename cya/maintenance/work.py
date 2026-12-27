@@ -6,6 +6,10 @@ new version, and the newest one is in effect.
 
 A reading keeps its own history. Correcting when the work was done leaves its reading where it is,
 unless the reading's author replaces it in the same step (MTR-3).
+
+Costs are not part of the text (MCS-2). A command takes them as ``costs``, only from someone with
+the costs group; None keeps what the draft or the earlier version has. The audit says that costs
+changed, never what they are.
 """
 
 from dataclasses import dataclass, field
@@ -16,8 +20,11 @@ from django.utils import timezone
 
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
-from cya.core.audit_commands import CommandRefused, Plan
+from cya.core.audit_commands import CommandDenied, CommandRefused, Plan
 from cya.core.evidence import MAX_TEXT
+from cya.maintenance.access import has_group
+from cya.maintenance.costs import GROUP as COSTS
+from cya.maintenance.costs import NOTHING, as_json, clean_costs, costs_of, from_json, write_lines
 from cya.maintenance.models import (
     MAX_PERFORMER,
     WORK_KINDS,
@@ -38,6 +45,7 @@ from cya.maintenance.readings import (
 )
 from cya.maintenance.rules import RuleRefused, _evidence, _run, _snapshot, _text
 from cya.maintenance.vehicles import ReadingRefused, current_readings, plan_readings
+from cya.maintenance.vendors import hold_vendor
 from cya.routing.modules import VEHICLE_MAINTENANCE
 
 MAX_RULES = 50
@@ -68,6 +76,8 @@ class WorkText:
     # {"odometer": (value, unit), "hours": value}
     readings: dict = field(default_factory=dict)
     rule_ids: tuple[str, ...] = ()
+    # The service vendor that did it, instead of performed_by.
+    vendor_id: str | None = None
 
 
 def _words(value, name, limit, *, required):
@@ -97,13 +107,26 @@ def clean_work(text, *, draft=False):
         rule_ids = tuple(sorted({str(canonical_id(rule_id)) for rule_id in text.rule_ids}))
     except ValueError:
         raise WorkRefused("INVALID_WORK", "rules") from None
+    try:
+        vendor_id = str(canonical_id(text.vendor_id)) if text.vendor_id is not None else None
+    except ValueError:
+        raise WorkRefused("VENDOR_NOT_FOUND", "vendor") from None
+    performed_by = _words(
+        text.performed_by,
+        "performed_by",
+        MAX_PERFORMER,
+        required=not draft and vendor_id is None,
+    )
+    if vendor_id is not None and performed_by:
+        raise WorkRefused("TWO_PERFORMERS", "vendor")
     return WorkText(
         kind=text.kind,
         performed_at=performed_at,
         description=_words(text.description, "description", MAX_TEXT, required=not draft),
-        performed_by=_words(text.performed_by, "performed_by", MAX_PERFORMER, required=not draft),
+        performed_by=performed_by,
         readings=clean_readings(text.readings) if text.readings else {},
         rule_ids=rule_ids,
+        vendor_id=vendor_id,
     )
 
 
@@ -113,6 +136,7 @@ def _values(text):
         "performed_at": text.performed_at.isoformat() if text.performed_at else None,
         "description": text.description,
         "performed_by": text.performed_by,
+        "vendor_id": text.vendor_id,
         "readings": readings_text(text.readings),
         "rules": list(text.rule_ids),
     }
@@ -146,6 +170,26 @@ def _vehicle_rules(organization_id, vehicle_id, rule_ids, *, kept=()):
         raise WorkRefused("RULE_NOT_FOUND", "rules")
     if any(not active[rule_id] and rule_id not in kept for rule_id in rule_ids):
         raise WorkRefused("RULE_ENDED", "rules")
+
+
+def _vendor(organization_id, vendor_id, *, kept=None):
+    """Refuse a vendor out of use, unless the record named it before (MVN-1)."""
+    if vendor_id is None or vendor_id == kept:
+        return
+    vendor = hold_vendor(organization_id, vendor_id)
+    if vendor is None or not vendor["service_vendor"]:
+        raise WorkRefused("VENDOR_NOT_FOUND", "vendor")
+    if not vendor["active"]:
+        raise WorkRefused("VENDOR_INACTIVE", "vendor")
+
+
+def _may_change_costs(actor, costs):
+    if costs is not None and not has_group(actor.user, VEHICLE_MAINTENANCE, COSTS):
+        raise CommandDenied(actor)
+
+
+def _asked(costs):
+    return None if costs is None else as_json(costs)
 
 
 def _past(performed_at, now):
@@ -187,6 +231,7 @@ def draft_text(draft):
         draft.performed_by,
         readings,
         tuple(draft.rule_ids),
+        draft.vendor_id,
     )
 
 
@@ -209,6 +254,7 @@ def _draft_columns(text):
         "performed_at": text.performed_at,
         "description": text.description,
         "performed_by": text.performed_by,
+        "vendor_id": text.vendor_id,
         "odometer": odometer,
         "odometer_unit": unit,
         "hours": text.readings.get("hours", (None,))[0],
@@ -225,11 +271,12 @@ def _write_draft(draft_id, receipt, actor, **changes):
     draft.save()
 
 
-def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, **context):
+def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, costs=None, **context):
     """Save work not posted yet, new or again. It changes no rule, reading or total."""
     organization_id = context["organization_id"]
     vehicle_id = str(canonical_id(vehicle_id))
     text = clean_work(text, draft=True)
+    costs = None if costs is None else clean_costs(costs)
     if draft_id is not None:
         draft_id = str(canonical_id(draft_id))
         _revision(expected_revision)
@@ -237,23 +284,23 @@ def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, **con
         raise WorkRefused("INVALID_WORK")
 
     def prepare(actor):
+        _may_change_costs(actor, costs)
         hold_vehicle(organization_id, vehicle_id)
         _vehicle_rules(organization_id, vehicle_id, text.rule_ids)
-        before = None
+        before, had, kept = None, NOTHING, None
         if draft_id is not None:
-            before = _values(
-                clean_work(
-                    draft_text(
-                        _open_draft(organization_id, draft_id, expected_revision, vehicle_id)
-                    ),
-                    draft=True,
-                )
-            )
+            draft = _open_draft(organization_id, draft_id, expected_revision, vehicle_id)
+            before = _values(clean_work(draft_text(draft), draft=True))
+            had, kept = from_json(draft.costs), draft.vendor_id
+        _vendor(organization_id, text.vendor_id, kept=kept)
         saved_id = draft_id or new_id()
+        columns = _draft_columns(text)
+        if costs is not None:
+            columns["costs"] = as_json(costs) if costs else {}
 
         def apply(receipt, current):
             if draft_id is not None:
-                _write_draft(draft_id, receipt, current, **_draft_columns(text))
+                _write_draft(draft_id, receipt, current, **columns)
                 return
             MaintenanceWorkDraft.objects.create(
                 id=saved_id,
@@ -264,7 +311,7 @@ def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, **con
                 command=receipt,
                 actor_user=current.user,
                 recorded_at=receipt.recorded_at,
-                **_draft_columns(text),
+                **columns,
             )
 
         revision = 1 if draft_id is None else expected_revision + 1
@@ -273,7 +320,12 @@ def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, **con
             apply=apply,
             prior_snapshot=_snapshot(before) if before else None,
             new_snapshot=_snapshot(
-                {"draft_id": saved_id, "vehicle_id": vehicle_id, **_values(text)}
+                {
+                    "draft_id": saved_id,
+                    "vehicle_id": vehicle_id,
+                    "costs_changed": costs is not None and costs != had,
+                    **_values(text),
+                }
             ),
         )
 
@@ -282,6 +334,7 @@ def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, **con
         "draft_id": draft_id,
         "expected_revision": expected_revision,
         "text": _values(text),
+        "costs": _asked(costs),
     }
     return _command(DRAFT_SAVE, request, prepare, context)
 
@@ -330,7 +383,9 @@ def newest_versions(organization_id):
     return MaintenanceWorkVersion.objects.filter(~Exists(newer), organization_id=organization_id)
 
 
-def _write_version(receipt, actor, *, work_id, revision, event, text, reading_ids, reason=None):
+def _write_version(
+    receipt, actor, *, work_id, revision, event, text, costs, reading_ids, reason=None
+):
     version = MaintenanceWorkVersion.objects.create(
         work_id=work_id,
         revision=revision,
@@ -340,6 +395,7 @@ def _write_version(receipt, actor, *, work_id, revision, event, text, reading_id
         performed_at=text.performed_at,
         description=text.description,
         performed_by=text.performed_by,
+        vendor_id=text.vendor_id,
         odometer_reading_id=reading_ids.get("odometer"),
         hours_reading_id=reading_ids.get("hours"),
         **_evidence(receipt, actor),
@@ -348,13 +404,24 @@ def _write_version(receipt, actor, *, work_id, revision, event, text, reading_id
         MaintenanceCompletion.objects.create(
             organization_id=receipt.organization_id, version=version, rule_id=rule_id
         )
+    write_lines(version, costs)
 
 
-def post_work(*, vehicle_id, text, draft_id=None, expected_revision=None, confirm=(), **context):
+def post_work(
+    *,
+    vehicle_id,
+    text,
+    draft_id=None,
+    expected_revision=None,
+    costs=None,
+    confirm=(),
+    **context,
+):
     """Post work with its readings and the rules it completes: all of it, or nothing (MWK-2)."""
     organization_id = context["organization_id"]
     vehicle_id = str(canonical_id(vehicle_id))
     text = clean_work(text)
+    costs = None if costs is None else clean_costs(costs)
     confirm = clean_confirm(confirm)
     if draft_id is not None:
         draft_id = str(canonical_id(draft_id))
@@ -363,12 +430,17 @@ def post_work(*, vehicle_id, text, draft_id=None, expected_revision=None, confir
         raise WorkRefused("INVALID_WORK")
 
     def prepare(actor):
+        _may_change_costs(actor, costs)
         hold_vehicle(organization_id, vehicle_id)
+        posted = NOTHING if costs is None else costs
         if draft_id is not None:
-            _open_draft(organization_id, draft_id, expected_revision, vehicle_id)
+            draft = _open_draft(organization_id, draft_id, expected_revision, vehicle_id)
+            if costs is None:
+                posted = from_json(draft.costs)
         now = timezone.now()
         _past(text.performed_at, now)
         _vehicle_rules(organization_id, vehicle_id, text.rule_ids)
+        _vendor(organization_id, text.vendor_id)
         readings = plan_readings(
             organization_id,
             str(actor.user.pk),
@@ -397,6 +469,7 @@ def post_work(*, vehicle_id, text, draft_id=None, expected_revision=None, confir
                 revision=1,
                 event="POSTED",
                 text=text,
+                costs=posted,
                 reading_ids=readings.entries,
             )
             if draft_id is not None:
@@ -407,6 +480,7 @@ def post_work(*, vehicle_id, text, draft_id=None, expected_revision=None, confir
                     current,
                     state="POSTED",
                     work_id=work_id,
+                    costs=as_json(posted) if posted else {},
                     **_draft_columns(text),
                 )
 
@@ -425,6 +499,7 @@ def post_work(*, vehicle_id, text, draft_id=None, expected_revision=None, confir
                     "draft_id": draft_id,
                     "entries": readings.entries,
                     "confirmed": list(readings.confirmed),
+                    "costs_recorded": bool(posted),
                     **_values(text),
                 }
             ),
@@ -437,6 +512,7 @@ def post_work(*, vehicle_id, text, draft_id=None, expected_revision=None, confir
         "expected_revision": expected_revision,
         "confirm": list(confirm),
         "text": _values(text),
+        "costs": _asked(costs),
     }
     return _command(WORK_POST, request, prepare, context)
 
@@ -480,10 +556,25 @@ def _stored_text(version):
         version.performed_by,
         {},
         rules_of(version),
+        version.vendor_id,
     )
 
 
-def correct_work(*, work_id, expected_revision, text, reason, replace=(), confirm=(), **context):
+def _stored_costs(version):
+    return costs_of(version.organization_id, [version.pk])[str(version.pk)]
+
+
+def correct_work(
+    *,
+    work_id,
+    expected_revision,
+    text,
+    reason,
+    costs=None,
+    replace=(),
+    confirm=(),
+    **context,
+):
     """Post a new version of work in effect, with a reason (MWK-4).
 
     ``text.readings`` adds a reading the work does not have. For a kind named in ``replace`` it
@@ -494,17 +585,21 @@ def correct_work(*, work_id, expected_revision, text, reason, replace=(), confir
     work_id = str(canonical_id(work_id))
     _revision(expected_revision)
     text = clean_work(text)
+    costs = None if costs is None else clean_costs(costs)
     reason = _reason(reason)
     replace, confirm = clean_confirm(replace), clean_confirm(confirm)
     if not set(replace) <= set(text.readings):
         raise ReadingRefused("INVALID_READING", "replace")
 
     def prepare(actor):
+        _may_change_costs(actor, costs)
         version = _hold_work(organization_id, work_id, expected_revision)
+        had = _stored_costs(version)
         now = timezone.now()
         _past(text.performed_at, now)
         vehicle_id, before = version.work.vehicle_id, _stored_text(version)
         _vehicle_rules(organization_id, vehicle_id, text.rule_ids, kept=before.rule_ids)
+        _vendor(organization_id, text.vendor_id, kept=before.vendor_id)
         has = readings_of(organization_id, version)
         for kind in text.readings:
             if (kind in has) != (kind in replace):
@@ -537,6 +632,7 @@ def correct_work(*, work_id, expected_revision, text, reason, replace=(), confir
                 revision=version.revision + 1,
                 event="CORRECTED",
                 text=text,
+                costs=had if costs is None else costs,
                 reading_ids=reading_ids,
                 reason=reason,
             )
@@ -558,6 +654,7 @@ def correct_work(*, work_id, expected_revision, text, reason, replace=(), confir
                     "entries": readings.entries,
                     "replaced": list(replace),
                     "confirmed": list(readings.confirmed),
+                    "costs_changed": costs is not None and costs != had,
                     **_values(text),
                 }
             ),
@@ -571,6 +668,7 @@ def correct_work(*, work_id, expected_revision, text, reason, replace=(), confir
         "replace": list(replace),
         "confirm": list(confirm),
         "text": _values(text),
+        "costs": _asked(costs),
     }
     return _command(WORK_CORRECT, request, prepare, context)
 
@@ -584,7 +682,7 @@ def void_work(*, work_id, expected_revision, reason, **context):
 
     def prepare(actor):
         version = _hold_work(organization_id, work_id, expected_revision)
-        text = _stored_text(version)
+        text, costs = _stored_text(version), _stored_costs(version)
 
         def apply(receipt, current):
             _write_version(
@@ -594,6 +692,7 @@ def void_work(*, work_id, expected_revision, reason, **context):
                 revision=version.revision + 1,
                 event="VOIDED",
                 text=text,
+                costs=costs,
                 reading_ids={kind: getattr(version, f"{kind}_reading_id") for kind in KINDS},
                 reason=reason,
             )

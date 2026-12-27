@@ -4,10 +4,6 @@ The supplier directory is Inventory's. Core reaches it only through the VENDOR_R
 (docs/modules.md), which gives names and contact details, and whether someone may manage the directory.
 """
 
-from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET
-
-from cya.maintenance.rule_pages import _open, _page
 from cya.routing.registries import registered_hooks
 
 
@@ -16,17 +12,17 @@ def service_vendors(organization_id):
     return registered_hooks("VENDOR_RECORDS")["service_vendors"](organization_id)
 
 
-@never_cache
-@require_GET
-def vendor_list(request, module):
-    """For anyone with a permission of the module; the directory itself needs its own (CAT-8)."""
-    user, groups, refused = _open(request, module)
-    if refused:
-        return refused
-    context = {
-        "title": "Service vendors",
-        "top": True,
-        "vendors": service_vendors(str(user.organization_id)),
-        "can_manage_suppliers": registered_hooks("VENDOR_RECORDS")["may_manage"](user),
-    }
-    return _page(request, "vendors", module, groups, context, current="vendors")
+def hold_vendor(organization_id, vendor_id):
+    """{active, service_vendor} of a supplier, its row held, or None. Inside a command."""
+    return registered_hooks("VENDOR_RECORDS")["hold"](organization_id, vendor_id)
+
+
+def vendor_names(organization_id, vendor_ids):
+    """{id: name} for the suppliers that records name, whatever became of them since (MVN-1)."""
+    wanted = {str(vendor_id) for vendor_id in vendor_ids if vendor_id}
+    return registered_hooks("VENDOR_RECORDS")["names"](organization_id, wanted) if wanted else {}
+
+
+def may_manage_suppliers(user):
+    """Whether ``user`` may open the supplier directory and change it (CAT-8)."""
+    return registered_hooks("VENDOR_RECORDS")["may_manage"](user)

@@ -94,7 +94,7 @@ def refuse_reverse_with_recorded_marks(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_inventory", "0014_issuance_entitlement_rules")]
+    dependencies = [("cya_inventory", "0015_shared_asset_identity_and_places")]
 
     operations = [
         migrations.AddField(

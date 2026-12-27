@@ -22,6 +22,11 @@ GRANT_EFFECTS = ("ALLOW", "NONE")
 # As the readings of Ambulance checks, which core does not import; a test compares them.
 READING_DIGITS = 10
 READING_LIMIT = 10_000_000
+# Costs as entered, with the digits Inventory gives a cost (SPEC 19.0.0 MCS-1).
+COST_DIGITS, COST_PLACES = 14, 4
+COST_LIMIT = 10 ** (COST_DIGITS - COST_PLACES)
+QUANTITY_DIGITS, QUANTITY_PLACES = 10, 3
+QUANTITY_LIMIT = 10 ** (QUANTITY_DIGITS - QUANTITY_PLACES)
 
 
 class MaintenanceGrant(models.Model):
@@ -400,8 +405,10 @@ class MaintenanceWorkVersion(_Revision):
     kind = models.CharField(max_length=10)
     performed_at = models.DateTimeField()
     description = models.CharField(max_length=MAX_TEXT)
-    # Who did it, as text. Issue #809 adds service vendors.
-    performed_by = models.CharField(max_length=MAX_PERFORMER)
+    # Who did it: the agency itself, named in text, or a service vendor (MWK-1). The vendor is a
+    # row of the supplier directory: cya_module_links holds the key.
+    performed_by = models.CharField(max_length=MAX_PERFORMER, default="")
+    vendor_id = IdentityIDField(null=True)
     odometer_reading_id = IdentityIDField(null=True)
     hours_reading_id = IdentityIDField(null=True)
 
@@ -427,9 +434,11 @@ class MaintenanceWorkVersion(_Revision):
                 condition=models.Q(performed_at__lte=models.F("recorded_at")),
                 name="maint_work_v_past",
             ),
+            models.CheckConstraint(condition=non_blank("description"), name="maint_work_v_text"),
             models.CheckConstraint(
-                condition=non_blank("description") & non_blank("performed_by"),
-                name="maint_work_v_text",
+                condition=(models.Q(vendor_id__isnull=True) & non_blank("performed_by"))
+                | models.Q(vendor_id__isnull=False, performed_by=""),
+                name="maint_work_v_performer",
             ),
         ]
 
@@ -460,6 +469,73 @@ class MaintenanceCompletion(models.Model):
         return f"MaintenanceCompletion {self.version_id}/{self.rule_id}"
 
 
+class MaintenanceWorkLine(models.Model):
+    """One cost of one version of a work record, or its invoice number (MCS-1).
+
+    What is missing is unknown, not zero. Only the costs group reads these rows (MCS-2).
+    """
+
+    KINDS = ("PART", "LABOR", "OTHER", "TAX", "TOTAL", "INVOICE")
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    version = models.ForeignKey(
+        MaintenanceWorkVersion, on_delete=models.PROTECT, related_name="lines"
+    )
+    position = models.PositiveSmallIntegerField()
+    kind = models.CharField(max_length=7)
+    # The part, or the invoice number.
+    description = models.CharField(max_length=MAX_TEXT, default="")
+    # How many of a part, or the hours of labor.
+    quantity = models.DecimalField(
+        max_digits=QUANTITY_DIGITS, decimal_places=QUANTITY_PLACES, null=True
+    )
+    unit_cost = models.DecimalField(max_digits=COST_DIGITS, decimal_places=COST_PLACES, null=True)
+    amount = models.DecimalField(max_digits=COST_DIGITS, decimal_places=COST_PLACES, null=True)
+
+    class Meta:
+        db_table = "maintenance_work_line"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_work_l_org_id"),
+            models.UniqueConstraint(fields=["version", "position"], name="maint_work_l_position"),
+            models.CheckConstraint(
+                condition=(models.Q(kind="PART", amount__isnull=True) & non_blank("description"))
+                | (
+                    models.Q(kind="LABOR", description="", unit_cost__isnull=True)
+                    & (models.Q(quantity__isnull=False) | models.Q(amount__isnull=False))
+                )
+                | models.Q(
+                    kind__in=("OTHER", "TAX", "TOTAL"),
+                    description="",
+                    quantity__isnull=True,
+                    unit_cost__isnull=True,
+                    amount__isnull=False,
+                )
+                | (
+                    models.Q(
+                        kind="INVOICE",
+                        quantity__isnull=True,
+                        unit_cost__isnull=True,
+                        amount__isnull=True,
+                    )
+                    & non_blank("description")
+                ),
+                name="maint_work_l_kind",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(quantity__isnull=True) | models.Q(quantity__gte=0))
+                & (models.Q(unit_cost__isnull=True) | models.Q(unit_cost__gte=0))
+                & (models.Q(amount__isnull=True) | models.Q(amount__gte=0)),
+                name="maint_work_l_amounts",
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceWorkLine {self.version_id}/{self.position}"
+
+
 class MaintenanceWorkDraft(models.Model):
     """Work not posted yet (MWK-2). It changes nothing, may be incomplete, and is never deleted.
 
@@ -483,6 +559,10 @@ class MaintenanceWorkDraft(models.Model):
     performed_at = models.DateTimeField(null=True)
     description = models.CharField(max_length=MAX_TEXT, default="")
     performed_by = models.CharField(max_length=MAX_PERFORMER, default="")
+    vendor_id = IdentityIDField(null=True)
+    # As costs.as_json() writes them; an empty object when none were entered. Only the costs group
+    # reads or changes them (MCS-2).
+    costs = models.JSONField(default=dict)
     odometer = _usage_field()
     odometer_unit = models.CharField(max_length=2, null=True)  # noqa: DJ001 (no reading)
     hours = _usage_field()
