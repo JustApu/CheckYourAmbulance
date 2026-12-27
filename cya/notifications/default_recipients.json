@@ -227,7 +227,7 @@
       "label": "Vehicle maintenance alert",
       "available": [],
       "default": [],
-      "targets": true,
+      "targets": false,
       "channels": ["EMAIL"],
       "fixed_daily": true,
       "digest_fields": ["vehicle_name", "rule_name", "state"]

@@ -119,7 +119,11 @@ class RequiredModuleMarkTests(SimpleTestCase):
             dict(modules.NOTIFICATION_MODULES),
             {
                 event: (
-                    modules.INVENTORY if event.startswith("inventory.") else modules.VEHICLE_CHECKS
+                    modules.INVENTORY
+                    if event.startswith("inventory.")
+                    else modules.VEHICLE_MAINTENANCE
+                    if event.startswith("maintenance.")
+                    else modules.VEHICLE_CHECKS
                 )
                 for event in defaults()
             },

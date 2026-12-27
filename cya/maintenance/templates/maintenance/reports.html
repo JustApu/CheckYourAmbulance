@@ -1,7 +1,6 @@
 {% extends "shell/base.html" %}
 {% block main_class %} class="main-wide"{% endblock %}
 {% block content %}
-{% include "maintenance/_messages.html" %}
 <p>Reports are filtered views of maintenance records. Costs appear only to users with costs access.</p>
 {% if kinds %}
 <form method="get" action="{% url 'vehicle-maintenance-reports' %}" class="admin-form stock-filters" role="search" aria-label="Filter vehicle maintenance reports">
@@ -11,19 +10,19 @@
     {% if filter.key == "vehicle" %}<select id="filter-vehicle" name="vehicle"><option value="">All vehicles</option>{% for row in vehicle_choices %}<option value="{{ row.id }}"{% if row.selected %} selected{% endif %}>{{ row.name }}</option>{% endfor %}</select>
     {% elif filter.key == "vendor" %}<select id="filter-vendor" name="vendor"><option value="">All service vendors</option>{% for row in vendor_choices %}<option value="{{ row.id }}"{% if row.selected %} selected{% endif %}>{{ row.name }}</option>{% endfor %}</select>
     {% elif filter.key == "state" %}<select id="filter-state" name="state"><option value="">Any state</option><option value="overdue"{% if filter.value == "overdue" %} selected{% endif %}>Overdue</option><option value="due_soon"{% if filter.value == "due_soon" %} selected{% endif %}>Due soon</option><option value="unknown"{% if filter.value == "unknown" %} selected{% endif %}>Unknown</option><option value="not_due"{% if filter.value == "not_due" %} selected{% endif %}>Not due</option>{% if kind == "rules" %}<option value="ended"{% if filter.value == "ended" %} selected{% endif %}>Ended</option>{% endif %}</select>
-    {% else %}<input id="filter-{{ filter.key }}" name="{{ filter.key }}" type="date" value="{{ filter.value }}">{% endif %}
+    {% else %}<input id="filter-{{ filter.key }}" name="{{ filter.key }}" type="date" value="{{ filter.value }}"{% if filter.key in invalid_fields %} aria-invalid="true" aria-describedby="report-date-range-error"{% endif %}>{% endif %}
   </p>
   {% endfor %}
+  {% if invalid_fields %}<p class="field-error banner banner-error" id="report-date-range-error" role="alert">{{ error }}</p>{% elif error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}
   <p class="stock-filter-actions"><button class="button primary" type="submit" name="run" value="1">Run report</button></p>
 </form>
-{% if error %}<p class="banner error" role="alert">{{ error }}</p>{% endif %}
 {% if result %}
 <p role="status">{{ result.total }} row{{ result.total|pluralize }}.{% if result.kind == "costs" %} {{ result.unknown_costs }} record{{ result.unknown_costs|pluralize }} {% if result.unknown_costs == 1 %}has{% else %}have{% endif %} an unknown cost.{% endif %}</p>
 <p><a class="button" href="{% url 'vehicle-maintenance-report-export' %}?{{ export_csv_query }}">Export CSV</a> <a class="button" href="{% url 'vehicle-maintenance-report-export' %}?{{ export_xlsx_query }}">Export Excel</a></p>
 {% if result.rows %}
-<div class="table-scroll" role="region" aria-label="{{ label }} report" tabindex="0"><table><caption>{{ label }}</caption><thead><tr>{% for key, heading in result.columns %}<th scope="col">{{ heading }}</th>{% endfor %}</tr></thead><tbody>{% for row in display_rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+<div class="table-scroll" role="region" aria-label="{{ label }} report" tabindex="0"><table><caption>{{ label }}</caption><thead><tr>{% for key, heading in result.columns %}<th scope="col">{{ heading }}</th>{% endfor %}</tr></thead><tbody>{% for row in display_rows %}<tr>{% for cell in row %}<td{% if cell.nowrap %} class="maintenance-date"{% endif %}>{{ cell.value }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
 {% else %}<p>No records match these filters.</p>{% endif %}
-{% if summaries %}<h2>Totals by subject, vendor and period</h2><div class="table-scroll" role="region" aria-label="Cost totals" tabindex="0"><table><caption>Cost totals, unknown costs excluded from known totals</caption><thead><tr><th scope="col">Group</th><th scope="col">Name</th><th scope="col">Known total</th><th scope="col">Records</th><th scope="col">Unknown costs</th></tr></thead><tbody>{% for row in summaries %}<tr><td>{{ row.group|title }}</td><td>{{ row.name }}</td><td>{{ row.known_total }}</td><td>{{ row.records }}</td><td>{{ row.unknown }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if summaries %}<h2>Totals by vehicle, done by and period</h2><div class="table-scroll" role="region" aria-label="Cost totals" tabindex="0"><table><caption>Cost totals, unknown costs excluded from known totals</caption><thead><tr><th scope="col">Group</th><th scope="col">Name</th><th scope="col">Known total</th><th scope="col">Records</th><th scope="col">Unknown costs</th></tr></thead><tbody>{% for row in summaries %}<tr><td>{{ row.group_label }}</td><td>{{ row.name }}</td><td>{{ row.known_total_label }}</td><td>{{ row.records }}</td><td>{{ row.unknown }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
 {% endif %}
 {% else %}<p>Reports are not available.</p>{% endif %}
 {% endblock %}

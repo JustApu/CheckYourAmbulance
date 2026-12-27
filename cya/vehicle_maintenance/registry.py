@@ -43,10 +43,16 @@ ROUTES = PAGES | FILE | POSTED
 URL_NAMES = ROUTES
 NOTIFICATION_EVENTS = frozenset({"maintenance.vehicle_rule_due"})
 # Every page is read with GET; a change is refused in both read-only modes by its method.
+NOTIFICATION_VISIBILITY = {"vehicle_maintenance": "cya.vehicle_maintenance.facade.still_visible"}
+NOTIFICATION_VISIBILITY_BATCH = {
+    "vehicle_maintenance": "cya.vehicle_maintenance.facade.still_visible_many"
+}
+HOME_PANELS = {"vehicle_maintenance_attention": "cya.vehicle_maintenance.facade.home_attention"}
+JOBS = frozenset({"notify_maintenance_due_alerts"})
 # Export executes an audited command even though the response is a file, so it is excluded from
 # both read-only routes. The report page remains readable in both modes.
-_READ_ONLY_ROUTES = ROUTES - {"vehicle-maintenance-report-export"}
-VIEW_AS_READABLE = _READ_ONLY_ROUTES
-READABLE_WHILE_OFFBOARDING = _READ_ONLY_ROUTES | FILE
+_READ_ONLY_PAGES = PAGES - {"vehicle-maintenance-report-export"}
+VIEW_AS_READABLE = _READ_ONLY_PAGES
+READABLE_WHILE_OFFBOARDING = _READ_ONLY_PAGES | FILE
 APPS = frozenset({"cya.vehicle_maintenance"})
 URLCONFS = (("", "cya.vehicle_maintenance.urls"),)

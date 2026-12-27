@@ -164,9 +164,7 @@ def enqueue(
     if "EMAIL" in channels:
         if recipient_rules.fixed_daily(event_type):
             zone = ZoneInfo(Organization.objects.get(pk=organization_id).station_zone)
-            held = {
-                user.pk: fixed_daily_due(receipt.recorded_at, zone) for user in recipients
-            }
+            held = {user.pk: fixed_daily_due(receipt.recorded_at, zone) for user in recipients}
         else:
             frequencies = _digest_frequencies(
                 organization_id, event_type, [u.pk for u in recipients]

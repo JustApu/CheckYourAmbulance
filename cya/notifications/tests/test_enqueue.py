@@ -1,7 +1,7 @@
 """Enqueue: atomic with the causing command, de-duplicated, mandatory over optional."""
 
-from unittest import mock
 from datetime import UTC, datetime
+from unittest import mock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -86,7 +86,7 @@ class EnqueueTests(NotificationCase):
 
     def test_fixed_daily_event_ignores_frequency_and_uses_only_email(self):
         event = "maintenance.vehicle_rule_due"
-        with test_agency_modules({VEHICLE_MAINTENANCE}):
+        with test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)):
             NotificationPref.objects.create(
                 organization=self.org,
                 user=self.crew,
@@ -118,8 +118,8 @@ class EnqueueTests(NotificationCase):
         zone = ZoneInfo(self.org.station_zone)
         after_seven = datetime(2026, 12, 27, 15, 0, tzinfo=UTC)
         with (
-            test_agency_modules({VEHICLE_MAINTENANCE}),
-            mock.patch("cya.core.audit_commands.timezone.now", return_value=after_seven),
+            test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)),
+            mock.patch("django.utils.timezone.now", return_value=after_seven),
         ):
             _source, rows = self.emit(
                 event_type=event,
@@ -134,7 +134,7 @@ class EnqueueTests(NotificationCase):
 
     def test_email_only_event_rejects_an_in_app_outbox_row(self):
         with (
-            test_agency_modules({VEHICLE_MAINTENANCE}),
+            test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)),
             self.assertRaises(NotificationError) as caught,
         ):
             self.emit(
@@ -146,7 +146,7 @@ class EnqueueTests(NotificationCase):
         self.assertFalse(NotificationOutbox.objects.exists())
 
     def test_fixed_daily_digest_includes_only_declared_maintenance_details_and_link(self):
-        with test_agency_modules({VEHICLE_MAINTENANCE}):
+        with test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)):
             _source, rows = self.emit(
                 event_type="maintenance.vehicle_rule_due",
                 channels=("EMAIL",),
@@ -255,7 +255,7 @@ class PreferenceTests(NotificationCase):
 
     def test_email_only_event_rejects_an_in_app_mandatory_policy_or_preference(self):
         event = "maintenance.vehicle_rule_due"
-        with test_agency_modules({VEHICLE_MAINTENANCE}):
+        with test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)):
             with self.assertRaises(NotificationError) as policy_error:
                 self.policy(True, channel="IN_APP", event=event)
             with self.assertRaises(NotificationError) as pref_error:

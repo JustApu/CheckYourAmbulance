@@ -2687,9 +2687,10 @@ synthetic data and release `036d45c`. The installed files are in
    units (the obligations unit names the organization) and `systemctl enable --now` both
    timers. A oneshot service never runs twice at once, so a late timer does not overlap.
 
-   The notification jobs are three more pairs, installed the same way. Each runs as `cya`
-   with `runtime.env`, the same sandboxing and a 5-minute start timeout; a failed run is
-   in the journal and the next tick runs again.
+   The notification jobs are six more pairs, installed the same way. Each runs as `cya`
+   with `runtime.env` and the unit's sandboxing; the maintenance alert pass has a 30-minute
+   start timeout and the other notification passes use 5 minutes. A failed run is in the
+   journal and the next tick runs again.
 
    | Unit | Runs | Every |
    |---|---|---|
@@ -2697,13 +2698,15 @@ synthetic data and release `036d45c`. The installed files are in
    | `cya-notify-check-due` | `notify_check_due --limit 50`; skipped while the release lacks the command | 5 minutes |
    | `cya-notify-expiration-warnings` | `notify_expiration_warnings --limit 50`; skipped while the release lacks the command | hour |
    | `cya-notify-delivery` | `deliver_notifications --limit 50` | minute |
+   | `cya-notify-maintenance-alerts` | `notify_maintenance_due_alerts`; skipped for agencies without Vehicle maintenance | daily |
+   | `cya-notify-inventory-digests` | `send_inventory_digests --limit 50`; shared across installed modules | hour |
 
    ```sh
    install -m 0644 cya-notify-*.service cya-notify-*.timer /etc/systemd/system/
    systemctl daemon-reload
-   systemctl start cya-notify-overdue.service cya-notify-check-due.service cya-notify-expiration-warnings.service   # one pass each now
-   systemctl status cya-notify-overdue.service cya-notify-check-due.service cya-notify-expiration-warnings.service
-   systemctl enable --now cya-notify-overdue.timer cya-notify-check-due.timer cya-notify-expiration-warnings.timer
+   systemctl start cya-notify-overdue.service cya-notify-check-due.service cya-notify-expiration-warnings.service cya-notify-maintenance-alerts.service cya-notify-inventory-digests.service   # one pass each now
+   systemctl status cya-notify-overdue.service cya-notify-check-due.service cya-notify-expiration-warnings.service cya-notify-maintenance-alerts.service cya-notify-inventory-digests.service
+   systemctl enable --now cya-notify-overdue.timer cya-notify-check-due.timer cya-notify-expiration-warnings.timer cya-notify-maintenance-alerts.timer cya-notify-inventory-digests.timer
    ```
 
    The kit and cabinet audit job (issue #608) is one more pair, installed the same way, with a

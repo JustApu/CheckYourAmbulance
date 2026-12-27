@@ -77,8 +77,8 @@ class DefaultsTests(NotificationCase):
         self.assertEqual(recipients.available_channels(event), ("EMAIL",))
         self.assertTrue(recipients.fixed_daily(event))
         self.assertFalse(recipients.digestible(event))
-        self.assertTrue(recipients.accepts_targets(event))
-        with test_agency_modules({VEHICLE_MAINTENANCE}):
+        self.assertFalse(recipients.accepts_targets(event))
+        with test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)):
             settings = [row for row in views._rows(self.crew) if row["event_type"] == event]
         self.assertEqual([row["channel"] for row in settings], ["EMAIL"])
         self.assertFalse(settings[0]["digestible"])

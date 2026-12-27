@@ -1,5 +1,5 @@
 [Unit]
-Description=Check Your Ambulance: send due daily and weekly inventory notification digests (runtime role)
+Description=Check Your Ambulance: send due daily and weekly notification digests (runtime role)
 After=mariadb.service
 # The command arrives with issue #602. On an older release the run is skipped, not failed, so
 # this unit can be installed before that release is deployed.

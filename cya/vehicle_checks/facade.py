@@ -243,6 +243,8 @@ class LatestReading(NamedTuple):
     value: object
     unit: str
     at: object
+    performed_at: object = None
+    recorded_at: object = None
 
 
 def vehicle_latest_readings(organization_id, vehicle_ids):
@@ -253,9 +255,13 @@ def vehicle_latest_readings(organization_id, vehicle_ids):
     ids = [str(value) for value in vehicle_ids]
     found = {vehicle_id: {} for vehicle_id in ids}
     for vehicle_id, row in latest_readings(OdometerEntry, organization_id, ids).items():
-        found[vehicle_id]["odometer"] = LatestReading(row.value, row.unit, row.seq_at)
+        found[vehicle_id]["odometer"] = LatestReading(
+            row.value, row.unit, row.seq_at, row.performed_at, row.recorded_at
+        )
     for vehicle_id, row in latest_readings(EngineHoursEntry, organization_id, ids).items():
-        found[vehicle_id]["hours"] = LatestReading(row.value, "engine_hours", row.seq_at)
+        found[vehicle_id]["hours"] = LatestReading(
+            row.value, "engine_hours", row.seq_at, row.performed_at, row.recorded_at
+        )
     return found
 
 
@@ -263,6 +269,12 @@ def vehicle_readings_history(*args, **options):
     from cya.odometer.history import readings_history
 
     return readings_history(*args, **options)
+
+
+def vehicle_reading_changes_after(organization_id, vehicle_ids, instant, *, kind=None):
+    from cya.odometer.history import changed_vehicles_after
+
+    return changed_vehicles_after(organization_id, vehicle_ids, instant, kind=kind)
 
 
 class VehicleProblem(NamedTuple):

@@ -12,9 +12,15 @@ from django.test import SimpleTestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from cya.authorization.backend import AuthorizationUnavailable
 from cya.checklists.models import Vehicle
 from cya.inspections.tests.test_crew_ui import CrewUiCase
-from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+from cya.routing.modules import (
+    INVENTORY,
+    VEHICLE_CHECKS,
+    VEHICLE_MAINTENANCE,
+    test_agency_modules,
+)
 from cya.routing.registries import registered_hooks
 from cya.shell import home, navigation
 from cya.testing.installed import requires_module
@@ -320,6 +326,7 @@ class HomePanelHookTests(CrewUiCase):
         "vehicle_choices",
         "zone_of",
         "message_for",
+        "vehicle_maintenance_attention",
     }
 
     def test_every_panel_is_registered_and_callable(self):
@@ -338,7 +345,10 @@ class HomePanelHookTests(CrewUiCase):
         panel.assert_not_called()
         self.assertFalse(context["vehicle_checks"])
         self.assertTrue(context["inventory"])
-        self.assertEqual(set(context), {"greeting", "vehicle_checks", "inventory", "maintenance"})
+        self.assertEqual(
+            set(context),
+            {"greeting", "vehicle_checks", "inventory", "maintenance", "maintenance_attention"},
+        )
 
     def test_a_custom_inventory_role_calls_no_panel(self):
         with (
@@ -351,7 +361,68 @@ class HomePanelHookTests(CrewUiCase):
             context = home.build(self.user)
         panel.assert_not_called()
         self.assertFalse(context["vehicle_checks"])
-        self.assertEqual(set(context), {"greeting", "vehicle_checks", "inventory", "maintenance"})
+        self.assertEqual(
+            set(context),
+            {"greeting", "vehicle_checks", "inventory", "maintenance", "maintenance_attention"},
+        )
+
+    @requires_module("vehicle_maintenance")
+    def test_custom_maintenance_role_sees_attention_without_vehicle_checks(self):
+        tab = next(tab for tab in navigation.MAINTENANCE_TABS if tab.key == VEHICLE_MAINTENANCE)
+        attention = {
+            "key": VEHICLE_MAINTENANCE,
+            "title": "Vehicle maintenance",
+            "url_name": "vehicle-maintenance",
+            "rows": [
+                {
+                    "rule": "Oil and filter",
+                    "vehicle": "Medic 1",
+                    "state": "Overdue",
+                    "due_on": "2026-07-31",
+                    "url": "/vehicle-maintenance/rules/00000000-0000-4000-8000-000000000001/",
+                }
+            ],
+            "total": 1,
+        }
+        now = datetime(2026, 8, 1, tzinfo=ZoneInfo("UTC"))
+        with (
+            test_agency_modules({VEHICLE_MAINTENANCE}),
+            mock.patch.object(navigation, "roles_for", return_value=frozenset()),
+            mock.patch.object(navigation, "has_custom_inventory_role", return_value=True),
+            mock.patch.object(navigation, "maintenance_tabs", return_value=[tab]),
+            mock.patch.object(home, "panel", return_value=lambda _user, _now: attention) as reader,
+        ):
+            context = home.build(self.user, now=now)
+            html = render_to_string("shell/home.html", {"home": context})
+
+        self.assertFalse(context["vehicle_checks"])
+        self.assertEqual(context["maintenance_attention"], [attention])
+        reader.assert_called_once_with("vehicle_maintenance_attention")
+        self.assertIn("Vehicle maintenance needs attention", html)
+        self.assertIn("Oil and filter", html)
+        self.assertIn("Overdue", html)
+        self.assertNotIn(">Due today</h2>", html)
+
+    @requires_module("vehicle_maintenance")
+    def test_maintenance_attention_shows_unavailable_when_authorization_is_unavailable(self):
+        tab = next(tab for tab in navigation.MAINTENANCE_TABS if tab.key == VEHICLE_MAINTENANCE)
+
+        def unavailable(_user, _now):
+            raise AuthorizationUnavailable("synthetic authorization outage")
+
+        with (
+            test_agency_modules({VEHICLE_MAINTENANCE}),
+            mock.patch.object(navigation, "roles_for", return_value=frozenset()),
+            mock.patch.object(navigation, "has_custom_inventory_role", return_value=True),
+            mock.patch.object(navigation, "maintenance_tabs", return_value=[tab]),
+            mock.patch.object(home, "panel", return_value=unavailable),
+        ):
+            context = home.build(self.user, now=datetime(2026, 8, 1, tzinfo=ZoneInfo("UTC")))
+            html = render_to_string("shell/home.html", {"home": context})
+
+        self.assertTrue(context["maintenance_attention"][0].unavailable)
+        self.assertEqual(context["maintenance_attention"][0].title, tab.title)
+        self.assertIn("Vehicle maintenance due information is unavailable", html)
 
     @requires_module("inventory")
     def test_the_home_page_of_an_inventory_only_agency_reads_only_the_crew_message(self):

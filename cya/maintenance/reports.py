@@ -22,16 +22,19 @@ from cya.maintenance import costs as work_costs
 from cya.maintenance import rule_forms, work_forms
 from cya.maintenance.access import has_group
 from cya.maintenance.costs import GROUP as COSTS_GROUP
-from cya.maintenance.due_list import current_versions, due_items, vehicle_items
+from cya.maintenance.due_list import current_versions, due_items, rule_items
 from cya.maintenance.models import MaintenanceWorkVersion
+from cya.maintenance.subjects import VEHICLE_SCOPE, SubjectScope  # noqa: F401
 from cya.maintenance.vehicles import vehicles
-from cya.routing.modules import VEHICLE_MAINTENANCE, module_is_subscribed
+from cya.routing.modules import module_is_subscribed
 from cya.shell.templatetags.station_time import station_strftime
 
 MAX_SOURCE_ROWS = 20_000
 MAX_REPORT_ROWS = 5_000
 
 REPORTS = ("due", "rules", "work", "costs")
+DATE_RANGE_REVERSED = "DATE_RANGE_REVERSED"
+SUMMARY_GROUP_LABELS = {"subject": "Vehicle", "performer": "Done by", "period": "Period"}
 LABELS = {
     "due": "What is due",
     "rules": "Rules",
@@ -60,6 +63,7 @@ class ReportAccessDenied(ReportError):
 
 @dataclass(frozen=True)
 class ReportResult:
+    scope: SubjectScope
     kind: str
     filters: dict
     columns: tuple[tuple[str, str], ...]
@@ -100,7 +104,7 @@ _COLUMNS = {
     "costs": (
         ("vehicle", "Vehicle"),
         ("performed_at", "Performed"),
-        ("vendor", "Vendor"),
+        ("vendor", "Done by"),
         ("description", "Work"),
         ("total", "Total"),
         ("cost_status", "Cost status"),
@@ -142,16 +146,16 @@ def _filters(kind, values):
                 raise ReportError("INVALID_FILTER")
         cleaned[key] = value
     if cleaned.get("from") and cleaned.get("to") and cleaned["from"] > cleaned["to"]:
-        raise ReportError("INVALID_FILTER")
+        raise ReportError(DATE_RANGE_REVERSED)
     return cleaned
 
 
-def available_reports(user):
-    if not module_is_subscribed(VEHICLE_MAINTENANCE) or not has_group(
-        user, VEHICLE_MAINTENANCE, "view"
-    ):
+def available_reports(user, scope):
+    if not isinstance(scope, SubjectScope):
+        raise TypeError("reports require an explicit maintenance subject scope")
+    if not module_is_subscribed(scope.module) or not has_group(user, scope.module, "view"):
         return ()
-    return REPORTS if has_group(user, VEHICLE_MAINTENANCE, COSTS_GROUP) else REPORTS[:-1]
+    return REPORTS if has_group(user, scope.module, COSTS_GROUP) else REPORTS[:-1]
 
 
 def _current_work(organization_id):
@@ -170,16 +174,11 @@ def _current_work(organization_id):
 
 
 def _vehicle_names(organization_id, wanted=None):
-    return {
-        str(row.pk): row.display_name
-        for row in vehicles(organization_id, wanted)
-    }
+    return {str(row.pk): row.display_name for row in vehicles(organization_id, wanted)}
 
 
-def _due_rows(organization, filters):
-    if filters.get("vehicle") and not vehicles(
-        str(organization.pk), {filters["vehicle"]}
-    ):
+def _due_rows(organization, scope, filters):
+    if filters.get("vehicle") and not vehicles(str(organization.pk), {filters["vehicle"]}):
         raise ReportError("INVALID_FILTER")
     versions = current_versions(str(organization.pk)).filter(active=True)
     if filters.get("vehicle"):
@@ -201,19 +200,18 @@ def _due_rows(organization, filters):
     ]
 
 
-def _rule_rows(organization, filters):
-    if filters.get("vehicle") and not vehicles(
-        str(organization.pk), {filters["vehicle"]}
-    ):
+def _rule_rows(organization, scope, filters):
+    if filters.get("vehicle") and not vehicles(str(organization.pk), {filters["vehicle"]}):
         raise ReportError("INVALID_FILTER")
     versions = current_versions(str(organization.pk))
     if filters.get("vehicle"):
         versions = versions.filter(rule__vehicle_id=filters["vehicle"])
     if versions.count() > MAX_SOURCE_ROWS:
         raise ReportTooLarge("Narrow the filters and try again.")
-    items = []
-    for vehicle_id in versions.values_list("rule__vehicle_id", flat=True).distinct():
-        items.extend(vehicle_items(organization, vehicle_id))
+    items = rule_items(
+        organization,
+        vehicle_ids={filters["vehicle"]} if filters.get("vehicle") else None,
+    )
     items.sort(
         key=lambda item: (item.vehicle.display_name.casefold(), item.version.name.casefold())
     )
@@ -233,7 +231,7 @@ def _rule_rows(organization, filters):
     ]
 
 
-def _work_records(user, filters, *, current_only):
+def _work_records(user, scope, filters, *, current_only):
     organization_id = str(user.organization_id)
     wanted = {filters["vehicle"]} if filters.get("vehicle") else None
     names = _vehicle_names(organization_id, wanted)
@@ -269,19 +267,21 @@ def _work_records(user, filters, *, current_only):
     return versions, names
 
 
-def run_report(user, kind, filters=None):
+def run_report(user, scope, kind, filters=None):
+    if not isinstance(scope, SubjectScope):
+        raise TypeError("reports require an explicit maintenance subject scope")
     if kind not in REPORTS:
         raise ReportError("UNKNOWN_REPORT")
-    if kind not in available_reports(user):
+    if kind not in available_reports(user, scope):
         raise ReportAccessDenied("REPORT_NOT_AVAILABLE")
-    filters = _filters(kind, filters or {})
+    filters = _filters(kind, {} if filters is None else filters)
     if kind == "due":
-        rows = _due_rows(user.organization, filters)
+        rows = _due_rows(user.organization, scope, filters)
     elif kind == "rules":
-        rows = _rule_rows(user.organization, filters)
+        rows = _rule_rows(user.organization, scope, filters)
     else:
         current_only = kind == "costs"
-        versions, names = _work_records(user, filters, current_only=current_only)
+        versions, names = _work_records(user, scope, filters, current_only=current_only)
         zone = ZoneInfo(user.organization.station_zone)
         vendor_names = {}
         if any(version.vendor_id for version in versions):
@@ -299,9 +299,7 @@ def run_report(user, kind, filters=None):
             )
         rows = []
         unknown = 0
-        summaries = defaultdict(
-            lambda: {"known_total": Decimal("0"), "unknown": 0, "records": 0}
-        )
+        summaries = defaultdict(lambda: {"known_total": Decimal("0"), "unknown": 0, "records": 0})
         for version in versions:
             vehicle_name = names.get(str(version.work.vehicle_id))
             if vehicle_name is None:
@@ -333,7 +331,7 @@ def run_report(user, kind, filters=None):
                 period = performed_at.strftime("%Y-%m")
                 groups = (
                     ("subject", vehicle_name),
-                    ("vendor", row["performed_by"] or "No vendor"),
+                    ("performer", row["performed_by"] or "Not recorded"),
                     ("period", period),
                 )
                 for key in groups:
@@ -364,10 +362,12 @@ def run_report(user, kind, filters=None):
             }
             for (group, name), values in sorted(summaries.items())
         )
-        return ReportResult(kind, filters, _COLUMNS[kind], tuple(rows), len(rows), unknown, grouped)
+        return ReportResult(
+            scope, kind, filters, _COLUMNS[kind], tuple(rows), len(rows), unknown, grouped
+        )
     if len(rows) > MAX_REPORT_ROWS:
         raise ReportTooLarge("Narrow the filters and try again.")
-    return ReportResult(kind, filters, _COLUMNS[kind], tuple(rows), len(rows))
+    return ReportResult(scope, kind, filters, _COLUMNS[kind], tuple(rows), len(rows))
 
 
 def render_csv(result):
@@ -376,17 +376,17 @@ def render_csv(result):
     keys = [key for key, _label in result.columns]
     writer.writerow([label for _key, label in result.columns])
     for row in result.rows:
-        writer.writerow([neutralize(str(row.get(key, ""))) for key in keys])
+        writer.writerow([_csv_cell(result.kind, key, row.get(key)) for key in keys])
     if result.summaries:
         writer.writerow([])
-        writer.writerow(["Totals by subject, vendor and period"])
+        writer.writerow(["Totals by vehicle, done by and period"])
         writer.writerow(["Group", "Name", "Known total", "Records", "Unknown costs"])
         for row in result.summaries:
             writer.writerow(
                 [
-                    row["group"],
+                    SUMMARY_GROUP_LABELS.get(row["group"], row["group"]),
                     neutralize(str(row["name"])),
-                    row["known_total"],
+                    neutralize(_plain_money(row["known_total"])),
                     row["records"],
                     row["unknown"],
                 ]
@@ -405,18 +405,20 @@ def render_xlsx(result):
         values = []
         for key in keys:
             value = row.get(key, "")
+            if result.kind == "costs" and key == "total" and value is None:
+                value = ""
             values.append(
                 value if isinstance(value, (int, float, Decimal)) else neutralize(str(value))
             )
         sheet.append(values)
     if result.summaries:
         sheet.append([])
-        sheet.append(["Totals by subject, vendor and period"])
+        sheet.append(["Totals by vehicle, done by and period"])
         sheet.append(["Group", "Name", "Known total", "Records", "Unknown costs"])
         for row in result.summaries:
             sheet.append(
                 [
-                    row["group"],
+                    SUMMARY_GROUP_LABELS.get(row["group"], row["group"]),
                     neutralize(str(row["name"])),
                     row["known_total"],
                     row["records"],
@@ -441,6 +443,19 @@ def _datetime_label(value):
     return station_strftime(value, "%Y-%m-%d %H:%M")
 
 
+def _plain_money(value):
+    places = max(2, -value.normalize().as_tuple().exponent)
+    return f"{value:.{places}f}"
+
+
+def _csv_cell(kind, key, value):
+    if value is None:
+        return ""
+    if kind == "costs" and key == "total" and isinstance(value, Decimal):
+        return neutralize(_plain_money(value))
+    return neutralize(str(value))
+
+
 def _due_basis(item):
     if item.result is None:
         return "Ended"
@@ -449,7 +464,7 @@ def _due_basis(item):
         if part.state == "not_due":
             continue
         if part.kind == "time":
-            parts.append(f"{part.unit.title()} due {_date_label(part.due_on)}")
+            parts.append(f"Due {_date_label(part.due_on)}")
         elif part.due_value is not None:
             unit = "engine hours" if part.unit == "engine_hours" else part.unit
             current = "Unknown" if part.current_value is None else f"{part.current_value} {unit}"
@@ -457,4 +472,4 @@ def _due_basis(item):
             parts.append(f"Due at {part.due_value} {unit}; current {current}{reading_date}")
         else:
             parts.append(part.next_action or "Usage reading is Unknown")
-    return "; ".join(parts) or "No part is due soon"
+    return "; ".join(parts)
