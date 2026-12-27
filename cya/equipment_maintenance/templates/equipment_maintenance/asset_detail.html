@@ -5,6 +5,7 @@
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 <dl><dt>Asset ID</dt><dd>{{ record.asset_tag }}</dd><dt>Name</dt><dd>{{ record.name }}</dd><dt>Category</dt><dd>{{ record.category|default:"Not recorded" }}</dd><dt>Serial number</dt><dd>{{ record.serial_number|default:"Not recorded" }}</dd><dt>Make</dt><dd>{{ record.make|default:"Not recorded" }}</dd><dt>Model</dt><dd>{{ record.model_name|default:"Not recorded" }}</dd><dt>Place</dt><dd>{{ record.place_label }}</dd><dt>Status</dt><dd>{{ status_label }}</dd></dl>
 {% if record.in_inventory and inventory_options.enabled %}<p>This asset is linked to Inventory. Its identity, custody and Inventory details are managed there.</p>{% endif %}
+{% if inventory_options.ambiguous %}<p class="notice" role="status">Some catalog choices are unavailable because their labels are indistinguishable. Ask a catalog manager to add a human-readable distinction before selecting them.</p>{% endif %}
 {% if custody %}<section aria-labelledby="inventory-custody"><h2 id="inventory-custody">Inventory custody</h2><p>Custodian {{ custody.custodian|default:"None" }}. Responsible {{ custody.responsible|default:"None" }}.</p><p><a href="{% url 'inventory-property-asset' record.id %}">Open in Inventory</a></p></section>{% endif %}
 {% if can_manage_equipment and equipment_editable %}
 <section aria-labelledby="edit-asset"><h2 id="edit-asset">Asset details</h2>
@@ -35,3 +36,4 @@
 {% endif %}
 <section aria-labelledby="place-history"><h2 id="place-history">Place history</h2>{% if history %}<ol>{% for event in history %}<li>{{ event.recorded_at }}: {{ event.from_place.label }} → {{ event.to_place.label }}{% if event.note %} — {{ event.note }}{% endif %}</li>{% endfor %}</ol>{% else %}<p>No recorded moves.</p>{% endif %}</section>
 {% endblock %}
+

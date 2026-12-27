@@ -11,6 +11,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory import property as property_assets
+from cya.inventory.item_labels import ItemChoice, safe_choice_options
 from cya.inventory.models import CatalogItem, CatalogVariant, PropertyAsset, PropertyAssetEvent
 from cya.routing.modules import (
     ASSET_RECORDS,
@@ -260,16 +261,27 @@ def asset_place_history(user, asset_id):
             label = "Not recorded"
         return {"kind": event.place_kind, "label": label}
 
+    def hidden_storage(event):
+        return event.place_kind == "STORAGE" and not _storage_visible(
+            access, asset, event.location_id, inventory_enabled=inventory_enabled
+        )
+
     history = []
     previous = rows[0]
     for event in rows[1:]:
         if event.event_type == "MOVED":
+            from_place = place(previous)
+            to_place = place(event)
             history.append(
                 {
                     "recorded_at": event.recorded_at,
-                    "from_place": place(previous),
-                    "to_place": place(event),
-                    "note": event.reason,
+                    "from_place": from_place,
+                    "to_place": to_place,
+                    "note": (
+                        ""
+                        if hidden_storage(previous) or hidden_storage(event)
+                        else event.reason
+                    ),
                 }
             )
         previous = event
@@ -302,21 +314,36 @@ def inventory_add_options(user):
             active=True,
         )
         .order_by("name", "id")
-        .values_list("id", "name")
     )
     variants = list(
         CatalogVariant.objects.filter(organization_id=organization_id, active=True)
         .select_related("item")
         .order_by("item__name", "internal_id", "id")
     )
+    item_choices, items_ambiguous = safe_choice_options(
+        ItemChoice(str(row.pk), row) for row in items
+    )
+    selectable_item_ids = {key for key, _label in item_choices}
+    selectable_variants = [
+        row
+        for row in variants
+        if row.item.kind == "INVENTORY"
+        and row.item.tracking_mode == "INDIVIDUAL"
+        and str(row.item_id) in selectable_item_ids
+    ]
+    variant_choices, variants_ambiguous = safe_choice_options(
+        ItemChoice(str(row.pk), row.item, variant=row)
+        for row in selectable_variants
+    )
+    variants_by_id = {str(row.pk): row for row in selectable_variants}
     return {
         "enabled": True,
-        "items": [{"id": str(pk), "name": name} for pk, name in items],
+        "items": [{"id": key, "name": label} for key, label in item_choices],
         "variants": [
-            {"id": str(row.pk), "item_id": str(row.item_id), "name": row.internal_id}
-            for row in variants
-            if row.item.kind == "INVENTORY" and row.item.tracking_mode == "INDIVIDUAL"
+            {"id": key, "item_id": str(variants_by_id[key].item_id), "name": label}
+            for key, label in variant_choices
         ],
+        "ambiguous": items_ambiguous or variants_ambiguous,
         "homes": homes,
         "conditions": [
             {"id": str(row.pk), "name": row.name} for row in active_conditions(organization_id)
@@ -699,3 +726,4 @@ def _change_equipment_status(*, asset_id, revision, status, reason, **context):
         {"asset_id": str(asset_id), "revision": revision, "reason": reason},
         build,
     )
+

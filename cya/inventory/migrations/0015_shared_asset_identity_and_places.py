@@ -144,9 +144,6 @@ END IF;"""
         "json_type(json_extract(r.response_body,'$.variant_id'))='STRING' AND "
         "BINARY json_unquote(json_extract(r.response_body,'$.variant_id')) = "
         "BINARY json_unquote(json_extract(NEW.snapshot,'$.variant_id'))), FALSE)\n"
-        " AND IFNULL(IF(json_type(json_extract(r.response_body,'$.variant_id'))='NULL', "
-        "NEW.variant_id IS NULL, json_type(json_extract(r.response_body,'$.variant_id'))='STRING' "
-        "AND BINARY json_unquote(json_extract(r.response_body,'$.variant_id')) = BINARY NEW.variant_id), FALSE)\n"
         " AND IFNULL(json_type(json_extract(r.response_body,'$.home_location_id'))='STRING' AND "
         "BINARY json_unquote(json_extract(r.response_body,'$.home_location_id')) = "
         "BINARY NEW.home_location_id, FALSE)\n"
@@ -251,7 +248,6 @@ def _install_asset_triggers(schema_editor, *, reverse=False):
 
 
 def _forward_shared_asset_data(apps, schema_editor):
-    _drop_asset_triggers(schema_editor)
     PropertyAsset = apps.get_model("cya_inventory", "PropertyAsset")
     PropertyAssetEvent = apps.get_model("cya_inventory", "PropertyAssetEvent")
     for asset in PropertyAsset.objects.select_related("item").iterator():
@@ -287,7 +283,6 @@ def _forward_shared_asset_data(apps, schema_editor):
             "revision": asset.revision,
         }
         event.save(update_fields=["snapshot"])
-    _install_asset_triggers(schema_editor)
 
 
 def _preflight_reverse_shared_asset_data(apps, schema_editor):
@@ -323,7 +318,6 @@ def _reverse_shared_asset_data(apps, schema_editor):
     PropertyAssetEvent = apps.get_model("cya_inventory", "PropertyAssetEvent")
     _preflight_reverse_shared_asset_data(apps, schema_editor)
 
-    _drop_asset_triggers(schema_editor)
     for asset in PropertyAsset.objects.select_related("item").iterator():
         events = PropertyAssetEvent.objects.filter(asset_id=asset.pk)
         for event in events.iterator():
@@ -351,7 +345,6 @@ def _reverse_shared_asset_data(apps, schema_editor):
         asset.place_vehicle_id = None
         asset.place_name = None
         asset.save(update_fields=["place_kind", "place_vehicle_id", "place_name"])
-    _install_asset_triggers(schema_editor, reverse=True)
 
 
 class Migration(migrations.Migration):
@@ -464,7 +457,41 @@ class Migration(migrations.Migration):
             name="place_name",
             field=models.CharField(max_length=200, null=True),
         ),
+        migrations.RunSQL(
+            sql=[
+                "DROP TRIGGER IF EXISTS `cya_property_asset_bi`",
+                "DROP TRIGGER IF EXISTS `cya_property_asset_bu`",
+                "DROP TRIGGER IF EXISTS `cya_property_asset_evt_bi`",
+                "DROP TRIGGER IF EXISTS `cya_property_asset_evt_update`",
+            ],
+            reverse_sql=[
+                import_module("cya.inventory.migrations.0002_database_rules_reset").TRIGGERS[name]
+                for name in (
+                    "cya_property_asset_bi",
+                    "cya_property_asset_bu",
+                    "cya_property_asset_evt_bi",
+                    "cya_property_asset_evt_update",
+                )
+            ],
+        ),
         migrations.RunPython(_forward_shared_asset_data, _reverse_shared_asset_data),
+        migrations.RunSQL(
+            sql=[
+                _asset_triggers()[name]
+                for name in (
+                    "cya_property_asset_bi",
+                    "cya_property_asset_bu",
+                    "cya_property_asset_evt_bi",
+                    "cya_property_asset_evt_update",
+                )
+            ],
+            reverse_sql=[
+                "DROP TRIGGER IF EXISTS `cya_property_asset_bi`",
+                "DROP TRIGGER IF EXISTS `cya_property_asset_bu`",
+                "DROP TRIGGER IF EXISTS `cya_property_asset_evt_bi`",
+                "DROP TRIGGER IF EXISTS `cya_property_asset_evt_update`",
+            ],
+        ),
         migrations.RemoveConstraint(
             model_name="propertyassetevent", name="property_asset_evt_type"
         ),
@@ -564,3 +591,4 @@ class Migration(migrations.Migration):
             migrations.RunPython.noop, _preflight_reverse_shared_asset_data
         ),
     ]
+

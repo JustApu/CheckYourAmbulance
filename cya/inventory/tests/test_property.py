@@ -1150,7 +1150,7 @@ class PropertyPageTests(PropertyCase):
         self.assertContains(self.get(property_list, self.supervisor), "<strong>777.00</strong>")
 
     def test_asset_detail_shows_current_storage_with_property_at_the_home(self):
-        asset_id = self.add(location=self.station)
+        asset_id = self.add(location_id=self.station)
         self.change(assets.move_asset, asset_id, location_id=self.other_station)
         self.allow("property", self.station)
 
@@ -1265,7 +1265,9 @@ class SharedAssetRecordTests(PropertyCase):
             location=None,
             place_kind="UNKNOWN",
         )
-        with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+        with test_agency_modules(
+            {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ), test_agency_modules({EQUIPMENT_MAINTENANCE}):
             found = asset_record_contexts(self.admin, [asset.pk])
             options = asset_record_options(self.admin)
         self.assertEqual(found[str(asset.pk)].name, "Synthetic monitor")
@@ -1288,7 +1290,9 @@ class SharedAssetRecordTests(PropertyCase):
     @requires_module(EQUIPMENT_MAINTENANCE)
     def test_equipment_storage_choices_only_include_property_visible_locations(self):
         self.allow("property", self.station)
-        with test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ), test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}):
             choices = facade.equipment_place_options(self.supervisor)
         visible_ids = {row["id"] for row in choices["storage"]}
         self.assertIn(self.station, visible_ids)
@@ -1299,9 +1303,11 @@ class SharedAssetRecordTests(PropertyCase):
         from cya.inventory.shared_assets import asset_record_contexts, asset_record_options
 
         self.allow("property", self.station)
-        asset_id = self.add(location=self.station)
+        asset_id = self.add(location_id=self.station)
         self.change(assets.move_asset, asset_id, location_id=self.other_station)
-        with test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ), test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}):
             viewer = asset_record_contexts(self.supervisor, [asset_id])[asset_id]
             listed = next(
                 row
@@ -1319,14 +1325,61 @@ class SharedAssetRecordTests(PropertyCase):
         from cya.inventory.shared_assets import asset_record_contexts
 
         self.allow("property", self.other_station)
-        asset_id = self.add(location=self.station)
-        self.change(assets.move_asset, asset_id, location_id=self.other_station)
-        with test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+        asset_id = self.add(location_id=self.station)
+        secret = "Restricted calibration location"
+        self.change(
+            assets.move_asset,
+            asset_id,
+            location_id=self.other_station,
+            note=secret,
+        )
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ), test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}):
             viewer = asset_record_contexts(self.supervisor, [asset_id])[asset_id]
             history = facade.asset_place_history(self.supervisor, asset_id)
         self.assertEqual(viewer.place_label, "Storage location not visible")
         self.assertEqual(history[0]["from_place"]["label"], "Storage location not visible")
         self.assertEqual(history[0]["to_place"]["label"], "Storage location not visible")
+        self.assertEqual(history[0]["note"], "")
+        self.assertNotIn(secret, str(history))
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_equipment_add_options_use_human_readable_item_and_variant_labels(self):
+        from cya.inventory.shared_assets import inventory_add_options
+
+        variant_id = self.add_variant(self.item_id, "MON-1-L", {"Size": "Large"})
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ), test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}):
+            options = inventory_add_options(self.supervisor)
+
+        self.assertIn("Synthetic cardiac monitor", options["items"][0]["name"])
+        variant = next(row for row in options["variants"] if row["id"] == variant_id)
+        self.assertIn("Synthetic cardiac monitor", variant["name"])
+        self.assertIn("Size: Large", variant["name"])
+        self.assertNotIn("MON-1-L", variant["name"])
+        self.assertFalse(options["ambiguous"])
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_equipment_add_options_omit_indistinguishable_choices(self):
+        from cya.inventory.shared_assets import inventory_add_options
+
+        first_variant = self.add_variant(self.item_id, "MON-1-L", {"Size": "Large"})
+        second_variant = self.add_variant(self.item_id, "MON-1-L-DUP", {"Size": "Large"})
+        duplicate_item = self.create_item(**{**MONITOR, "internal_id": "MON-2"})
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ), test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}):
+            options = inventory_add_options(self.supervisor)
+
+        self.assertTrue(options["ambiguous"])
+        self.assertFalse(
+            any(row["id"] in {str(self.item_id), duplicate_item} for row in options["items"])
+        )
+        self.assertFalse(
+            any(row["id"] in {first_variant, second_variant} for row in options["variants"])
+        )
 
     @requires_module(EQUIPMENT_MAINTENANCE)
     def test_equipment_only_asset_place_uses_current_storage_property_access(self):
@@ -1341,12 +1394,16 @@ class SharedAssetRecordTests(PropertyCase):
             place_kind="STORAGE",
         )
         self.allow("property", self.station)
-        with test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ), test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}):
             hidden = asset_record_contexts(self.supervisor, [asset.pk])[str(asset.pk)]
         self.assertEqual(hidden.place_label, "Storage location not visible")
 
         self.allow("property", self.other_station)
-        with test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+        with test_agency_modules(
+            {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ), test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}):
             visible = asset_record_contexts(self.supervisor, [asset.pk])[str(asset.pk)]
         self.assertEqual(visible.place_label, "Synthetic station 2")
 
@@ -1354,9 +1411,11 @@ class SharedAssetRecordTests(PropertyCase):
     def test_inventory_off_shows_stored_places_but_keeps_custody_hidden(self):
         from cya.inventory.shared_assets import asset_record_contexts
 
-        asset_id = self.add(location=self.station)
+        asset_id = self.add(location_id=self.station)
         self.change(assets.move_asset, asset_id, location_id=self.other_station)
-        with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+        with test_agency_modules(
+            {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ), test_agency_modules({EQUIPMENT_MAINTENANCE}):
             record = asset_record_contexts(self.supervisor, [asset_id])[asset_id]
             history = facade.asset_place_history(self.supervisor, asset_id)
             custody = facade.asset_custody_contexts(self.supervisor, [asset_id])
@@ -1371,7 +1430,7 @@ class SharedAssetRecordTests(PropertyCase):
     def test_equipment_move_answers_the_same_for_hidden_and_unknown_storage_ids(self):
         with test_agency_modules(
             {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-        ):
+        ), test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}):
             self.allow_equipment_management_for_supervisor()
             created = equipment_assets.create_equipment_asset(
                 values={"asset_tag": "EQA-HIDDEN-PLACE", "name": "Synthetic asset"},
@@ -1395,17 +1454,19 @@ class SharedAssetRecordTests(PropertyCase):
     @requires_module(EQUIPMENT_MAINTENANCE)
     def test_inventory_off_on_and_off_again_preserves_custody_and_latest_place(self):
         self.allow("property", self.station)
-        asset_id = self.add(location=self.station)
+        asset_id = self.add(location_id=self.station)
         self.change(assets.set_custodian, asset_id, recipient_id=self.person)
         self.change(assets.set_responsible, asset_id, recipient_id=self.unit)
         with test_agency_modules(
             {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-        ):
+        ), test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}):
             self.allow_equipment_management_for_supervisor()
-            initial = assets.asset_contexts(self.admin, [asset_id])[asset_id]
+            initial = equipment_assets.asset_contexts(self.admin, [asset_id])[asset_id]
             self.assertTrue(initial.in_inventory)
 
-        with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+        with test_agency_modules(
+            {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ), test_agency_modules({EQUIPMENT_MAINTENANCE}):
             equipment_assets.move_equipment_asset(
                 asset_id=asset_id,
                 revision=initial.revision,
@@ -1417,7 +1478,7 @@ class SharedAssetRecordTests(PropertyCase):
 
         with test_agency_modules(
             {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-        ):
+        ), test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}):
             row = self.row(asset_id)
             self.assertEqual(
                 (row.item_id, str(row.home_location_id)), (self.item_id, self.station)
@@ -1425,7 +1486,7 @@ class SharedAssetRecordTests(PropertyCase):
             self.assertEqual(
                 (str(row.custodian_id), str(row.responsible_id)), (self.person, self.unit)
             )
-            current = assets.asset_contexts(self.admin, [asset_id])[asset_id]
+            current = equipment_assets.asset_contexts(self.admin, [asset_id])[asset_id]
             self.assertEqual(
                 (current.place_kind, current.place_label), ("NAMED", "Calibration room")
             )
@@ -1439,8 +1500,10 @@ class SharedAssetRecordTests(PropertyCase):
                 ["CREATED", "CUSTODY_CHANGED", "RESPONSIBILITY_CHANGED", "MOVED"],
             )
 
-        with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
-            final = assets.asset_contexts(self.admin, [asset_id])[asset_id]
+        with test_agency_modules(
+            {EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+        ), test_agency_modules({EQUIPMENT_MAINTENANCE}):
+            final = equipment_assets.asset_contexts(self.admin, [asset_id])[asset_id]
         self.assertEqual((final.place_kind, final.place_label), ("NAMED", "Calibration room"))
         row = self.row(asset_id)
         self.assertEqual((str(row.custodian_id), str(row.responsible_id)), (self.person, self.unit))
@@ -1462,7 +1525,7 @@ class SharedAssetRecordTests(PropertyCase):
         )
         with test_agency_modules(
             {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
-        ):
+        ), test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}):
             bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
             result = equipment_assets.add_asset_to_inventory(
                 asset_id=str(equipment_asset.pk),
@@ -1570,6 +1633,37 @@ class SharedAssetMigrationTests(PropertyCase):
         self.assertEqual(set(actual), expected)
         self.assertEqual(set(actual.values()), {("YES", "ascii_bin")})
 
+    def test_database_check_rejects_half_filled_inventory_identity_pair(self):
+        asset_id = self.add()
+        table = "test_shared_asset_inventory_pair"
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(f"CREATE TEMPORARY TABLE `{table}` LIKE `property_asset`")
+                cursor.execute(
+                    f"INSERT INTO `{table}` SELECT * FROM `property_asset` WHERE id=%s",
+                    [asset_id],
+                )
+                for column in ("item_id", "home_location_id"):
+                    with self.subTest(null_column=column):
+                        with self.assertRaises(DatabaseError) as refused:
+                            with transaction.atomic():
+                                cursor.execute(
+                                    f"UPDATE `{table}` SET `{column}`=NULL WHERE id=%s",
+                                    [asset_id],
+                                )
+                        self.assertIn("property_asset_inventory_pair", str(refused.exception))
+                cursor.execute(
+                    f"UPDATE `{table}` SET item_id=NULL, home_location_id=NULL WHERE id=%s",
+                    [asset_id],
+                )
+                cursor.execute(
+                    f"SELECT item_id, home_location_id FROM `{table}` WHERE id=%s", [asset_id]
+                )
+                self.assertEqual(cursor.fetchone(), (None, None))
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(f"DROP TEMPORARY TABLE IF EXISTS `{table}`")
+
     def test_module_link_migration_replaces_each_vehicle_guard_and_adds_both_keys(self):
         from importlib import import_module
 
@@ -1637,7 +1731,7 @@ class SharedAssetMigrationTests(PropertyCase):
             user=self.admin,
             asset_tag="EQA-REVERSE-HISTORY",
             name=MONITOR["name"],
-            category=MONITOR["category"],
+            category=CatalogItem.objects.get(pk=self.item_id).category,
             item=CatalogItem.objects.get(pk=self.item_id),
             home_location=StorageLocation.objects.get(pk=self.station),
             location=None,
@@ -1668,7 +1762,7 @@ class SharedAssetMigrationTests(PropertyCase):
             user=self.admin,
             asset_tag="EQA-REVERSE-ADDED",
             name=MONITOR["name"],
-            category=MONITOR["category"],
+            category=CatalogItem.objects.get(pk=self.item_id).category,
             item=None,
             home_location=None,
             location=None,
@@ -1736,7 +1830,7 @@ class SharedAssetMigrationTests(PropertyCase):
             user=self.admin,
             asset_tag="EQA-REVERSE-OP-GUARD",
             name=MONITOR["name"],
-            category=MONITOR["category"],
+            category=CatalogItem.objects.get(pk=self.item_id).category,
             item=None,
             home_location=None,
             location=None,
@@ -1853,3 +1947,4 @@ class SharedAssetMigrationTests(PropertyCase):
                 "cya_asset_evt_vehicle_org_fk",
                 connection.introspection.get_constraints(cursor, "property_asset_event"),
             )
+

@@ -11,6 +11,9 @@ class EquipmentMaintenanceRegistryTests(SimpleTestCase):
             registry.ROUTES,
             {
                 "equipment-maintenance",
+                "equipment-maintenance-setup",
+                "equipment-maintenance-template",
+                "equipment-maintenance-template-new",
                 "equipment-assets",
                 "equipment-asset-new",
                 "equipment-asset",
@@ -29,7 +32,9 @@ class EquipmentMaintenanceRegistryTests(SimpleTestCase):
                 modules.CORE,
                 "equipment_maintenance",
                 modules.VEHICLE_RECORDS,
+                "asset-records",
                 modules.SUPPLIER_DIRECTORY,
                 modules.MAINTENANCE,
             },
         )
+
