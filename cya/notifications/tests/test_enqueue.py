@@ -2,15 +2,17 @@
 
 from unittest import mock
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from django.db import DatabaseError, connection, transaction
 
 from cya.accounts.models import User
 from cya.core.audit_commands import CommandDenied
-from cya.notifications import commands, enqueue, hooks
-from cya.notifications.models import NotificationOutbox
+from cya.notifications import commands, digests, enqueue, hooks
+from cya.notifications.models import NotificationOutbox, NotificationPref
 from cya.notifications.rules import NotificationError
 from cya.notifications.tests.support import NotificationCase
+from cya.routing.modules import VEHICLE_MAINTENANCE, test_agency_modules
 
 
 class EnqueueTests(NotificationCase):
@@ -80,6 +82,64 @@ class EnqueueTests(NotificationCase):
             with self.subTest(label), self.assertRaises(NotificationError):
                 self.emit(**{"user_ids": [str(self.crew.pk)], **kwargs})
         self.assertFalse(NotificationOutbox.objects.exists())
+
+    def test_fixed_daily_event_ignores_frequency_and_uses_only_email(self):
+        event = "maintenance.vehicle_rule_due"
+        with test_agency_modules({VEHICLE_MAINTENANCE}):
+            NotificationPref.objects.create(
+                organization=self.org,
+                user=self.crew,
+                event_type=event,
+                channel="EMAIL",
+                enabled=True,
+                frequency="WEEKLY",
+            )
+            source, rows = self.emit(
+                event_type=event,
+                channels=("EMAIL",),
+                user_ids=[str(self.crew.pk)],
+            )
+        self.assertEqual([row.channel for row in rows], ["EMAIL"])
+        self.assertIsNotNone(rows[0].digest_due_at)
+        self.assertEqual(
+            rows[0].digest_due_at,
+            enqueue.digest_due(
+                rows[0].recorded_at, ZoneInfo(self.org.station_zone), "DAILY"
+            ),
+        )
+        self.assertEqual(self.outbox(source_event_id=source).count(), 1)
+
+    def test_email_only_event_rejects_an_in_app_outbox_row(self):
+        with (
+            test_agency_modules({VEHICLE_MAINTENANCE}),
+            self.assertRaises(NotificationError) as caught,
+        ):
+            self.emit(
+                event_type="maintenance.vehicle_rule_due",
+                channels=("IN_APP",),
+                user_ids=[str(self.crew.pk)],
+            )
+        self.assertEqual(caught.exception.code, "INVALID_CHANNEL")
+        self.assertFalse(NotificationOutbox.objects.exists())
+
+    def test_fixed_daily_digest_includes_only_declared_maintenance_details_and_link(self):
+        with test_agency_modules({VEHICLE_MAINTENANCE}):
+            _source, rows = self.emit(
+                event_type="maintenance.vehicle_rule_due",
+                channels=("EMAIL",),
+                user_ids=[str(self.crew.pk)],
+                payload={
+                    "vehicle_name": "Synthetic Medic 4",
+                    "rule_name": "Synthetic monthly service",
+                    "state": "Due soon",
+                },
+                deep_link="/vehicle-maintenance/rules/00000000-0000-4000-8000-000000000001/",
+            )
+        message = digests.render(self.crew, rows, "https://example.test")
+        self.assertIn("Synthetic Medic 4 — Synthetic monthly service — Due soon", message.body)
+        self.assertIn("https://example.test/vehicle-maintenance/rules/", message.body)
+        self.assertNotIn("Synthetic update", message.body)
+        self.assertNotIn("cost", message.body.lower())
 
     def test_enqueue_outside_a_transaction_is_refused(self):
         self.assertFalse(connection.in_atomic_block)
@@ -169,6 +229,16 @@ class PreferenceTests(NotificationCase):
         audits = AuditEvent.objects.filter(action="NOTIFICATION_POLICY_SET")
         self.assertEqual(audits.filter(outcome="SUCCEEDED").count(), 2)
         self.assertEqual(audits.filter(outcome="DENIED").count(), 2)
+
+    def test_email_only_event_rejects_an_in_app_mandatory_policy_or_preference(self):
+        event = "maintenance.vehicle_rule_due"
+        with test_agency_modules({VEHICLE_MAINTENANCE}):
+            with self.assertRaises(NotificationError) as policy_error:
+                self.policy(True, channel="IN_APP", event=event)
+            with self.assertRaises(NotificationError) as pref_error:
+                self.pref(self.crew, False, channel="IN_APP", event=event)
+        self.assertEqual(policy_error.exception.code, "INVALID_CHANNEL")
+        self.assertEqual(pref_error.exception.code, "INVALID_CHANNEL")
 
     def test_malformed_policy_and_preference_input(self):
         for call in (

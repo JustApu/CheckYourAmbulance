@@ -39,6 +39,7 @@ PAGES = frozenset(
 )
 ROUTES = PAGES | FILE | POSTED
 URL_NAMES = ROUTES
+NOTIFICATION_EVENTS = frozenset({"maintenance.vehicle_rule_due"})
 # Every page is read with GET; a change is refused in both read-only modes by its method.
 VIEW_AS_READABLE = PAGES
 READABLE_WHILE_OFFBOARDING = PAGES | FILE

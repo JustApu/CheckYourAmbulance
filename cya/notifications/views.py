@@ -59,7 +59,7 @@ def _rows(user):
     }
     rows = []
     for event in events:
-        for channel in CHANNELS:
+        for channel in recipients.available_channels(event):
             pref = prefs.get((event, channel))
             frequency = pref.frequency if pref is not None else "IMMEDIATE"
             rows.append(

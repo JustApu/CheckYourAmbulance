@@ -34,7 +34,7 @@ from cya.notifications.models import NotificationOutbox, NotificationPolicy, Not
 from cya.routing.registries import merged_set, registered_hooks
 
 logger = logging.getLogger(__name__)
-SUBJECT = "Check Your Ambulance: your inventory notification summary"
+SUBJECT = "Check Your Ambulance: notification summary"
 INBOX_LINK = "/notifications/"
 MAX_ROWS = 500  # held rows one digest email covers; the rest go in the next run
 
@@ -77,17 +77,26 @@ def _drop_code(row, user, off, mandatory_now):
 
 
 def render(user, rows, base_url):
-    """The digest email: fixed subject, a count per event and a link; no payload text."""
+    """The digest email: safe event counts, declared maintenance details and links."""
     counts = {}
+    details = []
     for row in rows:
-        counts[row.event_type] = counts.get(row.event_type, 0) + 1
+        fields = recipients.digest_fields(row.event_type)
+        values = [row.payload.get(field) for field in fields]
+        if fields and all(isinstance(value, str) and value for value in values):
+            link = f"{base_url.rstrip('/')}{row.deep_link}" if base_url else row.deep_link
+            details.append(f"- {' — '.join(values)}: {link}")
+        else:
+            counts[row.event_type] = counts.get(row.event_type, 0) + 1
     lines = "\n".join(
         f"- {recipients.label(event)}: {count}"
         for event, count in sorted(counts.items(), key=lambda item: recipients.label(item[0]))
     )
+    if details:
+        lines = "\n".join(part for part in (lines, "Maintenance alerts:", *details) if part)
     link = f"{base_url.rstrip('/')}{INBOX_LINK}" if base_url else INBOX_LINK
     body = (
-        "Here is your summary of inventory notifications in Check Your Ambulance.\n\n"
+        "Here is your notification summary in Check Your Ambulance.\n\n"
         f"{lines}\n\n"
         f"Open your notifications here: {link}\n\n"
         "Sign in to see the details. This message contains no inspection or patient information."
