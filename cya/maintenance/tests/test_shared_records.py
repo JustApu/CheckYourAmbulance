@@ -60,8 +60,15 @@ class SupplierDirectoryTests(GrantCase):
             {"service_vendor_shown": ""},
         ):
             with self.subTest(bad=bad):
-                self.assertEqual(update(2, phone="555-0100", **bad), (400, True))
-        self.assertEqual(self.add(client, "Other", service_vendor="1").status_code, 400)
+                self.assertEqual(update(2, phone="555-0100", **bad), (409, True))
+        self.assertEqual(self.add(client, "Other", service_vendor="1").status_code, 409)
+        refused = AuditEvent.objects.filter(
+            outcome="FAILED", reason_code="INVALID_SUPPLIER_SERVICE_VENDOR"
+        )
+        self.assertEqual(
+            sorted(refused.values_list("action", flat=True)),
+            ["SUPPLIER_CREATE"] + ["SUPPLIER_UPDATE"] * 5,
+        )
         self.assertEqual(update(2, phone="555-0100", **shown), (302, False))
         self.assertContains(client.get(path), "<dt>Service vendor</dt><dd>No</dd>")
 

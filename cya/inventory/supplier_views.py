@@ -69,6 +69,7 @@ REFUSALS = {
     "INVALID_SUPPLIER_ADDRESS": "Enter an address of up to 1,000 characters.",
     "INVALID_SUPPLIER_ACCOUNT_NUMBER": "Enter an account number of up to 100 characters.",
     "INVALID_SUPPLIER_NOTES": "Enter notes of up to 2,000 characters.",
+    "INVALID_SUPPLIER_SERVICE_VENDOR": "Reload the page and say again whether this is a service vendor.",
     "STALE_REVISION": "Someone else changed this supplier. Reload the page and try again.",
     "NO_CHANGE": "Nothing was changed.",
     "SUPPLIER_NOT_FOUND": "That supplier was not found.",
@@ -97,12 +98,13 @@ def _unavailable(request):
 
 def _form(post):
     """The posted fields. A browser sends nothing for an unticked box, so the form says when it
-    showed the service vendor box; without that the mark is left as it is (MVN-1)."""
+    showed the service vendor box; without that the mark is left as it is (MVN-1). A malformed
+    answer goes on as None: the command refuses it and records the refusal."""
     values = {field: post.get(field, "") for field in suppliers.FIELDS}
     shown, ticked = post.getlist("service_vendor_shown"), post.getlist("service_vendor")
     if shown not in ([], ["1"]) or ticked not in ([], ["1"]) or (ticked and not shown):
-        raise CommandRefused("INVALID_SUPPLIER_SERVICE_VENDOR")
-    if shown:
+        values[suppliers.VENDOR] = None
+    elif shown:
         values[suppliers.VENDOR] = bool(ticked)
     return values
 
