@@ -17,6 +17,7 @@ class EquipmentMaintenanceRegistryTests(SimpleTestCase):
                 "equipment-assets",
                 "equipment-asset-new",
                 "equipment-asset",
+                "equipment-maintenance-vendors",
             },
         )
 
