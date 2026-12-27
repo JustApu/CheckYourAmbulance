@@ -5,8 +5,9 @@ posted from, and at most ten that are not removed, counted together. A closed dr
 file: one is then added to the work. Voided work takes none either.
 
 **Seeing.** Whoever may view the work sees its files, except an invoice, which needs the costs
-group (MCS-2). Whether a file is an invoice is said when it is added and can be changed later;
-only someone with costs can say that an invoice is not one, since that shows it to everyone.
+group (MCS-2). Whoever adds a file has it in hand and must say whether it is an invoice;
+a recorder's service report is then seen by everyone with view, as PHO-11 says. Once a file is
+marked as an invoice, only someone with costs can say that it is not one.
 
 **Removing** needs a reason and either the record-work group and one's own file, or the
 manage-rules group. **Purging** (PHO-7) is an Administrator's, with a reason, on a removed file,
