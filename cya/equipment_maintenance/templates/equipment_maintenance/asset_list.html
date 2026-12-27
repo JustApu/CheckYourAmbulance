@@ -5,7 +5,7 @@
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}{% endif %}
 {% if can_manage_equipment %}<p><a class="button primary" href="{% url 'equipment-asset-new' %}">Add equipment asset</a></p>{% endif %}
 {% if rows %}
-<div class="table-scroll" tabindex="0" role="region" aria-label="Equipment assets"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Equipment assets"><table aria-label="Equipment assets">
 <thead><tr><th scope="col">Asset ID</th><th scope="col">Name</th><th scope="col">Serial number</th><th scope="col">Place</th><th scope="col">Status</th>{% if has_custody %}<th scope="col">Inventory custody</th>{% endif %}</tr></thead>
 <tbody>
 {% for row in rows %}<tr>

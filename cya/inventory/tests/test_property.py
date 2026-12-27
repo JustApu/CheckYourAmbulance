@@ -1482,7 +1482,10 @@ class SharedAssetRecordTests(PropertyCase):
         from cya.inventory.shared_assets import asset_record_contexts, asset_record_options
 
         asset = self.add()
-        with test_agency_modules(set()):
+        with (
+            test_agency_modules(set()),
+            test_agency_modules(set(), agency_id=str(self.org.pk)),
+        ):
             self.assertEqual(asset_record_contexts(self.admin, [asset]), {})
             self.assertEqual(asset_record_options(self.admin), [])
 

@@ -47,8 +47,8 @@ AUDIT_TARGETS: tuple[AuditTarget, ...] = (
     AuditTarget("SCAN_LABEL", INVENTORY, "scan_label", "l"),
     AuditTarget("INVENTORY_DISCREPANCY", INVENTORY, "inventory_discrepancy", "d"),
     AuditTarget("INVENTORY_RECEIPT", INVENTORY, "inventory_receipt", "r"),
-    # The PropertyAsset row is Inventory-owned but shared with Equipment maintenance (EQA-2).
-    AuditTarget("PROPERTY_ASSET", SHARED, "property_asset", "a"),
+    # Equipment maintenance uses this row too (EQA-2), but only Inventory's app creates its table.
+    AuditTarget("PROPERTY_ASSET", INVENTORY, "property_asset", "a"),
     AuditTarget("RECEIPT_TYPE", INVENTORY, "receipt_type", "t"),
     AuditTarget("INVENTORY_WITHDRAWAL", INVENTORY, "inventory_withdrawal", "w"),
     AuditTarget("INVENTORY_DESTINATION", INVENTORY, "inventory_destination", "g"),
