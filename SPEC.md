@@ -1991,7 +1991,7 @@ Add nullable paper_entry_batch_id to check, odometer entry, seal_event, seal_sub
 - **Placed** — a cleared order has been given to the supplier, by email from the application or outside it (PCM-1).
 - **Allocation** — what a purchase is for: a category, cost center, project, place, vehicle or asset (PAL-1).
 - **Closed short** — ended with a reason before everything ordered was received (PFL-6).
-- **Standing order / release** — an order approved for a period, and one delivery asked for against it (PST-1).
+- **Standing order / release** — an order cleared once for a period, and one delivery asked for against it (PST-1).
 - **Purchasing discrepancy** — a difference between what was ordered and what arrived or was charged; not an inventory discrepancy and not a deficiency (PDS-4).
 
 ## 23. Acceptance criteria
