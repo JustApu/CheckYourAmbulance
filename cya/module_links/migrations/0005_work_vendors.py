@@ -35,8 +35,15 @@ class Migration(migrations.Migration):
                 "ON DELETE RESTRICT ON UPDATE RESTRICT"
                 for table, name in KEYS
             ],
+            # MariaDB keeps the key's index. Without the column it would hold the name with other
+            # columns, and applying this again would fail.
             reverse_sql=[
-                f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`" for table, name in reversed(KEYS)
+                statement
+                for table, name in reversed(KEYS)
+                for statement in (
+                    f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`",
+                    f"DROP INDEX IF EXISTS `{name}` ON `{table}`",
+                )
             ],
         ),
         # The reverse guard is last, so it runs first.
