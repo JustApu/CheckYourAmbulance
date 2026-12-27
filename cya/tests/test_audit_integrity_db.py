@@ -343,6 +343,7 @@ class AuditIntegrityTests(TestCase):
         # issue 147 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/147): administrator-set mandatory event/channel pairs
         # issue 14 (https://github.com/JustApu/CheckYourAmbulance/issues/14): administrator overrides of the default recipients
         "M": {
+            "maintenance_work_draft",  # issue #808: edited in place until posted (MWK-2)
             "custom_role",  # issue #579: current custom Inventory role identity
             "notification_policy",
             "notification_recipient_rule",
