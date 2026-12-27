@@ -19,7 +19,12 @@ from cya.inventory.grants import set_inventory_grant
 from cya.inventory.models import CatalogEvent, CatalogSupplierItem, Supplier, SupplierEvent
 from cya.inventory.supplier_views import supplier_detail, supplier_list
 from cya.inventory.tests.test_catalog import CatalogCase
-from cya.routing.modules import INVENTORY, VEHICLE_MAINTENANCE, test_agency_modules
+from cya.routing.modules import (
+    EQUIPMENT_MAINTENANCE,
+    INVENTORY,
+    VEHICLE_MAINTENANCE,
+    test_agency_modules,
+)
 from cya.testing.agency_case import ids, other_agency
 
 ACME = {
@@ -63,6 +68,17 @@ def foreign_supplier(name=ACME["name"]):
 
 
 class SupplierCommandTests(CatalogCase):
+    subscribed = frozenset({INVENTORY})
+
+    def modules(self, *names):
+        """Give the agency only these modules for the rest of the test."""
+        self.subscribed = frozenset(names)
+        self.enterContext(test_agency_modules(self.subscribed, agency_id=str(self.org.pk)))
+
+    def invoke(self, command, actor=None, **kwargs):
+        with test_agency_modules(self.subscribed):
+            return command(**kwargs, **self.context(actor or self.admin))
+
     def create(self, actor=None, **overrides):
         return self.invoke(suppliers.create_supplier, actor, values={**ACME, **overrides}).body[
             "supplier_id"
@@ -196,13 +212,14 @@ class SupplierCommandTests(CatalogCase):
             "NO_CHANGE",
         )
 
-    def modules(self, *names):
-        """Give the agency only these modules for the rest of the test."""
-        self.enterContext(test_agency_modules(set(names)))
-        self.enterContext(test_agency_modules(set(names), agency_id=str(self.org.pk)))
-
     def test_the_mark_can_be_named_only_while_a_maintenance_module_is_on(self):
         # AC-57(3). A mark set before the module went off stays (MNT-11).
+        for on in ({INVENTORY, EQUIPMENT_MAINTENANCE}, {EQUIPMENT_MAINTENANCE}):
+            self.modules(*on)
+            with self.subTest(on=on):
+                name = " ".join(sorted(on))
+                row = Supplier.objects.get(pk=self.create(name=name, service_vendor=True))
+                self.assertTrue(row.service_vendor)
         self.modules(INVENTORY, VEHICLE_MAINTENANCE)
         supplier_id = self.create(service_vendor=True)
         self.modules(INVENTORY)
@@ -224,7 +241,7 @@ class SupplierCommandTests(CatalogCase):
             revision=1,
             values={**ACME, "phone": "555-0199"},
         )
-        row = Supplier.objects.get()
+        row = Supplier.objects.get(pk=supplier_id)
         self.assertEqual((row.service_vendor, row.revision), (True, 2))
 
     def test_the_service_vendor_mark_is_kept_until_a_change_names_it(self):
