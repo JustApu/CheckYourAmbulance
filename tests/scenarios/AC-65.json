@@ -29,7 +29,7 @@
     "an order is placed without the quote",
     "a user opens, searches for and requests the sensitive document",
     "a file is uploaded without the scanner, and a web address is saved",
-    "a user who may see one of two orders opens the quote attached to both"
+    "a user who may see every line of one of two orders opens the quote attached to both"
   ],
   "then": [
     "prices compare for each base unit, not comparable is said, and expired is marked",
@@ -38,7 +38,7 @@
     "placing is refused with the missing category",
     "the sensitive document stays closed on every surface",
     "the upload is refused and nothing is fetched",
-    "the quote opens for a user who may see one of its records, the other record is not named, and a user who may see none finds no trace"
+    "the quote opens for a user who may see every line of one of its records, the other record is not named, and a user who may see none finds no trace"
   ],
   "status": "contract",
   "notes": "Language-neutral contract for proposed SPEC amendment 20.0.0 (issue #621). The scenario is not yet bound to application commands.",

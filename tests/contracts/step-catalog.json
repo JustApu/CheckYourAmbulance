@@ -1799,7 +1799,8 @@
         "change_approval_setting_while_waiting",
         "order_within_and_outside_approved_request",
         "submit_with_amount_per_item",
-        "change_approved_order_below_amount"
+        "change_approved_order_below_amount",
+        "order_part_of_request_at_higher_price"
       ],
       "assert": [
         "own_request_not_approved",
@@ -1816,7 +1817,8 @@
         "order_within_request_uses_its_approval",
         "item_total_measured_per_item",
         "changed_approved_purchase_shows_approval",
-        "split_adds_one_person_once"
+        "split_adds_one_person_once",
+        "price_rise_on_part_needs_approval"
       ],
       "requirements": [
         "PRQ-1",
