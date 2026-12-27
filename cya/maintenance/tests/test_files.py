@@ -27,6 +27,7 @@ from cya.deficiencies.stored_file_owners import (
     registered_retention_jobs,
 )
 from cya.maintenance import files, work
+from cya.maintenance.access import module_groups
 from cya.maintenance.models import (
     MAX_FILES,
     MaintenanceFile,
@@ -37,7 +38,7 @@ from cya.maintenance.tests.test_readings import day
 from cya.maintenance.tests.test_work import WorkCase
 from cya.maintenance.tests.test_work_pages import WorkPageCase
 from cya.maintenance.work import WorkRefused
-from cya.routing.modules import test_agency_modules
+from cya.routing.modules import VEHICLE_MAINTENANCE, test_agency_modules
 from cya.routing.schema import FENCE_MANUAL
 from cya.stored_files.models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
 from cya.testing.agency_case import ids
@@ -247,6 +248,20 @@ class CommandTests(FileCase):
             ["INVOICE", "REMOVE", "PURGE"],
         )
         self.assertEqual(PhotoPurgeOutbox.objects.count(), 1)
+
+    def test_an_administrator_without_costs_purges_only_an_invoice_they_added(self):
+        work_id = self.post()["work_id"]
+        self.set_groups(VEHICLE_MAINTENANCE, "VEHICLE_OFFICER", *module_groups(VEHICLE_MAINTENANCE))
+        self.set_groups(VEHICLE_MAINTENANCE, "ADMINISTRATOR", "record_work", "manage_rules")
+        own = self.attach(self.admin, work_id=work_id, invoice=True)
+        other = self.attach(work_id=work_id, invoice=True)
+        self.fails("FILE_NOT_FOUND", self.remove, other, self.admin)
+        self.remove(other)
+        self.fails("FILE_NOT_FOUND", self.purge, other)
+        self.remove(own, self.admin)
+        self.purge(own)
+        self.assertIsNotNone(self.state(own).purged)
+        self.assertIsNone(self.state(other).purged)
 
     def test_the_audit_says_what_was_added_and_why_it_went(self):
         file_id = self.attach(work_id=self.post()["work_id"])
@@ -531,6 +546,28 @@ class PageTests(FileStore, WorkPageCase):
         self.assertNotContains(self.harness.sign_in("admin")[0].get(url), note)
         self.assertNotContains(page, f'href="{self.url("file", own)}')
         self.assertEqual(self.client.get(self.url("file", own)).status_code, 404)
+        # Removed, both invoices are listed for costs, and only their own for them.
+        self.remove(own)
+        self.remove(hidden, self.admin)
+        page = self.client.get(url)
+        self.assertContains(page, "Removed files (1)")
+        self.assertContains(page, "Document 2, added by")
+        self.assertNotContains(page, "Invoice")
+        self.assertNotContains(page, ">Purge<")
+        self.assertContains(self.harness.sign_in("admin")[0].get(url), "Removed files (2)")
+
+    def test_an_administrator_without_costs_purges_their_own_invoice_from_the_page(self):
+        client = self.harness.sign_in("admin")[0]
+        url = self.url("work", self.made())
+        self.set_groups(VEHICLE_MAINTENANCE, "VEHICLE_OFFICER", *module_groups(VEHICLE_MAINTENANCE))
+        self.set_groups(VEHICLE_MAINTENANCE, "ADMINISTRATOR", "record_work", "manage_rules")
+        self.assertRedirects(self.add(url, client=client, invoice="1"), f"{url}?saved=1")
+        file_id = str(MaintenanceFile.objects.get().pk)
+        self.change(url, file_id, "remove", client, reason="Wrong vehicle")
+        self.assertRedirects(
+            self.change(url, file_id, "purge", client, reason="Shows a patient"), f"{url}?saved=1"
+        )
+        self.assertContains(client.get(url), "Deleted for good")
 
     def test_a_file_is_not_added_until_someone_says_whether_it_is_an_invoice(self):
         """Forgetting it must not show an invoice to everyone (MCS-2)."""

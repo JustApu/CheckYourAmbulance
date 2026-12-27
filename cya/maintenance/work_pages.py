@@ -424,7 +424,7 @@ def _files(request, user, groups, *, open_record, **owner):
     for state in files.file_states(str(user.organization_id), **owner):
         may_open = files.may_open(groups, state)
         may_remove = files.may_remove(user, groups, state) and not viewing_as
-        if not may_open and not (may_remove and not state.removed):
+        if not may_open and not may_remove:  # their own invoice, which they had in hand
             continue
         kind = forms.FILE_LABELS[state.row.stored_file.kind]
         entry = {

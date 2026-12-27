@@ -112,8 +112,8 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
 - A file belongs to a draft or to posted work. Posted work also shows the files of its draft, and
   the limit of ten that are not removed counts both. A closed draft and voided work take no new file.
 - Only the **costs** group sees an invoice (MCS-2, PHO-11). Others read a fixed note that invoices are
-  not shown, whether or not there are any. Someone without costs can still remove an invoice they
-  added; it is listed without that name and cannot be opened. Whoever adds a file must say whether
+  not shown, whether or not there are any. An invoice that someone without costs added stays theirs to
+  remove, and an Administrator's to purge; it is listed without that name and cannot be opened. Whoever adds a file must say whether
   it is an invoice; nothing is assumed, because "no" shows it to everyone with view.
 - PHO-11 lets *manage rules* remove a file and an Administrator purge one; MAZ-4 says that what a user
   may not see is absent. Together: both also need costs for an invoice someone else added, because a

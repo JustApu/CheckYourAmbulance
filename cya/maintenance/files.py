@@ -11,7 +11,7 @@ marked as an invoice, only someone with costs can say that it is not one.
 
 **Removing** needs a reason and either the record-work group and one's own file, or the
 manage-rules group. **Purging** (PHO-7) is an Administrator's, with a reason, on a removed file,
-once. Someone who may not see an invoice can only remove one they added.
+once. For an invoice someone else added, both also need costs.
 
 **Copies.** The server keeps its copy while the work is a draft and for 30 days after it was
 posted, or after the draft was cancelled; the archive keeps a copy from upload. The jobs, and the
@@ -354,8 +354,8 @@ def remove_file(*, file_id, reason, **context):
 def purge_file(*, file_id, reason, **context):
     """Delete a removed file for good (PHO-7): the copies go, the record of it stays."""
 
-    def check(_actor, state, groups):
-        if not may_open(groups, state):
+    def check(actor, state, groups):
+        if not (may_open(groups, state) or _is_own(actor.user, groups, state)):
             raise WorkRefused("FILE_NOT_FOUND")
         if not state.removed:
             raise WorkRefused("FILE_NOT_REMOVED")
