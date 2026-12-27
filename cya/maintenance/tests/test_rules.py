@@ -379,6 +379,76 @@ class RuleTests(RuleCase):
         )
         self.rule(replace(OIL, time_amount=1, time_margin_days=27))
 
+    def test_every_argument_of_the_wrong_type_is_refused_before_anything_is_written(self):
+        """Pages send text and numbers they parsed; any other caller gets a refusal, not a crash."""
+        rule_id, key, medic = self.rule(), self.template(), str(self.medic1.pk)
+        ended = self.rule(YEARLY)
+        self.do(rules.end_rule, rule_id=ended, expected_revision=1, reason="Synthetic")
+        vehicle = {"module": VEHICLE_MAINTENANCE}
+        rule = {"rule_id": rule_id, "expected_revision": 1}
+        template = {"template_id": key, "expected_revision": 1}
+        content = {"text": YEARLY, "start": START}
+        commands = (
+            (rules.create_rule, {"vehicle_id": medic, **content}),
+            (rules.change_rule, {**rule, **content}),
+            (rules.end_rule, {**rule, "reason": "No"}),
+            (
+                rules.restart_rule,
+                {"rule_id": ended, "expected_revision": 2, **content, "reason": "Back"},
+            ),
+            (rules.create_template, {**vehicle, "text": YEARLY}),
+            (rules.change_template, {**vehicle, **template, "text": YEARLY}),
+            (
+                rules.set_template_active,
+                {**vehicle, **template, "active": False, "reason": "No"},
+            ),
+            (rules.apply_template, {**template, "targets": [Target(medic, START)]}),
+            (
+                rules.set_margins,
+                {
+                    **vehicle,
+                    "expected_revision": 0,
+                    "margins": replace(
+                        rules.starting_margins(VEHICLE_MAINTENANCE), time_margin_days=14
+                    ),
+                },
+            ),
+        )
+        wrong = (True, 1.0, "1", [], {}, {1}, object())
+        for command, values in commands:
+            for name, right in values.items():
+                if name.endswith("_id"):
+                    continue  # canonical_id refuses these in every command
+                for value in (*wrong, None):
+                    if (
+                        type(value) is type(right)
+                        or (name == "reason" and value is None and command is not rules.end_rule)
+                        or (name == "reason" and isinstance(value, str))
+                    ):
+                        continue
+                    with self.subTest(command=command.__name__, name=name, value=repr(value)):
+                        self.refused("INVALID_RULE", command, **{**values, name: value})
+        targets = (
+            None,
+            medic,
+            Target(medic, None),
+            Target(medic, Start("2026-01-31")),
+            Target(medic, Start(START.on, odometer=5)),
+            Target(medic, START, distance_amount=5, distance_unit="km"),
+            Target(medic, START, distance_amount=Decimal("5"), distance_unit={"km"}),
+        )
+        for target in targets:
+            with self.subTest(target=repr(target)):
+                self.refused("INVALID_RULE", rules.apply_template, **template, targets=[target])
+        # The same commands with the right types all succeed.
+        for command, values in commands:
+            with self.subTest(command=command.__name__, right=True):
+                if command in (rules.end_rule, rules.set_template_active):
+                    values = {**values, "expected_revision": 2}
+                if command is rules.apply_template:
+                    values = {**values, "template_id": self.template()}
+                self.do(command, **values)
+
     def test_a_starting_reading_needs_its_interval_and_a_day_that_has_come(self):
         """MRL-4."""
         later = date(2199, 1, 1)

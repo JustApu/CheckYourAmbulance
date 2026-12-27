@@ -221,8 +221,15 @@ def clean_start(text, start):
 
 
 def _reason(value, *, required):
-    value = _text(value or "", "reason", MAX_TEXT, required=required)
+    value = _text("" if value is None else value, "reason", MAX_TEXT, required=required)
     return value or None
+
+
+def _revision(value):
+    """An exact integer: True equals 1, so it would pass as the first revision."""
+    if type(value) is not int:
+        raise RuleRefused("INVALID_RULE")
+    return value
 
 
 def _plain(values):
@@ -377,6 +384,7 @@ def create_template(*, module, text, **context):
 def change_template(*, module, template_id, expected_revision, text, **context):
     """Change what a template says. Rules already made from it stay as they are (MRL-1)."""
     _module(module)
+    _revision(expected_revision)
     text = clean_text(module, text)
     canonical_id(template_id)
     request = {
@@ -399,6 +407,7 @@ def change_template(*, module, template_id, expected_revision, text, **context):
 
 def set_template_active(*, module, template_id, expected_revision, active, reason=None, **context):
     _module(module)
+    _revision(expected_revision)
     canonical_id(template_id)
     if type(active) is not bool:
         raise RuleRefused("INVALID_RULE")
@@ -548,14 +557,35 @@ def _target_text(template_text, target):
     return clean_text(VEHICLE_MAINTENANCE, RuleText(**values))
 
 
+def _check_target(target):
+    """Refuse a target that is not made of the right types; planning checks its values."""
+    if not isinstance(target, Target) or not isinstance(target.start, Start):
+        raise RuleRefused("INVALID_RULE")
+    canonical_id(target.vehicle_id)
+    numbers = (
+        target.distance_amount,
+        target.distance_margin,
+        target.start.odometer,
+        target.start.hours,
+    )
+    if (
+        any(value is not None and not isinstance(value, Decimal) for value in numbers)
+        or not (target.distance_unit is None or isinstance(target.distance_unit, str))
+        or not isinstance(target.start.on, date)
+    ):
+        raise RuleRefused("INVALID_RULE")
+
+
 def apply_template(*, template_id, expected_revision, targets, **context):
     """Give each vehicle its own rule from the template: every one of them, or none (MRL-1)."""
     canonical_id(template_id)
-    targets = tuple(targets)
+    _revision(expected_revision)
+    if not isinstance(targets, (list, tuple)):
+        raise RuleRefused("INVALID_RULE")
     if not 1 <= len(targets) <= MAX_TARGETS:
         raise RuleRefused("TARGET_COUNT")
     for target in targets:
-        canonical_id(target.vehicle_id)
+        _check_target(target)
     if len({target.vehicle_id for target in targets}) != len(targets):
         raise RuleRefused("INVALID_RULE")
 
@@ -602,6 +632,7 @@ def current_version(organization_id, rule_id):
 def _next_version(command_type, event, context, rule_id, expected_revision, request, values):
     """One more version of a rule; values(prior) gives (text, start, reason)."""
     canonical_id(rule_id)
+    _revision(expected_revision)
     organization_id = context["organization_id"]
     request = {"rule_id": rule_id, "expected_revision": expected_revision, **request}
 
@@ -744,6 +775,9 @@ def current_margins(organization_id, module):
 
 def set_margins(*, module, expected_revision, margins, **context):
     _module(module)
+    _revision(expected_revision)
+    if not isinstance(margins, Margins):
+        raise RuleRefused("INVALID_RULE")
     _whole(margins.time_margin_days, "time_margin_days", 0, MAX_TIME_AMOUNT["days"])
     usage = {}
     for name in ("margin_mi", "margin_km", "margin_hours"):
