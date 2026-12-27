@@ -40,6 +40,7 @@ from cya.maintenance.work import WorkRefused
 from cya.routing.modules import test_agency_modules
 from cya.routing.schema import FENCE_MANUAL
 from cya.stored_files.models import PhotoPurgeOutbox, StoredFile, StoredFileEvent
+from cya.testing.agency_case import ids
 from cya.testing.role_http import real_collaborator_settings
 
 JPEG = b"\xff\xd8\xffsynthetic processed photo\xff\xd9"
@@ -76,24 +77,26 @@ class FileStore:
             setattr(self, name, patcher.start())
             self.addCleanup(patcher.stop)
 
-    def attach(self, actor=None, *, kind="PDF", invoice=False, **owner):
+    def uploaded(self, *, kind="PDF", invoice=False, **owner):
+        """What a page gives add_file() once it has written the content to the store."""
         content = PDF if kind == "PDF" else JPEG
         stored_file_id = str(uuid4())
         content_hash, size = write_file(
             self.store_root, self.org.pk, stored_file_id, content, kind=kind
         )
-        return self.do(
-            files.add_file,
-            actor=actor,
-            stored_file_id=stored_file_id,
-            kind=kind,
-            original_sha256=hashlib.sha256(content).hexdigest(),
-            content_hash=content_hash,
-            size_bytes=size,
-            invoice=invoice,
+        return {
+            "stored_file_id": stored_file_id,
+            "kind": kind,
+            "original_sha256": hashlib.sha256(content).hexdigest(),
+            "content_hash": content_hash,
+            "size_bytes": size,
+            "invoice": invoice,
             **({} if kind == "PDF" else {"width": 640, "height": 480}),
             **owner,
-        )["file_id"]
+        }
+
+    def attach(self, actor=None, **values):
+        return self.do(files.add_file, actor=actor, **self.uploaded(**values))["file_id"]
 
     def drafted(self):
         return self.do(
@@ -221,6 +224,30 @@ class CommandTests(FileCase):
         )
         self.assertEqual(self.state(file_id).purged.reason, "Shows a patient")
 
+    def test_a_repeated_command_is_done_once(self):
+        def twice(command, actor, **values):
+            who = {**self.context(actor), **ids()}
+            first, again = (command(**values, **who) for _ in range(2))
+            self.assertEqual((first.replayed, again.replayed), (False, True))
+            self.assertEqual(first.body, again.body)
+            return first.body["file_id"]
+
+        upload = self.uploaded(work_id=self.post()["work_id"])
+        file_id = twice(files.add_file, self.officer, **upload)
+        twice(files.mark_file, self.admin, file_id=file_id, invoice=True)
+        twice(files.remove_file, self.admin, file_id=file_id, reason="Wrong vehicle")
+        twice(files.purge_file, self.admin, file_id=file_id, reason="Shows a patient")
+        self.assertEqual((MaintenanceFile.objects.count(), StoredFile.objects.count()), (1, 1))
+        self.assertEqual(
+            list(
+                MaintenanceFileEvent.objects.order_by("sequence").values_list(
+                    "event_type", flat=True
+                )
+            ),
+            ["INVOICE", "REMOVE", "PURGE"],
+        )
+        self.assertEqual(PhotoPurgeOutbox.objects.count(), 1)
+
     def test_the_audit_says_what_was_added_and_why_it_went(self):
         file_id = self.attach(work_id=self.post()["work_id"])
         self.remove(file_id)
@@ -305,6 +332,16 @@ class CopyTests(FileCase):
         self.assertEqual(self.prune(later).removed, 0)
         self.at(later)
         self.do(work.cancel_draft, draft_id=draft_id, expected_revision=1)
+        self.assertEqual(self.prune(later + timedelta(days=29)).removed, 0)
+        self.assertEqual(self.prune(later + timedelta(days=30)).removed, 1)
+        self.assertEqual(self.stored(), [])
+
+    def test_a_copy_of_an_old_draft_is_kept_for_thirty_days_after_it_is_posted(self):
+        draft_id = self.drafted()
+        self.archived(draft_id=draft_id)
+        later = day(1, 10) + timedelta(days=400)
+        self.at(later)
+        self.posted_draft(draft_id)
         self.assertEqual(self.prune(later + timedelta(days=29)).removed, 0)
         self.assertEqual(self.prune(later + timedelta(days=30)).removed, 1)
         self.assertEqual(self.stored(), [])
@@ -430,6 +467,13 @@ class PageTests(FileStore, WorkPageCase):
         posted = self.url("work", MaintenanceWorkDraft.objects.get().work_id)
         self.assertContains(self.client.get(posted), self.url("file", file_id))
         self.assertNotContains(self.client.get(url), self.url("file", file_id))
+
+    def test_an_upload_sent_twice_leaves_one_file(self):
+        url, sent = self.url("work", self.made()), ids()["operation_id"]
+        for _ in range(2):
+            self.assertRedirects(self.add(url, operation_id=sent), f"{url}?saved=1")
+        self.assertEqual(MaintenanceFile.objects.count(), 1)
+        self.assertEqual(len(self.stored()), 1)
 
     def test_a_photo_is_shown_or_downloaded_until_it_is_removed(self):
         url = self.url("work", self.made())

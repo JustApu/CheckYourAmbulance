@@ -8,21 +8,26 @@ from threading import Barrier
 from django.db import connections
 
 from cya.core.audit_commands import CommandRefused
-from cya.maintenance import problems, readings, work
+from cya.maintenance import files, problems, readings, work
 from cya.maintenance.models import (
+    MAX_FILES,
     MaintenanceCompletion,
+    MaintenanceFile,
+    MaintenanceFileEvent,
     MaintenanceProblemLink,
     MaintenanceWork,
     MaintenanceWorkDraft,
     MaintenanceWorkVersion,
 )
+from cya.maintenance.tests.test_files import FileStore
 from cya.maintenance.tests.test_problems import ProblemCase
 from cya.maintenance.tests.test_readings import day
 from cya.odometer.models import OdometerEntry, ReadingEvent
+from cya.stored_files.models import PhotoPurgeOutbox, StoredFile
 from cya.testing.agency_case import ids
 
 
-class WorkRaceTests(ProblemCase):
+class RaceCase(ProblemCase):
     """Each call has its own connection, and all of them start together."""
 
     def together(self, *calls):
@@ -49,6 +54,8 @@ class WorkRaceTests(ProblemCase):
         refused = [one for one in answers if isinstance(one, str)]
         self.assertEqual((len(answers) - len(refused), refused), (1, [reason]))
 
+
+class WorkRaceTests(RaceCase):
     def new_draft(self):
         values = {"vehicle_id": str(self.medic1.pk), "text": self.text()}
         return self.do(work.save_draft, **values)
@@ -125,3 +132,47 @@ class WorkRaceTests(ProblemCase):
             "NO_CHANGE",
         )
         self.assertEqual(MaintenanceProblemLink.objects.count(), 1)
+
+
+class FileRaceTests(FileStore, RaceCase):
+    """Two people changing the files of the same work at once (issue #809)."""
+
+    def setUp(self):
+        super().setUp()
+        self.work_id = self.post()["work_id"]
+
+    def test_two_files_for_the_last_place(self):
+        for _ in range(MAX_FILES - 1):
+            self.attach(work_id=self.work_id)
+        uploads = [self.uploaded(work_id=self.work_id) for _ in range(2)]
+        self.one_wins(
+            self.together(*((files.add_file, upload) for upload in uploads)), "FILE_LIMIT_REACHED"
+        )
+        self.assertEqual(MaintenanceFile.objects.count(), MAX_FILES)
+        self.assertEqual(StoredFile.objects.count(), MAX_FILES)
+
+    def test_one_upload_sent_twice_at_once_is_added_once(self):
+        # Each try writes its own copy to the store; only one becomes the record's file.
+        sent = ids()
+        first, second = self.together(
+            *((files.add_file, {**self.uploaded(work_id=self.work_id), **sent}) for _ in range(2))
+        )
+        self.assertEqual(first.body, second.body)
+        self.assertEqual({first.replayed, second.replayed}, {True, False})
+        self.assertEqual((MaintenanceFile.objects.count(), StoredFile.objects.count()), (1, 1))
+
+    def test_one_file_changed_twice_at_once(self):
+        file_id = self.attach(work_id=self.work_id)
+
+        def both(command, reason_code, **values):
+            calls = [
+                (command, {**self.context(self.admin), "file_id": file_id, **values})
+                for _ in range(2)
+            ]
+            self.one_wins(self.together(*calls), reason_code)
+
+        both(files.mark_file, "NO_CHANGE", invoice=True)
+        both(files.remove_file, "FILE_REMOVED", reason="Wrong vehicle")
+        both(files.purge_file, "FILE_PURGED", reason="Shows a patient")
+        self.assertEqual(MaintenanceFileEvent.objects.count(), 3)
+        self.assertEqual(PhotoPurgeOutbox.objects.count(), 1)
