@@ -74,7 +74,9 @@ Before the change, from PR runs 43675239946 and 43674589307:
 
 Each process gets its own copy of the test database, about 15 MB each in a local run, on the service's 1 GiB tmpfs. After the change, the test step took 884 s (MariaDB 11.8) and 1073 s (10.11).
 
-On 2026-12-24 a full run of PR #773 filled that tmpfs (MariaDB error 1114, run 51573809900, shard 1). A copy had grown to about 34 MB, and classes that build a second agency database add another per process, so the tmpfs is now 2 GiB.
+On 2026-12-24 a full run of PR #773 filled that tmpfs (MariaDB error 1114, run 51573809900, shard 1). A copy had grown to about 34 MB, and classes that build a second agency database add another per process, so the tmpfs was raised to 2 GiB.
+
+On 2026-12-27 shard 1 of a full run of PR #816 filled the 2 GiB as well (error 1114, run 52030473008). A copy is now about 55 MB, so the full-suite service has 4 GiB. Copies alone do not account for 2 GiB; what else grows during the shard is being measured in that PR. The module lanes keep 2 GiB.
 
 ### Item 4, options 2 and 3: route the migration tests and shard the suite
 

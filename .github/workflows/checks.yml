@@ -366,7 +366,7 @@ jobs:
           # Throwaway CI-only database; the value is not a secret.
           MARIADB_ROOT_PASSWORD: ci-only-root-password
         options: >-
-          --tmpfs /var/lib/mysql:rw,noexec,nosuid,size=2048m
+          --tmpfs /var/lib/mysql:rw,noexec,nosuid,size=4096m
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
           --health-interval 5s --health-timeout 5s --health-retries 30
     env:
@@ -486,7 +486,7 @@ jobs:
             options+=(--shard "${SHARD}/${SHARD_COUNT}")
           fi
           # One test process per runner CPU, at most 4 (issue #158). Each process gets its own
-          # copy of the test database (about 34 MB each) on the service's 2 GiB tmpfs.
+          # copy of the test database (about 55 MB each) on the service's 4 GiB tmpfs.
           cpus=$(nproc)
           test "$cpus" -ge 1
           workers=$(( cpus < 4 ? cpus : 4 ))
