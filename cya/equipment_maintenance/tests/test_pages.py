@@ -8,7 +8,6 @@ from cya.core.audit_commands import CommandRefused
 from cya.equipment_maintenance import asset_pages
 from cya.maintenance.tests.test_grants import GrantCase
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, test_agency_modules
-from cya.testing.vehicles import create_vehicle
 
 
 class EquipmentAssetPageTests(GrantCase):
@@ -185,48 +184,6 @@ class EquipmentAssetPageTests(GrantCase):
         )
         self.assertContains(response, f'<option value="{vehicle_id}" selected>', status_code=400)
         self.assertContains(response, f'<option value="{location_id}" selected>', status_code=400)
-
-    def test_a_move_to_another_kind_of_place_ignores_the_old_places_field(self):
-        """A browser sends every place field, and the old place's one is still filled in."""
-        modules = {EQUIPMENT_MAINTENANCE}
-        self.enterContext(test_agency_modules(modules))
-        self.enterContext(test_agency_modules(modules, agency_id=str(self.org.pk)))
-        vehicle_id = create_vehicle(
-            organization=self.org,
-            user=self.admin,
-            vin="1HGCM82633A004352",
-            display_name="Synthetic unit",
-            number="EQA-4",
-        )
-        asset_id = asset_pages.assets.create_equipment_asset(
-            values={"asset_tag": "EQA-MOVE", "name": "Synthetic monitor"}, **self.context()
-        ).body["asset_id"]
-        fields = {"vehicle_id": "", "location_id": "", "place_name": ""}
-        for kind, filled in (
-            ("NAMED", {"place_name": "Training room"}),
-            ("VEHICLE", {"vehicle_id": vehicle_id}),
-            ("NAMED", {"place_name": "Workshop"}),
-            ("UNKNOWN", {}),
-        ):
-            fields.update(filled)
-            with self.subTest(kind=kind, fields=fields):
-                record = asset_pages.assets.asset_contexts(self.admin, [asset_id])[asset_id]
-                request = RequestFactory().post(
-                    f"/equipment-maintenance/assets/{asset_id}/",
-                    {
-                        "action": "move",
-                        "operation_id": str(uuid4()),
-                        "revision": record.revision,
-                        "place_kind": kind,
-                        **fields,
-                    },
-                )
-                request.cya_user = self.admin
-                self.assertEqual(asset_pages.asset_detail(request, asset_id).status_code, 302)
-                record = asset_pages.assets.asset_contexts(self.admin, [asset_id])[asset_id]
-                self.assertEqual(record.place_kind, kind)
-                self.assertEqual(record.place_name, filled.get("place_name"))
-                self.assertEqual(record.place_vehicle_id, filled.get("vehicle_id"))
 
     def test_retired_asset_shows_only_restore(self):
         record = self.asset_record(status="RETIRED")

@@ -3,6 +3,9 @@
 from contextvars import copy_context
 from uuid import uuid4
 
+from django.test import RequestFactory
+from django.urls import resolve, reverse
+
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.maintenance import assets
@@ -185,6 +188,44 @@ class EquipmentSharedAssetTests(GrantCase):
                     **self.context(),
                 )
         self.assertEqual(caught.exception.reason_code, "VEHICLE_INACTIVE")
+
+    def test_a_move_on_the_page_ignores_the_old_places_field(self):
+        """A browser sends every place field, and the old place's one is still filled in."""
+        self.enterContext(test_agency_modules({EQUIPMENT_MAINTENANCE}))
+        self.enterContext(test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)))
+        vehicle_id = create_vehicle(
+            organization=self.org,
+            user=self.admin,
+            vin="1HGCM82633A004352",
+            display_name="Synthetic unit",
+            number="EQA-4",
+        )
+        asset_id = assets.create_equipment_asset(
+            values={"asset_tag": "EQA-MOVE", "name": "Synthetic monitor"}, **self.context()
+        ).body["asset_id"]
+        url = reverse("equipment-asset", args=[asset_id])
+        page = resolve(url).func
+        fields = {"vehicle_id": "", "location_id": str(uuid4()), "place_name": ""}
+        for kind, filled in (
+            ("NAMED", {"place_name": "Training room"}),
+            ("VEHICLE", {"vehicle_id": vehicle_id}),
+            ("NAMED", {"place_name": "Workshop"}),
+            ("UNKNOWN", {}),
+        ):
+            fields.update(filled)
+            with self.subTest(kind=kind, fields=fields):
+                record = assets.asset_contexts(self.admin, [asset_id])[asset_id]
+                values = {"action": "move", "operation_id": str(uuid4()), "place_kind": kind}
+                request = RequestFactory().post(
+                    url, {**values, "revision": record.revision, **fields}
+                )
+                request.cya_user = self.admin
+                self.assertEqual(page(request, asset_id).status_code, 302)
+                record = assets.asset_contexts(self.admin, [asset_id])[asset_id]
+                self.assertEqual(
+                    (record.place_kind, record.place_name, record.place_vehicle_id),
+                    (kind, filled.get("place_name"), filled.get("vehicle_id")),
+                )
 
     def test_concurrent_edits_at_one_revision_have_one_winner(self):
         from concurrent.futures import ThreadPoolExecutor
