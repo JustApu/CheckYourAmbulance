@@ -168,10 +168,10 @@ INSERT_TRIGGERS = (
         )
         + _receipt(VERSION_COMMANDS),
     ),
-    # Requests and orders (issues #627 and #629) write allocations in commands of their own.
+    # The commands of requests and orders (issues #627 and #629) are added with their tables.
     _insert(
         "purchase_allocation",
-        _receipt("(r.command_type LIKE 'PURCHASE\\_%' OR r.command_type LIKE 'PURCHASING\\_%')"),
+        _receipt("r.command_type='PURCHASE_ALLOCATION_SET'"),
     ),
     _insert(
         "purchase_allocation_part",

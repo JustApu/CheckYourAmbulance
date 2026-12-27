@@ -129,7 +129,7 @@ class AllocationTests(PurchasingCase):
             return Plan(response_body={"code": "TEST"}, apply=apply)
 
         run(
-            "PURCHASE_ALLOCATION_TEST",
+            "PURCHASE_ALLOCATION_SET",
             {"parts": len(parts)},
             prepare,
             group="manage_orders",

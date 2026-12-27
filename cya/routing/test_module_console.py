@@ -149,22 +149,24 @@ class ModuleChangeServiceTests(ModuleChangeCase):
 
     @requires_module("inventory")
     def test_an_agency_reaches_every_combination_of_the_modules(self):
-        """SPEC 19.0.0 TEN-7: 15 combinations, each reached by one change from the one before."""
+        """SPEC 20.0.0 TEN-7: 31 combinations, each reached by one change from the one before."""
         keys = sorted(MODULE_KEYS)
         now = {MODULE_VEHICLE_CHECKS}
         reached = {frozenset(now)}
         # A Gray code changes one module at a time; the empty set is skipped (at least one).
-        codes = [number ^ (number >> 1) for number in range(16)]
+        codes = [number ^ (number >> 1) for number in range(2 ** len(keys))]
         sets = [{key for bit, key in enumerate(keys) if code >> bit & 1} for code in codes]
         start = sets.index(now)
         for wanted in sets[start + 1 :] + sets[1:start]:
             for key in sorted(wanted - now) + sorted(now - wanted):
-                result = self.change(key, key in wanted)
+                # Purchasing is not offered yet (issue #622), but every service can hold it.
+                with ALL_AVAILABLE:
+                    result = self.change(key, key in wanted)
                 now ^= {key}
                 self.assertEqual(result.modules, now)
                 self.assertEqual(subscribed_modules(TEST_AGENCY_ID), now)
                 reached.add(frozenset(now))
-        self.assertEqual(len(reached), 15)
+        self.assertEqual(len(reached), 31)
 
     def test_a_module_that_is_not_available_is_refused(self):
         with mock.patch.object(

@@ -16,8 +16,11 @@ MANIFEST = {
     "migration_test_inputs": (),
     # An allocation or a purchasing location may name a storage location while the agency has
     # Inventory (SPEC 20.0.0 PAL-1, PAL-4). Tests that need its records run in the full install.
-    "uses": {"inventory": ()},
-    "integration_tests": (),
+    "uses": {"inventory": ("cya.purchasing.tests.test_references",)},
+    "integration_tests": (
+        "cya.tests.test_cross_organization_isolation",
+        "cya.view_as.test_routes",
+    ),
     "host_checks": {"serial": ("cya.purchasing",)},
     "notes": (
         (

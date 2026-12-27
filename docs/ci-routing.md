@@ -373,8 +373,10 @@ subscribes the test agency to that module only.
 |---|---|
 | Vehicle maintenance only | `CYA_SCOPED_MODULE=vehicle_maintenance` with that lane's labels |
 | Equipment maintenance only | `CYA_SCOPED_MODULE=equipment_maintenance` with that lane's labels |
-| Both; each with Ambulance checks; each with Inventory; every other combination | the lanes with every app: `cya.maintenance` tests its pages in all 16 combinations of the four modules, and `cya.routing.test_modules` tests every mark in them |
+| Both; each with Ambulance checks; each with Inventory; every other combination | the lanes with every app: `cya.maintenance` tests its pages in all 16 combinations of the first four modules, and `cya.routing.test_modules` tests every mark in them |
 | Ambulance checks only, Inventory only | their own module-alone runs, unchanged |
+| Purchasing only | `CYA_SCOPED_MODULE=purchasing` with that lane's labels; every app stays installed, as for maintenance |
+| Purchasing with other modules | that lane with every app: `cya.purchasing.tests.test_references` |
 
 A host run before a merge that touches this code covers each module alone and the full suite.
 Tests of a feature that behaves differently with another module choose the agency's modules with

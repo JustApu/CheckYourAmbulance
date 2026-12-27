@@ -410,6 +410,7 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
             # The inventory module's objects (cya/inventory/tests/route_fixtures.py; issue #692).
             **self.inventory_objects_of_a(),
             **self.maintenance_objects_of_a(),
+            **self.purchasing_objects_of_a(),
         }
 
     def agency_a_route_objects(self):
@@ -457,6 +458,23 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
             "work_id": posted.body["work_id"],
             "draft_id": draft.body["draft_id"],
         }
+
+    def purchasing_objects_of_a(self):
+        """One purchasing location of A (issue #622)."""
+        if not installed("purchasing"):
+            return {}
+        from cya.purchasing.lists import ValueText, create_value
+
+        with (
+            test_agency_modules({"purchasing"}),
+            test_agency_modules({"purchasing"}, agency_id=str(self.org.pk)),
+        ):
+            value = create_value(
+                kind="LOCATION",
+                text=ValueText("Isolation station", address="Isolation address"),
+                **self.context(self.admin),
+            )
+        return {"value_id": value.body["value_id"]}
 
     def agency_a_audit_selection(self):
         """One recorded kit audit selection (#608): a sealed kit and a RANDOM program."""
@@ -649,6 +667,41 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
             self.assertNotContains(page, "Isolation service")
             page = self.foreign.get("/vehicle-maintenance/work/")
             self.assertNotContains(page, "Isolation repair")
+        self.assert_rows_unchanged(before)
+
+    @skipUnless(installed("purchasing"), "needs the Purchasing module")
+    def test_a_purchasing_agency_finds_none_of_another_agencys_purchasing(self):
+        """B has the module and every permission in it, so only the agency check refuses."""
+        before = organization_rows(self.org.pk)
+        organization_id = str(self.foreign_user.organization_id)
+        with (
+            test_agency_modules({"purchasing"}),
+            test_agency_modules({"purchasing"}, agency_id=organization_id),
+        ):
+            visited = 0
+            for route, name, parameters in self.id_routes():
+                if not name.startswith("purchasing"):
+                    continue
+                visited += 1
+                path = self.path(route, parameters, name=name)
+                with self.subTest(route=name):
+                    self.assertEqual(self.foreign.get(path).status_code, 404)
+                    data = {"csrfmiddlewaretoken": self.foreign_token}
+                    self.assertEqual(self.foreign.post(path, data).status_code, 404)
+            self.assertEqual(visited, 1)
+            page = self.foreign.get("/purchasing/lists/locations/")
+            self.assertContains(page, "Purchasing locations")
+            for words in ("Isolation station", "Isolation address"):
+                self.assertNotContains(page, words)
+            data = {
+                "csrfmiddlewaretoken": self.foreign_token,
+                "operation_id": str(uuid4()),
+                "name": "Under another agency's",
+                "address": "Synthetic",
+                "parent": self.objects_of_a["value_id"],
+            }
+            answer = self.foreign.post("/purchasing/lists/locations/new/", data)
+            self.assertContains(answer, "no longer exists", status_code=409)
         self.assert_rows_unchanged(before)
 
     def test_writes_with_real_bodies_are_not_found(self):

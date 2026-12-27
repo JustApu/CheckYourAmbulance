@@ -94,6 +94,12 @@ MODULE_FULL_USES = {
         "cya/testing/scenarios.py",
         "cya/testing/stubs.py",
     ),
+    "purchasing": (
+        "cya/testing/agency_case.py",
+        "cya/testing/installed.py",
+        "cya/testing/role_http.py",
+        "cya/testing/vehicles.py",
+    ),
 }
 
 # The shared stored-file code names no module's tables (issue #720): cya_module_links holds the
