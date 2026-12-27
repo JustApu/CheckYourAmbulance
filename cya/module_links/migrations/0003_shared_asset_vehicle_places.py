@@ -87,8 +87,12 @@ class Migration(migrations.Migration):
         migrations.RunSQL(
             sql=[sql for _table, _name, sql in VEHICLE_KEYS],
             reverse_sql=[
-                f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`"
+                statement
                 for table, name, _sql in reversed(VEHICLE_KEYS)
+                for statement in (
+                    f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`",
+                    f"ALTER TABLE `{table}` DROP INDEX `{name}`",
+                )
             ],
         ),
         *_trigger_operations(),

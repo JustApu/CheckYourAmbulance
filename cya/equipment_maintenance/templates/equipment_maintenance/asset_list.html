@@ -16,5 +16,6 @@
 </tr>{% endfor %}
 </tbody></table></div>
 {% if next_offset is not None %}<p><a href="?offset={{ next_offset }}">Show more assets</a></p>{% endif %}
+{% if offset > 0 %}<p><a href="?offset={{ previous_offset }}">Show previous assets</a></p>{% endif %}
 {% else %}<p>No equipment assets have been added.</p>{% endif %}
 {% endblock %}

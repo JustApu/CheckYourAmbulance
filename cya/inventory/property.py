@@ -619,7 +619,8 @@ def update_asset(*, asset_id, revision, values, **context):
         changed = [
             field
             for field, value in cleaned.items()
-            if value is not None and getattr(row, field) != value
+            if (field not in {"name", "category"} or value is not None)
+            and getattr(row, field) != value
         ]
         if not changed:
             raise CommandRefused("NO_CHANGE")

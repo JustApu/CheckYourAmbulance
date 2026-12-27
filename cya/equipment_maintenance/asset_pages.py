@@ -171,6 +171,7 @@ def asset_list(request):
             "rows": rows,
             "has_custody": bool(custody),
             "offset": offset,
+            "previous_offset": max(0, offset - PAGE_SIZE),
             "next_offset": offset + PAGE_SIZE if has_more else None,
             "groups": groups,
         },
@@ -333,8 +334,10 @@ def asset_detail(request, asset_id):
             "vehicles": place_options["vehicles"],
             "storage_places": place_options["storage"],
             "named_places": place_options["named"],
-            "show_add_to_inventory": bool(
-                inventory_options["homes"] and inventory_options["items"]
+            "show_add_to_inventory": (
+                record.active
+                and not (record.in_inventory and inventory_options["enabled"])
+                and bool(inventory_options["homes"] and inventory_options["items"])
             ),
             "groups": groups,
             "error": error,

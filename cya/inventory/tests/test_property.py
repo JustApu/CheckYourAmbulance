@@ -3,6 +3,7 @@ outstanding value and history (SPEC 10.13 PROP-1 to PROP-3, CST-3 to CST-5, STO-
 
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
@@ -205,6 +206,22 @@ class PropertyCommandTests(PropertyCase):
             (latest.snapshot["serial_number"], latest.snapshot["revision"]), ("SN-101", 2)
         )
 
+    def test_asset_update_can_clear_its_barcode_and_acquisition_date(self):
+        asset_id = self.add(values={"barcode": "ASSET-TO-CLEAR", "acquired_on": "2026-01-02"})
+
+        self.change(
+            assets.update_asset,
+            asset_id,
+            values={**ASSET, "barcode": None, "acquired_on": None},
+        )
+
+        row = self.row(asset_id)
+        self.assertIsNone(row.barcode)
+        self.assertIsNone(row.acquired_on)
+        event = PropertyAssetEvent.objects.get(asset_id=asset_id, sequence=2)
+        self.assertIsNone(event.snapshot["barcode"])
+        self.assertIsNone(event.snapshot["acquired_on"])
+
     def test_location_custody_and_responsibility_change_separately(self):
         asset_id = self.add()
         self.change(assets.move_asset, asset_id, location_id=self.other_station)
@@ -236,7 +253,7 @@ class PropertyCommandTests(PropertyCase):
         self.assertEqual((last.location_id, str(last.responsible_id)), (None, self.unit))
 
     @requires_module(EQUIPMENT_MAINTENANCE)
-    def test_equipment_place_history_hides_storage_locations_without_property_access(self):
+    def test_equipment_inventory_place_uses_property_access_at_the_home(self):
         self.allow("property", self.station)
         asset_id = self.add(location_id=self.station)
         self.change(assets.move_asset, asset_id, location_id=self.other_station)
@@ -244,7 +261,7 @@ class PropertyCommandTests(PropertyCase):
             history = facade.asset_place_history(self.supervisor, asset_id)
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["from_place"]["label"], "Synthetic station 1")
-        self.assertEqual(history[0]["to_place"]["label"], "Storage location not visible")
+        self.assertEqual(history[0]["to_place"]["label"], "Synthetic station 2")
 
     def test_named_and_unknown_places_are_recorded_in_the_same_history(self):
         asset_id = self.add()
@@ -1297,6 +1314,33 @@ class SharedAssetRecordTests(PropertyCase):
         self.assertNotIn(self.other_station, visible_ids)
 
     @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_equipment_storage_limit_is_applied_after_property_filtering(self):
+        from cya.inventory.shared_assets import equipment_place_options
+
+        location = StorageLocation.objects.get(pk=self.station)
+
+        class Locations:
+            def exclude(self, **_values):
+                return self
+
+            def order_by(self, *_fields):
+                return self
+
+            def __getitem__(self, _slice):
+                return [location]
+
+        with (
+            test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}),
+            patch.object(assets.Access, "locations", return_value={self.station}),
+            patch.object(StorageLocation.objects, "filter", return_value=Locations()) as query,
+        ):
+            choices = equipment_place_options(self.supervisor)
+
+        self.assertEqual(choices["storage"], [{"id": self.station, "name": location.name}])
+        self.assertEqual(query.call_args.kwargs["pk__in"], {self.station})
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
     def test_equipment_inventory_asset_place_uses_its_home_property_access(self):
         from cya.inventory.shared_assets import asset_record_contexts, asset_record_options
 
@@ -1315,6 +1359,7 @@ class SharedAssetRecordTests(PropertyCase):
             )
             history = facade.asset_place_history(self.supervisor, asset_id)
         self.assertEqual(viewer.place_label, "Synthetic station 2")
+        self.assertEqual(viewer.place_location_id, self.other_station)
         self.assertEqual(listed.place_label, "Synthetic station 2")
         self.assertEqual(history[0]["from_place"]["label"], "Synthetic station 1")
         self.assertEqual(history[0]["to_place"]["label"], "Synthetic station 2")
@@ -1339,6 +1384,7 @@ class SharedAssetRecordTests(PropertyCase):
             viewer = asset_record_contexts(self.supervisor, [asset_id])[asset_id]
             history = facade.asset_place_history(self.supervisor, asset_id)
         self.assertEqual(viewer.place_label, "Storage location not visible")
+        self.assertIsNone(viewer.place_location_id)
         self.assertEqual(history[0]["from_place"]["label"], "Storage location not visible")
         self.assertEqual(history[0]["to_place"]["label"], "Storage location not visible")
         self.assertEqual(history[0]["note"], "")
@@ -1402,6 +1448,7 @@ class SharedAssetRecordTests(PropertyCase):
         ):
             hidden = asset_record_contexts(self.supervisor, [asset.pk])[str(asset.pk)]
         self.assertEqual(hidden.place_label, "Storage location not visible")
+        self.assertIsNone(hidden.place_location_id)
 
         self.allow("property", self.other_station)
         with (
@@ -1410,6 +1457,7 @@ class SharedAssetRecordTests(PropertyCase):
         ):
             visible = asset_record_contexts(self.supervisor, [asset.pk])[str(asset.pk)]
         self.assertEqual(visible.place_label, "Synthetic station 2")
+        self.assertEqual(visible.place_location_id, self.other_station)
 
     @requires_module(EQUIPMENT_MAINTENANCE)
     def test_inventory_off_shows_stored_places_but_keeps_custody_hidden(self):
@@ -1426,6 +1474,7 @@ class SharedAssetRecordTests(PropertyCase):
             custody = facade.asset_custody_contexts(self.supervisor, [asset_id])
             choices = facade.equipment_place_options(self.supervisor)
         self.assertEqual(record.place_label, "Synthetic station 2")
+        self.assertEqual(record.place_location_id, self.other_station)
         self.assertEqual(history[0]["from_place"]["label"], "Synthetic station 1")
         self.assertEqual(history[0]["to_place"]["label"], "Synthetic station 2")
         self.assertEqual(custody, {})
@@ -1506,7 +1555,6 @@ class SharedAssetRecordTests(PropertyCase):
                 event_types,
                 ["CREATED", "CUSTODY_CHANGED", "RESPONSIBILITY_CHANGED", "MOVED"],
             )
-
         with (
             test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
             test_agency_modules({EQUIPMENT_MAINTENANCE}),
@@ -1515,6 +1563,41 @@ class SharedAssetRecordTests(PropertyCase):
         self.assertEqual((final.place_kind, final.place_label), ("NAMED", "Calibration room"))
         row = self.row(asset_id)
         self.assertEqual((str(row.custodian_id), str(row.responsible_id)), (self.person, self.unit))
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_restore_uses_latest_non_closed_status_after_an_inventory_event(self):
+        asset_id = self.add()
+
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
+            self.allow_equipment_management_for_supervisor()
+            equipment_assets.retire_equipment_asset(
+                asset_id=asset_id,
+                revision=1,
+                reason="Synthetic retirement",
+                **self.context(self.supervisor),
+            )
+
+        with (
+            test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}),
+        ):
+            self.change(assets.rehome_asset, asset_id, home_location_id=self.other_station)
+
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
+            equipment_assets.restore_equipment_asset(
+                asset_id=asset_id,
+                revision=3,
+                reason="Synthetic restoration",
+                **self.context(self.supervisor),
+            )
+
+        self.assertEqual(self.row(asset_id).status, "IN_SERVICE")
 
     @requires_module(EQUIPMENT_MAINTENANCE)
     def test_equipment_add_to_inventory_keeps_place_and_appends_no_move(self):
@@ -1707,9 +1790,19 @@ class SharedAssetMigrationTests(PropertyCase):
             catalog_category = CatalogItem.objects.get(pk=self.item_id).category
             self.assertEqual((row.name, row.category), (MONITOR["name"], catalog_category))
             self.assertEqual((row.place_kind, row.location_id), ("STORAGE", self.other_station))
-            self.assertEqual(event.snapshot["name"], MONITOR["name"])
-            self.assertEqual(event.snapshot["category"], catalog_category)
-            self.assertEqual(len(event.snapshot), 11)
+            self.assertNotIn("name", event.snapshot)
+            self.assertNotIn("category", event.snapshot)
+            self.assertEqual(len(event.snapshot), 9)
+
+            self.change(
+                assets.update_asset,
+                asset_id,
+                values={**ASSET, "serial_number": "SN-101"},
+            )
+            latest = PropertyAssetEvent.objects.get(asset_id=asset_id, sequence=2)
+            self.assertEqual(latest.snapshot["name"], MONITOR["name"])
+            self.assertEqual(latest.snapshot["category"], catalog_category)
+            self.assertEqual(len(latest.snapshot), 11)
         finally:
             executor = MigrationExecutor(connection)
             executor.migrate(executor.loader.graph.leaf_nodes())

@@ -101,8 +101,9 @@ END IF;"""
         bu,
         "IFNULL(json_type(json_extract(e.snapshot,'$.asset_tag'))='STRING' AND BINARY json_unquote(json_extract(e.snapshot,'$.asset_tag')) = BINARY NEW.asset_tag, FALSE)",
         "IFNULL(json_type(json_extract(e.snapshot,'$.asset_tag'))='STRING' AND BINARY json_unquote(json_extract(e.snapshot,'$.asset_tag')) = BINARY NEW.asset_tag, FALSE)\n"
-        " AND IFNULL(json_type(json_extract(e.snapshot,'$.name'))='STRING' AND BINARY json_unquote(json_extract(e.snapshot,'$.name')) = BINARY NEW.name, FALSE)\n"
-        " AND IFNULL(json_type(json_extract(e.snapshot,'$.category'))='STRING' AND BINARY json_unquote(json_extract(e.snapshot,'$.category')) = BINARY NEW.category, FALSE)",
+        " AND (json_length(e.snapshot) = 9 OR ("
+        "IFNULL(json_type(json_extract(e.snapshot,'$.name'))='STRING' AND BINARY json_unquote(json_extract(e.snapshot,'$.name')) = BINARY NEW.name, FALSE)\n"
+        " AND IFNULL(json_type(json_extract(e.snapshot,'$.category'))='STRING' AND BINARY json_unquote(json_extract(e.snapshot,'$.category')) = BINARY NEW.category, FALSE)))",
     )
     result["cya_property_asset_bu"] = bu
 
@@ -272,26 +273,8 @@ def _forward_shared_asset_data(apps, schema_editor):
         event.place_vehicle_id = None
         event.place_name = None
         event.save(update_fields=["place_kind", "place_vehicle_id", "place_name"])
-    # Upgrade only the current snapshot. Earlier immutable snapshots retain their original shape
-    # and evidence; their location_id still determines the storage/unknown place they recorded.
-    for asset in PropertyAsset.objects.select_related("item").iterator():
-        event = PropertyAssetEvent.objects.filter(asset_id=asset.pk).order_by("-sequence").first()
-        if event is None:
-            raise RuntimeError("Property asset has no creation event")
-        event.snapshot = {
-            "asset_tag": asset.asset_tag,
-            "item_id": str(asset.item_id) if asset.item_id else None,
-            "variant_id": str(asset.variant_id) if asset.variant_id else None,
-            "name": asset.name,
-            "category": asset.category,
-            "serial_number": asset.serial_number,
-            "make": asset.make,
-            "model_name": asset.model_name,
-            "barcode": asset.barcode,
-            "acquired_on": asset.acquired_on.isoformat() if asset.acquired_on else None,
-            "revision": asset.revision,
-        }
-        event.save(update_fields=["snapshot"])
+    # Existing immutable snapshots retain their original shape. The widened update trigger accepts
+    # their legacy nine-key form until the next command writes an eleven-key snapshot.
 
 
 def _preflight_reverse_shared_asset_data(apps, schema_editor):

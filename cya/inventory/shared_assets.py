@@ -38,6 +38,7 @@ class AssetRecord(NamedTuple):
     status: str
     in_inventory: bool
     place_kind: str
+    place_location_id: str | None
     place_label: str
     place_vehicle_id: str | None
     place_name: str | None
@@ -72,6 +73,11 @@ def _context(row, vehicle_names=None, *, storage_visible=False):
         status=row.status,
         in_inventory=row.item_id is not None and row.home_location_id is not None,
         place_kind=row.place_kind,
+        place_location_id=(
+            str(row.location_id)
+            if row.place_kind == "STORAGE" and row.location_id and storage_visible
+            else None
+        ),
         place_label=place_label,
         place_vehicle_id=str(row.place_vehicle_id) if row.place_vehicle_id else None,
         place_name=row.place_name,
@@ -362,14 +368,16 @@ def equipment_place_options(user):
         from cya.inventory.models import StorageLocation
 
         access = property_assets.Access(user)
+        visible_location_ids = access.locations("property")
         storage = [
             {"id": str(row.pk), "name": row.name}
             for row in StorageLocation.objects.filter(
-                organization_id=organization_id, state="ACTIVE"
+                organization_id=organization_id,
+                state="ACTIVE",
+                pk__in=visible_location_ids,
             )
             .exclude(kind="IN_TRANSIT")
             .order_by("name", "id")[:PLACE_CHOICE_LIMIT]
-            if access.allows("property", row.pk)
         ]
     vehicles = [
         {"id": str(row.pk), "label": row.display_name}
@@ -718,12 +726,14 @@ def _change_equipment_status(*, asset_id, revision, status, reason, **context):
             else:
                 if row.status != "RETIRED":
                     raise CommandRefused("ASSET_NOT_RETIRED")
-                prior = PropertyAssetEvent.objects.filter(asset=row).order_by("-sequence").first()
-                if prior is None or prior.sequence == 1:
+                previous = (
+                    PropertyAssetEvent.objects.filter(asset=row)
+                    .exclude(status__in=property_assets.CLOSED_STATUSES)
+                    .order_by("-sequence")
+                    .first()
+                )
+                if previous is None:
                     raise CommandRefused("ASSET_RESTORE_UNAVAILABLE")
-                previous = PropertyAssetEvent.objects.filter(
-                    asset=row, sequence=prior.sequence - 1
-                ).first()
                 row.status = previous.status
             property_assets._save(receipt, current, row, ["status"], "STATUS_CHANGED", reason)
 
