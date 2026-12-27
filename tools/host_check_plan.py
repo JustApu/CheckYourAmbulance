@@ -96,7 +96,14 @@ def plan(paths, *, release=False, query_failed=False, changed_files=None):
             ),
         }
     count = ci_lanes.parse_count(changed_files)
-    if query_failed or not paths or count is None or not 0 <= count < ci_lanes.FILE_LIST_LIMIT:
+    # A rename supplies both of its names, so a whole list has at least as many paths as the count.
+    if (
+        query_failed
+        or not paths
+        or count is None
+        or not 0 <= count < ci_lanes.FILE_LIST_LIMIT
+        or count > len(paths)
+    ):
         return _pre_merge(
             "the changed-file list may be missing or incomplete", (ROUND_TRIPS, AUDIT, DEPLOYMENT)
         )

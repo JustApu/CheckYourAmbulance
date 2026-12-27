@@ -118,6 +118,14 @@ class PreMergePlanTests(unittest.TestCase):
         self.assert_steps(host_check_plan.plan([], changed_files=0), ALL_STEPS)
         self.assert_steps(host_check_plan.plan(["", "  "], changed_files=2), ALL_STEPS)
 
+    def test_a_count_above_the_paths_given_means_an_incomplete_list(self):
+        one = [AMBULANCE_PATH]
+        self.assert_steps(host_check_plan.plan(one, changed_files=2), ALL_STEPS)
+        self.assert_steps(host_check_plan.plan(one * 2, changed_files="2"), ALL_STEPS)
+        self.assert_steps(host_check_plan.plan([*one, " "], changed_files=2), ALL_STEPS)
+        # One renamed file supplies two paths.
+        self.assert_steps(host_check_plan.plan([*one, INVENTORY_PATH], changed_files=1), [])
+
     def test_a_release_candidate_always_gets_the_full_validation(self):
         for paths in ((AMBULANCE_PATH,), (MIGRATION,), ("README.md",), ()):
             with self.subTest(paths=paths):
