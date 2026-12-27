@@ -12,9 +12,9 @@ from cya.core.models import AuditEvent, CommandReceipt
 from cya.maintenance import readings, rules, work
 from cya.maintenance.due_list import due_items
 from cya.maintenance.models import (
+    MaintenanceCompletion,
     MaintenanceWork,
     MaintenanceWorkDraft,
-    MaintenanceWorkRule,
     MaintenanceWorkVersion,
 )
 from cya.maintenance.rules import Start
@@ -78,7 +78,7 @@ class WorkCase(ReadingCase):
                     CommandReceipt,
                     OdometerEntry,
                     MaintenanceWorkVersion,
-                    MaintenanceWorkRule,
+                    MaintenanceCompletion,
                 )
             )
 
@@ -386,7 +386,7 @@ class CorrectionTests(WorkCase):
     def test_the_database_keeps_history_and_vehicles_apart(self):
         self.post()
         version = MaintenanceWorkVersion.objects.get()
-        for rows in (MaintenanceWork, MaintenanceWorkVersion, MaintenanceWorkRule):
+        for rows in (MaintenanceWork, MaintenanceWorkVersion, MaintenanceCompletion):
             for change in (
                 rows.objects.all().delete,
                 lambda rows=rows: rows.objects.update(id="x"),
@@ -398,7 +398,7 @@ class CorrectionTests(WorkCase):
             self.assertRaisesMessage(DatabaseError, "work completes rules of its own vehicle"),
             transaction.atomic(),
         ):
-            MaintenanceWorkRule.objects.create(
+            MaintenanceCompletion.objects.create(
                 organization=self.org, version=version, rule_id=other_rule
             )
         other = self.record(100, vehicle=self.medic2)["odometer"]

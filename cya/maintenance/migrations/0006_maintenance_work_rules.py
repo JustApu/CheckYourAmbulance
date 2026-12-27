@@ -21,7 +21,7 @@ TABLES = {
         ("id", "odometer_reading_id", "hours_reading_id"),
         {**_REVISION_KEYS, "work_id": "maintenance_work"},
     ),
-    "maintenance_work_rule": (
+    "maintenance_completion": (
         "maint_work_r",
         ("id",),
         {"version_id": "maintenance_work_version", "rule_id": "maintenance_rule"},
@@ -36,13 +36,13 @@ TABLES = {
             "work_id": "maintenance_work",
         },
     ),
-    "maintenance_work_problem_event": (
+    "maintenance_problem_link": (
         "maint_work_p",
         ("id", "problem_id"),
         {**_REVISION_KEYS, "work_id": "maintenance_work"},
     ),
 }
-WITH_ROLES = ("maintenance_work_version", "maintenance_work_problem_event")
+WITH_ROLES = ("maintenance_work_version", "maintenance_problem_link")
 # A draft is edited in place; every other table only grows.
 APPEND_ONLY = tuple(table for table in TABLES if table != "maintenance_work_draft")
 
@@ -134,7 +134,7 @@ TRIGGERS = {
         + _receipt(WORK_COMMANDS),
     ),
     "cya_maintenance_work_rule_bi": _insert(
-        "maintenance_work_rule",
+        "maintenance_completion",
         # Only with its version, and only a rule of the same vehicle.
         _refuse(
             "NOT EXISTS (SELECT 1 FROM maintenance_work_version v "
@@ -146,10 +146,10 @@ TRIGGERS = {
             "work completes rules of its own vehicle",
         ),
     ),
-    "cya_maintenance_work_problem_event_bi": _insert(
-        "maintenance_work_problem_event",
+    "cya_maintenance_problem_link_bi": _insert(
+        "maintenance_problem_link",
         _next_revision(
-            "maintenance_work_problem_event",
+            "maintenance_problem_link",
             "p.work_id=NEW.work_id AND p.problem_id=NEW.problem_id",
         )
         # LINKED and UNLINKED alternate, starting with LINKED.

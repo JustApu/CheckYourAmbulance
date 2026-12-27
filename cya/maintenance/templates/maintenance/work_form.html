@@ -1,0 +1,65 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'vehicle-maintenance-vehicle' vehicle.pk %}">{{ vehicle.display_name }}</a>{% if draft %} · Draft, last saved {{ draft.updated_at|station_time }}. It changes nothing until it is posted.{% endif %}</p>
+{% include "maintenance/_messages.html" %}
+<form method="post" class="admin-form">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  {% if revision is not None %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
+  <p><label for="kind">Kind of work</label><br><select id="kind" name="kind"{% include "maintenance/_invalid.html" with name="kind" %}>{% for key, label in kinds %}<option value="{{ key }}"{% if form.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+  <p><label for="performed_at">When it was done</label><br><input id="performed_at" type="datetime-local" name="performed_at" value="{{ form.performed_at }}" min="1900-01-01T00:00" max="2199-12-31T23:59"{% include "maintenance/_invalid.html" with name="performed_at" %}></p>
+  <p><label for="description">What was done</label><br><textarea id="description" name="description" rows="4"{% include "maintenance/_invalid.html" with name="description" %}>{{ form.description }}</textarea></p>
+  <p><label for="performed_by">Who did it</label><br><input id="performed_by" name="performed_by" value="{{ form.performed_by }}" maxlength="200"{% include "maintenance/_invalid.html" with name="performed_by" %}></p>
+  <h2>Readings when it was done</h2>
+  {% for row in has %}
+  <p>{{ row.label }}: {{ row.text }}, taken {{ row.taken_at|station_time }}. {% if row.mine %}It stays as it is, also when you change the time above.{% else %}It keeps its time and value. Only the person who entered it can replace it.{% endif %}</p>
+  {% if row.mine %}
+  <fieldset>
+    <legend>Replace the {{ row.label|lower }} reading</legend>
+    <p><label><input type="checkbox" name="replace_{{ row.kind }}" value="1"{% if row.kind in form.replace %} checked{% endif %}> Replace it with this reading, taken when the work was done</label></p>
+    <p><label for="{{ row.kind }}">{{ row.label }}{% if row.kind == "odometer" %} in {{ row.unit }}{% endif %}</label><br><input id="{{ row.kind }}" name="{{ row.kind }}" value="{% if row.kind == "odometer" %}{{ form.odometer }}{% else %}{{ form.hours }}{% endif %}" inputmode="decimal" size="12"{% include "maintenance/_invalid.html" with name=row.kind %}></p>
+    {% if row.kind == "odometer" %}<input type="hidden" name="odometer_unit" value="{{ row.unit }}">{% endif %}
+  </fieldset>
+  {% endif %}
+  {% endfor %}
+  {% if "odometer" in adds %}
+  <p><label for="odometer">Odometer (optional)</label><br><input id="odometer" name="odometer" value="{{ form.odometer }}" inputmode="decimal" size="12"{% if latest.odometer %}{% include "maintenance/_invalid.html" with name="odometer" help="odometer-help" %}{% else %}{% include "maintenance/_invalid.html" with name="odometer" %}{% endif %}>{% if latest.odometer %}<br><span id="odometer-help">Latest: {{ latest.odometer.text }}, {{ latest.odometer.at|station_time }}.</span>{% endif %}</p>
+  <p><label for="odometer_unit">Unit of distance</label><br><select id="odometer_unit" name="odometer_unit">{% for key, label in distance_units %}<option value="{{ key }}"{% if form.odometer_unit == key %} selected{% endif %}>{{ label|capfirst }}</option>{% endfor %}</select></p>
+  {% endif %}
+  {% if "hours" in adds %}
+  <p><label for="hours">Engine hours (optional)</label><br><input id="hours" name="hours" value="{{ form.hours }}" inputmode="decimal" size="12"{% if latest.hours %}{% include "maintenance/_invalid.html" with name="hours" help="hours-help" %}{% else %}{% include "maintenance/_invalid.html" with name="hours" %}{% endif %}>{% if latest.hours %}<br><span id="hours-help">Latest: {{ latest.hours.text }}, {{ latest.hours.at|station_time }}.</span>{% endif %}</p>
+  {% endif %}
+  {% include "maintenance/_confirm.html" %}
+  <h2>Rules it completes</h2>
+  {% if choices %}
+  <fieldset{% include "maintenance/_invalid.html" with name="rules" %}>
+    <legend>Each chosen rule counts again from this work</legend>
+    {% for row in choices %}<p><label><input type="checkbox" name="rules" value="{{ row.id }}"{% if row.checked %} checked{% endif %}> {{ row.name }} ({{ row.state }})</label></p>{% endfor %}
+  </fieldset>
+  {% else %}<p>This vehicle has no active rules.</p>{% endif %}
+  {% if missing %}
+  <ul>{% for row in missing %}<li>{{ row.name }}: without a reading, its {{ row.parts }} part is Unknown until one is added to this work.</li>{% endfor %}</ul>
+  <p><label><input type="checkbox" name="without_reading" value="1"> {% if correcting %}Correct it{% else %}Post it{% endif %} without the reading</label></p>
+  {% endif %}
+  {% if correcting %}
+  <h2>Why it is corrected</h2>
+  <p><label for="reason">Reason</label><br><input id="reason" name="reason" value="{{ form.reason }}" maxlength="500" required{% include "maintenance/_invalid.html" with name="reason" %}></p>
+  <p><button type="submit" class="button primary">Save the correction</button> <a class="button" href="{{ back }}">Cancel</a></p>
+  {% else %}
+  <p><button type="submit" class="button primary" name="do" value="post">Post the work</button> <button type="submit" class="button" name="do" value="draft">Save as a draft</button> <a class="button" href="{{ back }}">{% if draft %}Back to work{% else %}Cancel{% endif %}</a></p>
+  <p>Posted work is kept. It can be corrected or voided, with a reason.</p>
+  {% endif %}
+</form>
+{% if draft %}
+<h2 id="cancel-heading">Cancel this draft</h2>
+<form method="post" aria-labelledby="cancel-heading">
+  {% csrf_token %}
+  <input type="hidden" name="do" value="cancel">
+  <input type="hidden" name="operation_id" value="{{ cancel_operation_id }}">
+  <input type="hidden" name="revision" value="{{ revision }}">
+  <p>It leaves the list of open work and cannot be posted. The record of it stays.</p>
+  <p><button type="submit" class="button">Cancel the draft</button></p>
+</form>
+{% endif %}
+{% endblock %}

@@ -11,6 +11,7 @@ unless the reading's author replaces it in the same step (MTR-3).
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
@@ -20,10 +21,10 @@ from cya.core.evidence import MAX_TEXT
 from cya.maintenance.models import (
     MAX_PERFORMER,
     WORK_KINDS,
+    MaintenanceCompletion,
     MaintenanceRuleVersion,
     MaintenanceWork,
     MaintenanceWorkDraft,
-    MaintenanceWorkRule,
     MaintenanceWorkVersion,
 )
 from cya.maintenance.readings import (
@@ -319,6 +320,16 @@ def current_work(organization_id, work_id):
     )
 
 
+def newest_versions(organization_id):
+    """The version of every work record that is in effect, voids included."""
+    newer = MaintenanceWorkVersion.objects.filter(
+        organization_id=organization_id,
+        work_id=OuterRef("work_id"),
+        revision__gt=OuterRef("revision"),
+    )
+    return MaintenanceWorkVersion.objects.filter(~Exists(newer), organization_id=organization_id)
+
+
 def _write_version(receipt, actor, *, work_id, revision, event, text, reading_ids, reason=None):
     version = MaintenanceWorkVersion.objects.create(
         work_id=work_id,
@@ -334,7 +345,7 @@ def _write_version(receipt, actor, *, work_id, revision, event, text, reading_id
         **_evidence(receipt, actor),
     )
     for rule_id in text.rule_ids:
-        MaintenanceWorkRule.objects.create(
+        MaintenanceCompletion.objects.create(
             organization_id=receipt.organization_id, version=version, rule_id=rule_id
         )
 

@@ -21,8 +21,8 @@ from cya.maintenance.due_state import (
     calculate_due_state,
 )
 from cya.maintenance.models import (
+    MaintenanceCompletion,
     MaintenanceRuleVersion,
-    MaintenanceWorkRule,
     MaintenanceWorkVersion,
 )
 from cya.maintenance.rules import current_margins
@@ -90,7 +90,7 @@ def completed_work(organization_id, rule_ids) -> dict[str, tuple[CompletedWork, 
         revision__gt=OuterRef("version__revision"),
     )
     links = list(
-        MaintenanceWorkRule.objects.filter(organization_id=organization_id, rule_id__in=rule_ids)
+        MaintenanceCompletion.objects.filter(organization_id=organization_id, rule_id__in=rule_ids)
         .exclude(version__event="VOIDED")
         .filter(~Exists(newer))
         .select_related("version", "organization")

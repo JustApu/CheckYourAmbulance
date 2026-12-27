@@ -1,0 +1,57 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'vehicle-maintenance-readings' vehicle.pk %}?meter={{ meter }}">Readings of {{ vehicle.display_name }}</a></p>
+{% include "maintenance/_messages.html" %}
+{% with row=reading.row %}
+<p><span class="pill pill-{{ reading.tone }}">{{ reading.label }}</span></p>
+<dl>
+  <dt>Reading</dt><dd>{{ reading.text }}</dd>
+  <dt>Taken</dt><dd>{{ row.taken_at|station_time }}</dd>
+  <dt>Entered</dt><dd>{{ row.entered_at|station_time }}, {{ reading.who }}</dd>
+  <dt>From</dt><dd>{{ reading.source }}</dd>
+  {% if row.replaces %}<dt>Replaces</dt><dd><a href="{% url 'vehicle-maintenance-reading' vehicle.pk meter row.replaces %}">An earlier reading with the wrong time</a></dd>{% endif %}
+  {% if row.ended_at %}<dt>{{ reading.label }}</dt><dd>{{ row.ended_at|station_time }}, {{ reading.ended_by }}{% if row.ended_reason %}: {{ row.ended_reason }}{% endif %}{% if row.replaced_by %} <a href="{% url 'vehicle-maintenance-reading' vehicle.pk meter row.replaced_by %}">The reading that replaced it</a>{% endif %}</dd>{% endif %}
+</dl>
+{% if reading.corrections %}<h2>Corrections</h2>
+<ul>{% for item in reading.corrections %}<li>{{ item.was }} became {{ item.now }}, {{ item.value.recorded_at|station_time }}, {{ item.who }}{% if item.value.reason %}: {{ item.value.reason }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if can_change %}
+<h2 id="correct-heading">Correct the value</h2>
+<form method="post" class="admin-form" aria-labelledby="correct-heading">
+  {% csrf_token %}
+  <input type="hidden" name="do" value="correct">
+  <input type="hidden" name="operation_id" value="{{ operation_ids.correct }}">
+  <input type="hidden" name="tip" value="{{ row.current.entry_id }}">
+  <p>The reading keeps its time.</p>
+  <p><label for="correct-value">Right value</label><br><input id="correct-value" name="{{ meter }}" value="{% if action == "correct" %}{{ value }}{% else %}{{ stored_value }}{% endif %}" inputmode="decimal" size="12" required{% if action == "correct" %}{% include "maintenance/_invalid.html" with name=meter %}{% endif %}></p>
+  <p><label for="correct-reason">Reason</label><br><input id="correct-reason" name="reason" value="{% if action == "correct" %}{{ form.reason }}{% endif %}" maxlength="500" required{% if action == "correct" %}{% include "maintenance/_invalid.html" with name="reason" %}{% endif %}></p>
+  {% if action == "correct" %}{% include "maintenance/_confirm.html" %}{% endif %}
+  <p><button type="submit" class="button">Save the correction</button></p>
+</form>
+<h2 id="replace-heading">Fix the date or time</h2>
+<form method="post" class="admin-form" aria-labelledby="replace-heading">
+  {% csrf_token %}
+  <input type="hidden" name="do" value="replace">
+  <input type="hidden" name="operation_id" value="{{ operation_ids.replace }}">
+  {% if meter == "odometer" %}<input type="hidden" name="odometer_unit" value="{{ row.unit }}">{% endif %}
+  <p>A new reading takes the place of this one. This one stays in the history.</p>
+  <p><label for="replace-taken">When it was taken</label><br><input id="replace-taken" type="datetime-local" name="taken_at" value="{% if action == "replace" %}{{ form.taken_at }}{% else %}{{ stored_taken_at }}{% endif %}" min="1900-01-01T00:00" max="2199-12-31T23:59" required{% if action == "replace" %}{% include "maintenance/_invalid.html" with name="taken_at" %}{% endif %}></p>
+  <p><label for="replace-value">Value</label><br><input id="replace-value" name="{{ meter }}" value="{% if action == "replace" %}{{ value }}{% else %}{{ stored_value }}{% endif %}" inputmode="decimal" size="12" required{% if action == "replace" %}{% include "maintenance/_invalid.html" with name=meter %}{% endif %}></p>
+  <p><label for="replace-reason">Reason</label><br><input id="replace-reason" name="reason" value="{% if action == "replace" %}{{ form.reason }}{% endif %}" maxlength="500" required{% if action == "replace" %}{% include "maintenance/_invalid.html" with name="reason" %}{% endif %}></p>
+  {% if action == "replace" %}{% include "maintenance/_confirm.html" %}{% endif %}
+  <p><button type="submit" class="button">Replace the reading</button></p>
+</form>
+{% endif %}
+{% if can_invalidate %}
+<h2 id="invalidate-heading">Invalidate this reading</h2>
+<form method="post" class="admin-form" aria-labelledby="invalidate-heading">
+  {% csrf_token %}
+  <input type="hidden" name="do" value="invalidate">
+  <input type="hidden" name="operation_id" value="{{ operation_ids.invalidate }}">
+  <p>It is no longer used, and this cannot be undone. It stays in the history.</p>
+  <p><label for="invalidate-reason">Reason</label><br><input id="invalidate-reason" name="reason" value="{% if action == "invalidate" %}{{ form.reason }}{% endif %}" maxlength="500" required{% if action == "invalidate" %}{% include "maintenance/_invalid.html" with name="reason" %}{% endif %}></p>
+  <p><button type="submit" class="button">Invalidate the reading</button></p>
+</form>
+{% endif %}
+{% endwith %}
+{% endblock %}

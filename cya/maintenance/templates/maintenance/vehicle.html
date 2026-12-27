@@ -7,11 +7,12 @@
   <dt>Odometer</dt><dd>{% if latest.odometer %}{{ latest.odometer.text }}, {{ latest.odometer.at|station_time }}{% else %}No reading yet{% endif %}</dd>
   <dt>Engine hours</dt><dd>{% if latest.hours %}{{ latest.hours.text }}, {{ latest.hours.at|station_time }}{% else %}No reading yet{% endif %}</dd>
 </dl>
+<p>{% if can_record_work %}<a class="button primary" href="{% url 'vehicle-maintenance-work-new' vehicle.pk %}">Record work</a> {% endif %}<a class="button" href="{% url 'vehicle-maintenance-readings' vehicle.pk %}">{% if can_record_work %}Readings and history{% else %}Reading history{% endif %}</a> <a class="button" href="{% url 'vehicle-maintenance-work-list' %}?vehicle={{ vehicle.pk }}">Past work</a></p>
 <h2>Rules</h2>
 {% if rows %}
 {% include "maintenance/_rows.html" with label="Rules" %}
 {% else %}<p>No active rules.</p>{% endif %}
-{% if can_manage_rules %}<p><a class="button{% if not rows %} primary{% endif %}" href="{% url 'vehicle-maintenance-rule-new' vehicle.pk %}">Add a rule</a></p>{% endif %}
+{% if can_manage_rules %}<p><a class="button{% if not rows and not can_record_work %} primary{% endif %}" href="{% url 'vehicle-maintenance-rule-new' vehicle.pk %}">Add a rule</a></p>{% endif %}
 {% if ended %}<h2>Ended rules</h2>
 <ul>{% for row in ended %}<li><a href="{% url 'vehicle-maintenance-rule' row.rule_id %}">{{ row.name }}</a>: {{ row.interval }}</li>{% endfor %}</ul>{% endif %}
 {% endblock %}

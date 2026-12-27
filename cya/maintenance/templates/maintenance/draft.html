@@ -1,0 +1,16 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'vehicle-maintenance-vehicle' vehicle.pk %}">{{ vehicle.display_name }}</a></p>
+{% include "maintenance/_messages.html" %}
+{% if draft.state == "POSTED" %}<p>This draft was posted. <a href="{% url 'vehicle-maintenance-work' draft.work_id %}">Open the work record</a></p>
+{% elif draft.state == "CANCELLED" %}<p>This draft was cancelled {{ draft.updated_at|station_time }}. It changed nothing.</p>
+{% else %}<p>This work is not posted yet, so it changes nothing.</p>{% endif %}
+<dl>
+  <dt>Kind of work</dt><dd>{{ kind }}</dd>
+  <dt>When it was done</dt><dd>{% if text.performed_at %}{{ text.performed_at|station_time }}{% else %}Not filled in{% endif %}</dd>
+  <dt>What was done</dt><dd>{{ text.description|linebreaksbr|default:"Not filled in" }}</dd>
+  <dt>Who did it</dt><dd>{{ text.performed_by|default:"Not filled in" }}</dd>
+  {% for label, value in readings %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
+</dl>
+{% endblock %}

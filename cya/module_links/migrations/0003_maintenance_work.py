@@ -17,7 +17,7 @@ KEYS = (
         "hours_reading_id",
         "engine_hours_entry",
     ),
-    ("maintenance_work_problem_event", "maint_work_p_problem_org_fk", "problem_id", "deficiency"),
+    ("maintenance_problem_link", "maint_work_p_problem_org_fk", "problem_id", "deficiency"),
 )
 
 
@@ -55,11 +55,9 @@ TRIGGERS = {
     ),
     "cya_maint_work_p_vehicle_bi": (
         "CREATE TRIGGER `cya_maint_work_p_vehicle_bi` BEFORE INSERT ON "
-        "`maintenance_work_problem_event`\nFOR EACH ROW BEGIN\n"
+        "`maintenance_problem_link`\nFOR EACH ROW BEGIN\n"
         + _signal(
-            _not_the_works(
-                "maintenance_work_problem_event", "problem_id", "deficiency", reading=False
-            ),
+            _not_the_works("maintenance_problem_link", "problem_id", "deficiency", reading=False),
             "work links to problems of its own vehicle",
         )
         + "END"

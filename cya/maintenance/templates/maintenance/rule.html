@@ -10,7 +10,7 @@
   <dt>Interval</dt><dd>{{ row.interval }}{% if details %}. {{ details }}{% endif %}</dd>
   {% if version.instructions %}<dt>Instructions</dt><dd>{{ version.instructions|linebreaksbr }}</dd>{% endif %}
 </dl>
-{% if can_manage_rules %}<p><a class="button" href="{% url 'vehicle-maintenance-rule-change' version.rule_id %}">{% if version.active %}Change{% else %}Restart{% endif %}</a></p>{% endif %}
+<p>{% if can_record_work and version.active %}<a class="button primary" href="{% url 'vehicle-maintenance-work-new' vehicle.pk %}?rule={{ version.rule_id }}">Record this work</a> {% endif %}{% if can_manage_rules %}<a class="button" href="{% url 'vehicle-maintenance-rule-change' version.rule_id %}">{% if version.active %}Change{% else %}Restart{% endif %}</a>{% endif %}</p>
 <h2>History</h2>
 <div class="table-scroll" role="region" aria-label="History" tabindex="0">
 <table aria-label="History">

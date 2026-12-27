@@ -1,0 +1,37 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block main_class %} class="main-wide"{% endblock %}
+{% block content %}
+<p><a href="{% url 'vehicle-maintenance-vehicle' vehicle.pk %}">{{ vehicle.display_name }}</a></p>
+{% include "maintenance/_messages.html" %}
+{% if can_record_work %}
+<h2 id="add-heading">Add a reading</h2>
+<form method="post" class="admin-form" aria-labelledby="add-heading">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <p>Fill in one or both. It does not count as an ambulance check.</p>
+  <p><label for="odometer">Odometer</label><br><input id="odometer" name="odometer" value="{{ form.odometer }}" inputmode="decimal" size="12"{% if latest.odometer %}{% include "maintenance/_invalid.html" with name="odometer" help="odometer-help" %}{% else %}{% include "maintenance/_invalid.html" with name="odometer" %}{% endif %}>{% if latest.odometer %}<br><span id="odometer-help">Latest: {{ latest.odometer.text }}, {{ latest.odometer.at|station_time }}.</span>{% endif %}</p>
+  <p><label for="odometer_unit">Unit of distance</label><br><select id="odometer_unit" name="odometer_unit">{% for key, label in distance_units %}<option value="{{ key }}"{% if form.odometer_unit == key %} selected{% endif %}>{{ label|capfirst }}</option>{% endfor %}</select></p>
+  <p><label for="hours">Engine hours</label><br><input id="hours" name="hours" value="{{ form.hours }}" inputmode="decimal" size="12"{% if latest.hours %}{% include "maintenance/_invalid.html" with name="hours" help="hours-help" %}{% else %}{% include "maintenance/_invalid.html" with name="hours" %}{% endif %}>{% if latest.hours %}<br><span id="hours-help">Latest: {{ latest.hours.text }}, {{ latest.hours.at|station_time }}.</span>{% endif %}</p>
+  <p><label for="taken_at">When it was taken</label><br><input id="taken_at" type="datetime-local" name="taken_at" value="{{ form.taken_at }}" min="1900-01-01T00:00" max="2199-12-31T23:59"{% include "maintenance/_invalid.html" with name="taken_at" help="taken-help" %}><br><span id="taken-help">If you leave this empty, it was taken now.</span></p>
+  {% include "maintenance/_confirm.html" %}
+  <p><button type="submit" class="button primary">Add the reading</button></p>
+</form>
+{% endif %}
+<h2>History</h2>
+<form method="get" class="admin-form stock-filters" role="search" aria-label="Choose what to show">
+  <p><label for="filter-meter">Meter</label><select id="filter-meter" name="meter">{% for key, label in meters %}<option value="{{ key }}"{% if meter == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+  <p><label for="filter-as-of">As it was known at (optional)</label><input id="filter-as-of" type="datetime-local" name="as_of" value="{{ as_of_value }}"{% if filter_error %} aria-invalid="true" aria-describedby="filter-error"{% endif %}>{% if filter_error %}<br><span id="filter-error" role="alert">{{ filter_error }}</span>{% endif %}</p>
+  <p class="stock-filter-actions"><button type="submit" class="button">Show</button></p>
+</form>
+{% if as_of %}<p>Only what was entered by {{ as_of|station_time }}. <a href="?meter={{ meter }}">Show all</a></p>{% endif %}
+{% if rows %}
+<div class="table-scroll" role="region" aria-label="Readings" tabindex="0">
+<table aria-label="Readings">
+  <thead><tr><th scope="col">Taken</th><th scope="col">Reading</th><th scope="col">Status</th><th scope="col">From</th><th scope="col">Entered</th></tr></thead>
+  <tbody>{% for item in rows %}<tr><td>{{ item.row.taken_at|station_time }}</td><td><a href="{% url 'vehicle-maintenance-reading' vehicle.pk meter item.row.root_id %}">{{ item.text }}</a></td><td><span class="pill pill-{{ item.tone }}">{{ item.label }}</span>{% if item.corrections %} Corrected{% endif %}</td><td>{{ item.source }}</td><td>{{ item.row.entered_at|station_time }}, {{ item.who }}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+{% if previous or next %}<nav aria-label="Pages"><p>{% if previous %}<a class="button" href="?meter={{ meter }}&amp;as_of={{ as_of_value|urlencode }}&amp;page={{ previous }}">Previous</a> {% endif %}Page {{ number }}{% if next %} <a class="button" href="?meter={{ meter }}&amp;as_of={{ as_of_value|urlencode }}&amp;page={{ next }}">Next</a>{% endif %}</p></nav>{% endif %}
+{% else %}<p>No readings{% if as_of %} by then{% elif number > 1 %} on this page{% else %} yet{% endif %}.</p>{% endif %}
+{% endblock %}

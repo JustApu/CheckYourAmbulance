@@ -9,11 +9,17 @@ from django.db.models import Exists, OuterRef
 from cya.authorization.backend import canonical_id
 from cya.core.audit_commands import Plan
 from cya.maintenance.access import has_group
-from cya.maintenance.models import MaintenanceWorkProblemEvent, MaintenanceWorkVersion
+from cya.maintenance.models import MaintenanceProblemLink
 from cya.maintenance.readings import hold_vehicle
 from cya.maintenance.rules import _evidence, _snapshot
 from cya.maintenance.vehicles import problems
-from cya.maintenance.work import MaintenanceWork, WorkRefused, _command, current_work
+from cya.maintenance.work import (
+    MaintenanceWork,
+    WorkRefused,
+    _command,
+    current_work,
+    newest_versions,
+)
 from cya.routing.modules import VEHICLE_MAINTENANCE, module_is_subscribed
 
 LINK = "MAINTENANCE_WORK_PROBLEM_LINK"
@@ -22,13 +28,13 @@ UNLINK = "MAINTENANCE_WORK_PROBLEM_UNLINK"
 
 def _linked(organization_id, **only):
     """The newest event of every pair that is linked now."""
-    newer = MaintenanceWorkProblemEvent.objects.filter(
+    newer = MaintenanceProblemLink.objects.filter(
         organization_id=organization_id,
         work_id=OuterRef("work_id"),
         problem_id=OuterRef("problem_id"),
         revision__gt=OuterRef("revision"),
     )
-    return MaintenanceWorkProblemEvent.objects.filter(
+    return MaintenanceProblemLink.objects.filter(
         ~Exists(newer), organization_id=organization_id, event="LINKED", **only
     )
 
@@ -48,16 +54,11 @@ def work_of_problem(user, problem_id):
         or not problems(organization_id, problem_ids=[problem_id])
     ):
         return []
-    newer = MaintenanceWorkVersion.objects.filter(
-        organization_id=organization_id,
-        work_id=OuterRef("work_id"),
-        revision__gt=OuterRef("revision"),
-    )
     linked = _linked(organization_id, problem_id=problem_id).values("work_id")
     return list(
-        MaintenanceWorkVersion.objects.filter(
-            ~Exists(newer), organization_id=organization_id, work_id__in=linked
-        ).order_by("-performed_at", "-work_id")
+        newest_versions(organization_id)
+        .filter(work_id__in=linked)
+        .order_by("-performed_at", "-work_id")
     )
 
 
@@ -77,7 +78,7 @@ def _change(command_type, code, *, linking, work_id, problem_id, context):
         if linking and current_work(organization_id, work_id).event == "VOIDED":
             raise WorkRefused("WORK_VOIDED")
         last = (
-            MaintenanceWorkProblemEvent.objects.filter(
+            MaintenanceProblemLink.objects.filter(
                 organization_id=organization_id, work_id=work_id, problem_id=problem_id
             )
             .order_by("-revision")
@@ -87,7 +88,7 @@ def _change(command_type, code, *, linking, work_id, problem_id, context):
             raise WorkRefused("NO_CHANGE", "problem")
 
         def apply(receipt, current):
-            MaintenanceWorkProblemEvent.objects.create(
+            MaintenanceProblemLink.objects.create(
                 work_id=work_id,
                 problem_id=problem_id,
                 revision=last.revision + 1 if last else 1,

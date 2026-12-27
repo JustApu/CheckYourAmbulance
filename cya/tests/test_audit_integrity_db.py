@@ -271,6 +271,10 @@ class AuditIntegrityTests(TestCase):
     AFTER_BASELINE = {
         "A": {
             "maintenance_grant",  # issue #806: maintenance permission revisions
+            "maintenance_problem_link",  # issue #808
+            "maintenance_completion",  # issue #808
+            "maintenance_work_version",  # issue #808
+            "maintenance_work",  # issue #808
             "maintenance_rule_version",  # issue #807
             "maintenance_rule",  # issue #807
             "maintenance_template",  # issue #807
@@ -490,6 +494,10 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "paper_entry_kit_version",
                         "paper_entry_invalidation_event",
                         "maintenance_grant",
+                        "maintenance_problem_link",
+                        "maintenance_completion",
+                        "maintenance_work_version",
+                        "maintenance_work",
                         "maintenance_rule_version",
                         "maintenance_rule",
                         "maintenance_template",
@@ -629,6 +637,10 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "paper_entry_kit_version",
                     "paper_entry_invalidation_event",
                     "maintenance_grant",
+                    "maintenance_problem_link",
+                    "maintenance_completion",
+                    "maintenance_work_version",
+                    "maintenance_work",
                     "maintenance_rule_version",
                     "maintenance_rule",
                     "maintenance_template",

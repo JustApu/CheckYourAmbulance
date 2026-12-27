@@ -139,7 +139,7 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.CreateModel(
-            name="MaintenanceWorkProblemEvent",
+            name="MaintenanceProblemLink",
             fields=[
                 (
                     "id",
@@ -195,7 +195,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "db_table": "maintenance_work_problem_event",
+                "db_table": "maintenance_problem_link",
             },
         ),
         migrations.CreateModel(
@@ -272,7 +272,7 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.CreateModel(
-            name="MaintenanceWorkRule",
+            name="MaintenanceCompletion",
             fields=[
                 (
                     "id",
@@ -311,7 +311,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "db_table": "maintenance_work_rule",
+                "db_table": "maintenance_completion",
             },
         ),
         migrations.AddConstraint(
@@ -383,24 +383,24 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddIndex(
-            model_name="maintenanceworkproblemevent",
+            model_name="maintenanceproblemlink",
             index=models.Index(fields=["organization", "problem_id"], name="maint_work_p_problem"),
         ),
         migrations.AddConstraint(
-            model_name="maintenanceworkproblemevent",
+            model_name="maintenanceproblemlink",
             constraint=models.UniqueConstraint(
                 fields=("organization", "id"), name="maint_work_p_org_id"
             ),
         ),
         migrations.AddConstraint(
-            model_name="maintenanceworkproblemevent",
+            model_name="maintenanceproblemlink",
             constraint=models.UniqueConstraint(
                 fields=("organization", "work", "problem_id", "revision"),
                 name="maint_work_p_revision",
             ),
         ),
         migrations.AddConstraint(
-            model_name="maintenanceworkproblemevent",
+            model_name="maintenanceproblemlink",
             constraint=models.CheckConstraint(
                 condition=models.Q(("event__in", ("LINKED", "UNLINKED"))), name="maint_work_p_event"
             ),
@@ -454,13 +454,13 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddConstraint(
-            model_name="maintenanceworkrule",
+            model_name="maintenancecompletion",
             constraint=models.UniqueConstraint(
                 fields=("organization", "id"), name="maint_work_r_org_id"
             ),
         ),
         migrations.AddConstraint(
-            model_name="maintenanceworkrule",
+            model_name="maintenancecompletion",
             constraint=models.UniqueConstraint(
                 fields=("version", "rule"), name="maint_work_r_once"
             ),

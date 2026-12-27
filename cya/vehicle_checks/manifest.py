@@ -127,6 +127,8 @@ MANIFEST = {
         "cya.maintenance.tests.test_rule_pages",
         "cya.maintenance.tests.test_rules",
         "cya.maintenance.tests.test_work",
+        "cya.maintenance.tests.test_work_pages",
+        "cya.maintenance.tests.test_work_races",
         "cya.notifications.tests",
         "cya.routing.test_module_console",
         "cya.routing.test_troubleshoot_scope",

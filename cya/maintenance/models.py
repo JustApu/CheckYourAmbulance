@@ -437,7 +437,7 @@ class MaintenanceWorkVersion(_Revision):
         return f"MaintenanceWorkVersion {self.work_id}/{self.revision}"
 
 
-class MaintenanceWorkRule(models.Model):
+class MaintenanceCompletion(models.Model):
     """A rule that one version of a work record completes (MWK-5)."""
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
@@ -450,14 +450,14 @@ class MaintenanceWorkRule(models.Model):
     rule = models.ForeignKey(MaintenanceRule, on_delete=models.PROTECT, related_name="+")
 
     class Meta:
-        db_table = "maintenance_work_rule"
+        db_table = "maintenance_completion"
         constraints = [
             models.UniqueConstraint(fields=["organization", "id"], name="maint_work_r_org_id"),
             models.UniqueConstraint(fields=["version", "rule"], name="maint_work_r_once"),
         ]
 
     def __str__(self):
-        return f"MaintenanceWorkRule {self.version_id}/{self.rule_id}"
+        return f"MaintenanceCompletion {self.version_id}/{self.rule_id}"
 
 
 class MaintenanceWorkDraft(models.Model):
@@ -530,7 +530,7 @@ class MaintenanceWorkDraft(models.Model):
         return f"MaintenanceWorkDraft {self.pk}"
 
 
-class MaintenanceWorkProblemEvent(_Revision):
+class MaintenanceProblemLink(_Revision):
     """Linking or unlinking a problem (MWK-7); the newest event for the pair says which.
 
     It changes nothing about the problem or the work.
@@ -544,7 +544,7 @@ class MaintenanceWorkProblemEvent(_Revision):
     event = models.CharField(max_length=8)
 
     class Meta:
-        db_table = "maintenance_work_problem_event"
+        db_table = "maintenance_problem_link"
         constraints = [
             models.UniqueConstraint(fields=["organization", "id"], name="maint_work_p_org_id"),
             models.UniqueConstraint(
@@ -560,4 +560,4 @@ class MaintenanceWorkProblemEvent(_Revision):
         ]
 
     def __str__(self):
-        return f"MaintenanceWorkProblemEvent {self.work_id}/{self.problem_id}/{self.revision}"
+        return f"MaintenanceProblemLink {self.work_id}/{self.problem_id}/{self.revision}"

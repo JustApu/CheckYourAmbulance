@@ -15,7 +15,7 @@ from cya.deficiencies.commands import report_deficiency
 from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent, DeficiencyProjection
 from cya.deficiencies.severity import ensure_default_severities
 from cya.maintenance import problems, readings
-from cya.maintenance.models import MaintenanceWorkProblemEvent
+from cya.maintenance.models import MaintenanceProblemLink
 from cya.maintenance.tests.test_grants import BOTH
 from cya.maintenance.tests.test_readings import ReadingCase, day
 from cya.maintenance.tests.test_work import WorkCase
@@ -95,7 +95,7 @@ class LinkTests(ProblemCase):
         self.not_done("NO_CHANGE", self.link, work_id, problem)
         self.link(work_id, problem, command=unlink)
         self.link(work_id, problem)
-        events = MaintenanceWorkProblemEvent.objects.order_by("revision")
+        events = MaintenanceProblemLink.objects.order_by("revision")
         self.assertEqual([row.event for row in events], ["LINKED", "UNLINKED", "LINKED"])
         self.assertEqual(
             AuditEvent.objects.filter(action=problems.LINK, outcome="SUCCEEDED").count(), 2
@@ -125,13 +125,13 @@ class LinkTests(ProblemCase):
             self.assertRaisesMessage(DatabaseError, "work links to problems of its own vehicle"),
             transaction.atomic(),
         ):
-            MaintenanceWorkProblemEvent.objects.create(problem_id=problem, **values)
+            MaintenanceProblemLink.objects.create(problem_id=problem, **values)
         own = self.problem()
         with (
             self.assertRaisesMessage(DatabaseError, "a problem link cannot change that way"),
             transaction.atomic(),
         ):
-            MaintenanceWorkProblemEvent.objects.create(
+            MaintenanceProblemLink.objects.create(
                 **{**values, "problem_id": own, "event": "UNLINKED"}
             )
 

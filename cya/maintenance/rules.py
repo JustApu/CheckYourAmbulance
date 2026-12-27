@@ -820,3 +820,22 @@ def set_margins(*, module, expected_revision, margins, **context):
         )
 
     return _run(MARGINS_SET, module, request, prepare, agency_lock=True, context=context)
+
+
+UNSET_NAME = "A rule"
+
+
+def version_names(organization_id, rule_ids):
+    """[{"id", "name"}] of these rules by their present names, in name order."""
+    names = {}
+    rows = (
+        MaintenanceRuleVersion.objects.filter(organization_id=organization_id, rule_id__in=rule_ids)
+        .order_by("revision")
+        .values_list("rule_id", "name")
+    )
+    for rule_id, name in rows:
+        names[str(rule_id)] = name
+    return [
+        {"id": rule_id, "name": name}
+        for rule_id, name in sorted(names.items(), key=lambda pair: (pair[1].casefold(), pair[0]))
+    ]

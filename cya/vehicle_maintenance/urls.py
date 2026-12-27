@@ -3,6 +3,7 @@
 from django.urls import path
 
 from cya.maintenance import rule_pages as pages
+from cya.maintenance import work_pages
 from cya.routing.modules import VEHICLE_MAINTENANCE
 from cya.vehicle_maintenance import views
 
@@ -27,6 +28,37 @@ urlpatterns = [
         "vehicle-maintenance/rules/<uuid:rule_id>/change/",
         pages.change_rule,
         name="vehicle-maintenance-rule-change",
+    ),
+    path("vehicle-maintenance/work/", work_pages.work_list, name="vehicle-maintenance-work-list"),
+    path(
+        "vehicle-maintenance/work/<uuid:work_id>/",
+        work_pages.work,
+        name="vehicle-maintenance-work",
+    ),
+    path(
+        "vehicle-maintenance/work/<uuid:work_id>/correct/",
+        work_pages.correct_work,
+        name="vehicle-maintenance-work-correct",
+    ),
+    path(
+        "vehicle-maintenance/drafts/<uuid:draft_id>/",
+        work_pages.draft,
+        name="vehicle-maintenance-draft",
+    ),
+    path(
+        "vehicle-maintenance/vehicles/<uuid:vehicle_id>/work/new/",
+        work_pages.new_work,
+        name="vehicle-maintenance-work-new",
+    ),
+    path(
+        "vehicle-maintenance/vehicles/<uuid:vehicle_id>/readings/",
+        work_pages.readings,
+        name="vehicle-maintenance-readings",
+    ),
+    path(
+        "vehicle-maintenance/vehicles/<uuid:vehicle_id>/readings/<str:meter>/<uuid:reading_id>/",
+        work_pages.reading,
+        name="vehicle-maintenance-reading",
     ),
     path(SETUP, pages.setup, MODULE, name="vehicle-maintenance-setup"),
     path(
