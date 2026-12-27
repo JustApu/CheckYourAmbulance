@@ -80,7 +80,7 @@ def _trigger_operations():
 class Migration(migrations.Migration):
     dependencies = [
         ("cya_inventory", "0015_shared_asset_identity_and_places"),
-        ("cya_module_links", "0002_maintenance_rule_vehicle"),
+        ("cya_module_links", "0003_maintenance_work"),
     ]
 
     operations = [

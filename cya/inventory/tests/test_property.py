@@ -1293,6 +1293,162 @@ class SharedAssetRecordTests(PropertyCase):
         self.assertNotIn("acquisition_cost", found[str(asset.pk)]._fields)
         self.assertFalse(assets.visible_assets(self.admin).filter(pk=asset.pk).exists())
 
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_closed_inventory_assets_can_be_edited_and_moved_only_when_inventory_is_off(self):
+        self.allow_equipment_management_for_supervisor()
+        for status in ("RETIRED", "WRITTEN_OFF"):
+            with self.subTest(status=status):
+                asset_id = self.add(location_id=self.station)
+                incident = self.invoke(
+                    incidents.report_incident,
+                    kind="DAMAGE",
+                    description="Synthetic closure",
+                    asset_id=asset_id,
+                )
+                self.invoke(
+                    incidents.resolve_incident,
+                    incident_id=incident.body["incident_id"],
+                    revision=1,
+                    outcome=status,
+                    reason="Synthetic closure",
+                )
+                closed = self.row(asset_id)
+                self.assertEqual(closed.status, status)
+                unchanged = (
+                    closed.item_id,
+                    closed.home_location_id,
+                    closed.custodian_id,
+                    closed.responsible_id,
+                    closed.parent_id,
+                )
+
+                with (
+                    test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+                    test_agency_modules({EQUIPMENT_MAINTENANCE}),
+                ):
+                    equipment_assets.update_equipment_asset(
+                        asset_id=asset_id,
+                        revision=closed.revision,
+                        values={"name": "Closed asset, checked"},
+                        **self.context(self.admin),
+                    )
+                    edited = self.row(asset_id)
+                    equipment_assets.move_equipment_asset(
+                        asset_id=asset_id,
+                        revision=edited.revision,
+                        place_kind="NAMED",
+                        place_name="Repair room",
+                        **self.context(self.admin),
+                    )
+                moved = self.row(asset_id)
+                self.assertEqual(
+                    (moved.status, moved.name, moved.place_kind, moved.place_name),
+                    (status, "Closed asset, checked", "NAMED", "Repair room"),
+                )
+                self.assertEqual(
+                    (
+                        moved.item_id,
+                        moved.home_location_id,
+                        moved.custodian_id,
+                        moved.responsible_id,
+                        moved.parent_id,
+                    ),
+                    unchanged,
+                )
+
+                with (
+                    test_agency_modules(
+                        {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+                    ),
+                    test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}),
+                ):
+                    for command, values in (
+                        (
+                            equipment_assets.update_equipment_asset,
+                            {
+                                "asset_id": asset_id,
+                                "revision": moved.revision,
+                                "values": {"name": "Should refuse"},
+                            },
+                        ),
+                        (
+                            equipment_assets.move_equipment_asset,
+                            {
+                                "asset_id": asset_id,
+                                "revision": moved.revision,
+                                "place_kind": "NAMED",
+                                "place_name": "Should refuse",
+                            },
+                        ),
+                    ):
+                        with (
+                            self.subTest(status=status, command=command.__name__),
+                            self.assertRaises(CommandRefused) as caught,
+                        ):
+                            command(**values, **self.context(self.admin))
+                        self.assertEqual(caught.exception.reason_code, "ASSET_IN_INVENTORY")
+                final = self.row(asset_id)
+                self.assertEqual(
+                    (final.status, final.name, final.place_name),
+                    (status, "Closed asset, checked", "Repair room"),
+                )
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_closed_equipment_only_asset_remains_refused_while_inventory_is_on(self):
+        self.allow_equipment_management_for_supervisor()
+        asset = record_asset(
+            organization=self.org,
+            user=self.admin,
+            asset_tag="EQA-CLOSED-ONLY",
+            name="Equipment-only asset",
+            item=None,
+            home_location=None,
+            location=None,
+            place_kind="UNKNOWN",
+        )
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
+            equipment_assets.retire_equipment_asset(
+                asset_id=str(asset.pk),
+                revision=asset.revision,
+                reason="Synthetic retirement",
+                **self.context(self.admin),
+            )
+        retired = self.row(str(asset.pk))
+        with (
+            test_agency_modules(
+                {INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)
+            ),
+            test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}),
+        ):
+            for command, values in (
+                (
+                    equipment_assets.update_equipment_asset,
+                    {
+                        "asset_id": str(asset.pk),
+                        "revision": retired.revision,
+                        "values": {"name": "Should refuse"},
+                    },
+                ),
+                (
+                    equipment_assets.move_equipment_asset,
+                    {
+                        "asset_id": str(asset.pk),
+                        "revision": retired.revision,
+                        "place_kind": "NAMED",
+                        "place_name": "Should refuse",
+                    },
+                ),
+            ):
+                with (
+                    self.subTest(command=command.__name__),
+                    self.assertRaises(CommandRefused) as caught,
+                ):
+                    command(**values, **self.context(self.admin))
+                self.assertEqual(caught.exception.reason_code, "ASSET_CLOSED")
+
     def test_shared_record_hooks_refuse_when_no_module_has_asset_records(self):
         from cya.inventory.shared_assets import asset_record_contexts, asset_record_options
 
@@ -1757,7 +1913,7 @@ class SharedAssetMigrationTests(PropertyCase):
     def test_module_link_migration_replaces_each_vehicle_guard_and_adds_both_keys(self):
         from importlib import import_module
 
-        migration = import_module("cya.module_links.migrations.0003_shared_asset_vehicle_places")
+        migration = import_module("cya.module_links.migrations.0004_shared_asset_vehicle_places")
         triggers = migration._asset_vehicle_triggers()
         self.assertEqual(set(triggers), set(migration.ASSET_TRIGGER_NAMES))
         for name, sql in triggers.items():
@@ -1995,8 +2151,8 @@ class SharedAssetMigrationTests(PropertyCase):
         from django.db.migrations.executor import MigrationExecutor
 
         executor = MigrationExecutor(connection)
-        current = ("cya_module_links", "0003_shared_asset_vehicle_places")
-        previous = ("cya_module_links", "0002_maintenance_rule_vehicle")
+        current = ("cya_module_links", "0004_shared_asset_vehicle_places")
+        previous = ("cya_module_links", "0003_maintenance_work")
         executor.migrate([current])
 
         vehicle_id = record_vehicle(

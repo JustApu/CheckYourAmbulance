@@ -29,6 +29,8 @@ An asset records:
 
 The asset's identity is one shared record (PROP-3): Equipment maintenance attaches to this row and its place history, not to a copy. An equipment-only asset may have no catalog item or home location. Inventory's property lists and commands include only rows with both an item and home location. A user with *property manage* may add an equipment-only asset to Inventory by choosing those two associations and its condition. That association creates an `ADDED_TO_INVENTORY` event and leaves its identity, current place and place history unchanged.
 
+When Inventory is off, Equipment maintenance may edit the identity and physical place of any asset, including one retired or written off by Inventory. Those commands leave status, custodian, responsible party, assignment and Inventory home unchanged. While Inventory is enabled, an asset in Inventory remains managed there, and a closed equipment-only asset cannot be edited or moved through Equipment maintenance. A retired equipment-only asset may still be restored through Equipment maintenance; a written-off asset cannot be restored there.
+
 **Three things are separate** (PROP-2). Each has its own command and history event, and changing one leaves the others as they are:
 - **where it is**: a storage location, vehicle, named place or not known (`PROPERTY_ASSET_MOVE`), recorded in the shared append-only place history. A vehicle place must be active when chosen. Inventory commands keep managing a record that is in Inventory;
 - **its custodian**: the recipient who has it, or no one (`PROPERTY_ASSET_CUSTODY`);

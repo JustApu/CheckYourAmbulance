@@ -15,10 +15,11 @@
 <dt>Status</dt><dd>{{ status_label }}</dd>
 </dl>
 {% if record.in_inventory and inventory_options.enabled %}<p>This asset is linked to Inventory. Its identity, custody and Inventory details are managed there.</p>{% endif %}
+{% if record.status == "RETIRED" or record.status == "WRITTEN_OFF" %}{% if not inventory_options.enabled %}<p>This asset is {{ status_label|lower }}. You may update its identity or physical place while Inventory is off. Its status, custody, responsibility, assignment and Inventory home will not change.</p>{% elif not record.in_inventory %}<p>This equipment-only asset is {{ status_label|lower }}. While Inventory is enabled, its identity and physical place cannot be changed here.</p>{% endif %}{% endif %}
 {% if inventory_options.ambiguous %}<p class="notice" role="status">Some catalog choices are unavailable because their labels are indistinguishable. Ask a catalog manager to add a human-readable distinction before selecting them.</p>{% endif %}
 {% if custody %}<section aria-labelledby="inventory-custody"><h2 id="inventory-custody">Inventory custody</h2><p>Custodian {{ custody.custodian|default:"None" }}. Responsible {{ custody.responsible|default:"None" }}.</p><p><a href="{% url 'inventory-property-asset' record.id %}">Open in Inventory</a></p></section>{% endif %}
 
-{% if can_manage_equipment and equipment_editable and record.status != "RETIRED" and record.status != "WRITTEN_OFF" %}
+{% if can_manage_equipment and equipment_editable %}
 <section aria-labelledby="edit-asset"><h2 id="edit-asset">Asset details</h2>
 <form method="post">{% csrf_token %}<input type="hidden" name="action" value="update"><input type="hidden" name="operation_id" value="{{ operation_ids.update }}"><input type="hidden" name="revision" value="{{ record.revision }}">
 <label for="asset-tag">Asset ID</label><input id="asset-tag" name="asset_tag" maxlength="64" required value="{% if form.action == 'update' %}{{ form.asset_tag }}{% else %}{{ record.asset_tag }}{% endif %}">
@@ -45,7 +46,7 @@
 {% if record.status == "IN_SERVICE" or record.status == "OUT_OF_SERVICE" %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="retire"><input type="hidden" name="operation_id" value="{{ operation_ids.retire }}"><input type="hidden" name="revision" value="{{ record.revision }}"><label for="retire-reason">Reason for retiring</label><input id="retire-reason" name="reason" maxlength="2000" required value="{% if form.action == 'retire' %}{{ form.reason }}{% endif %}"><button type="submit">Retire asset</button></form>{% endif %}
 {% endif %}
 
-{% if can_manage_equipment and equipment_editable and record.status == "RETIRED" %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="restore"><input type="hidden" name="operation_id" value="{{ operation_ids.restore }}"><input type="hidden" name="revision" value="{{ record.revision }}"><label for="restore-reason">Reason for restoring</label><input id="restore-reason" name="reason" maxlength="2000" value="{% if form.action == 'restore' %}{{ form.reason }}{% endif %}"><button type="submit">Restore asset</button></form>{% endif %}
+{% if can_manage_equipment and restore_editable and record.status == "RETIRED" %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="restore"><input type="hidden" name="operation_id" value="{{ operation_ids.restore }}"><input type="hidden" name="revision" value="{{ record.revision }}"><label for="restore-reason">Reason for restoring</label><input id="restore-reason" name="reason" maxlength="2000" value="{% if form.action == 'restore' %}{{ form.reason }}{% endif %}"><button type="submit">Restore asset</button></form>{% endif %}
 
 {% if show_add_to_inventory %}<section aria-labelledby="add-to-inventory"><h2 id="add-to-inventory">Add to Inventory</h2><p>This links the asset to a catalog item. Its current place and place history stay unchanged.</p>
 <form method="post">{% csrf_token %}<input type="hidden" name="action" value="add_to_inventory"><input type="hidden" name="operation_id" value="{{ operation_ids.add_to_inventory }}"><input type="hidden" name="revision" value="{{ record.revision }}">

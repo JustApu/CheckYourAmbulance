@@ -523,7 +523,10 @@ def update_equipment_asset(*, asset_id, revision, values, confirm_duplicate=Fals
             if has_module(agency_modules(organization_id), INVENTORY) and row.item_id is not None:
                 raise CommandRefused("ASSET_IN_INVENTORY")
             property_assets._stale(row, expected)
-            if row.status in property_assets.CLOSED_STATUSES:
+            if (
+                row.status in property_assets.CLOSED_STATUSES
+                and has_module(agency_modules(organization_id), INVENTORY)
+            ):
                 raise CommandRefused("ASSET_CLOSED")
             changed = [field for field, value in cleaned.items() if getattr(row, field) != value]
             if not changed:
@@ -618,7 +621,10 @@ def move_equipment_asset(
             if has_module(agency_modules(organization_id), INVENTORY) and row.item_id is not None:
                 raise CommandRefused("ASSET_IN_INVENTORY")
             property_assets._stale(row, expected)
-            if row.status in property_assets.CLOSED_STATUSES:
+            if (
+                row.status in property_assets.CLOSED_STATUSES
+                and has_module(agency_modules(organization_id), INVENTORY)
+            ):
                 raise CommandRefused("ASSET_CLOSED")
             if place_kind == "STORAGE":
                 if not has_module(agency_modules(organization_id), INVENTORY):

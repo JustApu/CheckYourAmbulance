@@ -4,6 +4,7 @@ from contextvars import copy_context
 from uuid import uuid4
 
 from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.core.models import AuditEvent, CommandReceipt
 from cya.maintenance import assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.tests.test_grants import GrantCase
@@ -226,24 +227,74 @@ class EquipmentSharedAssetTests(GrantCase):
 
     def test_equipment_asset_command_refuses_when_module_is_off(self):
         with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
+            created = assets.create_equipment_asset(
+                values={"asset_tag": "EQA-OFF", "name": "Synthetic asset"}, **self.context()
+            )
+        asset_id = created.body["asset_id"]
+        with (
             test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)),
             test_agency_modules({VEHICLE_MAINTENANCE}),
         ):
-            with self.assertRaises(CommandDenied):
-                assets.create_equipment_asset(
-                    values={"asset_tag": "EQA-OFF", "name": "Synthetic asset"},
-                    **self.context(),
-                )
+            calls = (
+                (
+                    assets.create_equipment_asset,
+                    {"values": {"asset_tag": "EQA-OFF-2", "name": "Another asset"}},
+                ),
+                (
+                    assets.update_equipment_asset,
+                    {"asset_id": asset_id, "revision": 1, "values": {"name": "Changed"}},
+                ),
+                (
+                    assets.move_equipment_asset,
+                    {
+                        "asset_id": asset_id,
+                        "revision": 1,
+                        "place_kind": "NAMED",
+                        "place_name": "Room 2",
+                    },
+                ),
+                (
+                    assets.retire_equipment_asset,
+                    {"asset_id": asset_id, "revision": 1, "reason": "Test"},
+                ),
+                (
+                    assets.restore_equipment_asset,
+                    {"asset_id": asset_id, "revision": 1, "reason": "Test"},
+                ),
+                (
+                    assets.add_asset_to_inventory,
+                    {
+                        "asset_id": asset_id,
+                        "revision": 1,
+                        "item_id": str(uuid4()),
+                        "home_location_id": str(uuid4()),
+                    },
+                ),
+            )
+            receipts = CommandReceipt.objects.count()
+            history = assets.place_history(self.admin, asset_id)
+            for command, values in calls:
+                denied = AuditEvent.objects.filter(outcome="DENIED").count()
+                with self.subTest(command=command.__name__), self.assertRaises(CommandDenied):
+                    command(**values, **self.context())
+                self.assertEqual(AuditEvent.objects.filter(outcome="DENIED").count(), denied + 1)
+            self.assertEqual(CommandReceipt.objects.count(), receipts)
+            current = assets.asset_contexts(self.admin, [asset_id])[asset_id]
+            self.assertEqual(len(assets.place_history(self.admin, asset_id)), len(history))
+            self.assertEqual(current.name, "Synthetic asset")
         with (
             test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
             test_agency_modules({EQUIPMENT_MAINTENANCE}),
         ):
-            self.assertFalse(
-                any(
-                    row.asset_tag == "EQA-OFF"
-                    for row in assets.asset_options(self.admin, active_only=False, limit=500)
-                )
-            )
+            rows = [
+                row
+                for row in assets.asset_options(self.admin, active_only=False, limit=500)
+                if row.asset_tag == "EQA-OFF"
+            ]
+            self.assertEqual(len(rows), 1)
 
     def test_asset_identity_and_commands_are_scoped_to_the_agency(self):
         other, other_admin = other_agency()

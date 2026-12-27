@@ -183,3 +183,32 @@ class EquipmentAssetPageTests(GrantCase):
         self.assertNotContains(response, "Save details")
         self.assertNotContains(response, "Save place")
         self.assertNotContains(response, "Add to Inventory")
+
+    def test_closed_asset_edit_and_move_forms_follow_inventory_availability(self):
+        for status in ("RETIRED", "WRITTEN_OFF"):
+            record = self.asset_record(status=status, in_inventory=True)
+            request = RequestFactory().get(f"/equipment-maintenance/assets/{record.id}/")
+            request.cya_user = self.admin
+            with (
+                self.subTest(status=status, inventory=False),
+                test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            ):
+                response = self.render_detail(request, record, inventory_enabled=False)
+            self.assertContains(response, "Save details")
+            self.assertContains(response, "Save place")
+            self.assertContains(
+                response,
+                "status, custody, responsibility, assignment and Inventory home will not change",
+            )
+            if status == "RETIRED":
+                self.assertContains(response, "Restore asset")
+            else:
+                self.assertNotContains(response, "Restore asset")
+
+            with (
+                self.subTest(status=status, inventory=True),
+                test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            ):
+                response = self.render_detail(request, record, inventory_enabled=True)
+            self.assertNotContains(response, "Save details")
+            self.assertNotContains(response, "Save place")

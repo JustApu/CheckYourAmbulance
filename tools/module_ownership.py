@@ -80,7 +80,7 @@ MODULE_FULL_USES = {
         "cya/maintenance/bootstrap.py",
         "cya/maintenance/grants.py",
         # Inventory's historical migration tests traverse the shared vehicle-place link.
-        "cya/module_links/migrations/0003_shared_asset_vehicle_places.py",
+        "cya/module_links/migrations/0004_shared_asset_vehicle_places.py",
     ),
     "vehicle_checks": (
         "cya/testing/agency.py",

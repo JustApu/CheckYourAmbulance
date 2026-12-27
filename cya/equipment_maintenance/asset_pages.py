@@ -330,7 +330,11 @@ def asset_detail(request, asset_id):
             "custody": custody,
             "status_label": STATUS_LABELS.get(record.status, record.status),
             "inventory_options": inventory_options,
-            "equipment_editable": not (record.in_inventory and inventory_options["enabled"]),
+            "equipment_editable": not (
+                inventory_options["enabled"]
+                and (record.in_inventory or record.status in {"RETIRED", "WRITTEN_OFF"})
+            ),
+            "restore_editable": not (record.in_inventory and inventory_options["enabled"]),
             "vehicles": place_options["vehicles"],
             "storage_places": place_options["storage"],
             "named_places": place_options["named"],
