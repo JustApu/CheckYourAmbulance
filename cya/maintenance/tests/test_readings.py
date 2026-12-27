@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, transaction
+from django.utils import timezone
 
 from cya.checks.commands import CheckError
 from cya.core.audit_commands import CommandDenied
@@ -87,6 +88,21 @@ class ReadingCase(RuleCase):
         if detail is not None:
             self.assertEqual(caught.exception.detail, detail)
         self.assertEqual((CommandReceipt.objects.count(), OdometerEntry.objects.count()), before)
+
+    def receipt(self, command_type):
+        now = CommandReceipt.objects.latest("recorded_at")
+        return CommandReceipt.objects.create(
+            organization=self.org,
+            operation_id=str(uuid4()),
+            command_type=command_type,
+            request_digest=now.request_digest,
+            result_schema_version=1,
+            actor_user=self.officer,
+            correlation_id=str(uuid4()),
+            response_status=201,
+            response_body={},
+            recorded_at=timezone.now(),
+        )
 
     def latest(self, kind="odometer"):
         found = latest_readings(str(self.org.pk), [str(self.medic1.pk)])[str(self.medic1.pk)]
@@ -350,21 +366,6 @@ class DatabaseTests(ReadingCase):
         super().setUp()
         self.at(day(3, 5))
         self.root = OdometerEntry.objects.get(pk=self.record(41000, day(3, 1))["odometer"])
-
-    def receipt(self, command_type):
-        now = CommandReceipt.objects.latest("recorded_at")
-        return CommandReceipt.objects.create(
-            organization=self.org,
-            operation_id=str(uuid4()),
-            command_type=command_type,
-            request_digest=now.request_digest,
-            result_schema_version=1,
-            actor_user=self.officer,
-            correlation_id=str(uuid4()),
-            response_status=201,
-            response_body={},
-            recorded_at=day(3, 5),
-        )
 
     def insert(self, command_type, **values):
         receipt = self.receipt(command_type)

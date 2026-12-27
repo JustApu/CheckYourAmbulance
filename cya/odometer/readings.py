@@ -27,7 +27,8 @@ def sequence_key(root):
     return (root.performed_at or root.recorded_at, root.recorded_at, str(root.pk))
 
 
-def _effective_tips(model, organization_id, **vehicles):
+def effective_tips(model, organization_id, **only):
+    """The newest entry of every chain that counts: not invalidated, and not replaced."""
     root_field = "root_odometer_id" if model is OdometerEntry else "root_hours_id"
     invalidated = ReadingEvent.objects.filter(
         organization_id=organization_id,
@@ -42,7 +43,7 @@ def _effective_tips(model, organization_id, **vehicles):
         organization_id=organization_id, replaces_entry__isnull=False
     ).values("replaces_entry_id")
     return (
-        model.objects.filter(organization_id=organization_id, **vehicles)
+        model.objects.filter(organization_id=organization_id, **only)
         .exclude(root_entry_id__in=invalidated)
         .exclude(pk__in=superseded)
         .exclude(root_entry_id__in=replaced)
@@ -83,7 +84,7 @@ def previous_reading(
     place in the odometer sequence: order by the root's sequence_key, not the current chain
     tip's timestamp. ``without`` leaves out one root's chain, which a new reading replaces.
     """
-    rows = _without(_effective_tips(model, organization_id, vehicle_id=vehicle_id), without)
+    rows = _without(effective_tips(model, organization_id, vehicle_id=vehicle_id), without)
     key = sequence_key(before_root) if before_root is not None else before
     if key is not None:
         rows = rows.filter(_relative(key, before=True))
@@ -104,14 +105,14 @@ def latest_readings(model, organization_id, vehicle_ids):
             F("root_entry_id").desc(),
         ],
     )
-    rows = _effective_tips(model, organization_id, vehicle_id__in=list(vehicle_ids))
+    rows = effective_tips(model, organization_id, vehicle_id__in=list(vehicle_ids))
     return {str(row.vehicle_id): row for row in rows.annotate(place=newest_first).filter(place=1)}
 
 
 def next_reading(model, organization_id, vehicle_id, *, after_root=None, after=None, without=None):
     """The oldest effective reading in sequence order strictly after one root or key."""
     key = sequence_key(after_root) if after_root is not None else after
-    rows = _without(_effective_tips(model, organization_id, vehicle_id=vehicle_id), without)
+    rows = _without(effective_tips(model, organization_id, vehicle_id=vehicle_id), without)
     rows = rows.filter(_relative(key, before=False))
     return rows.order_by("seq_at", "root_entry__recorded_at", "root_entry_id").first()
 

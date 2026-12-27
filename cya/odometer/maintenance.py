@@ -9,6 +9,7 @@ No obligation link is ever written here: a maintenance reading is not an inspect
 """
 
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from cya.accounts.fields import new_id
 from cya.maintenance.vehicles import ReadingRefused
@@ -16,6 +17,7 @@ from cya.odometer.models import EngineHoursEntry, OdometerEntry, ReadingEvent
 from cya.odometer.readings import (
     against_next,
     anomaly,
+    effective_tips,
     is_maintenance,
     neighbours,
     next_reading,
@@ -255,3 +257,57 @@ def plan_invalidation(organization_id, actor_user_id, vehicle_id, kind, root_id,
         _publish(organization_id, vehicle_id, str(root.pk), "odometer.invalidated")
 
     return ReadingPlan({kind: str(root.pk)}, (), [write])
+
+
+class CurrentReading(NamedTuple):
+    """What a reading says now, after corrections and replacements."""
+
+    root_id: str
+    tip_id: str
+    value: object
+    unit: str
+    taken_at: object
+    recorded_at: object
+    author_id: str
+
+
+def current_readings(organization_id, root_ids):
+    """{kind: {root id: CurrentReading}} for {kind: root ids}; an invalidated one is absent.
+
+    A replaced reading answers with the one that took its place. The number of queries depends on
+    how often one reading was replaced, not on how many are asked for.
+    """
+    found = {}
+    for kind, ids in root_ids.items():
+        model = MODELS[kind]
+        now = {str(pk): str(pk) for pk in ids}
+        while now:
+            newer = {
+                str(old): str(new)
+                for old, new in model.objects.filter(
+                    organization_id=organization_id, replaces_entry_id__in=set(now.values())
+                ).values_list("replaces_entry_id", "pk")
+            }
+            if not newer:
+                break
+            now = {asked: newer.get(root, root) for asked, root in now.items()}
+        tips = {
+            str(tip.root_entry_id): tip
+            for tip in effective_tips(
+                model, organization_id, root_entry_id__in=set(now.values())
+            ).select_related("root_entry")
+        }
+        found[kind] = {
+            asked: CurrentReading(
+                root,
+                str(tips[root].pk),
+                tips[root].value,
+                "engine_hours" if kind == "hours" else tips[root].unit,
+                tips[root].seq_at,
+                tips[root].root_entry.recorded_at,
+                str(tips[root].actor_user_id),
+            )
+            for asked, root in now.items()
+            if root in tips
+        }
+    return found

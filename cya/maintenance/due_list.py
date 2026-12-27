@@ -4,6 +4,7 @@ Nothing here is stored (MDUE-1). The number of queries is the same for any numbe
 """
 
 from dataclasses import dataclass
+from datetime import UTC
 from zoneinfo import ZoneInfo
 
 from django.db.models import Exists, OuterRef
@@ -19,9 +20,13 @@ from cya.maintenance.due_state import (
     UsageInterval,
     calculate_due_state,
 )
-from cya.maintenance.models import MaintenanceRuleVersion
+from cya.maintenance.models import (
+    MaintenanceRuleVersion,
+    MaintenanceWorkRule,
+    MaintenanceWorkVersion,
+)
 from cya.maintenance.rules import current_margins
-from cya.maintenance.vehicles import latest_readings, vehicles
+from cya.maintenance.vehicles import current_readings, latest_readings, vehicles
 from cya.routing.modules import VEHICLE_MAINTENANCE
 
 # MDUE-7: due and overdue first. Unknown comes before not due, as it needs someone to act.
@@ -75,8 +80,51 @@ def calculator_rule(version):
 
 
 def completed_work(organization_id, rule_ids) -> dict[str, tuple[CompletedWork, ...]]:
-    """{rule id: the posted work that completed it}. Issue #808 adds work records."""
-    return {}
+    """{rule id: the work in effect that completed it, with what its readings say now}.
+
+    Work done at the same moment is ordered by the record's id, as readings are.
+    """
+    newer = MaintenanceWorkVersion.objects.filter(
+        organization_id=organization_id,
+        work_id=OuterRef("version__work_id"),
+        revision__gt=OuterRef("version__revision"),
+    )
+    links = list(
+        MaintenanceWorkRule.objects.filter(organization_id=organization_id, rule_id__in=rule_ids)
+        .exclude(version__event="VOIDED")
+        .filter(~Exists(newer))
+        .select_related("version", "organization")
+    )
+    if not links:
+        return {}
+    versions = [link.version for link in links]
+    readings = current_readings(
+        organization_id,
+        {
+            "odometer": {v.odometer_reading_id for v in versions if v.odometer_reading_id},
+            "hours": {v.hours_reading_id for v in versions if v.hours_reading_id},
+        },
+    )
+    zone = ZoneInfo(links[0].organization.station_zone)
+    work = {}
+    for link in links:
+        version = link.version
+        found = (
+            readings["odometer"].get(version.odometer_reading_id),
+            readings["hours"].get(version.hours_reading_id),
+        )
+        work.setdefault(str(link.rule_id), []).append(
+            CompletedWork(
+                version.performed_at.astimezone(zone).date(),
+                f"{version.performed_at.astimezone(UTC):%Y%m%dT%H%M%S%f}/{version.work_id}",
+                tuple(
+                    MeterReading(row.value, row.unit, row.taken_at.astimezone(zone).date())
+                    for row in found
+                    if row is not None
+                ),
+            )
+        )
+    return {rule_id: tuple(items) for rule_id, items in work.items()}
 
 
 def current_versions(organization_id):

@@ -258,6 +258,12 @@ def vehicle_latest_readings(organization_id, vehicle_ids):
     return found
 
 
+def vehicle_current_readings(*args, **options):
+    from cya.odometer.maintenance import current_readings
+
+    return current_readings(*args, **options)
+
+
 def vehicle_plan_readings(*args, **options):
     from cya.odometer.maintenance import plan_readings
 

@@ -50,3 +50,8 @@ def plan_invalidation(organization_id, actor_user_id, vehicle_id, kind, root_id,
     return registered_hooks("VEHICLE_RECORDS")["plan_invalidation"](
         organization_id, actor_user_id, vehicle_id, kind, root_id, **options
     )
+
+
+def current_readings(organization_id, root_ids):
+    """{kind: {reading id: what it says now}}; an invalidated reading is absent (AC-59(5))."""
+    return registered_hooks("VEHICLE_RECORDS")["current_readings"](organization_id, root_ids)
