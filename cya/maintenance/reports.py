@@ -181,11 +181,12 @@ def _due_rows(organization, filters):
         str(organization.pk), {filters["vehicle"]}
     ):
         raise ReportError("INVALID_FILTER")
-    if current_versions(str(organization.pk)).filter(active=True).count() > MAX_SOURCE_ROWS:
-        raise ReportTooLarge("Narrow the filters and try again.")
-    rows = due_items(organization)
+    versions = current_versions(str(organization.pk)).filter(active=True)
     if filters.get("vehicle"):
-        rows = [row for row in rows if str(row.vehicle.pk) == filters["vehicle"]]
+        versions = versions.filter(rule__vehicle_id=filters["vehicle"])
+    if versions.count() > MAX_SOURCE_ROWS:
+        raise ReportTooLarge("Narrow the filters and try again.")
+    rows = due_items(organization, vehicle_id=filters.get("vehicle"))
     if filters.get("state"):
         rows = [row for row in rows if row.state == filters["state"]]
     return [

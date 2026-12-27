@@ -9,6 +9,7 @@ from uuid import uuid4
 from django.test import override_settings
 from django.urls import reverse
 
+from cya.checklists.models import Vehicle
 from cya.core.models import AuditEvent
 from cya.maintenance import reports
 from cya.maintenance.costs import WorkCosts
@@ -76,6 +77,14 @@ class ReportTests(WorkCase):
         self.assertEqual(costs.rows[0]["description"], "Corrected repair")
         self.void(work_id, revision=2)
         self.assertEqual(reports.run_report(self.admin, "costs").total, 0)
+
+    def test_rules_report_keeps_inactive_vehicle_rules_while_due_list_omits_them(self):
+        self.rule(vehicle=self.medic2)
+        Vehicle.objects.filter(pk=self.medic2.pk).update(active=False)
+        rules = reports.run_report(self.admin, "rules")
+        due = reports.run_report(self.admin, "due")
+        self.assertTrue(any(row["vehicle"] == self.medic2.display_name for row in rules.rows))
+        self.assertFalse(any(row["vehicle"] == self.medic2.display_name for row in due.rows))
 
     def test_bad_or_foreign_shaped_filters_are_refused_and_dates_are_strict(self):
         for filters in (

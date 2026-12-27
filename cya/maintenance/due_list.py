@@ -195,12 +195,15 @@ def _items(organization, versions, at, *, active_only=False):
     )
 
 
-def due_items(organization, *, at=None):
+def due_items(organization, *, at=None, vehicle_id=None):
     """Every active rule of an active vehicle (MDUE-6), the most urgent first.
 
-    A vehicle that is Out of Service is active, so it stays listed.
+    A vehicle that is Out of Service is active, so it stays listed. ``vehicle_id`` narrows the
+    query before calculating due state, for filtered reports and subject pages.
     """
     versions = current_versions(str(organization.pk)).filter(active=True)
+    if vehicle_id is not None:
+        versions = versions.filter(rule__vehicle_id=vehicle_id)
     return _items(organization, versions, at, active_only=True)
 
 
