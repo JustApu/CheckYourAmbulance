@@ -396,7 +396,7 @@ class SharedRecordMarkTests(SimpleTestCase):
 class MaintenanceModulesTests(SimpleTestCase):
     def test_a_new_agency_may_have_any_combination_of_the_modules(self):
         """SPEC 19.0.0 TEN-7: 15 combinations of one to four modules."""
-        keys = sorted(MODULE_KEYS)
+        keys = sorted(provisioning.SUBSCRIBABLE_MODULES)
         choices = [
             chosen for size in range(1, len(keys) + 1) for chosen in combinations(keys, size)
         ]
@@ -405,6 +405,13 @@ class MaintenanceModulesTests(SimpleTestCase):
             with self.subTest(modules=chosen):
                 self.assertEqual(provisioning.check_modules(chosen), chosen)
                 self.assertRegex(",".join(chosen), MODULES_FIELD_PATTERN)
+
+    def test_purchasing_waits_for_its_starting_grants(self):
+        """SPEC 20.0.0 PAZ-8: no agency has it until issue #623 records who may do what."""
+        self.assertEqual(set(MODULE_KEYS) - provisioning.SUBSCRIBABLE_MODULES, {"purchasing"})
+        with self.assertRaises(provisioning.ProvisioningRefused) as caught:
+            provisioning.check_modules(["inventory", "purchasing"])
+        self.assertEqual(caught.exception.code, "module_not_available")
 
     def test_a_module_that_is_not_available_is_refused_at_setup(self):
         with (

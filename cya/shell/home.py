@@ -132,7 +132,7 @@ def build(user, now=None):
             "greeting": greeting(user, now),
             "vehicle_checks": False,
             "inventory": inventory,
-            "maintenance": navigation.maintenance_tabs(user),
+            "maintenance": navigation.module_tabs(user),
         }
 
     # Vehicle-check data stays out of the home context for Inventory-only agencies (TEN-7).
@@ -141,7 +141,7 @@ def build(user, now=None):
             "greeting": greeting(user, now),
             "vehicle_checks": False,
             "inventory": inventory,
-            "maintenance": navigation.maintenance_tabs(user),
+            "maintenance": navigation.module_tabs(user),
         }
     picture = _guarded("readiness", lambda: _readiness(user, now))
     context = {

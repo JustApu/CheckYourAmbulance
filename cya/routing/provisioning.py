@@ -53,6 +53,7 @@ from cya.routing.context import ROUTING_ALIAS, physical_name, use_agency
 from cya.routing.models import (
     MODULE_EQUIPMENT_MAINTENANCE,
     MODULE_KEYS,
+    MODULE_PURCHASING,
     MODULE_VEHICLE_MAINTENANCE,
     SYNTHETIC_NAME_PREFIX,
     Agency,
@@ -280,8 +281,9 @@ def _file_owner(service_user):
     return me.pw_uid, me.pw_gid
 
 
-# Modules available for new subscriptions: every one, in any combination (SPEC 19.0.0 TEN-7).
-SUBSCRIBABLE_MODULES = frozenset(MODULE_KEYS)
+# Modules available for new subscriptions, in any combination (SPEC 19.0.0 TEN-7). Purchasing is
+# not until its starting grants are recorded at the first subscription (PAZ-8, issue #623).
+SUBSCRIBABLE_MODULES = frozenset(MODULE_KEYS) - {MODULE_PURCHASING}
 SETUP_REASON = "Chosen at setup."
 
 

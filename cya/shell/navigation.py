@@ -122,6 +122,30 @@ def maintenance_tabs(user):
         return []
 
 
+def module_tabs(user):
+    """The maintenance tabs, then those that modules register, that the user may open."""
+    from cya.routing.registries import ordered_values, resolve
+
+    tabs = maintenance_tabs(user)
+    try:
+        for tab in ordered_values("WORKSPACE_TABS"):
+            if route_available(tab["url_name"]) and resolve(tab["offered"])(user):
+                tabs.append(
+                    Tab(
+                        tab["key"],
+                        tab["label"],
+                        tab["icon"],
+                        tab["url_name"],
+                        tab["paths"],
+                        ALL_ROLES,
+                        tab["label"],
+                    )
+                )
+    except Exception as exc:
+        logger.error("module tabs unavailable (%s)", type(exc).__name__)
+    return tabs
+
+
 def roles_for(user):
     """The user's role names, or an empty set if unknown (fail closed)."""
     lookup = getattr(settings, "CYA_ROLE_LOOKUP", None)
@@ -225,10 +249,10 @@ def app_navigation(user, path, *, administering=False):
         inventory_tab = next(tab for tab in TABS if tab.key == "inventory")
         if inventory_tab not in tabs:
             tabs.append(inventory_tab)
-    maintenance = maintenance_tabs(user) if user is not None else []
+    modules = module_tabs(user) if user is not None else []
     room = max(0, MAX_TABS - len(tabs))
-    tabs += maintenance[:room]
-    overflow = maintenance[room:]
+    tabs += modules[:room]
+    overflow = modules[room:]
     agency_administration = bool(section_by_key("administration").roles & roles)
     offers_administration = agency_administration or module_administration_offered(user)
     if not tabs and not offers_administration:

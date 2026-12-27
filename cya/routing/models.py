@@ -11,6 +11,7 @@ from cya.accounts.fields import UUID_PATTERN, IdentityIDField, new_id, new_order
 from cya.routing.catalog import MODULE_EQUIPMENT_MAINTENANCE as MODULE_EQUIPMENT_MAINTENANCE
 from cya.routing.catalog import MODULE_INVENTORY as MODULE_INVENTORY
 from cya.routing.catalog import MODULE_KEYS as MODULE_KEYS
+from cya.routing.catalog import MODULE_PURCHASING as MODULE_PURCHASING
 from cya.routing.catalog import MODULE_VEHICLE_CHECKS as MODULE_VEHICLE_CHECKS
 from cya.routing.catalog import MODULE_VEHICLE_MAINTENANCE as MODULE_VEHICLE_MAINTENANCE
 from cya.routing.catalog import MODULES as MODULES
@@ -25,8 +26,8 @@ SYNTHETIC_NAME_PREFIX = "Synthetic test agency"
 # service sorts and checks them; the pattern keeps the column to known keys).
 MODULES_FIELD_MAX = 128
 MODULES_FIELD_PATTERN = (
-    r"^(equipment_maintenance|inventory|vehicle_checks|vehicle_maintenance)"
-    r"(,(equipment_maintenance|inventory|vehicle_checks|vehicle_maintenance)){0,3}$"
+    r"^(equipment_maintenance|inventory|purchasing|vehicle_checks|vehicle_maintenance)"
+    r"(,(equipment_maintenance|inventory|purchasing|vehicle_checks|vehicle_maintenance)){0,4}$"
 )
 MODULE_REASON_MAX = 500
 
