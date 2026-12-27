@@ -37,7 +37,8 @@
     "two orders under the amount go to one supplier in a week",
     "approval is turned off and on while purchases wait and others are cleared",
     "orders are made within approved requests, outside them, and from small requests that needed no approval, with the separate order approval off and on",
-    "the amount is measured per item for one item on several lines, in several sizes and from several requests"
+    "the amount is measured per item for one item on several lines, in several sizes and from several requests",
+    "an approved order is materially changed below the amount, and the setting goes from on to above an amount while a request waits"
   ],
   "then": [
     "one's own request is not approved, and another's decision counts",
@@ -50,7 +51,8 @@
     "the possible split is warned about and reported, not blocked",
     "changing the setting clears nothing by itself and leaves cleared purchases cleared",
     "an order within an approved request goes ahead on that approval, and one that is materially different, was approved without a price, is bought by its approver or reaches the amount without an approved request needs its own",
-    "per item, an item's total that reaches the amount sends the whole order for approval, and order-wide charges do not count"
+    "per item, an item's total that reaches the amount sends the whole order for approval, and order-wide charges do not count",
+    "the changed order shows on approval pages and in messages, the waiting request keeps waiting, and a split is noticed for one person only, each purchase once"
   ],
   "status": "contract",
   "notes": "Language-neutral contract for proposed SPEC amendment 20.0.0 (issue #621). The scenario is not yet bound to application commands.",

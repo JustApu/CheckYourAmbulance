@@ -1752,7 +1752,8 @@
         "add_document_version",
         "place_order_without_quote",
         "request_sensitive_document",
-        "upload_purchasing_file"
+        "upload_purchasing_file",
+        "open_document_shared_by_two_records"
       ],
       "assert": [
         "prices_compared_per_base_unit",
@@ -1761,7 +1762,8 @@
         "submitted_version_kept",
         "missing_document_blocks_step",
         "sensitive_document_withheld",
-        "purchasing_file_refused_without_scan"
+        "purchasing_file_refused_without_scan",
+        "shared_document_opens_through_one_record_without_naming_others"
       ],
       "requirements": [
         "PPC-1",
@@ -1796,7 +1798,8 @@
         "split_purchase_under_threshold",
         "change_approval_setting_while_waiting",
         "order_within_and_outside_approved_request",
-        "submit_with_amount_per_item"
+        "submit_with_amount_per_item",
+        "change_approved_order_below_amount"
       ],
       "assert": [
         "own_request_not_approved",
@@ -1811,7 +1814,9 @@
         "possible_split_warned_not_blocked",
         "setting_change_clears_nothing_by_itself",
         "order_within_request_uses_its_approval",
-        "item_total_measured_per_item"
+        "item_total_measured_per_item",
+        "changed_approved_purchase_shows_approval",
+        "split_adds_one_person_once"
       ],
       "requirements": [
         "PRQ-1",
