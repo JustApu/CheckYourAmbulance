@@ -376,24 +376,30 @@ subscribes the test agency to that module only.
 | Both; each with Ambulance checks; each with Inventory; every other combination | the lanes with every app: `cya.maintenance` tests its pages in all 16 combinations of the four modules, and `cya.routing.test_modules` tests every mark in them |
 | Ambulance checks only, Inventory only | their own module-alone runs, unchanged |
 
-A host run before a merge that touches this code covers each module alone and the full suite.
+CI runs each module alone and the full suite for a change to this code.
 Tests of a feature that behaves differently with another module choose the agency's modules with
 `test_agency_modules`, so one full run covers those combinations.
 
-### Module-scoped host checks
+### Host checks before a merge
 
-`tools/host_check_plan.py` is advisory: it prints a checklist from the same path list and runs
-nothing, and no CI job calls it. For changes inside one or more modules it lists `check
---fail-level WARNING`, `makemigrations --check --dry-run`, a migration round trip for each app with
-a changed migration (schema digests compared before and after), `verify_audit_schema` and
-`verify_audit_runtime` when a registry or a migration changed, and a serial run of each touched
-module's `host_checks.serial` labels (its lane labels when it declares none). Another module
-appears only for the test labels it declares in `uses` for a changed provider. Any changed migration also lists `cya.tests.test_module_installation_contract` (in `CONTRACT_TESTS`, so every CI module lane runs it): it checks the module install sets the dependent-migration routing relies on against the live migration graph. It prints the
-full host validation for core, shared, tooling, full-suite and unowned paths, `deploy/**`,
-`requirements/**`, settings, a changed manifest, an invalid contract, a missing or possibly
-incomplete list, and `--release`, and nothing for documentation only. A changed migration that another module's apps
-depend on also lists that module's own migration tests (`dependent-migrations-<key>`), as the
-classifier does, and nothing else of that module. A release candidate always
-gets the full host validation ([deployment runbook](deployment-runbook.md#post-deploy-checks)).
+Before a merge, a test host runs only what CI does not cover (issue #823, owner decision
+2026-12-27). CI already runs the test suites with the database security tests, each module alone,
+the migration reset, the static checks and the equivalence check on the pull request's head, so a
+host run does not repeat them. Ask for the host run when CI is green at the head and the review has
+no open finding, so that a fix does not restart it.
+
+`tools/host_check_plan.py` prints the list from the changed paths. It is advisory: it runs nothing,
+and no CI job calls it.
+
+| Changed | Host check |
+|---|---|
+| A migration, code that a migration imports (`MIGRATION_IMPORTS`), the migrate commands, the migration reset, the database session checks, or `requirements/**` | Every app to zero and forward again, compared with a fresh database; each changed migration reversed with rows; then `verify_audit_schema` and `verify_audit_runtime` |
+| A module registry or `tools/audit_enforcement.py` | `verify_audit_schema` and `verify_audit_runtime` |
+| `deploy/**` | A trial on a throwaway host before the release that ships it; the merge need not wait |
+| Anything else | None |
+
+A changed-file list that may be incomplete gets every row. A release candidate always gets the full
+host validation ([deployment runbook](deployment-runbook.md#post-deploy-checks)), which
+`--release` prints.
 `tools/module_lane.py --labels <key|core>` prints a lane's labels for a local run.
 

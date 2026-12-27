@@ -249,7 +249,7 @@ provider's change adds only the labels its users declare in `uses`. Core, shared
 full-suite and unowned paths, a changed manifest and an invalid contract run the full suite. See
 [CI routing](ci-routing.md#issue-725-module-lanes). `tools/module_lane.py --labels <key|core>`
 prints a lane's labels for a local run, and `tools/host_check_plan.py` prints the advisory
-module-scoped host checks. The lane selects tests only: all module apps remain installed in every
+host checks, which hold only what CI does not cover. The lane selects tests only: all module apps remain installed in every
 agency's Django project and migrations continue to run through the shared graph.
 
 When adding a module, register its key in the catalogue and provide its literal manifest and
