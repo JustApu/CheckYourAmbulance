@@ -20,6 +20,7 @@ from django.core.management.commands.migrate import Command as DjangoMigrate
 from django.db import connection, connections
 from django.db.migrations.exceptions import InconsistentMigrationHistory
 from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings, tag
 from django.test.utils import CaptureQueriesContext
@@ -48,8 +49,19 @@ from cya.routing.tests import OTHER_AGENCY_ID, OtherAgencyDatabase
 OLD = _pairs(INVENTORY_RESET.old)
 NEW = _pairs(INVENTORY_RESET.new)
 APPS = {app for app, _name in OLD | NEW}
-# Added since the reset. A database of the old chain has not recorded them.
-LATER = {pair for pair in schema.code_migrations() if pair[0] in APPS} - NEW
+
+
+def _later():
+    """What was added to these apps since the reset, and every migration that depends on it.
+
+    A database of the old chain has recorded none of them.
+    """
+    graph = MigrationLoader(None, ignore_no_migrations=True).graph
+    added = {pair for pair in graph.nodes if pair[0] in APPS} - NEW
+    return {dependent for pair in added for dependent in graph.backwards_plan(pair)}
+
+
+LATER = _later()
 WRONG = "0" * 64
 OTHER = "f" * 64
 FRESH_AGENCY, MOVED_AGENCY = INVENTORY_RESET.fingerprints[AGENCY]
@@ -423,7 +435,7 @@ class AgencyRecordTests(OtherAgencyDatabase, TransactionTestCase):
         # put the current record back first, or there is nothing recorded to take out.
         with use_agency(OTHER_AGENCY_ID):
             record_exactly(self.moved)
-            for app in {app for app, _name in LATER}:
+            for app in {app for app, _name in LATER} & set(INVENTORY_RESET.new):
                 MigrationExecutor(connection).migrate([(app, INVENTORY_RESET.new[app][-1])])
             record_exactly(self.old)
             at_reset = fingerprint()

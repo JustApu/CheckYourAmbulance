@@ -63,7 +63,12 @@ class Migration(migrations.Migration):
             sql=f"ALTER TABLE `photo_purge_outbox` ADD CONSTRAINT `{KEY}` FOREIGN KEY "
             "(`organization_id`,`maintenance_file_id`) REFERENCES `maintenance_file` "
             "(`organization_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT",
-            reverse_sql=f"ALTER TABLE `photo_purge_outbox` DROP FOREIGN KEY `{KEY}`",
+            # MariaDB keeps the key's index. Without the column it would hold the name with other
+            # columns, and applying this again would fail.
+            reverse_sql=[
+                f"ALTER TABLE `photo_purge_outbox` DROP FOREIGN KEY `{KEY}`",
+                f"DROP INDEX IF EXISTS `{KEY}` ON `photo_purge_outbox`",
+            ],
         ),
         *(_widen(name) for name in WIDENED),
         # The reverse guard is last, so it runs first.
