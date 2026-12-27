@@ -1247,6 +1247,26 @@ class PropertyPageTests(PropertyCase):
         with self.assertRaises(Http404):
             self.detail(self.admin, "not-a-uuid")
 
+    def test_place_names_are_offered_only_from_assets_the_viewer_may_see(self):
+        self.allow("property", self.station)
+        for asset_tag, home, name in (
+            ("NP-1", self.station, "Shown bench"),
+            ("NP-2", self.station, "Shown bench"),
+            ("NP-3", self.other_station, "Elsewhere bench"),
+        ):
+            asset_id = self.add(
+                location_id=home,
+                home_location_id=home,
+                values={"asset_tag": asset_tag, "serial_number": f"SN-{asset_tag}"},
+            )
+            self.change(assets.move_asset, asset_id, place_kind="NAMED", place_name=name)
+        first = str(PropertyAsset.objects.get(asset_tag="NP-1").pk)
+        page = self.detail(self.supervisor, first)
+        self.assertContains(page, '<option value="Shown bench">', count=1)
+        self.assertNotContains(page, "Elsewhere bench")
+        page = self.detail(self.admin, first)
+        self.assertContains(page, '<option value="Elsewhere bench">', count=1)
+
 
 class SharedAssetRecordTests(PropertyCase):
     """Issue #811: shared hooks expose identity/place without Inventory-only fields."""
@@ -1548,12 +1568,69 @@ class SharedAssetRecordTests(PropertyCase):
         ):
             viewer = asset_record_contexts(self.supervisor, [asset_id])[asset_id]
             history = facade.asset_place_history(self.supervisor, asset_id)
-        self.assertEqual(viewer.place_label, "Storage location not visible")
+        self.assertEqual(viewer.place_label, "Place not visible")
         self.assertIsNone(viewer.place_location_id)
-        self.assertEqual(history[0]["from_place"]["label"], "Storage location not visible")
-        self.assertEqual(history[0]["to_place"]["label"], "Storage location not visible")
-        self.assertEqual(history[0]["note"], "")
-        self.assertNotIn(secret, str(history))
+        self.assertEqual(history, [])
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_named_and_vehicle_places_of_an_inventory_asset_need_its_home_property_access(self):
+        from cya.inventory.shared_assets import (
+            asset_record_contexts,
+            asset_record_options,
+            equipment_place_options,
+        )
+
+        asset_id = self.add(location_id=self.station)
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
+            vehicle_id = record_vehicle(
+                organization=self.org,
+                user=self.admin,
+                vin="1HGCM82633A004352",
+                display_name="Synthetic Medic 9",
+            )
+            self.allow_equipment_management_for_supervisor()
+            for revision, place in (
+                (1, {"place_kind": "NAMED", "place_name": "Hidden bench"}),
+                (2, {"place_kind": "VEHICLE", "vehicle_id": vehicle_id}),
+                (3, {"place_kind": "NAMED", "place_name": "Hidden bench"}),
+            ):
+                facade.move_equipment_asset(
+                    asset_id=asset_id,
+                    revision=revision,
+                    note="Hidden note",
+                    **place,
+                    **self.context(self.supervisor),
+                )
+
+        def seen():
+            with (
+                test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+                test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}),
+            ):
+                return (
+                    asset_record_contexts(self.supervisor, [asset_id])[asset_id],
+                    asset_record_options(self.supervisor),
+                    facade.asset_place_history(self.supervisor, asset_id),
+                    equipment_place_options(self.supervisor)["named"],
+                )
+
+        # Property view at another station does not show this asset's place.
+        self.allow("property", self.other_station)
+        answers = seen()
+        self.assertEqual(answers[0].place_label, "Place not visible")
+        self.assertEqual(answers[2:], ([], []))
+        for secret in ("Hidden", "Synthetic Medic 9", vehicle_id, "VEHICLE", "NAMED"):
+            self.assertNotIn(secret, str(answers))
+
+        self.allow("property", self.station)
+        record, _listed, history, named = seen()
+        self.assertEqual((record.place_kind, record.place_label), ("NAMED", "Hidden bench"))
+        self.assertIn("Synthetic Medic 9", str(history))
+        self.assertIn("Hidden note", str(history))
+        self.assertEqual(named, ["Hidden bench"])
 
     @requires_module(EQUIPMENT_MAINTENANCE)
     def test_equipment_add_options_use_human_readable_item_and_variant_labels(self):
@@ -2207,3 +2284,4 @@ class SharedAssetMigrationTests(PropertyCase):
                 "cya_asset_evt_vehicle_org_fk",
                 connection.introspection.get_constraints(cursor, "property_asset_event"),
             )
+

@@ -1053,6 +1053,14 @@ def visible_assets(user, access=None):
     )
 
 
+def named_places(rows, limit):
+    """The place names in use by ``rows``, the assets whose places the user may see (EQA-3)."""
+    names = rows.filter(place_kind="NAMED").exclude(place_name="")
+    return list(
+        names.order_by("place_name").values_list("place_name", flat=True).distinct()[:limit]
+    )
+
+
 def may_view_cost(access, asset):
     """CST-3: financial view at the asset's home location."""
     return access.allows("financial_view", asset.home_location_id)
@@ -1114,3 +1122,4 @@ def location_has_property(organization_id, location_id):
         rows.filter(home_location_id=location_id).exists()
         or rows.filter(location_id=location_id).exclude(status__in=CLOSED_STATUSES).exists()
     )
+

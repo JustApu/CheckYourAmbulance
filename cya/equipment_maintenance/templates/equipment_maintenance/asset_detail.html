@@ -56,5 +56,6 @@
 <p><label for="condition-id">Condition, if used</label><br><select id="condition-id" name="condition_id"><option value="">Not recorded</option>{% for condition in inventory_options.conditions %}<option value="{{ condition.id }}"{% if form.action == 'add_to_inventory' and form.condition_id == condition.id %} selected{% endif %}>{{ condition.name }}</option>{% endfor %}</select></p>
 <p><button type="submit" class="button">Add to Inventory</button></p></form></section>{% endif %}
 
-<section aria-labelledby="place-history"><h2 id="place-history">Place history</h2>{% if history %}<ol>{% for event in history %}<li>{{ event.recorded_at|station_time }}: {{ event.from_place.label }} → {{ event.to_place.label }}{% if event.note %} — {{ event.note }}{% endif %}</li>{% endfor %}</ol>{% else %}<p>No recorded moves.</p>{% endif %}</section>
+<section aria-labelledby="place-history"><h2 id="place-history">Place history</h2>{% if history %}<ol>{% for event in history %}<li>{{ event.recorded_at|station_time }}: {{ event.from_place.label }} → {{ event.to_place.label }}{% if event.note %} — {{ event.note }}{% endif %}</li>{% endfor %}</ol>{% elif record.place_kind == "NOT_VISIBLE" %}<p>This asset is in Inventory, and you may not see its place history there.</p>{% else %}<p>No recorded moves.</p>{% endif %}</section>
 {% endblock %}
+

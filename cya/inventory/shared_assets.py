@@ -7,6 +7,8 @@ condition or home-location data to a caller in another module.
 import re
 from typing import NamedTuple
 
+from django.db.models import Q
+
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
@@ -45,15 +47,22 @@ class AssetRecord(NamedTuple):
     revision: int
 
 
+PLACE_HIDDEN = "Place not visible"
+STORAGE_HIDDEN = "Storage location not visible"
+
+
 def _available(organization_id):
     return has_module(agency_modules(organization_id), ASSET_RECORDS)
 
 
-def _context(row, vehicle_names=None, *, storage_visible=False):
+def _context(row, vehicle_names=None, *, place_visible=False):
     vehicle_names = vehicle_names or {}
-    if row.place_kind == "STORAGE":
-        place_label = "Storage location not visible"
-        if storage_visible and row.location_id:
+    hidden = _in_inventory(row) and not place_visible
+    if hidden:
+        place_label = PLACE_HIDDEN
+    elif row.place_kind == "STORAGE":
+        place_label = STORAGE_HIDDEN
+        if place_visible and row.location_id:
             place_label = row.location.name
     elif row.place_kind == "VEHICLE":
         place_label = vehicle_names.get(str(row.place_vehicle_id), "(vehicle not shown)")
@@ -71,40 +80,39 @@ def _context(row, vehicle_names=None, *, storage_visible=False):
         category=row.category,
         active=row.status not in {"RETIRED", "WRITTEN_OFF"},
         status=row.status,
-        in_inventory=row.item_id is not None and row.home_location_id is not None,
-        place_kind=row.place_kind,
+        in_inventory=_in_inventory(row),
+        place_kind="NOT_VISIBLE" if hidden else row.place_kind,
         place_location_id=(
             str(row.location_id)
-            if row.place_kind == "STORAGE" and row.location_id and storage_visible
+            if row.place_kind == "STORAGE" and row.location_id and place_visible
             else None
         ),
         place_label=place_label,
-        place_vehicle_id=str(row.place_vehicle_id) if row.place_vehicle_id else None,
-        place_name=row.place_name,
+        place_vehicle_id=(
+            str(row.place_vehicle_id) if row.place_vehicle_id and not hidden else None
+        ),
+        place_name=None if hidden else row.place_name,
         revision=row.revision,
     )
 
 
-def _storage_scope_location(row, location_id):
-    """Inventory assets use their home grant; Equipment-only assets use the stored place."""
-    if row.item_id is not None and row.home_location_id is not None:
-        return row.home_location_id
-    return location_id
+def _in_inventory(row):
+    """An asset is in Inventory once it has a catalog item and a home location (EQA-5)."""
+    return row.item_id is not None and row.home_location_id is not None
 
 
-def _storage_visible(access, row, location_id, *, inventory_enabled):
-    """Apply the three Inventory visibility states without returning the home location."""
-    if not location_id:
-        return False
+def _place_visible(access, row, place_kind, location_id, *, inventory_enabled):
+    """Who may see where an asset is, or was (EQA-5, EQA-6).
+
+    With Inventory, every kind of place of an asset in Inventory needs property view at its home;
+    an asset only in Equipment maintenance needs it for a storage location, at that location.
+    Without Inventory, everyone who may view the equipment sees it.
+    """
     if not inventory_enabled:
         return True
-    return bool(
-        access
-        and access.allows(
-            "property",
-            _storage_scope_location(row, location_id) if row is not None else location_id,
-        )
-    )
+    if row is not None and _in_inventory(row):
+        return access.allows("property", row.home_location_id)
+    return place_kind != "STORAGE" or bool(location_id and access.allows("property", location_id))
 
 
 def asset_record_contexts(user, asset_ids):
@@ -127,11 +135,8 @@ def asset_record_contexts(user, asset_ids):
         str(row.pk): _context(
             row,
             vehicle_names,
-            storage_visible=_storage_visible(
-                access,
-                row,
-                row.location_id,
-                inventory_enabled=inventory_enabled,
+            place_visible=_place_visible(
+                access, row, row.place_kind, row.location_id, inventory_enabled=inventory_enabled
             ),
         )
         for row in rows
@@ -158,11 +163,8 @@ def asset_record_options(user, *, active_only=True, limit=500, offset=0):
         _context(
             row,
             vehicle_names,
-            storage_visible=_storage_visible(
-                access,
-                row,
-                row.location_id,
-                inventory_enabled=inventory_enabled,
+            place_visible=_place_visible(
+                access, row, row.place_kind, row.location_id, inventory_enabled=inventory_enabled
             ),
         )
         for row in found
@@ -226,13 +228,22 @@ def asset_custody_contexts(user, asset_ids):
 
 
 def asset_place_history(user, asset_id):
-    """Place transitions only, with their prior and new place, time and optional note."""
+    """Place transitions only, with their prior and new place, time and optional note.
+
+    Nothing for an asset in Inventory whose place the user may not see: ``AssetRecord.place_kind``
+    is then NOT_VISIBLE, and the page says that the history is withheld.
+    """
     organization_id = str(user.organization_id)
     asset = (
         PropertyAsset.objects.filter(organization_id=organization_id, pk=asset_id)
         .only("item_id", "home_location_id")
         .first()
     )
+    inventory_enabled = has_module(agency_modules(organization_id), INVENTORY)
+    access = property_assets.Access(user) if inventory_enabled else None
+    if asset is not None and _in_inventory(asset):
+        if inventory_enabled and not access.allows("property", asset.home_location_id):
+            return []
     rows = list(
         PropertyAssetEvent.objects.select_related("location")
         .filter(organization_id=organization_id, asset_id=asset_id)
@@ -247,18 +258,20 @@ def asset_place_history(user, asset_id):
         if records is not None:
             vehicle_names = {str(row.pk): row.display_name for row in records}
 
-    inventory_enabled = has_module(agency_modules(organization_id), INVENTORY)
-    access = property_assets.Access(user) if inventory_enabled else None
+    def hidden(event):
+        return not _place_visible(
+            access,
+            asset,
+            event.place_kind,
+            event.location_id,
+            inventory_enabled=inventory_enabled,
+        )
 
     def place(event):
-        if event.place_kind == "STORAGE":
-            label = (
-                event.location.name
-                if _storage_visible(
-                    access, asset, event.location_id, inventory_enabled=inventory_enabled
-                )
-                else "Storage location not visible"
-            )
+        if hidden(event):
+            label = STORAGE_HIDDEN
+        elif event.place_kind == "STORAGE":
+            label = event.location.name
         elif event.place_kind == "VEHICLE":
             label = vehicle_names.get(str(event.place_vehicle_id), "(vehicle not shown)")
         elif event.place_kind == "NAMED":
@@ -266,11 +279,6 @@ def asset_place_history(user, asset_id):
         else:
             label = "Not recorded"
         return {"kind": event.place_kind, "label": label}
-
-    def hidden_storage(event):
-        return event.place_kind == "STORAGE" and not _storage_visible(
-            access, asset, event.location_id, inventory_enabled=inventory_enabled
-        )
 
     history = []
     previous = rows[0]
@@ -283,9 +291,7 @@ def asset_place_history(user, asset_id):
                     "recorded_at": event.recorded_at,
                     "from_place": from_place,
                     "to_place": to_place,
-                    "note": (
-                        "" if hidden_storage(previous) or hidden_storage(event) else event.reason
-                    ),
+                    "note": "" if hidden(previous) or hidden(event) else event.reason,
                 }
             )
         previous = event
@@ -357,13 +363,7 @@ def equipment_place_options(user):
     if not module_is_subscribed(EQUIPMENT_MAINTENANCE):
         return {"storage": [], "vehicles": [], "named": []}
     storage = []
-    named = list(
-        PropertyAsset.objects.filter(organization_id=organization_id, place_kind="NAMED")
-        .exclude(place_name="")
-        .order_by("place_name")
-        .values_list("place_name", flat=True)
-        .distinct()[:PLACE_CHOICE_LIMIT]
-    )
+    placed = PropertyAsset.objects.filter(organization_id=organization_id)
     if has_module(agency_modules(organization_id), INVENTORY):
         from cya.inventory.models import StorageLocation
 
@@ -379,11 +379,21 @@ def equipment_place_options(user):
             .exclude(kind="IN_TRANSIT")
             .order_by("name", "id")[:PLACE_CHOICE_LIMIT]
         ]
+        # As in _place_visible: a name used only by assets hidden from this user is not offered.
+        placed = placed.filter(
+            Q(item__isnull=True)
+            | Q(home_location__isnull=True)
+            | Q(home_location_id__in=visible_location_ids)
+        )
     vehicles = [
         {"id": str(row.pk), "label": row.display_name}
         for row in (_vehicle_records(organization_id, active_only=True) or [])[:500]
     ]
-    return {"storage": storage, "vehicles": vehicles, "named": named}
+    return {
+        "storage": storage,
+        "vehicles": vehicles,
+        "named": property_assets.named_places(placed, PLACE_CHOICE_LIMIT),
+    }
 
 
 def _equipment_actor(actor):
@@ -755,3 +765,4 @@ def _change_equipment_status(*, asset_id, revision, status, reason, **context):
         {"asset_id": str(asset_id), "revision": revision, "reason": reason},
         build,
     )
+

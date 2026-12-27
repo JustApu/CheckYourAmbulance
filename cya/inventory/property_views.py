@@ -808,13 +808,7 @@ def property_detail(request, asset_id):
         from cya.vehicle_checks.facade import vehicle_options
 
         vehicles = vehicle_options(user.organization_id, active_only=True, limit=CHOICE_LIMIT)
-        named_places = list(
-            PropertyAsset.objects.filter(organization_id=user.organization_id, place_kind="NAMED")
-            .exclude(place_name="")
-            .order_by("place_name", "id")
-            .values_list("place_name", flat=True)
-            .distinct()[:CHOICE_LIMIT]
-        )
+        named_places = assets.named_places(assets.visible_assets(user, access), CHOICE_LIMIT)
         homes = _homes(access, locations)
         recipients = list(
             Recipient.objects.filter(organization_id=user.organization_id, active=True).order_by(
@@ -910,3 +904,4 @@ def property_detail(request, asset_id):
         },
         status=status or 200,
     )
+

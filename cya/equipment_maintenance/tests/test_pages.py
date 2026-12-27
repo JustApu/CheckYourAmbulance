@@ -52,6 +52,19 @@ class EquipmentAssetPageTests(GrantCase):
         ):
             return asset_pages.asset_detail(request, record.id)
 
+    def test_a_withheld_place_history_is_not_called_empty(self):
+        request = RequestFactory().get("/")
+        request.cya_user = self.admin
+        record = self.asset_record(in_inventory=True)
+        withheld = "you may not see its place history"
+        page = self.render_detail(request, record)
+        self.assertContains(page, "No recorded moves.")
+        self.assertNotContains(page, withheld)
+        record.place_kind = "NOT_VISIBLE"
+        page = self.render_detail(request, record)
+        self.assertContains(page, withheld)
+        self.assertNotContains(page, "No recorded moves.")
+
     def test_asset_list_caps_a_large_offset(self):
         request = RequestFactory().get(
             "/equipment-maintenance/assets/", {"offset": "999999999999999999999999"}
@@ -230,3 +243,4 @@ class EquipmentAssetPageTests(GrantCase):
                 self.assertContains(response, "Restore asset")
             else:
                 self.assertNotContains(response, "Restore asset")
+
