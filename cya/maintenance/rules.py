@@ -170,7 +170,7 @@ def clean_text(module, text):
         if text.fixed_calendar:
             raise RuleRefused("INVALID_RULE", "fixed_calendar")
     else:
-        if text.time_unit not in MAX_TIME_AMOUNT:
+        if not isinstance(text.time_unit, str) or text.time_unit not in MAX_TIME_AMOUNT:
             raise RuleRefused("INVALID_RULE", "time_unit")
         amount = _whole(text.time_amount, "time_amount", 1, MAX_TIME_AMOUNT[text.time_unit])
         margin = text.time_margin_days
