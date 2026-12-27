@@ -80,6 +80,7 @@ FIELDS = {
     "model_name": (100, False),
 }
 VALUE_KEYS = frozenset({*FIELDS, "barcode", "acquired_on"})
+VALUE_KEYS = frozenset({*VALUE_KEYS, "name", "category"})
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CODE = re.compile(r"^[!-~]{1,128}$")
 # PERMANENTLY_ISSUED stays a known status so the command names its own refusal for it.
@@ -194,6 +195,10 @@ def _values(values):
         field: _text(field, values.get(field), limit, required)
         for field, (limit, required) in FIELDS.items()
     }
+    cleaned["name"] = None if "name" not in values else _text("name", values.get("name"), 200, True)
+    cleaned["category"] = (
+        None if "category" not in values else _text("category", values.get("category"), 100, False)
+    )
     cleaned["barcode"] = _barcode(values.get("barcode"))
     cleaned["acquired_on"] = _date(values.get("acquired_on"))
     return cleaned
@@ -227,8 +232,10 @@ def snapshot(row):
     """The identity and descriptive fields an event keeps; never the cost (CST-3)."""
     return {
         "asset_tag": row.asset_tag,
-        "item_id": str(row.item_id),
+        "item_id": str(row.item_id) if row.item_id else None,
         "variant_id": str(row.variant_id) if row.variant_id else None,
+        "name": row.name,
+        "category": row.category,
         "serial_number": row.serial_number,
         "make": row.make,
         "model_name": row.model_name,
@@ -253,6 +260,9 @@ def record_event(receipt, actor, row, event_type, reason=""):
         status=row.status,
         home_location_id=row.home_location_id,
         location_id=row.location_id,
+        place_kind=row.place_kind,
+        place_vehicle_id=row.place_vehicle_id,
+        place_name=row.place_name,
         custodian_id=row.custodian_id,
         responsible_id=row.responsible_id,
         parent_id=row.parent_id,
@@ -301,7 +311,12 @@ def _lock(org_id):
 
 
 def _asset(org_id, asset_id, *, lock=False):
-    rows = PropertyAsset.objects.filter(organization_id=org_id, pk=asset_id)
+    rows = PropertyAsset.objects.filter(
+        organization_id=org_id,
+        pk=asset_id,
+        item__isnull=False,
+        home_location__isnull=False,
+    )
     row = (rows.select_for_update() if lock else rows).first()
     if row is None:
         raise CommandRefused("ASSET_NOT_FOUND")
@@ -418,6 +433,9 @@ def create_asset(
                 raise CommandRefused("ITEM_NOT_INDIVIDUAL")
             if not item.active:
                 raise CommandRefused("ITEM_INACTIVE")
+            cleaned["name"] = cleaned["name"] or item.name
+            if cleaned["category"] is None:
+                cleaned["category"] = item.category
             variant = None
             if variant_id is not None:
                 variant = CatalogVariant.objects.filter(
@@ -443,6 +461,7 @@ def create_asset(
                 variant=variant,
                 home_location=home,
                 location=place,
+                place_kind="STORAGE" if place is not None else "UNKNOWN",
                 acquisition_cost=cost,
                 condition=condition,
                 **cleaned,
@@ -465,6 +484,96 @@ def create_asset(
     if condition_id is not None:
         request["condition_id"] = str(condition_id)
     return _run(context, "PROPERTY_ASSET_CREATE", request, build)
+
+
+def add_to_inventory(
+    *, asset_id, revision, item_id, home_location_id, variant_id=None, condition_id=None, **context
+):
+    """Associate an equipment-only shared asset with Inventory without moving it (EQA-5)."""
+    canonical_id(asset_id)
+    canonical_id(item_id)
+    canonical_id(home_location_id)
+    _optional_id(variant_id)
+    _optional_id(condition_id)
+    org_id = context["organization_id"]
+
+    def build(actor):
+        expected = _revision(revision)
+        home = _home(org_id, home_location_id)
+        _require(actor, "property", home.pk)
+        row = PropertyAsset.objects.filter(organization_id=org_id, pk=asset_id).first()
+        if row is None:
+            raise CommandRefused("ASSET_NOT_FOUND")
+        if row.item_id is not None or row.home_location_id is not None:
+            raise CommandRefused("ALREADY_IN_INVENTORY")
+
+        def apply(receipt, current):
+            _lock(org_id)
+            locked_home = _home(org_id, home_location_id)
+            row = (
+                PropertyAsset.objects.select_for_update()
+                .filter(organization_id=org_id, pk=asset_id)
+                .first()
+            )
+            if row is None:
+                raise CommandRefused("ASSET_NOT_FOUND")
+            _require(current, "property", locked_home.pk)
+            _stale(row, expected)
+            if row.item_id is not None or row.home_location_id is not None:
+                raise CommandRefused("ALREADY_IN_INVENTORY")
+            _open(row)
+            item = CatalogItem.objects.filter(organization_id=org_id, pk=item_id).first()
+            if item is None:
+                raise CommandRefused("ITEM_NOT_FOUND")
+            if item.kind != "INVENTORY" or item.tracking_mode != "INDIVIDUAL":
+                raise CommandRefused("ITEM_NOT_INDIVIDUAL")
+            if not item.active:
+                raise CommandRefused("ITEM_INACTIVE")
+            variant = None
+            if variant_id is not None:
+                variant = CatalogVariant.objects.filter(
+                    organization_id=org_id, item=item, pk=variant_id
+                ).first()
+                if variant is None:
+                    raise CommandRefused("VARIANT_NOT_FOUND")
+                if not variant.active:
+                    raise CommandRefused("VARIANT_INACTIVE")
+            elif item.variants.exists():
+                raise CommandRefused("VARIANT_REQUIRED")
+            condition = conditions.chosen_condition(org_id, condition_id)
+            row.item = item
+            row.variant = variant
+            row.home_location = locked_home
+            row.condition = condition
+            _save(
+                receipt,
+                current,
+                row,
+                ["item", "variant", "home_location", "condition"],
+                "ADDED_TO_INVENTORY",
+            )
+
+        return _plan(
+            asset_id,
+            apply,
+            {"added_to_inventory": True},
+            {
+                "item_id": str(item_id),
+                "variant_id": None if variant_id is None else str(variant_id),
+                "home_location_id": str(home_location_id),
+                "condition_id": None if condition_id is None else str(condition_id),
+            },
+        )
+
+    request = {
+        "asset_id": str(asset_id),
+        "revision": revision,
+        "item_id": str(item_id),
+        "variant_id": None if variant_id is None else str(variant_id),
+        "home_location_id": str(home_location_id),
+        "condition_id": None if condition_id is None else str(condition_id),
+    }
+    return _run(context, "PROPERTY_ASSET_ADD_TO_INVENTORY", request, build)
 
 
 def _change(
@@ -507,7 +616,12 @@ def update_asset(*, asset_id, revision, values, **context):
 
     def change(receipt, actor, row):
         _open(row)
-        changed = [field for field, value in cleaned.items() if getattr(row, field) != value]
+        changed = [
+            field
+            for field, value in cleaned.items()
+            if (field not in {"name", "category"} or value is not None)
+            and getattr(row, field) != value
+        ]
         if not changed:
             raise CommandRefused("NO_CHANGE")
         if cleaned["acquired_on"] and cleaned["acquired_on"] > _today(actor, receipt):
@@ -534,10 +648,82 @@ def update_asset(*, asset_id, revision, values, **context):
     )
 
 
-def move_asset(*, asset_id, revision, location_id, condition_id=None, **context):
-    """Record where the asset physically is: a storage location, or none (PROP-2); and, if
-    given, its condition on arrival (PROP-12), as a second event of the same command."""
+def _typed_place(org_id, *, place_kind, location_id=None, vehicle_id=None, place_name=None):
+    """Validate one EQA-3 place without loading a module's private model."""
+    if place_kind == "STORAGE":
+        if location_id is None or vehicle_id is not None or place_name is not None:
+            raise CommandRefused("INVALID_PLACE")
+        place = _place(org_id, location_id)
+        if place is None:
+            raise CommandRefused("INVALID_PLACE")
+        return {
+            "place_kind": "STORAGE",
+            "location_id": place.pk,
+            "place_vehicle_id": None,
+            "place_name": None,
+        }
+    if place_kind == "VEHICLE":
+        if vehicle_id is None or location_id is not None or place_name is not None:
+            raise CommandRefused("INVALID_PLACE")
+        from cya.vehicle_checks.facade import vehicle_contexts
+
+        found = vehicle_contexts(org_id, [vehicle_id]).get(str(vehicle_id))
+        if found is None:
+            raise CommandRefused("VEHICLE_NOT_FOUND")
+        if not found.active:
+            raise CommandRefused("VEHICLE_INACTIVE")
+        return {
+            "place_kind": "VEHICLE",
+            "location_id": None,
+            "place_vehicle_id": found.pk,
+            "place_name": None,
+        }
+    if place_kind == "NAMED":
+        if location_id is not None or vehicle_id is not None:
+            raise CommandRefused("INVALID_PLACE")
+        name = _text("place", place_name, 200, True)
+        return {
+            "place_kind": "NAMED",
+            "location_id": None,
+            "place_vehicle_id": None,
+            "place_name": name,
+        }
+    if place_kind == "UNKNOWN":
+        if any(value is not None for value in (location_id, vehicle_id, place_name)):
+            raise CommandRefused("INVALID_PLACE")
+        return {
+            "place_kind": "UNKNOWN",
+            "location_id": None,
+            "place_vehicle_id": None,
+            "place_name": None,
+        }
+    raise CommandRefused("INVALID_PLACE")
+
+
+def move_asset(
+    *,
+    asset_id,
+    revision,
+    location_id=None,
+    place_kind=None,
+    vehicle_id=None,
+    place_name=None,
+    note="",
+    condition_id=None,
+    **context,
+):
+    """Record one typed place transition in the asset's existing history (EQA-3, PROP-2).
+
+    ``location_id`` alone remains the Inventory storage-place form for existing callers.
+    """
     _optional_id(location_id)
+    _optional_id(vehicle_id)
+    typed_request = place_kind is not None
+    if place_kind is None:
+        place_kind = "STORAGE" if location_id is not None else "UNKNOWN"
+    if place_kind != "NAMED" and place_name is not None:
+        raise CommandRefused("INVALID_PLACE")
+    note = _reason(note, required=False)
     org_id = context["organization_id"]
 
     def check(actor, row):
@@ -545,22 +731,49 @@ def move_asset(*, asset_id, revision, location_id, condition_id=None, **context)
 
     def change(receipt, actor, row):
         _open(row)
-        place = _place(org_id, location_id)
-        if row.location_id == (place.pk if place else None):
+        place = _typed_place(
+            org_id,
+            place_kind=place_kind,
+            location_id=location_id,
+            vehicle_id=vehicle_id,
+            place_name=place_name,
+        )
+        if all(getattr(row, key) == value for key, value in place.items()):
             raise CommandRefused("NO_CHANGE")
         condition = conditions.chosen_condition(org_id, condition_id)
-        row.location = place
-        _save(receipt, actor, row, ["location"], "MOVED")
+        row.location_id = place["location_id"]
+        row.place_kind = place["place_kind"]
+        row.place_vehicle_id = place["place_vehicle_id"]
+        row.place_name = place["place_name"]
+        _save(
+            receipt,
+            actor,
+            row,
+            ["location", "place_kind", "place_vehicle_id", "place_name"],
+            "MOVED",
+            note,
+        )
         record_condition(receipt, actor, row, condition)
 
+    request = {"location_id": location_id}
+    if typed_request:
+        request = {
+            "place_kind": place_kind,
+            "location_id": location_id,
+            "vehicle_id": vehicle_id,
+            "place_name": place_name,
+            "note": note,
+        }
+    elif note:
+        request["note"] = note
+    if condition_id is not None:
+        request["condition_id"] = str(condition_id)
     return _change(
         context,
         "PROPERTY_ASSET_MOVE",
         asset_id,
         revision,
-        {"location_id": location_id}
-        if condition_id is None
-        else {"location_id": location_id, "condition_id": str(condition_id)},
+        request,
         check,
         change,
         {"asset_moved": True},
@@ -692,7 +905,12 @@ def would_contain_itself(org_id, asset_id, parent_id):
         if steps > MAX_CHAIN:
             return True
         parent = (
-            PropertyAsset.objects.filter(organization_id=org_id, pk=current)
+            PropertyAsset.objects.filter(
+                organization_id=org_id,
+                pk=current,
+                item__isnull=False,
+                home_location__isnull=False,
+            )
             .values_list("parent_id", flat=True)
             .first()
         )
@@ -832,6 +1050,14 @@ def visible_assets(user, access=None):
     homes = access.locations("property")
     return PropertyAsset.objects.filter(
         organization_id=user.organization_id, home_location_id__in=homes
+    )
+
+
+def named_places(rows, limit):
+    """The place names in use by ``rows``, the assets whose places the user may see (EQA-3)."""
+    names = rows.filter(place_kind="NAMED").exclude(place_name="")
+    return list(
+        names.order_by("place_name").values_list("place_name", flat=True).distinct()[:limit]
     )
 
 

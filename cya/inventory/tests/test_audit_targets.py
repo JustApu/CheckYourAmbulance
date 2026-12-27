@@ -47,6 +47,10 @@ class AuditTargetRenderTests(SimpleTestCase):
             self.assertIn(f"'{target_type}'", check)
         self.assertNotIn("'DEFICIENCY'", check)
 
+    def test_only_stored_files_are_shared(self):
+        """The guard names a shared table in every install, also one without that module's app."""
+        self.assertEqual(audit_targets.tables_of(audit_targets.SHARED), ("stored_file",))
+
     def test_every_owner_is_core_shared_or_a_module_with_a_registry(self):
         owners = {target.module for target in audit_targets.AUDIT_TARGETS}
         self.assertLessEqual(

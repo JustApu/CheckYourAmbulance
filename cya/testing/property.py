@@ -20,13 +20,25 @@ def record_asset(*, organization, user, **fields):
     from cya.inventory.models import PropertyAsset
     from cya.inventory.property import record_event
 
+    item = fields.get("item")
+    if "name" not in fields:
+        fields["name"] = item.name if item is not None else fields.get("asset_tag", "Test asset")
+    if "category" not in fields:
+        fields["category"] = item.category if item is not None else ""
+    if "place_kind" not in fields:
+        fields["place_kind"] = "STORAGE" if fields.get("location") else "UNKNOWN"
+
     asset_id = new_id()
     with transaction.atomic():
         receipt = append_receipt(
             organization=organization,
             operation_id=new_id(),
             actor_user=user,
-            command_type="PROPERTY_ASSET_CREATE",
+            command_type=(
+                "PROPERTY_ASSET_CREATE"
+                if item is not None and fields.get("home_location") is not None
+                else "EQUIPMENT_ASSET_CREATE"
+            ),
             request_digest="0" * 64,
             response_status=200,
             response_body={"asset_id": asset_id},

@@ -113,6 +113,8 @@ MIGRATION_IMPORTS = frozenset(
     {
         "cya/accounts/fields.py",
         "cya/checklists/models.py",
+        # Inventory's shared asset migration reads the event-kind enum from its models.
+        "cya/inventory/models.py",
         # The reset migrations render the audit guard for the installed modules (issue #720).
         "cya/core/audit_guard_operation.py",
         # The Vehicle Officer migrations widen role rules through it (issue #535).
@@ -130,6 +132,8 @@ MIGRATION_TEST_INPUTS = frozenset(
         # The migration reset: the record move, its refusals and a fresh install (issue #720).
         "cya/tests/test_later_reset.py",
         "cya/tests/test_scoped_install.py",
+        # Inventory's tagged migration round-trip fixture imports the catalog test case.
+        "cya/inventory/tests/test_catalog.py",
     }
 )
 # What decides which tests run and how the test database is built: the shared test package and

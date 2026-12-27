@@ -53,6 +53,7 @@ COMBINED = MappingProxyType({BOTH: frozenset({INVENTORY, VEHICLE_CHECKS})})
 VEHICLE_RECORDS = "vehicle-records"
 METER_READINGS = "meter-readings"
 SUPPLIER_DIRECTORY = "supplier-directory"
+ASSET_RECORDS = "asset-records"
 # What both maintenance modules use: the core-owned pages and records of cya.maintenance.
 MAINTENANCE = "maintenance"
 SHARED = MappingProxyType(
@@ -60,6 +61,7 @@ SHARED = MappingProxyType(
         VEHICLE_RECORDS: frozenset({VEHICLE_CHECKS, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
         METER_READINGS: frozenset({VEHICLE_CHECKS, VEHICLE_MAINTENANCE}),
         SUPPLIER_DIRECTORY: frozenset({INVENTORY, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
+        ASSET_RECORDS: frozenset({INVENTORY, EQUIPMENT_MAINTENANCE}),
         MAINTENANCE: frozenset({VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
     }
 )

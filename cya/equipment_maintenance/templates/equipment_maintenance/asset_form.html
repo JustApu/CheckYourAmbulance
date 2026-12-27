@@ -1,0 +1,16 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{% url 'equipment-assets' %}">Back to equipment assets</a></p>
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>{{ error }}</p></div></div>{% endif %}
+<form method="post" class="admin-form">
+{% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">
+<p><label for="asset-tag">Asset ID</label><br><input id="asset-tag" name="asset_tag" maxlength="64" required value="{{ form.asset_tag|default:'' }}"></p>
+<p><label for="name">Name</label><br><input id="name" name="name" maxlength="200" required value="{{ form.name|default:'' }}"></p>
+<p><label for="category">Category</label><br><input id="category" name="category" maxlength="100" value="{{ form.category|default:'' }}"></p>
+<p><label for="serial-number">Serial number</label><br><input id="serial-number" name="serial_number" maxlength="100" value="{{ form.serial_number|default:'' }}"></p>
+<p><label for="make">Make</label><br><input id="make" name="make" maxlength="100" value="{{ form.make|default:'' }}"></p>
+<p><label for="model-name">Model</label><br><input id="model-name" name="model_name" maxlength="100" value="{{ form.model_name|default:'' }}"></p>
+<p><label><input type="checkbox" name="confirm_duplicate" value="yes"{% if form.confirm_duplicate %} checked{% endif %}> Confirm if this serial number is already used for the same make and model</label></p>
+<p><button type="submit" class="button primary">Add asset</button></p>
+</form>
+{% endblock %}

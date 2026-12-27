@@ -1,6 +1,6 @@
 # Accountable property
 
-SPEC 10.13 PROP-1 to PROP-3, 10.3 INVM-3, 10.7 CST-3 to CST-5, 10.4 STO-2 and 10.5 IAZ-2; [issue #611](https://github.com/JustApu/CheckYourAmbulance/issues/611).
+SPEC 10.13 PROP-1 to PROP-3, 10.3 INVM-3, 10.7 CST-3 to CST-5, 10.4 STO-2 and 10.5 IAZ-2; [issue #611](https://github.com/JustApu/CheckYourAmbulance/issues/611). Shared asset identity and places follow SPEC 19.0.0 §11.7 and [issue #811](https://github.com/JustApu/CheckYourAmbulance/issues/811).
 
 Code:
 - `cya/inventory/property.py`: commands, the outstanding count and value, and access;
@@ -27,16 +27,18 @@ An asset records:
 - a **status**;
 - its **history**: one event per change, with the asset as the change left it.
 
-The asset's identity is a shared record (TEN-7): the asset work of milestone M11 attaches to it, not to a copy.
+The asset's identity is one shared record (PROP-3): Equipment maintenance attaches to this row and its place history, not to a copy. An equipment-only asset may have no catalog item or home location. Inventory's property lists and commands include only rows with both an item and home location. A user with *property manage* may add an equipment-only asset to Inventory by choosing those two associations and its condition. That association creates an `ADDED_TO_INVENTORY` event and leaves its identity, current place and place history unchanged.
+
+When Inventory is off, Equipment maintenance may edit the identity and physical place of any asset, including one retired or written off by Inventory. Those commands leave status, custodian, responsible party, assignment and Inventory home unchanged. While Inventory is enabled, an asset in Inventory remains managed there, and a closed equipment-only asset cannot be edited or moved through Equipment maintenance. A retired equipment-only asset may still be restored through Equipment maintenance; a written-off asset cannot be restored there.
 
 **Three things are separate** (PROP-2). Each has its own command and history event, and changing one leaves the others as they are:
-- **where it is**: a storage location, or not recorded (`PROPERTY_ASSET_MOVE`);
+- **where it is**: a storage location, vehicle, named place or not known (`PROPERTY_ASSET_MOVE`), recorded in the shared append-only place history. A vehicle place must be active when chosen. Inventory commands keep managing a record that is in Inventory;
 - **its custodian**: the recipient who has it, or no one (`PROPERTY_ASSET_CUSTODY`);
 - **its responsible party**: the recipient accountable for it, or no one (`PROPERTY_ASSET_RESPONSIBILITY`).
 
 A newly chosen custodian or responsible party must be an active recipient. A recipient made inactive later keeps what they have (PROP-4).
 
-**Home location.** Every asset belongs to one active storage location (not the in-transit place). The home location scopes the property grant wherever the asset is (IAZ-2), and the financial grants for its cost (CST-3). `PROPERTY_ASSET_REHOME` changes it and needs property at both locations. A location that is the home of an asset, or holds an asset that is not retired or written off, cannot be retired (`LOCATION_HAS_PROPERTY`, STO-2).
+**Home location.** Every Inventory asset belongs to one active storage location (not the in-transit place). The home location scopes the property grant wherever the asset is (IAZ-2), and the financial grants for its cost (CST-3). An equipment-only asset has no home location and is not visible to Inventory. `PROPERTY_ASSET_REHOME` changes an Inventory asset's home and needs property at both locations. A location that is the home of an asset, or holds an asset that is not retired or written off, cannot be retired (`LOCATION_HAS_PROPERTY`, STO-2).
 
 **Attachment** (PROP-3). `PROPERTY_ASSET_ATTACH` attaches an asset to another asset, moves an attached asset to another parent, or detaches it. Attaching and moving are both recorded as `ATTACHED`. It needs property at both assets' home locations. A chain that would make an asset part of itself is refused with `ASSET_CYCLE`; the database refuses it again (`cya_property_asset_bu`). The chain includes open [assignments](inventory-assignments.md) to an asset (#613): an asset cannot be attached to an asset that holds it through any mix of attachments and such assignments. An asset cannot be attached to a retired or written-off asset (`PARENT_CLOSED`).
 

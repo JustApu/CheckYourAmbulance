@@ -1,6 +1,7 @@
 {% extends "shell/base.html" %}
 {% block content %}
-<p>No equipment maintenance is set up yet.</p>
-{% if can_manage_rules %}<p><a class="button primary" href="{% url 'equipment-maintenance-setup' %}">Set up templates</a></p>{% endif %}
+<p>Equipment assets have one record and one history of places, shared with Inventory when it is on.</p>
+<p><a class="button primary" href="{% url 'equipment-assets' %}">Open equipment assets</a></p>
+{% if can_manage_rules %}<p><a class="button" href="{% url 'equipment-maintenance-setup' %}">Set up templates</a></p>{% endif %}
 {% if can_manage_access %}<p><a class="button" href="{% url 'maintenance-access' %}">Choose who may do what</a></p>{% else %}<p>An Administrator chooses what each role may do.</p>{% endif %}
 {% endblock %}

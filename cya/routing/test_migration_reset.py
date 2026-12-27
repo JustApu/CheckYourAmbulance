@@ -83,6 +83,11 @@ class InitialOnlyTests(TestCase):
         # Odometer 0004 (#808) adds the reading that a maintenance reading takes the place of.
         live["odometer_entry"].discard("replaces_entry_id")
         live["engine_hours_entry"].discard("replaces_entry_id")
+        # Inventory 0015 (#811) adds shared identity and place fields to both asset tables.
+        for column in ("name", "category", "place_kind", "place_vehicle_id", "place_name"):
+            live["property_asset"].discard(column)
+        for column in ("place_kind", "place_vehicle_id", "place_name"):
+            live["property_asset_event"].discard(column)
         with mock.patch.object(migration_reset, "_live_columns", return_value=live):
             self.assertIsNone(switch_record(connection))
         self.assertEqual(recorded(), INITIAL_ONLY)

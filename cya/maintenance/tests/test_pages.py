@@ -8,6 +8,7 @@ from django.test import override_settings
 
 from cya.authorization.custom_roles import assign_custom_role
 from cya.core.models import AuditEvent
+from cya.maintenance import assets
 from cya.maintenance.access import module_groups, user_groups
 from cya.maintenance.tests.test_grants import BOTH, GrantCase
 from cya.routing.catalog import MODULE_KEYS
@@ -128,6 +129,25 @@ class MaintenancePageTests(GrantCase):
                 self.assertContains(self.client_for("admin").get(url), ACCESS)
                 self.assertEqual(crew.get(url).status_code, 403)
                 self.assertNotContains(crew.get("/"), url)
+
+    def test_equipment_assets_are_reached_from_the_module_and_keep_its_menu(self):
+        admin, reader = self.client_for("admin"), self.client_for("supervisor")
+        listed, new = "/equipment-maintenance/assets/", "/equipment-maintenance/assets/new/"
+        asset_id = assets.create_equipment_asset(
+            values={"asset_tag": "EQA-NAV", "name": "Synthetic stretcher"}, **self.context()
+        ).body["asset_id"]
+        inside = f'<a href="{listed}" aria-current="true">Assets</a>'
+        for client in (admin, reader):
+            page = client.get("/equipment-maintenance/")
+            self.assertContains(page, f'<li><a href="{listed}">Assets</a></li>', html=True)
+            self.assertContains(page, "Open equipment assets")
+            page = client.get(listed)
+            self.assertContains(page, f'<a href="{listed}" aria-current="page">Assets</a>')
+            self.assertContains(page, "Synthetic stretcher")
+            self.assertContains(client.get(f"{listed}{asset_id}/"), inside)
+        self.assertContains(admin.get(new), inside)
+        self.assertEqual(reader.get(new).status_code, 403)
+        self.assertNotContains(reader.get(listed), new)
 
     def test_home_and_navigation_offer_the_modules_a_person_may_open(self):
         client = self.client_for("supervisor")

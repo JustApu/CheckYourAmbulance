@@ -28,7 +28,10 @@ GROUP_LABELS = {
     "manage_rules": ("Manage rules", "Set what work is due, and when."),
     "costs": ("Costs", "See and enter costs and invoices."),
     "contracts": ("Contracts", "See and manage warranties and service contracts."),
-    "manage_equipment": ("Manage equipment", "Add equipment, and move or retire it."),
+    "manage_equipment": (
+        "Manage equipment",
+        "Add equipment, update its details and place, add it to Inventory, and retire or restore it.",
+    ),
 }
 ROLE_LABELS = (
     ("ADMINISTRATOR", "Administrator"),

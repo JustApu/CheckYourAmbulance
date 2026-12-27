@@ -473,7 +473,12 @@ def _assignee(org_id, kind, assignee_id, vehicle_text, asset):
         if asset is not None and str(assignee_id) == str(asset.pk):
             raise CommandRefused("ASSIGNEE_INVALID")
         target = (
-            PropertyAsset.objects.filter(organization_id=org_id, pk=assignee_id)
+            PropertyAsset.objects.filter(
+                organization_id=org_id,
+                pk=assignee_id,
+                item__isnull=False,
+                home_location__isnull=False,
+            )
             .select_for_update()
             .first()
         )
@@ -593,7 +598,12 @@ def assign(
         homes = [row.home_location_id]
         if assignee_kind == "ASSET" and target_id is not None and str(target_id) != str(row.pk):
             target = (
-                PropertyAsset.objects.filter(organization_id=org_id, pk=target_id)
+                PropertyAsset.objects.filter(
+                    organization_id=org_id,
+                    pk=target_id,
+                    item__isnull=False,
+                    home_location__isnull=False,
+                )
                 .values_list("home_location_id", flat=True)
                 .first()
             )
@@ -738,7 +748,12 @@ def _assign_quantity(
         places = [cleaned["source"]]
         if assignee_kind == "ASSET" and cleaned["target"] is not None:
             home = (
-                PropertyAsset.objects.filter(organization_id=org_id, pk=cleaned["target"])
+                PropertyAsset.objects.filter(
+                    organization_id=org_id,
+                    pk=cleaned["target"],
+                    item__isnull=False,
+                    home_location__isnull=False,
+                )
                 .values_list("home_location_id", flat=True)
                 .first()
             )

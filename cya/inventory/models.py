@@ -1717,6 +1717,7 @@ PROPERTY_ASSET_STATUSES = (
 PROPERTY_OUTSTANDING_STATUSES = ("IN_SERVICE", "OUT_OF_SERVICE")
 PROPERTY_ASSET_EVENT_TYPES = (
     "CREATED",
+    "ADDED_TO_INVENTORY",
     "UPDATED",
     "MOVED",
     "CUSTODY_CHANGED",
@@ -1730,6 +1731,7 @@ PROPERTY_ASSET_EVENT_TYPES = (
     # assignment, a return or an incident's resolution.
     "CONDITION_CHANGED",
 )
+ASSET_PLACE_KINDS = ("STORAGE", "VEHICLE", "NAMED", "UNKNOWN")
 
 
 class PropertyAsset(models.Model):
@@ -1746,13 +1748,19 @@ class PropertyAsset(models.Model):
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     asset_tag = models.CharField(max_length=64)
-    item = models.ForeignKey(CatalogItem, on_delete=models.PROTECT, related_name="assets")
+    # Both are NULL for an equipment-only asset. They become set together when it is added to
+    # Inventory, without changing the shared identity or recording a place movement (EQA-2/5).
+    item = models.ForeignKey(
+        CatalogItem, null=True, on_delete=models.PROTECT, related_name="assets"
+    )
     variant = models.ForeignKey(
         CatalogVariant, null=True, on_delete=models.PROTECT, related_name="assets"
     )
     serial_number = models.CharField(max_length=100, default="", blank=True)
     make = models.CharField(max_length=100, default="", blank=True)
     model_name = models.CharField(max_length=100, default="", blank=True)
+    name = models.CharField(max_length=200, default="")
+    category = models.CharField(max_length=100, default="", blank=True)
     # Printable ASCII and case-sensitive, like catalog barcodes (CAT-9); unique among assets.
     barcode = models.CharField(  # noqa: DJ001 (NULL when none, so it may repeat)
         max_length=128, null=True, db_collation="ascii_bin"
@@ -1765,10 +1773,15 @@ class PropertyAsset(models.Model):
         "PropertyCondition", null=True, on_delete=models.PROTECT, related_name="+"
     )
     status = models.CharField(max_length=20, default="IN_SERVICE")
-    home_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    home_location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
     location = models.ForeignKey(
         StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
     )
+    place_kind = models.CharField(max_length=12, default="UNKNOWN")
+    place_vehicle_id = IdentityIDField(null=True)
+    place_name = models.CharField(max_length=200, null=True)  # noqa: DJ001 (no named place)
     custodian = models.ForeignKey(Recipient, null=True, on_delete=models.PROTECT, related_name="+")
     responsible = models.ForeignKey(
         Recipient, null=True, on_delete=models.PROTECT, related_name="+"
@@ -1790,12 +1803,51 @@ class PropertyAsset(models.Model):
                 condition=models.Q(asset_tag__regex=r"\S"), name="property_asset_tag_text"
             ),
             models.CheckConstraint(
+                condition=models.Q(name__regex=r"\S"), name="property_asset_name"
+            ),
+            models.CheckConstraint(
                 condition=models.Q(barcode__isnull=True) | models.Q(barcode__regex=r"^[!-~]+$"),
                 name="property_asset_barcode_code",
             ),
             models.CheckConstraint(
                 condition=models.Q(status__in=PROPERTY_ASSET_STATUSES),
                 name="property_asset_status",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(item__isnull=True, home_location__isnull=True)
+                    | models.Q(item__isnull=False, home_location__isnull=False)
+                ),
+                name="property_asset_inventory_pair",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        place_kind="STORAGE",
+                        location__isnull=False,
+                        place_vehicle_id__isnull=True,
+                        place_name__isnull=True,
+                    )
+                    | models.Q(
+                        place_kind="VEHICLE",
+                        location__isnull=True,
+                        place_vehicle_id__isnull=False,
+                        place_name__isnull=True,
+                    )
+                    | models.Q(
+                        place_kind="NAMED",
+                        location__isnull=True,
+                        place_vehicle_id__isnull=True,
+                        place_name__regex=r"\S",
+                    )
+                    | models.Q(
+                        place_kind="UNKNOWN",
+                        location__isnull=True,
+                        place_vehicle_id__isnull=True,
+                        place_name__isnull=True,
+                    )
+                ),
+                name="property_asset_place",
             ),
             models.CheckConstraint(
                 condition=models.Q(acquisition_cost__isnull=True)
@@ -1842,10 +1894,15 @@ class PropertyAssetEvent(models.Model):
     sequence = models.PositiveBigIntegerField()
     event_type = models.CharField(max_length=24)
     status = models.CharField(max_length=20)
-    home_location = models.ForeignKey(StorageLocation, on_delete=models.PROTECT, related_name="+")
+    home_location = models.ForeignKey(
+        StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
+    )
     location = models.ForeignKey(
         StorageLocation, null=True, on_delete=models.PROTECT, related_name="+"
     )
+    place_kind = models.CharField(max_length=12, default="UNKNOWN")
+    place_vehicle_id = IdentityIDField(null=True)
+    place_name = models.CharField(max_length=200, null=True)  # noqa: DJ001 (no named place)
     custodian = models.ForeignKey(Recipient, null=True, on_delete=models.PROTECT, related_name="+")
     responsible = models.ForeignKey(
         Recipient, null=True, on_delete=models.PROTECT, related_name="+"
@@ -1885,6 +1942,35 @@ class PropertyAssetEvent(models.Model):
             models.CheckConstraint(
                 condition=models.Q(status__in=PROPERTY_ASSET_STATUSES),
                 name="property_asset_evt_status",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        place_kind="STORAGE",
+                        location__isnull=False,
+                        place_vehicle_id__isnull=True,
+                        place_name__isnull=True,
+                    )
+                    | models.Q(
+                        place_kind="VEHICLE",
+                        location__isnull=True,
+                        place_vehicle_id__isnull=False,
+                        place_name__isnull=True,
+                    )
+                    | models.Q(
+                        place_kind="NAMED",
+                        location__isnull=True,
+                        place_vehicle_id__isnull=True,
+                        place_name__regex=r"\S",
+                    )
+                    | models.Q(
+                        place_kind="UNKNOWN",
+                        location__isnull=True,
+                        place_vehicle_id__isnull=True,
+                        place_name__isnull=True,
+                    )
+                ),
+                name="property_asset_evt_place",
             ),
         ]
 

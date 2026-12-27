@@ -2,7 +2,7 @@
 
 from django.urls import path
 
-from cya.equipment_maintenance import views
+from cya.equipment_maintenance import asset_pages, views
 from cya.maintenance import rule_pages as pages
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
@@ -23,5 +23,12 @@ urlpatterns = [
         pages.template,
         MODULE,
         name="equipment-maintenance-template",
+    ),
+    path("equipment-maintenance/assets/", asset_pages.asset_list, name="equipment-assets"),
+    path("equipment-maintenance/assets/new/", asset_pages.asset_new, name="equipment-asset-new"),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/",
+        asset_pages.asset_detail,
+        name="equipment-asset",
     ),
 ]
