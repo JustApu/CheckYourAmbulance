@@ -111,8 +111,12 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
 
 - A file belongs to a draft or to posted work. Posted work also shows the files of its draft, and
   the limit of ten that are not removed counts both. A closed draft and voided work take no new file.
-- Only the **costs** group can open an invoice (PHO-11). Others are told how many are not shown.
-  Someone without costs can still remove an invoice they added, but not open it.
+- Only the **costs** group sees an invoice (MCS-2, PHO-11). Others read a fixed note that invoices are
+  not shown, whether or not there are any. Someone without costs can still remove an invoice they
+  added; it is listed without that name and cannot be opened.
+- PHO-11 lets *manage rules* remove a file and an Administrator purge one; MAZ-4 says that what a user
+  may not see is absent. Together: both also need costs for an invoice someone else added, because a
+  listed file that cannot be opened could only be an invoice.
 - Receiving, scanning and serving a file, its copies, the restore and the purge are shared with
   property incidents: `cya/deficiencies/record_uploads.py` and `record_files.py`. A record with files
   describes them once, as a `RecordFiles`, and registers it (`stored_file_owners.register_files`).

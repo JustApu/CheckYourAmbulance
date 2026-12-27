@@ -413,24 +413,28 @@ def work_page(request, user, groups, work_id, failed=None, *, file_failed=None):
 
 
 def _files(request, user, groups, *, open_record, **owner):
-    """The files section of a work record or draft (PHO-11), as this user may see it."""
-    shown, removed, hidden = [], [], 0
+    """The files section of a work record or draft (PHO-11), as this user may see it.
+
+    Someone without costs gets the same section whether or not there is an invoice (MCS-2). So the
+    page counts only what they see; the command counts every file and refuses one too many.
+    """
+    shown, removed = [], []
     viewing_as = getattr(request, "cya_view_as_context", None) is not None
     administrator = Role.ADMINISTRATOR in navigation.roles_for(user)
     for state in files.file_states(str(user.organization_id), **owner):
         may_open = files.may_open(groups, state)
         may_remove = files.may_remove(user, groups, state) and not viewing_as
         if not may_open and not (may_remove and not state.removed):
-            hidden += not state.removed
             continue
         kind = forms.FILE_LABELS[state.row.stored_file.kind]
         entry = {
             "id": state.row.pk,
-            "name": f"{'Invoice' if state.invoice else kind} {state.row.sequence}",
+            "name": f"{'Invoice' if state.invoice and may_open else kind} {state.row.sequence}",
             "kind": kind,
             "state": state,
             "who": _who(state.row.actor_user),
             "may_open": may_open and not viewing_as,
+            "own_only": not may_open,
             "photo": state.row.stored_file.kind == "JPEG",
             "may_remove": may_remove,
             "may_mark": files.may_mark(groups, state)
@@ -448,15 +452,15 @@ def _files(request, user, groups, *, open_record, **owner):
             entry["purged_by"] = _who(by) if by else "the restore process"
         (removed if state.removed else shown).append(entry)
     may_add = open_record and RECORD in groups and not viewing_as
-    count = len(shown) + hidden
+    full = len(shown) >= files.MAX_FILES
     page = "draft-files" if "draft_id" in owner else "work-files"
     return {
         "shown": shown,
         "removed": removed,
-        "hidden": hidden,
+        "invoices_shown": COSTS in groups,
         "max": files.MAX_FILES,
-        "full": may_add and count >= files.MAX_FILES,
-        "may_add": may_add and count < files.MAX_FILES,
+        "full": may_add and full,
+        "may_add": may_add and not full,
         "add_url": _url(MODULE, page, *owner.values()),
         "operation_id": admin_pages.new_operation_id(),
         "warning": FILE_WARNING,

@@ -1,6 +1,7 @@
 """Photos and documents of maintenance work (SPEC 19.0.0 PHO-11, AC-60(5), §17.10; issue #809)."""
 
 import hashlib
+import re
 import tempfile
 from datetime import timedelta
 from pathlib import Path
@@ -415,7 +416,7 @@ class PageTests(FileStore, WorkPageCase):
         draft_id = self.drafted()
         url = self.url("draft", draft_id)
         page = self.client.get(url)
-        for words in ("Do not photograph patients", "No files.", "PDF of up to 20 MB"):
+        for words in ("Do not photograph patients", "No files to show.", "PDF of up to 20 MB"):
             self.assertContains(page, words)
         self.assertRedirects(self.add(url), f"{url}?saved=1")
         file_id = str(MaintenanceFile.objects.get().pk)
@@ -459,22 +460,46 @@ class PageTests(FileStore, WorkPageCase):
         self.assertEqual(self.stored(), [])
         self.assertFalse(MaintenanceFile.objects.exists())
 
+    def section(self, url):
+        """The files section, without what differs each time it is shown."""
+        text = self.client.get(url).content.decode().split('id="files-heading"')[1]
+        return re.sub(r'value="[^"]*"', "", text)
+
     def test_an_invoice_is_not_shown_without_the_costs_group(self):
         """MCS-2, PHO-11."""
         work_id = self.made()
         url = self.url("work", work_id)
+        note = "Files that are marked as invoices are not shown to you."
+        without = self.section(url)
+        self.assertIn(note, without)
         hidden = self.attach(self.admin, work_id=work_id, invoice=True)
+        self.assertEqual(self.section(url), without)  # not even that there is one
         page = self.client.get(url)
-        self.assertContains(page, "1 invoice is not shown to you.")
         self.assertNotContains(page, hidden)
         self.assertEqual(self.client.get(self.url("file", hidden)).status_code, 404)
         # Their own upload stays theirs to remove, not to open.
         self.assertRedirects(self.add(url, invoice="1"), f"{url}?saved=1")
         own = str(MaintenanceFile.objects.get(sequence=2).pk)
         page = self.client.get(url)
-        self.assertContains(page, "Invoice 2")
+        self.assertContains(page, "Document 2 (you can remove it, but not open it)")
+        self.assertNotContains(page, "Invoice 2")
+        self.assertNotContains(self.harness.sign_in("admin")[0].get(url), note)
         self.assertNotContains(page, f'href="{self.url("file", own)}')
         self.assertEqual(self.client.get(self.url("file", own)).status_code, 404)
+
+    def test_an_invoice_in_the_last_place_is_not_told_either(self):
+        """The page of someone without costs is the same; only an attempt is refused."""
+        work_id = self.made()
+        url = self.url("work", work_id)
+        for _ in range(MAX_FILES - 1):
+            self.attach(work_id=work_id)
+        without = self.section(url)
+        self.assertIn('type="file"', without)
+        self.attach(self.admin, work_id=work_id, invoice=True)
+        self.assertEqual(self.section(url), without)
+        answer = self.add(url)
+        self.assertContains(answer, "This work can take no more files.", status_code=409)
+        self.assertEqual(MaintenanceFile.objects.count(), MAX_FILES)
 
     def test_the_section_says_when_no_more_fit(self):
         work_id = self.made()

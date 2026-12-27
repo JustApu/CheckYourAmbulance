@@ -3,7 +3,7 @@
 {% if files.viewing_as %}<p>Files cannot be opened while you view as another user.</p>{% endif %}
 {% if files.shown %}
 <ul class="home-list" aria-labelledby="files-heading">
-  {% for file in files.shown %}<li>{% if file.may_open %}<a href="{% url 'vehicle-maintenance-file' file.id %}{% if not file.photo %}?download=1{% endif %}">{{ file.name }}</a>{% if file.photo %} · <a href="{% url 'vehicle-maintenance-file' file.id %}?download=1" aria-label="Download {{ file.name }}">Download</a>{% else %} (PDF, downloads){% endif %}{% else %}{{ file.name }}{% endif %} · added {{ file.state.row.recorded_at|station_time }} by {{ file.who }}
+  {% for file in files.shown %}<li>{% if file.may_open %}<a href="{% url 'vehicle-maintenance-file' file.id %}{% if not file.photo %}?download=1{% endif %}">{{ file.name }}</a>{% if file.photo %} · <a href="{% url 'vehicle-maintenance-file' file.id %}?download=1" aria-label="Download {{ file.name }}">Download</a>{% else %} (PDF, downloads){% endif %}{% else %}{{ file.name }}{% endif %}{% if file.own_only %} (you can remove it, but not open it){% endif %} · added {{ file.state.row.recorded_at|station_time }} by {{ file.who }}
   {% if file.may_mark %}
   <form method="post" action="{% url 'vehicle-maintenance-file-change' file.id %}">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ file.operation_ids.mark }}"><input type="hidden" name="do" value="{% if file.state.invoice %}not-invoice{% else %}invoice{% endif %}"><button type="submit" class="button" aria-label="{% if file.state.invoice %}{{ file.name }} is not an invoice{% else %}Mark {{ file.name }} as an invoice{% endif %}">{% if file.state.invoice %}Not an invoice{% else %}Mark as an invoice{% endif %}</button></form>
   {% endif %}
@@ -20,13 +20,13 @@
   {% endif %}</li>
   {% endfor %}
 </ul>
-{% elif not files.hidden %}<p>No files.</p>{% endif %}
-{% if files.hidden %}<p>{{ files.hidden }} invoice{{ files.hidden|pluralize }} {{ files.hidden|pluralize:"is,are" }} not shown to you.</p>{% endif %}
+{% else %}<p>No files to show.</p>{% endif %}
+{% if not files.invoices_shown %}<p>Files that are marked as invoices are not shown to you.</p>{% endif %}
 {% if files.may_add %}
 <form method="post" class="admin-form" enctype="multipart/form-data" action="{{ files.add_url }}" aria-label="Add a file">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ files.operation_id }}">
-  <p id="file-limits">Add a photo (JPEG, PNG or HEIC) or a PDF of up to 20 MB. Work holds up to {{ files.max }} files.{% if files.draft %} Save the draft first: adding a file does not save changes made above.{% endif %}</p>
+  <p id="file-limits">Add a photo (JPEG, PNG or HEIC) or a PDF of up to 20 MB. Work holds up to {{ files.max }} files, with any invoices.{% if files.draft %} Save the draft first: adding a file does not save changes made above.{% endif %}</p>
   <p id="file-warning"><strong>{{ files.warning }}</strong></p>
   <p><label for="file">File</label><br><input id="file" name="file" type="file" accept="image/jpeg,image/png,image/heic,image/heif,application/pdf" required{% if error_field == "file" %} aria-invalid="true" aria-describedby="form-error file-limits file-warning"{% else %} aria-describedby="file-limits file-warning"{% endif %}></p>
   <p><label><input type="checkbox" name="invoice" value="1"> This is an invoice: only people who may see costs can open it</label></p>

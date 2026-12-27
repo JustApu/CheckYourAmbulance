@@ -76,7 +76,7 @@ REFUSALS = {
     "READING_NOT_EFFECTIVE": "This reading is no longer in use. Reload the page to see why.",
     "READING_CHANGED": "This reading was corrected meanwhile. Reload the page, then try again.",
     "REASON_REQUIRED": FIELD_ERRORS["reason"],
-    "FILE_LIMIT_REACHED": f"This work already has {MAX_FILES} files. Remove one to add another.",
+    "FILE_LIMIT_REACHED": f"This work can take no more files. It holds up to {MAX_FILES}, with any invoices.",
     "FILE_NOT_FOUND": "That file was not found.",
     "FILE_REMOVED": "That file was already removed.",
     "FILE_NOT_REMOVED": "Remove the file before you purge it.",
