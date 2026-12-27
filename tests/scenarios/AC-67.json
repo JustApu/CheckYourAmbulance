@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "AC-67",
+  "criterion": "AC-67",
+  "requirements": [
+    "POR-1",
+    "POR-2",
+    "POR-3",
+    "POR-4",
+    "POR-5",
+    "POR-6",
+    "PSG-1",
+    "PSG-2",
+    "PSG-3",
+    "PSG-4",
+    "PCM-1",
+    "PCM-2",
+    "PCM-3",
+    "PCM-4",
+    "PCM-5",
+    "PCM-6",
+    "PCM-7",
+    "PCM-8"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "an approved order, one with an unapproved revision, and a cancelled order",
+    "needed items with several suppliers, one without a price",
+    "an expected date in the past"
+  ],
+  "when": [
+    "each order is sent, recorded as placed, and sent again with the same operation id",
+    "a placed order is revised and a notice is sent",
+    "suggestions are accepted and split",
+    "sending is tried in view-as, troubleshooting and offboarding"
+  ],
+  "then": [
+    "only the approved revision is placed, and one email is sent",
+    "the sent document is unchanged and holds nothing internal",
+    "the order shows what the supplier was told",
+    "only drafts are made and unknowns are named",
+    "the order is late and nothing else changes",
+    "no email leaves in a read-only state"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for proposed SPEC amendment 20.0.0 (issue #621). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

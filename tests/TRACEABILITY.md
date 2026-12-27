@@ -66,6 +66,14 @@ Authoritative mappings: `contracts/step-catalog.json` (`cases[*].requirements`);
 | AC-60 | [AC-60.json](scenarios/AC-60.json) | MWK-1, MWK-2, MWK-3, MWK-4, MWK-5, MWK-6, MWK-7, MCS-1, MCS-2, MCS-3, MVN-1, PHO-11 | Symbolic; unimplemented |
 | AC-61 | [AC-61.json](scenarios/AC-61.json) | EQA-1, EQA-2, EQA-3, EQA-4, EQA-5, EQA-6, EQA-7, EQA-8, PROP-3 | Symbolic; unimplemented |
 | AC-62 | [AC-62.json](scenarios/AC-62.json) | MCO-1, MCO-2, MCO-3, MCO-4, MCO-5, MCO-6, MAL-1, MAL-2, MAL-3, MAL-4 | Symbolic; unimplemented |
+| AC-63 | [AC-63.json](scenarios/AC-63.json) | PUR-1, PUR-2, PUR-3, PUR-4, PUR-5, PUR-6, PUR-7 | Symbolic; unimplemented |
+| AC-64 | [AC-64.json](scenarios/AC-64.json) | PAZ-1, PAZ-2, PAZ-3, PAZ-4, PAZ-5, PAZ-6, PAZ-7, PAZ-8, PAL-1, PAL-2, PAL-3, PAL-4, PAL-5 | Symbolic; unimplemented |
+| AC-65 | [AC-65.json](scenarios/AC-65.json) | PPC-1, PPC-2, PPC-3, PPC-4, PPC-5, PPC-6, PDC-1, PDC-2, PDC-3, PDC-4, PDC-5, PDC-6, PHO-12 | Symbolic; unimplemented |
+| AC-66 | [AC-66.json](scenarios/AC-66.json) | PRQ-1, PRQ-2, PRQ-3, PRQ-4, PAP-1, PAP-2, PAP-3, PAP-4, PAP-5, PAP-6, PAP-7, PAP-8, PAP-9 | Symbolic; unimplemented |
+| AC-67 | [AC-67.json](scenarios/AC-67.json) | POR-1, POR-2, POR-3, POR-4, POR-5, POR-6, PSG-1, PSG-2, PSG-3, PSG-4, PCM-1, PCM-2, PCM-3, PCM-4, PCM-5, PCM-6, PCM-7, PCM-8 | Symbolic; unimplemented |
+| AC-68 | [AC-68.json](scenarios/AC-68.json) | PFL-1, PFL-2, PFL-3, PFL-4, PFL-5, PFL-6, PFL-7, PIV-1, PIV-2, PIV-3, PIV-4, PIV-5, PIV-6, PIV-7, PIV-8, PDS-1, PDS-2, PDS-3, PDS-4 | Symbolic; unimplemented |
+| AC-69 | [AC-69.json](scenarios/AC-69.json) | PRC-1, PRC-2, PRC-3, PRC-4, PRC-5, PST-1, PST-2, PST-3, PST-4, PBG-1, PBG-2, PBG-3, PBG-4, PBG-5, PBG-6 | Symbolic; unimplemented |
+| AC-70 | [AC-70.json](scenarios/AC-70.json) | PNT-1, PNT-2, PNT-3, PNT-4, PLK-1, PLK-2, PLK-3 | Symbolic; unimplemented |
 
 ## Supplemental coverage
 

@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "id": "AC-63",
+  "criterion": "AC-63",
+  "requirements": [
+    "PUR-1",
+    "PUR-2",
+    "PUR-3",
+    "PUR-4",
+    "PUR-5",
+    "PUR-6",
+    "PUR-7"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "agencies with only Purchasing, with each other combination of modules, and without Purchasing",
+    "a catalog item, a service and a free-text line, one with an unknown price"
+  ],
+  "when": [
+    "one purchase of each kind runs from request to closing",
+    "each route, action, command and job is called without the module",
+    "the module is ended and subscribed again after recurring dates have passed"
+  ],
+  "then": [
+    "each purchase completes with no record of another module existing",
+    "every surface answers 404 or is refused or skipped",
+    "no other module's record changes and nothing is paid",
+    "earlier data reads as before and nothing is created for the time off",
+    "the unknown price is not zero and the total says it is incomplete"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for proposed SPEC amendment 20.0.0 (issue #621). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}
