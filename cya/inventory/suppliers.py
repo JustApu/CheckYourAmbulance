@@ -47,6 +47,9 @@ FIELDS = {
     "account_number": (100, False),
     "notes": (2000, True),
 }
+# Whether the supplier does maintenance work (MVN-1). A caller that does not name it leaves it as it
+# is: imports and the receiving page's form know nothing of it.
+VENDOR = "service_vendor"
 CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 WEBSITE = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
@@ -68,7 +71,7 @@ MAX_NAME_KEY = 600
 
 
 def _values(values):
-    if not isinstance(values, dict) or set(values) - set(FIELDS):
+    if not isinstance(values, dict) or set(values) - {*FIELDS, VENDOR}:
         raise CommandRefused("INVALID_SUPPLIER")
     cleaned = {}
     for field, (limit, multiline) in FIELDS.items():
@@ -90,6 +93,10 @@ def _values(values):
         raise CommandRefused("INVALID_SUPPLIER_EMAIL")
     if cleaned["website"] and not WEBSITE.match(cleaned["website"]):
         raise CommandRefused("INVALID_SUPPLIER_WEBSITE")
+    if VENDOR in values:
+        if not isinstance(values[VENDOR], bool):
+            raise CommandRefused("INVALID_SUPPLIER_SERVICE_VENDOR")
+        cleaned[VENDOR] = values[VENDOR]
     return cleaned
 
 
@@ -130,11 +137,13 @@ def _run(context, command_type, request, build):
 
 
 def snapshot(row):
-    """The complete record after a change: the fields, name_key, active and revision. The database
+    """The complete record after a change: the fields, the service vendor mark, name_key, active and
+    revision. The database
     binds every key to the row (``0032_supplier_rules``), name_key included, so a change cannot
     commit a matching key its history does not record (issue #675). Events written before #675
-    have no name_key."""
-    return {field: getattr(row, field) for field in (*FIELDS, "name_key", "active", "revision")}
+    have no name_key, and those before #809 no service_vendor."""
+    keys = (*FIELDS, VENDOR, "name_key", "active", "revision")
+    return {field: getattr(row, field) for field in keys}
 
 
 def _write_event(receipt, actor, row, event_type):
