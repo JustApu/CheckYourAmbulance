@@ -27,7 +27,8 @@ def sequence_key(root):
     return (root.performed_at or root.recorded_at, root.recorded_at, str(root.pk))
 
 
-def _effective_tips(model, organization_id, **vehicles):
+def effective_tips(model, organization_id, **only):
+    """The newest entry of every chain that counts: not invalidated, and not replaced."""
     root_field = "root_odometer_id" if model is OdometerEntry else "root_hours_id"
     invalidated = ReadingEvent.objects.filter(
         organization_id=organization_id,
@@ -37,12 +38,22 @@ def _effective_tips(model, organization_id, **vehicles):
     superseded = model.objects.filter(
         organization_id=organization_id, predecessor_entry__isnull=False
     ).values("predecessor_entry_id")
+    # The new root alone ends the chain it replaces, so no half replacement is ever effective.
+    replaced = model.objects.filter(
+        organization_id=organization_id, replaces_entry__isnull=False
+    ).values("replaces_entry_id")
     return (
-        model.objects.filter(organization_id=organization_id, **vehicles)
+        model.objects.filter(organization_id=organization_id, **only)
         .exclude(root_entry_id__in=invalidated)
         .exclude(pk__in=superseded)
+        .exclude(root_entry_id__in=replaced)
         .annotate(seq_at=Coalesce("root_entry__performed_at", "root_entry__recorded_at"))
     )
+
+
+def is_maintenance(root):
+    """Entered in Vehicle maintenance: it has a taken-at time and no paper batch (MTR-3)."""
+    return root.performed_at is not None and root.paper_entry_batch_id is None
 
 
 def _relative(key, before):
@@ -60,14 +71,20 @@ def _relative(key, before):
     )
 
 
-def previous_reading(model, organization_id, vehicle_id, *, before_root=None, before=None):
+def _without(rows, root):
+    return rows if root is None else rows.exclude(root_entry_id=root.pk)
+
+
+def previous_reading(
+    model, organization_id, vehicle_id, *, before_root=None, before=None, without=None
+):
     """The newest effective reading in sequence order, optionally before one root or key.
 
     Corrections are recorded later than the reading they replace, but do not move that reading's
     place in the odometer sequence: order by the root's sequence_key, not the current chain
-    tip's timestamp.
+    tip's timestamp. ``without`` leaves out one root's chain, which a new reading replaces.
     """
-    rows = _effective_tips(model, organization_id, vehicle_id=vehicle_id)
+    rows = _without(effective_tips(model, organization_id, vehicle_id=vehicle_id), without)
     key = sequence_key(before_root) if before_root is not None else before
     if key is not None:
         rows = rows.filter(_relative(key, before=True))
@@ -88,16 +105,15 @@ def latest_readings(model, organization_id, vehicle_ids):
             F("root_entry_id").desc(),
         ],
     )
-    rows = _effective_tips(model, organization_id, vehicle_id__in=list(vehicle_ids))
+    rows = effective_tips(model, organization_id, vehicle_id__in=list(vehicle_ids))
     return {str(row.vehicle_id): row for row in rows.annotate(place=newest_first).filter(place=1)}
 
 
-def next_reading(model, organization_id, vehicle_id, *, after_root=None, after=None):
+def next_reading(model, organization_id, vehicle_id, *, after_root=None, after=None, without=None):
     """The oldest effective reading in sequence order strictly after one root or key."""
     key = sequence_key(after_root) if after_root is not None else after
-    rows = _effective_tips(model, organization_id, vehicle_id=vehicle_id).filter(
-        _relative(key, before=False)
-    )
+    rows = _without(effective_tips(model, organization_id, vehicle_id=vehicle_id), without)
+    rows = rows.filter(_relative(key, before=False))
     return rows.order_by("seq_at", "root_entry__recorded_at", "root_entry_id").first()
 
 
@@ -122,18 +138,19 @@ def anomaly(value, prior, limit):
     return None
 
 
-def neighbours(model, organization_id, vehicle_id, at, now, new_root_id):
+def neighbours(model, organization_id, vehicle_id, at, now, new_root_id, *, replacing=None):
     """(previous, next) effective readings around a new reading's place in the sequence.
 
     A live reading's place is now, after every reading, so it has no next one and its previous
-    one is the vehicle's latest, as before. A paper reading's place is its performance instant.
+    one is the vehicle's latest, as before. A paper reading's place is its performance instant,
+    a maintenance reading's its taken-at time. ``replacing`` is a root this one takes the place of.
     """
     if at is None:
         return previous_reading(model, organization_id, vehicle_id), None
     key = (at, now, new_root_id)
     return (
-        previous_reading(model, organization_id, vehicle_id, before=key),
-        next_reading(model, organization_id, vehicle_id, after=key),
+        previous_reading(model, organization_id, vehicle_id, before=key, without=replacing),
+        next_reading(model, organization_id, vehicle_id, after=key, without=replacing),
     )
 
 

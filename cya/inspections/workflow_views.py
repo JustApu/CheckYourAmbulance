@@ -58,6 +58,7 @@ from cya.inspections.workflows import (
     vehicle_paper_batches,
     verification_scope,
 )
+from cya.maintenance.problems import work_of_problem
 from cya.shell.navigation import roles_for
 from cya.shell.views import deny_section
 
@@ -732,6 +733,8 @@ def deficiency(request, user, deficiency_id):
             "place": _deficiency_place(found),
             # Issue #610 (INT-3): stock to restock the mapped item; read-only.
             "restocking": _restocking(user, found),
+            # Issue #808 (MWK-7): work linked to this problem, for those who may see it.
+            "maintenance_work": work_of_problem(user, str(found.pk)),
             "status": STATUS_LABELS[status.status],
             "severity": status.severity_version,
             "events": events,

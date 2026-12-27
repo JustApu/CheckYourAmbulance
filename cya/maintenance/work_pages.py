@@ -1,0 +1,689 @@
+"""Work done on a vehicle, and its meter readings (SPEC 19.0.0 §11.5, issue #808).
+
+Daily work, for anyone with a permission of the module; recording needs the record-work group.
+The commands decide again what may be done: a page only leaves out what would be refused.
+"""
+
+from django.core.paginator import Paginator
+from django.http import Http404, HttpResponseRedirect
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+
+from cya.authorization.policy import Role
+from cya.core import admin_pages
+from cya.core.audit_commands import CommandDenied, CommandRefused
+from cya.maintenance import problems, rule_forms
+from cya.maintenance import readings as reading_commands
+from cya.maintenance import work as commands
+from cya.maintenance import work_forms as forms
+from cya.maintenance.due_list import vehicle_items
+from cya.maintenance.models import MaintenanceWorkDraft, MaintenanceWorkVersion
+from cya.maintenance.rule_pages import (
+    _forbidden,
+    _latest,
+    _open,
+    _page,
+    _revision,
+    _save,
+    _url,
+    _vehicle,
+)
+from cya.maintenance.rules import UNSET_NAME, version_names
+from cya.maintenance.vehicles import problems as vehicle_problems
+from cya.maintenance.vehicles import readings_history
+from cya.maintenance.vehicles import vehicles as agency_vehicles
+from cya.routing.modules import VEHICLE_MAINTENANCE
+from cya.shell import navigation
+
+MODULE = VEHICLE_MAINTENANCE
+RECORD = reading_commands.GROUP
+PAGE_SIZE = 50
+NO_FAILURE = (200, None, None)
+NEEDS_READING = "A chosen rule needs a reading. Add it, or confirm below that there is none."
+METHODS = require_http_methods(["GET", "POST"])
+
+
+def _who(user):
+    return user.display_name or user.email
+
+
+def _back(page, *args, saved=True):
+    return HttpResponseRedirect(_url(MODULE, page, *args) + ("?saved=1" if saved else ""))
+
+
+def _enter(request):
+    """Open a page anyone with the module may read, and only a recorder may post to."""
+    return _open(request, MODULE, RECORD if request.method == "POST" else "view")
+
+
+def _text(value, unit):
+    return rule_forms.amount_text(value, unit)
+
+
+# The form of a draft, of new work and of a correction
+
+
+def _rule_choices(user, vehicle_id, chosen):
+    """Active rules, with what is due first, and the ended ones that the record already names."""
+    rows = []
+    for item in vehicle_items(user.organization, vehicle_id):
+        rule_id = str(item.version.rule_id)
+        if item.version.active or rule_id in chosen:
+            rows.append(
+                {
+                    "id": rule_id,
+                    "version": item.version,
+                    "name": item.version.name,
+                    "state": rule_forms.STATE_LABELS[item.state][0],
+                    "checked": rule_id in chosen,
+                }
+            )
+    return rows
+
+
+def _work_form(request, user, groups, subject, form, failed, context, *, kept=()):
+    """``kept`` names the meters that the work already has a reading for."""
+    status, error, refused = failed
+    posted = request.method == "POST"
+    if error and "description" in request.POST:
+        form = forms.posted_values(request.POST)
+    latest = _latest(str(user.organization_id), [str(subject.pk)])[str(subject.pk)]
+    if not form.get("odometer_unit"):
+        form["odometer_unit"] = latest.get("odometer", {}).get("unit", "mi")
+    choices = _rule_choices(user, str(subject.pk), form["rules"])
+    context = {
+        "vehicle": subject,
+        "form": form,
+        "kinds": forms.KIND_LABELS,
+        "distance_units": tuple(rule_forms.DISTANCE_LABELS.items()),
+        "latest": latest,
+        "choices": choices,
+        "adds": [kind for kind in forms.METERS if kind not in kept],
+        "confirmations": forms.confirmations(request.POST, refused) if posted else (),
+        "missing": forms.missing_readings(
+            [row["version"] for row in choices if row["checked"]],
+            {*kept, *(kind for kind in forms.METERS if form.get(kind))},
+        )
+        if error == NEEDS_READING
+        else (),
+        "error": error,
+        "error_field": getattr(refused, "field", None),
+        "operation_id": admin_pages.new_operation_id(),
+        **context,
+    }
+    return _page(request, "work_form", MODULE, groups, context, status=status, current="work-list")
+
+
+def _without_reading(request, user, subject, text, kept=()):
+    """The MWK-5 warning, once, before work that leaves a chosen rule's usage unknown."""
+    if request.POST.get("without_reading") == "1" or not text.rule_ids:
+        return None
+    chosen = [
+        item.version
+        for item in vehicle_items(user.organization, str(subject.pk))
+        if str(item.version.rule_id) in text.rule_ids
+    ]
+    if forms.missing_readings(chosen, {*kept, *text.readings}):
+        return 409, NEEDS_READING, None
+    return None
+
+
+def _submit(request, user, subject, *, draft=None):
+    """Post the work or save the draft: (the answer to send, None), or (None, what failed)."""
+    vehicle_id = str(subject.pk)
+    known = {}
+    if draft is not None:
+        known = {"draft_id": str(draft.pk), "expected_revision": _revision(request)}
+    try:
+        text = forms.read_work(
+            request.POST, stored_at=draft.performed_at if draft is not None else None
+        )
+    except CommandRefused as refused:
+        return None, forms.refusal(refused)
+    if request.POST.get("do") == "draft":
+        body, failed = _save(
+            request,
+            user,
+            commands.save_draft,
+            refused=forms.refusal,
+            vehicle_id=vehicle_id,
+            text=text,
+            **known,
+        )
+        return (_back("draft", body["draft_id"]), None) if body else (None, failed)
+    warning = _without_reading(request, user, subject, text)
+    if warning:
+        return None, warning
+    body, failed = _save(
+        request,
+        user,
+        commands.post_work,
+        refused=forms.refusal,
+        vehicle_id=vehicle_id,
+        text=text,
+        confirm=forms.confirmed(request.POST),
+        **known,
+    )
+    return (_back("work", body["work_id"]), None) if body else (None, failed)
+
+
+@never_cache
+@METHODS
+def new_work(request, vehicle_id):
+    user, groups, refused = _open(request, MODULE, RECORD)
+    if refused:
+        return refused
+    subject, failed = _vehicle(user, vehicle_id), None
+    if request.method == "POST":
+        try:
+            answer, failed = _submit(request, user, subject)
+        except CommandDenied:
+            return _forbidden(request)
+        if answer:
+            return answer
+    form = {
+        "kind": "PREVENTIVE",
+        "performed_at": forms.local_input(timezone.now()),
+        "rules": request.GET.getlist("rule"),
+        "replace": [],
+    }
+    context = {"title": "Record work", "back": _url(MODULE, "vehicle", subject.pk)}
+    return _work_form(request, user, groups, subject, form, failed or NO_FAILURE, context)
+
+
+@never_cache
+@METHODS
+def draft(request, draft_id):
+    """Open work: change it, post it or cancel it. A closed draft only says what became of it."""
+    user, groups, refused = _enter(request)
+    if refused:
+        return refused
+    found = commands.current_draft(str(user.organization_id), str(draft_id))
+    if found is None:
+        raise Http404
+    subject, failed = _vehicle(user, found.vehicle_id), None
+    if request.method == "POST":
+        try:
+            if request.POST.get("do") == "cancel":
+                body, failed = _save(
+                    request,
+                    user,
+                    commands.cancel_draft,
+                    refused=forms.refusal,
+                    draft_id=str(draft_id),
+                    expected_revision=_revision(request),
+                )
+                answer = _back("work-list") if body else None
+            else:
+                answer, failed = _submit(request, user, subject, draft=found)
+        except CommandDenied:
+            return _forbidden(request)
+        if answer:
+            return answer
+        found = commands.current_draft(str(user.organization_id), str(draft_id))
+    status, error, wrong = failed or NO_FAILURE
+    context = {
+        "title": "Draft work",
+        "draft": found,
+        "back": _url(MODULE, "work-list"),
+        # After a refusal the page keeps the revision it was opened with.
+        "revision": _revision(request) if failed else found.revision,
+        "cancel_operation_id": admin_pages.new_operation_id(),
+    }
+    if found.state != "OPEN" or RECORD not in groups:
+        text = commands.draft_text(found)
+        context.update(
+            vehicle=subject,
+            text=text,
+            kind=dict(forms.KIND_LABELS)[text.kind],
+            error=error,
+            readings=_draft_readings(text),
+        )
+        return _page(request, "draft", MODULE, groups, context, status=status, current="work-list")
+    form = forms.form_values(commands.draft_text(found))
+    return _work_form(request, user, groups, subject, form, (status, error, wrong), context)
+
+
+def _draft_readings(text):
+    rows = []
+    if "odometer" in text.readings:
+        rows.append(("Odometer", _text(*text.readings["odometer"])))
+    if "hours" in text.readings:
+        rows.append(("Engine hours", _text(text.readings["hours"], "engine_hours")))
+    return rows
+
+
+def _work_or_404(user, work_id):
+    version = commands.current_work(str(user.organization_id), str(work_id))
+    if version is None:
+        raise Http404
+    return version, _vehicle(user, version.work.vehicle_id)
+
+
+def _work_readings(user, version):
+    """The readings of the work as they are now, one row for each meter it names."""
+    organization_id = str(user.organization_id)
+    current = commands.readings_of(organization_id, version)
+    rows = []
+    for kind, label in forms.METERS.items():
+        first = getattr(version, f"{kind}_reading_id")
+        if not first:
+            continue
+        row = current.get(kind)
+        rows.append(
+            {
+                "kind": kind,
+                "label": label,
+                "id": row.root_id if row else first,
+                "text": _text(row.value, row.unit) if row else None,
+                "value": rule_forms.plain(row.value) if row else "",
+                "unit": row.unit if row else "",
+                "taken_at": row.taken_at if row else None,
+                "other_time": bool(row) and row.taken_at != version.performed_at,
+                "mine": bool(row) and row.author_id == str(user.pk),
+            }
+        )
+    return rows
+
+
+@never_cache
+@METHODS
+def work(request, work_id):
+    """One work record with its history; voiding it, and its links to problems."""
+    user, groups, refused = _enter(request)
+    if refused:
+        return refused
+    version, subject = _work_or_404(user, work_id)
+    failed, action = None, request.POST.get("do", "")
+    if request.method == "POST":
+        try:
+            body, failed = _change_work(request, user, str(work_id), action)
+        except CommandDenied:
+            return _forbidden(request)
+        if body:
+            return _back("work", work_id)
+        version, subject = _work_or_404(user, work_id)
+    status, error, wrong = failed or NO_FAILURE
+    organization_id = str(user.organization_id)
+    linked = problems.problems_of(organization_id, str(work_id))
+    taken = {row.pk for row in linked}
+    context = {
+        "title": "Work record",
+        "vehicle": subject,
+        "version": version,
+        "kind": dict(forms.KIND_LABELS)[version.kind],
+        "voided": version.event == "VOIDED",
+        "readings": _work_readings(user, version),
+        "history": _work_history(organization_id, str(work_id)),
+        "rules": version_names(organization_id, commands.rules_of(version)),
+        "problems": linked,
+        "open_problems": [
+            row
+            for row in vehicle_problems(organization_id, vehicle_id=str(subject.pk))
+            if row.pk not in taken
+        ],
+        "error": error,
+        "error_field": getattr(wrong, "field", None),
+        "reason": request.POST.get("reason", ""),
+        "operation_ids": {
+            name: admin_pages.new_operation_id() for name in ("void", "link", "unlink")
+        },
+    }
+    return _page(request, "work", MODULE, groups, context, status=status, current="work-list")
+
+
+def _change_work(request, user, work_id, action):
+    problem_id = request.POST.get("problem", "")
+    if action == "void":
+        command = commands.void_work
+        values = {
+            "expected_revision": _revision(request),
+            "reason": request.POST.get("reason", ""),
+        }
+    elif action in ("link", "unlink"):
+        command = problems.link_problem if action == "link" else problems.unlink_problem
+        values = {"problem_id": problem_id}
+        try:
+            commands.canonical_id(problem_id)
+        except ValueError:
+            return None, forms.refusal(commands.WorkRefused("PROBLEM_NOT_FOUND", "problem"))
+    else:
+        return None, forms.refusal(commands.WorkRefused("INVALID_REQUEST"))
+    return _save(request, user, command, refused=forms.refusal, work_id=work_id, **values)
+
+
+def _work_history(organization_id, work_id):
+    versions = list(
+        MaintenanceWorkVersion.objects.filter(organization_id=organization_id, work_id=work_id)
+        .select_related("actor_user")
+        .prefetch_related("rules")
+        .order_by("-revision")
+    )
+    named = {str(link.rule_id) for version in versions for link in version.rules.all()}
+    names = {row["id"]: row["name"] for row in version_names(organization_id, named)}
+    label = {"POSTED": "Posted", "CORRECTED": "Corrected", "VOIDED": "Voided"}
+    return [
+        {
+            "version": version,
+            "event": label[version.event],
+            "kind": dict(forms.KIND_LABELS)[version.kind],
+            "who": _who(version.actor_user),
+            "rules": sorted(
+                names.get(str(link.rule_id), UNSET_NAME) for link in version.rules.all()
+            ),
+        }
+        for version in versions
+    ]
+
+
+@never_cache
+@METHODS
+def correct_work(request, work_id):
+    """A new version of posted work (MWK-4), with a reading added or replaced in the same step."""
+    user, groups, refused = _open(request, MODULE, RECORD)
+    if refused:
+        return refused
+    version, subject = _work_or_404(user, work_id)
+    if version.event == "VOIDED":
+        raise Http404
+    failed = None
+    has = [row for row in _work_readings(user, version) if row["text"]]
+    kept = {row["kind"] for row in has}
+    if request.method == "POST":
+        replace = tuple(kind for kind in kept if request.POST.get(f"replace_{kind}") == "1")
+        # A reading that stays is not sent on, whatever its field holds.
+        given = tuple(kind for kind in forms.METERS if kind not in kept or kind in replace)
+        try:
+            text = forms.read_work(request.POST, stored_at=version.performed_at, kinds=given)
+            failed = _without_reading(request, user, subject, text, kept)
+            if not failed:
+                body, failed = _save(
+                    request,
+                    user,
+                    commands.correct_work,
+                    refused=forms.refusal,
+                    work_id=str(work_id),
+                    expected_revision=_revision(request),
+                    text=text,
+                    reason=request.POST.get("reason", ""),
+                    replace=replace,
+                    confirm=forms.confirmed(request.POST),
+                )
+                if body:
+                    return _back("work", work_id)
+        except CommandDenied:
+            return _forbidden(request)
+        except CommandRefused as wrong:
+            failed = forms.refusal(wrong)
+    form = forms.form_values(
+        commands.WorkText(
+            version.kind,
+            version.performed_at,
+            version.description,
+            version.performed_by,
+            {},
+            commands.rules_of(version),
+        )
+    )
+    for row in has:
+        form[row["kind"]] = row["value"]
+        if row["kind"] == "odometer":
+            form["odometer_unit"] = row["unit"]
+    context = {
+        "title": "Correct the work",
+        "correcting": True,
+        "has": has,
+        "revision": _revision(request) if failed else version.revision,
+        "back": _url(MODULE, "work", work_id),
+    }
+    return _work_form(
+        request, user, groups, subject, form, failed or NO_FAILURE, context, kept=kept
+    )
+
+
+@never_cache
+@require_http_methods(["GET"])
+def work_list(request):
+    """Open drafts first, then posted work, newest first (MWK-2)."""
+    user, groups, refused = _open(request, MODULE)
+    if refused:
+        return refused
+    organization_id = str(user.organization_id)
+    fleet = {str(vehicle.pk): vehicle for vehicle in agency_vehicles(organization_id)}
+    chosen = request.GET.get("vehicle", "")
+    if chosen not in fleet:
+        chosen = ""
+    drafts = MaintenanceWorkDraft.objects.filter(organization_id=organization_id, state="OPEN")
+    posted = commands.newest_versions(organization_id).select_related("work")
+    if chosen:
+        drafts = drafts.filter(vehicle_id=chosen)
+        posted = posted.filter(work__vehicle_id=chosen)
+    page = Paginator(posted.order_by("-performed_at", "-work_id"), PAGE_SIZE).get_page(
+        request.GET.get("page")
+    )
+    kinds = dict(forms.KIND_LABELS)
+    context = {
+        "title": "Work",
+        "top": True,
+        "chosen": chosen,
+        "vehicles": list(fleet.values()),
+        "drafts": [
+            {"row": row, "vehicle": fleet[row.vehicle_id], "kind": kinds[row.kind]}
+            for row in drafts.order_by("-recorded_at", "-pk")
+        ],
+        "page": page,
+        "rows": [
+            {
+                "row": row,
+                "vehicle": fleet[row.work.vehicle_id],
+                "kind": kinds[row.kind],
+                "voided": row.event == "VOIDED",
+            }
+            for row in page
+        ],
+    }
+    return _page(request, "work_list", MODULE, groups, context, current="work-list")
+
+
+# Readings
+
+
+def _reading_row(row):
+    label, tone = forms.STATUS_LABELS[row.status]
+    return {
+        "row": row,
+        "label": label,
+        "tone": tone,
+        "source": forms.SOURCE_LABELS[row.source],
+        "text": _text(row.current.value, row.unit),
+        "who": _who(row.values[0].actor),
+        "ended_by": row.ended_by and _who(row.ended_by),
+        "corrections": [
+            {
+                "was": _text(before.value, row.unit),
+                "now": _text(after.value, row.unit),
+                "value": after,
+                "who": _who(after.actor),
+            }
+            for before, after in zip(row.values, row.values[1:], strict=False)
+        ],
+    }
+
+
+@never_cache
+@METHODS
+def readings(request, vehicle_id):
+    """A vehicle's one history of each meter, whichever module a reading came from (ODO-7)."""
+    user, groups, refused = _enter(request)
+    if refused:
+        return refused
+    subject, failed = _vehicle(user, vehicle_id), None
+    posted = request.method == "POST"
+    if posted:
+        try:
+            body, failed = _save(
+                request,
+                user,
+                reading_commands.record_readings,
+                refused=forms.refusal,
+                vehicle_id=str(subject.pk),
+                readings=forms.read_readings(request.POST),
+                taken_at=forms.instant(request.POST, "taken_at"),
+                confirm=forms.confirmed(request.POST, "taken_at"),
+            )
+            if body:
+                return _back("readings", vehicle_id)
+        except CommandDenied:
+            return _forbidden(request)
+        except CommandRefused as wrong:
+            failed = forms.refusal(wrong)
+    status, error, wrong = failed or NO_FAILURE
+    meter = request.GET.get("meter", "odometer")
+    if meter not in forms.METERS:
+        meter = "odometer"
+    as_of, filter_error = None, None
+    try:
+        as_of = forms.instant(request.GET, "as_of")
+    except CommandRefused:
+        status, filter_error = 400, "Enter the date and time to look back to."
+    number = request.GET.get("page", "1")
+    number = int(number) if number.isascii() and number.isdigit() and len(number) < 7 else 1
+    offset = (max(number, 1) - 1) * PAGE_SIZE
+    rows, total = readings_history(
+        str(user.organization_id),
+        str(subject.pk),
+        kind=meter,
+        as_of=as_of,
+        offset=offset,
+        limit=PAGE_SIZE,
+    )
+    latest = _latest(str(user.organization_id), [str(subject.pk)])[str(subject.pk)]
+    form = forms.posted_values(request.POST)
+    if not form["odometer_unit"]:
+        form["odometer_unit"] = latest.get("odometer", {}).get("unit", "mi")
+    context = {
+        "title": f"Readings of {subject.display_name}",
+        "vehicle": subject,
+        "meter": meter,
+        "meters": tuple(forms.METERS.items()),
+        "as_of": as_of,
+        "as_of_value": request.GET.get("as_of", ""),
+        "filter_error": filter_error,
+        "rows": [_reading_row(row) for row in rows],
+        "total": total,
+        "number": number,
+        "previous": number - 1 if number > 1 else None,
+        "next": number + 1 if offset + PAGE_SIZE < total else None,
+        "latest": latest,
+        "form": form,
+        "distance_units": tuple(rule_forms.DISTANCE_LABELS.items()),
+        "confirmations": forms.confirmations(request.POST, wrong, "taken_at") if posted else (),
+        "error": error,
+        "error_field": getattr(wrong, "field", None),
+        "operation_id": admin_pages.new_operation_id(),
+    }
+    return _page(request, "readings", MODULE, groups, context, status=status, current="vehicles")
+
+
+@never_cache
+@METHODS
+def reading(request, vehicle_id, meter, reading_id):
+    """One reading: its values, and correcting, replacing or invalidating it (ODO-5, MTR-3)."""
+    invalidating = request.method == "POST" and request.POST.get("do") == "invalidate"
+    if invalidating:
+        # An Administrator needs only to see the module; the command checks the role itself.
+        user, groups, refused = _open(request, MODULE)
+    else:
+        user, groups, refused = _enter(request)
+    if refused:
+        return refused
+    subject = _vehicle(user, vehicle_id)
+    if meter not in forms.METERS:
+        raise Http404
+    failed = None
+    if request.method == "POST":
+        try:
+            body, failed = _change_reading(request, user, str(subject.pk), meter, str(reading_id))
+        except CommandDenied:
+            return _forbidden(request)
+        if body:
+            return _back(
+                "reading",
+                vehicle_id,
+                meter,
+                body["entries"][meter] if request.POST.get("do") == "replace" else reading_id,
+            )
+    status, error, wrong = failed or NO_FAILURE
+    rows, _total = readings_history(
+        str(user.organization_id), str(subject.pk), kind=meter, root_id=str(reading_id)
+    )
+    if not rows:
+        raise Http404
+    row = rows[0]
+    own = str(row.values[0].actor.pk) == str(user.pk)
+    changeable = row.source == "MAINTENANCE" and row.status == "EFFECTIVE"
+    action = request.POST.get("do", "") if failed else ""
+    form = {
+        "odometer": rule_forms.plain(row.current.value),
+        "hours": rule_forms.plain(row.current.value),
+        "taken_at": forms.local_input(row.taken_at),
+        "reason": "",
+    }
+    if failed:
+        form = forms.posted_values(request.POST)
+    context = {
+        "title": f"{forms.METERS[meter]} reading",
+        "vehicle": subject,
+        "meter": meter,
+        "reading": _reading_row(row),
+        "can_change": changeable and own and RECORD in groups,
+        "can_invalidate": changeable
+        and not own
+        and Role.ADMINISTRATOR in navigation.roles_for(user),
+        "action": action,
+        "value": form[meter],
+        "stored_value": rule_forms.plain(row.current.value),
+        "stored_taken_at": forms.local_input(row.taken_at),
+        "form": form,
+        "confirmations": forms.confirmations(request.POST, wrong, "taken_at") if failed else (),
+        "error": error,
+        "error_field": getattr(wrong, "field", None),
+        "operation_ids": {
+            name: admin_pages.new_operation_id() for name in ("correct", "replace", "invalidate")
+        },
+    }
+    return _page(request, "reading", MODULE, groups, context, status=status, current="vehicles")
+
+
+def _change_reading(request, user, vehicle_id, meter, reading_id):
+    action, reason = request.POST.get("do", ""), request.POST.get("reason", "")
+    known = {"vehicle_id": vehicle_id, "reason": reason, "refused": forms.refusal}
+    try:
+        if action == "invalidate":
+            command = reading_commands.invalidate_reading
+            values = {"kind": meter, "reading_id": reading_id}
+        elif action == "correct":
+            command = reading_commands.correct_reading
+            values = {
+                "kind": meter,
+                "reading_id": reading_id,
+                "expected_tip_id": request.POST.get("tip", ""),
+                "value": forms.amount(request.POST, meter),
+                "confirm": meter in forms.confirmed(request.POST, "taken_at"),
+            }
+        elif action == "replace":
+            command = reading_commands.replace_readings
+            values = {
+                "replacing": {meter: reading_id},
+                "readings": forms.read_readings(request.POST, (meter,)),
+                "taken_at": forms.instant(request.POST, "taken_at"),
+                "confirm": forms.confirmed(request.POST, "taken_at"),
+            }
+        else:
+            return None, forms.refusal(commands.WorkRefused("INVALID_REQUEST"))
+        return _save(request, user, command, **known, **values)
+    except CommandRefused as wrong:
+        return None, forms.refusal(wrong)
+    except ValueError:  # a changed hidden field
+        return None, forms.refusal(commands.WorkRefused("INVALID_REQUEST"))

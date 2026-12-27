@@ -9,6 +9,9 @@ ROUTES = frozenset(
     {
         "vehicle-maintenance",
         "vehicle-maintenance-apply",
+        "vehicle-maintenance-draft",
+        "vehicle-maintenance-reading",
+        "vehicle-maintenance-readings",
         "vehicle-maintenance-rule",
         "vehicle-maintenance-rule-change",
         "vehicle-maintenance-rule-new",
@@ -17,6 +20,10 @@ ROUTES = frozenset(
         "vehicle-maintenance-template-new",
         "vehicle-maintenance-vehicle",
         "vehicle-maintenance-vehicles",
+        "vehicle-maintenance-work",
+        "vehicle-maintenance-work-correct",
+        "vehicle-maintenance-work-list",
+        "vehicle-maintenance-work-new",
     }
 )
 URL_NAMES = ROUTES

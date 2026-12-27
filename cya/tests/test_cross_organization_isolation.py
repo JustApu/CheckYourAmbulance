@@ -22,7 +22,7 @@ import json
 import os
 import tempfile
 import time
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from io import StringIO
 from unittest import mock, skipUnless
 from uuid import uuid4
@@ -67,8 +67,14 @@ else:  # Ambulance checks installed alone: there are no Inventory objects or rou
 MAINTENANCE_MODULES = frozenset({"vehicle_maintenance", "equipment_maintenance"})
 
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
-LITERAL_PARAMETERS = {"fmt", "kind", "name", "action"}
-LITERAL_VALUES = {"fmt": "json", "kind": "odometer", "name": "icon-192.png", "action": "inspect"}
+LITERAL_PARAMETERS = {"fmt", "kind", "meter", "name", "action"}
+LITERAL_VALUES = {
+    "fmt": "json",
+    "kind": "odometer",
+    "meter": "odometer",
+    "name": "icon-192.png",
+    "action": "inspect",
+}
 # Parameters this fixture cannot fill, each covered by its own test with a real object. A paper-entry
 # batch needs a vehicle-owned checklist, which this shared-template fixture predates.
 COVERED_ELSEWHERE = {"batch_id": "cya.tests.test_cross_organization_paper"}
@@ -412,11 +418,11 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         return {**self.inventory_route_objects_of_a(), **self.maintenance_templates}
 
     def maintenance_objects_of_a(self):
-        """One rule, and one template of each maintenance module (issue #807)."""
+        """One rule, one work record, one draft, and one template of each maintenance module."""
         self.maintenance_templates = {}
         if not installed("vehicle_maintenance"):
             return {}
-        from cya.maintenance import rules
+        from cya.maintenance import rules, work
         from cya.maintenance.bootstrap import bootstrap_maintenance_access
 
         text = rules.RuleText(name="Isolation service", time_amount=1, time_unit="years")
@@ -440,7 +446,17 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                 start=rules.Start(date(2026, 1, 1)),
                 **self.context(self.admin),
             )
-        return {"rule_id": rule.body["rules"][0]["rule_id"]}
+            done = work.WorkText(
+                "OTHER", datetime(2026, 1, 1, tzinfo=UTC), "Isolation repair", "Isolation garage"
+            )
+            values = {"vehicle_id": str(self.vehicle.pk), "text": done}
+            posted = work.post_work(**values, **self.context(self.admin))
+            draft = work.save_draft(**values, **self.context(self.admin))
+        return {
+            "rule_id": rule.body["rules"][0]["rule_id"],
+            "work_id": posted.body["work_id"],
+            "draft_id": draft.body["draft_id"],
+        }
 
     def agency_a_audit_selection(self):
         """One recorded kit audit selection (#608): a sealed kit and a RANDOM program."""
@@ -628,9 +644,11 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                     if name != "vehicle-maintenance-vehicle":  # read only
                         data = {"csrfmiddlewaretoken": self.foreign_token}
                         self.assertEqual(self.foreign.post(path, data).status_code, 404)
-            self.assertEqual(visited, 7)
+            self.assertEqual(visited, 13)
             page = self.foreign.get("/vehicle-maintenance/")
             self.assertNotContains(page, "Isolation service")
+            page = self.foreign.get("/vehicle-maintenance/work/")
+            self.assertNotContains(page, "Isolation repair")
         self.assert_rows_unchanged(before)
 
     def test_writes_with_real_bodies_are_not_found(self):

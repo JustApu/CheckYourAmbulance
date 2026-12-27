@@ -22,6 +22,13 @@
 {% if dependency %}<p>Work waiting on: {{ dependency.explanation }}</p><p>Follow-up: {% if dependency.follow_up_at %}{{ dependency.follow_up_at|station_time }}{% else %}Not set{% endif %}. The app will not send a reminder.</p>{% endif %}
 </section>
 {% include "inspections/photos_panel.html" %}
+{% if maintenance_work %}
+<section class="panel" aria-labelledby="maintenance-work-title">
+<h2 id="maintenance-work-title">Maintenance work</h2>
+<p>A link does not correct or verify this problem.</p>
+<ul>{% for row in maintenance_work %}<li><a href="{% url 'vehicle-maintenance-work' row.work_id %}">{{ row.description|truncatechars:80 }}</a>, done {{ row.performed_at|station_time }}{% if row.event == "VOIDED" %} (voided){% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
 {% if restocking %}
 <section class="panel deficiency-restocking" aria-labelledby="restocking-title">
 <h2 id="restocking-title">Restocking</h2>

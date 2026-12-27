@@ -1,0 +1,23 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block main_class %} class="main-wide"{% endblock %}
+{% block content %}
+{% include "maintenance/_messages.html" %}
+{% if vehicles %}
+<form method="get" class="admin-form stock-filters" role="search" aria-label="Choose a vehicle">
+  <p><label for="filter-vehicle">Vehicle</label><select id="filter-vehicle" name="vehicle"><option value="">All vehicles</option>{% for row in vehicles %}<option value="{{ row.pk }}"{% if chosen == row.pk %} selected{% endif %}>{{ row.display_name }}</option>{% endfor %}</select></p>
+  <p class="stock-filter-actions"><button type="submit" class="button">Show</button>{% if chosen and can_record_work %} <a class="button primary" href="{% url 'vehicle-maintenance-work-new' chosen %}">Record work</a>{% endif %}</p>
+</form>
+{% if can_record_work and not chosen %}<p>To record work, choose the vehicle first.</p>{% endif %}
+{% endif %}
+{% if drafts %}
+<h2>Open work</h2>
+<p>These drafts are not posted yet, so they change nothing.</p>
+<ul class="home-list" aria-label="Open work">{% for item in drafts %}<li><a href="{% url 'vehicle-maintenance-draft' item.row.pk %}"><strong>{{ item.row.description|truncatechars:80|default:"No description yet" }}</strong></a> · {{ item.vehicle.display_name }}<br>{{ item.kind }}. Last saved {{ item.row.recorded_at|station_time }}.</li>{% endfor %}</ul>
+{% endif %}
+<h2>Posted work</h2>
+{% if rows %}
+<ul class="home-list" aria-label="Posted work">{% for item in rows %}<li>{% if item.voided %}<span class="pill pill-neutral">Voided</span> {% endif %}<a href="{% url 'vehicle-maintenance-work' item.row.work_id %}"><strong>{{ item.row.description|truncatechars:80 }}</strong></a> · {{ item.vehicle.display_name }}<br>{{ item.kind }}, done {{ item.row.performed_at|station_time }} by {{ item.row.performed_by }}.</li>{% endfor %}</ul>
+{% if page.has_other_pages %}<nav aria-label="Pages"><p>{% if page.has_previous %}<a class="button" href="?vehicle={{ chosen }}&amp;page={{ page.previous_page_number }}">Previous</a> {% endif %}Page {{ page.number }} of {{ page.paginator.num_pages }}{% if page.has_next %} <a class="button" href="?vehicle={{ chosen }}&amp;page={{ page.next_page_number }}">Next</a>{% endif %}</p></nav>{% endif %}
+{% else %}<p>No work has been posted{% if chosen %} for this vehicle{% endif %} yet.</p>{% endif %}
+{% endblock %}

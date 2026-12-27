@@ -611,7 +611,13 @@ ZONE_CHANGE = MappingProxyType(
 VEHICLE_RECORDS = MappingProxyType(
     {
         "vehicles": "cya.vehicle_checks.facade.vehicle_records",
+        "current_readings": "cya.vehicle_checks.facade.vehicle_current_readings",
         "latest_readings": "cya.vehicle_checks.facade.vehicle_latest_readings",
+        "plan_correction": "cya.vehicle_checks.facade.vehicle_plan_correction",
+        "plan_invalidation": "cya.vehicle_checks.facade.vehicle_plan_invalidation",
+        "plan_readings": "cya.vehicle_checks.facade.vehicle_plan_readings",
+        "problems": "cya.vehicle_checks.facade.vehicle_problems",
+        "readings_history": "cya.vehicle_checks.facade.vehicle_readings_history",
     }
 )
 
@@ -627,6 +633,7 @@ SCHEMA_LINKS = (
     # cya.module_links holds the keys and trigger rules between Inventory and Ambulance checks.
     {"from": "full", "target": "cya_checklists", "spec": "SPEC 10.13 accountable property"},
     {"from": "full", "target": "cya_deficiencies", "spec": "SPEC 8 deficiency lifecycle"},
+    {"from": "full", "target": "cya_odometer", "spec": "SPEC 11.5 readings of work done"},
 )
 
 # Role guards ----------------------------------------------------------------------------------

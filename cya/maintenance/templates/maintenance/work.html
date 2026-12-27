@@ -1,0 +1,50 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'vehicle-maintenance-vehicle' vehicle.pk %}">{{ vehicle.display_name }}</a></p>
+{% include "maintenance/_messages.html" %}
+{% if voided %}<p><span class="pill pill-neutral">Voided</span> It completes no rule.{% if readings %} A reading recorded with it stays in use until it is changed itself.{% endif %}</p>{% endif %}
+<dl>
+  <dt>Kind of work</dt><dd>{{ kind }}</dd>
+  <dt>When it was done</dt><dd>{{ version.performed_at|station_time }}</dd>
+  <dt>What was done</dt><dd>{{ version.description|linebreaksbr }}</dd>
+  <dt>Who did it</dt><dd>{{ version.performed_by }}</dd>
+  {% for row in readings %}<dt>{{ row.label }}</dt><dd>{% if row.text %}{{ row.text }}{% if row.other_time %}, taken {{ row.taken_at|station_time }}{% endif %}. {% else %}The reading was invalidated. {% endif %}<a href="{% url 'vehicle-maintenance-reading' vehicle.pk row.kind row.id %}">{{ row.label }} reading</a></dd>{% empty %}<dt>Readings</dt><dd>None recorded with it</dd>{% endfor %}
+  <dt>Rules it completes</dt><dd>{% if voided %}None{% else %}{% for rule in rules %}<a href="{% url 'vehicle-maintenance-rule' rule.id %}">{{ rule.name }}</a>{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}{% endif %}</dd>
+</dl>
+{% if can_record_work and not voided %}<p><a class="button" href="{% url 'vehicle-maintenance-work-correct' version.work_id %}">Correct</a></p>{% endif %}
+{% if problems or open_problems and can_record_work and not voided %}
+<h2>Problems</h2>
+<p>A link changes nothing about the problem. It is still corrected and verified on its own page.</p>
+{% if problems %}<ul class="home-list" aria-label="Linked problems">{% for row in problems %}<li><a href="{% url 'deficiencies-detail' row.pk %}">{{ row.summary }}</a> · {{ row.status }}{% if can_record_work %}
+  <form method="post">{% csrf_token %}<input type="hidden" name="do" value="unlink"><input type="hidden" name="operation_id" value="{{ operation_ids.unlink }}"><input type="hidden" name="problem" value="{{ row.pk }}"><button type="submit" class="button" aria-label="Remove the link to {{ row.summary }}">Remove the link</button></form>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if open_problems and can_record_work and not voided %}
+<form method="post" class="admin-form">
+  {% csrf_token %}
+  <input type="hidden" name="do" value="link">
+  <input type="hidden" name="operation_id" value="{{ operation_ids.link }}">
+  <p><label for="problem">Open problem of this vehicle</label><br><select id="problem" name="problem"{% include "maintenance/_invalid.html" with name="problem" %}>{% for row in open_problems %}<option value="{{ row.pk }}">{{ row.summary }} ({{ row.reported_at|station_time }})</option>{% endfor %}</select></p>
+  <p><button type="submit" class="button">Link the problem</button></p>
+</form>
+{% endif %}
+{% endif %}
+<h2>History</h2>
+<div class="table-scroll" role="region" aria-label="History" tabindex="0">
+<table aria-label="History">
+  <thead><tr><th scope="col">Entered</th><th scope="col">What</th><th scope="col">By</th><th scope="col">Details</th><th scope="col">Rules</th></tr></thead>
+  <tbody>{% for entry in history %}<tr><td>{{ entry.version.recorded_at|station_time }}</td><td>{{ entry.event }}{% if entry.version.reason %}: {{ entry.version.reason }}{% endif %}</td><td>{{ entry.who }}</td><td>{{ entry.kind }}, done {{ entry.version.performed_at|station_time }} by {{ entry.version.performed_by }}.<br>{{ entry.version.description|linebreaksbr }}</td><td>{{ entry.rules|join:", "|default:"None" }}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+{% if can_record_work and not voided %}
+<h2 id="void-heading">Void this record</h2>
+<form method="post" class="admin-form" aria-labelledby="void-heading">
+  {% csrf_token %}
+  <input type="hidden" name="do" value="void">
+  <input type="hidden" name="operation_id" value="{{ operation_ids.void }}">
+  <input type="hidden" name="revision" value="{{ version.revision }}">
+  <p>It no longer completes its rules, and this cannot be undone. The record and its history stay.{% if readings %} A reading recorded with it stays in use.{% endif %}</p>
+  <p><label for="reason">Reason</label><br><input id="reason" name="reason" value="{{ reason }}" maxlength="500" required{% include "maintenance/_invalid.html" with name="reason" %}></p>
+  <p><button type="submit" class="button">Void the record</button></p>
+</form>
+{% endif %}
+{% endblock %}

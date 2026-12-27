@@ -15,7 +15,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
-from cya.core.audit_commands import CommandDenied, OperationConflict
+from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
 from cya.maintenance import rule_forms as forms
 from cya.maintenance import rules
 from cya.maintenance.access import user_groups
@@ -60,7 +60,7 @@ def _page(request, template, module, groups, context, *, status=200, current="")
     """Render with the module's own navigation: daily pages, then setup for those who may."""
     pages = []
     if module == VEHICLE_MAINTENANCE:
-        pages = [("", "What is due"), ("vehicles", "Vehicles")]
+        pages = [("", "What is due"), ("vehicles", "Vehicles"), ("work-list", "Work")]
     else:
         pages = [("", "Overview")]
     if rules.GROUP in groups:
@@ -80,22 +80,26 @@ def _page(request, template, module, groups, context, *, status=200, current="")
     context = {
         "cya_module_nav": nav,
         "can_manage_rules": rules.GROUP in groups,
+        "can_record_work": "record_work" in groups,
         "saved": request.method == "GET" and request.GET.get("saved") == "1",
         **context,
     }
     return render(request, f"maintenance/{template}.html", context, status=status)
 
 
-def _save(request, user, command, **values):
-    """Run one change. (result, None), or (None, (status, message, refusal or None))."""
+def _save(request, user, command, *, refused=None, **values):
+    """Run one change. (result, None), or (None, (status, message, refusal or None)).
+
+    ``refused`` words a refusal for the page; without it, one of a rule or template.
+    """
     operation_id = admin_pages.operation_id_from(request)
     if operation_id is None:
         return None, (400, forms.REFUSALS["INVALID_RULE"], None)
     ids = {**admin_pages.context_ids(user), "operation_id": operation_id}
     try:
         result = command(**values, **ids)
-    except rules.RuleRefused as refusal:
-        return None, _refusal(refusal)
+    except CommandRefused as refusal:
+        return None, (refused or _refusal)(refusal)
     except OperationConflict:
         return None, (409, forms.REFUSALS["INVALID_RULE"], None)
     except admin_pages.UNAVAILABLE as error:

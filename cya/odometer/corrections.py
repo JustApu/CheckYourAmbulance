@@ -18,7 +18,13 @@ from cya.checks.commands import (
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
 from cya.odometer.commands import _reading
 from cya.odometer.models import EngineHoursEntry, OdometerEntry, ReadingEvent
-from cya.odometer.readings import anomaly, next_reading, previous_reading, threshold_for
+from cya.odometer.readings import (
+    anomaly,
+    is_maintenance,
+    next_reading,
+    previous_reading,
+    threshold_for,
+)
 
 CORRECTION_COMMAND = "READING_CORRECTION"
 INVALIDATION_COMMAND = "READING_INVALIDATION"
@@ -74,6 +80,11 @@ def _invalidated(kind, root):
     return ReadingEvent.objects.filter(**{field: root}, event_type="INVALIDATION").exists()
 
 
+def _replaced(root):
+    """Another reading took this one's place: it is history only (SPEC 19.0.0 MTR-3)."""
+    return type(root).objects.filter(replaces_entry=root).exists()
+
+
 def correct_reading(
     *,
     kind,
@@ -109,6 +120,14 @@ def correct_reading(
         target = _target(model, organization_id, reading_id)
         _vehicle_lock(organization_id, target.vehicle_id)
         root = _target(model, organization_id, target.root_entry_id)
+        if is_maintenance(root):
+            # Its correction is the record-work permission of Vehicle maintenance (MAZ-1).
+            raise CheckError(
+                "NOT_AN_INSPECTION_READING",
+                "correct this reading in Vehicle maintenance",
+                status=409,
+                path="reading_id",
+            )
         if _invalidated(kind, root):
             raise CheckError("CHAIN_INVALIDATED", "the reading chain is invalidated", status=409)
         tip = _tip(model, root)
@@ -330,6 +349,8 @@ def invalidate_reading(
             raise CheckError(
                 "CHAIN_INVALIDATED", "the reading chain is already invalidated", status=409
             )
+        if _replaced(root):
+            raise CheckError("CHAIN_REPLACED", "the reading was already replaced", status=409)
         tip = _tip(model, root)
         event_id = new_id()
         affected = []

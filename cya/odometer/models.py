@@ -6,8 +6,8 @@ Migration 0002 installs the organization-pair keys, UUID/role checks, the append
 and the insert triggers that tie a row to its receipt, its previous reading and the anomaly
 rule. Writers go through cya.odometer.commands.
 
-Corrections append a new entry in the same root chain. ReadingEvent records each correction or
-invalidation decision; neither an earlier value nor a voided obligation link is revived.
+Corrections append a new entry in the same root chain. ReadingEvent records each correction,
+replacement or invalidation decision; neither an earlier value nor a voided obligation link is revived.
 """
 
 from django.db import models
@@ -57,6 +57,12 @@ class _Reading(Evidence):
         db_constraint=False,  # organization-pair key in migration 0005
     )
     performed_at = models.DateTimeField(null=True)
+    # SPEC 19.0.0 MTR-3 (issue #808): a reading entered in Vehicle maintenance has its taken-at time
+    # in performed_at and no batch. A wrong time is fixed by a new root that names the root it
+    # replaces here; the replaced chain keeps its place in history and is no longer effective.
+    replaces_entry = models.OneToOneField(
+        "self", null=True, on_delete=models.PROTECT, related_name="replaced_by_entry"
+    )
 
     class Meta:
         abstract = True
@@ -198,7 +204,7 @@ class ReadingEvent(Evidence):
         constraints = [
             models.UniqueConstraint(fields=["organization", "id"], name="reading_event_org_id"),
             models.CheckConstraint(
-                condition=models.Q(event_type__in=("CORRECTION", "INVALIDATION")),
+                condition=models.Q(event_type__in=("CORRECTION", "INVALIDATION", "REPLACEMENT")),
                 name="reading_event_type",
             ),
             models.CheckConstraint(
@@ -223,7 +229,7 @@ class ReadingEvent(Evidence):
             models.CheckConstraint(
                 condition=(
                     (
-                        models.Q(event_type="CORRECTION")
+                        models.Q(event_type__in=("CORRECTION", "REPLACEMENT"))
                         & (
                             models.Q(replacement_odometer__isnull=False)
                             | models.Q(replacement_hours__isnull=False)

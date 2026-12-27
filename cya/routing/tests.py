@@ -419,6 +419,11 @@ class RoutingAuditCleanup:
                             # The inventory module lists its own tables (issue #692).
                             *TEST_TRUNCATE_TABLES,
                             "maintenance_grant",
+                            "maintenance_work_draft",
+                            "maintenance_problem_link",
+                            "maintenance_completion",
+                            "maintenance_work_version",
+                            "maintenance_work",
                             "maintenance_rule_version",
                             "maintenance_rule",
                             "maintenance_template",

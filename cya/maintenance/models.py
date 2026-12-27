@@ -355,3 +355,209 @@ class MaintenanceSetting(_Revision):
 
     def __str__(self):
         return f"MaintenanceSetting {self.module}/{self.revision}"
+
+
+WORK_KINDS = ("PREVENTIVE", "REPAIR", "OTHER")
+MAX_PERFORMER = 200
+
+
+class MaintenanceWork(models.Model):
+    """A posted work record's identity: one vehicle for good (MWK-1). Issue #812 adds assets."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    # Another module's row: cya_module_links holds the key (docs/modules.md).
+    vehicle_id = IdentityIDField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "maintenance_work"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_work_org_id"),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceWork {self.pk}"
+
+
+class MaintenanceWorkVersion(_Revision):
+    """What a work record says (MWK-4): the newest version is in effect, unless it is VOIDED.
+
+    A reading is named by its first entry; what it says now belongs to the reading's own history.
+    """
+
+    EVENTS = ("POSTED", "CORRECTED", "VOIDED")
+
+    work = models.ForeignKey(MaintenanceWork, on_delete=models.PROTECT, related_name="versions")
+    event = models.CharField(max_length=9)
+    reason = models.CharField(max_length=MAX_TEXT, null=True)  # noqa: DJ001 (none when posted)
+    kind = models.CharField(max_length=10)
+    performed_at = models.DateTimeField()
+    description = models.CharField(max_length=MAX_TEXT)
+    # Who did it, as text. Issue #809 adds service vendors.
+    performed_by = models.CharField(max_length=MAX_PERFORMER)
+    odometer_reading_id = IdentityIDField(null=True)
+    hours_reading_id = IdentityIDField(null=True)
+
+    class Meta:
+        db_table = "maintenance_work_version"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_work_v_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "work", "revision"], name="maint_work_v_revision"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event="POSTED", revision=1, reason__isnull=True)
+                | (
+                    models.Q(event__in=("CORRECTED", "VOIDED"), revision__gt=1)
+                    & non_blank("reason")
+                ),
+                name="maint_work_v_event",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=WORK_KINDS), name="maint_work_v_kind"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(performed_at__lte=models.F("recorded_at")),
+                name="maint_work_v_past",
+            ),
+            models.CheckConstraint(
+                condition=non_blank("description") & non_blank("performed_by"),
+                name="maint_work_v_text",
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceWorkVersion {self.work_id}/{self.revision}"
+
+
+class MaintenanceCompletion(models.Model):
+    """A rule that one version of a work record completes (MWK-5)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    version = models.ForeignKey(
+        MaintenanceWorkVersion, on_delete=models.PROTECT, related_name="rules"
+    )
+    rule = models.ForeignKey(MaintenanceRule, on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        db_table = "maintenance_completion"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_work_r_org_id"),
+            models.UniqueConstraint(fields=["version", "rule"], name="maint_work_r_once"),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceCompletion {self.version_id}/{self.rule_id}"
+
+
+class MaintenanceWorkDraft(models.Model):
+    """Work not posted yet (MWK-2). It changes nothing, may be incomplete, and is never deleted.
+
+    The only maintenance row that is edited in place; each save raises its revision, and the
+    audit keeps who saved what.
+    """
+
+    STATES = ("OPEN", "POSTED", "CANCELLED")
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    vehicle_id = IdentityIDField()
+    revision = models.PositiveIntegerField(default=1)
+    state = models.CharField(max_length=9, default="OPEN")
+    work = models.OneToOneField(
+        MaintenanceWork, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    kind = models.CharField(max_length=10)
+    performed_at = models.DateTimeField(null=True)
+    description = models.CharField(max_length=MAX_TEXT, default="")
+    performed_by = models.CharField(max_length=MAX_PERFORMER, default="")
+    odometer = _usage_field()
+    odometer_unit = models.CharField(max_length=2, null=True)  # noqa: DJ001 (no reading)
+    hours = _usage_field()
+    rule_ids = models.JSONField(default=list)
+    created_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField()
+    # The command that wrote what the row says now.
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "maintenance_work_draft"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_work_d_org_id"),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="maint_work_d_rev"),
+            models.CheckConstraint(
+                condition=models.Q(state__in=("OPEN", "CANCELLED"), work__isnull=True)
+                | models.Q(state="POSTED", work__isnull=False),
+                name="maint_work_d_state",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=WORK_KINDS), name="maint_work_d_kind"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(odometer__isnull=True, odometer_unit__isnull=True)
+                | models.Q(
+                    odometer__gte=0, odometer__lt=READING_LIMIT, odometer_unit__in=DISTANCE_UNITS
+                ),
+                name="maint_work_d_odometer",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(hours__isnull=True)
+                | models.Q(hours__gte=0, hours__lt=READING_LIMIT),
+                name="maint_work_d_hours",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "state", "recorded_at"], name="maint_work_d_open"),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceWorkDraft {self.pk}"
+
+
+class MaintenanceProblemLink(_Revision):
+    """Linking or unlinking a problem (MWK-7); the newest event for the pair says which.
+
+    It changes nothing about the problem or the work.
+    """
+
+    EVENTS = ("LINKED", "UNLINKED")
+
+    work = models.ForeignKey(MaintenanceWork, on_delete=models.PROTECT, related_name="+")
+    # A problem belongs to Ambulance checks: cya_module_links holds the key.
+    problem_id = IdentityIDField()
+    event = models.CharField(max_length=8)
+
+    class Meta:
+        db_table = "maintenance_problem_link"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_work_p_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "work", "problem_id", "revision"],
+                name="maint_work_p_revision",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event__in=("LINKED", "UNLINKED")), name="maint_work_p_event"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "problem_id"], name="maint_work_p_problem"),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceProblemLink {self.work_id}/{self.problem_id}/{self.revision}"

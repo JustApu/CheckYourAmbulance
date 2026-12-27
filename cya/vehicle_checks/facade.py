@@ -13,6 +13,7 @@ from cya.deficiencies.transitions import (  # noqa: F401
     CLOSED_UNVERIFIABLE,
     CLOSED_VERIFIED,
 )
+from cya.routing.modules import VEHICLE_CHECKS, module_is_subscribed
 
 # Every service installs Ambulance checks. Only a scoped test install (cya.testing.scoped_settings,
 # issue #720) lacks it; Inventory's lookups below then find nothing.
@@ -256,6 +257,74 @@ def vehicle_latest_readings(organization_id, vehicle_ids):
     for vehicle_id, row in latest_readings(EngineHoursEntry, organization_id, ids).items():
         found[vehicle_id]["hours"] = LatestReading(row.value, "engine_hours", row.seq_at)
     return found
+
+
+def vehicle_readings_history(*args, **options):
+    from cya.odometer.history import readings_history
+
+    return readings_history(*args, **options)
+
+
+class VehicleProblem(NamedTuple):
+    pk: str
+    vehicle_id: str
+    summary: str
+    reported_at: object
+    status: str
+
+
+def vehicle_problems(organization_id, *, vehicle_id=None, problem_ids=None):
+    """A vehicle's open problems, or those with these ids, newest first (SPEC 19.0.0 MWK-7).
+
+    Every user of the agency may view its problems. An agency without Ambulance checks has none
+    to show, even those from when it had the module.
+    """
+    from cya.deficiencies.models import DeficiencyProjection
+    from cya.inspections.workflow_views import STATUS_LABELS
+
+    if not module_is_subscribed(VEHICLE_CHECKS):
+        return []
+    rows = DeficiencyProjection.objects.filter(organization_id=organization_id)
+    if problem_ids is None:
+        rows = rows.filter(deficiency__vehicle_id=vehicle_id, status__in=ACTIVE_STATUSES)
+    else:
+        rows = rows.filter(deficiency_id__in={str(value) for value in problem_ids})
+    return [
+        VehicleProblem(
+            str(row.deficiency_id),
+            str(row.deficiency.vehicle_id),
+            row.deficiency.summary,
+            row.deficiency.reported_at,
+            STATUS_LABELS.get(row.status, row.status),
+        )
+        for row in rows.select_related("deficiency").order_by(
+            "-deficiency__reported_at", "-deficiency_id"
+        )
+    ]
+
+
+def vehicle_current_readings(*args, **options):
+    from cya.odometer.maintenance import current_readings
+
+    return current_readings(*args, **options)
+
+
+def vehicle_plan_readings(*args, **options):
+    from cya.odometer.maintenance import plan_readings
+
+    return plan_readings(*args, **options)
+
+
+def vehicle_plan_invalidation(*args, **options):
+    from cya.odometer.maintenance import plan_invalidation
+
+    return plan_invalidation(*args, **options)
+
+
+def vehicle_plan_correction(*args, **options):
+    from cya.odometer.maintenance import plan_correction
+
+    return plan_correction(*args, **options)
 
 
 @_finds_nothing_uninstalled(dict)

@@ -271,6 +271,10 @@ class AuditIntegrityTests(TestCase):
     AFTER_BASELINE = {
         "A": {
             "maintenance_grant",  # issue #806: maintenance permission revisions
+            "maintenance_problem_link",  # issue #808
+            "maintenance_completion",  # issue #808
+            "maintenance_work_version",  # issue #808
+            "maintenance_work",  # issue #808
             "maintenance_rule_version",  # issue #807
             "maintenance_rule",  # issue #807
             "maintenance_template",  # issue #807
@@ -339,6 +343,7 @@ class AuditIntegrityTests(TestCase):
         # issue 147 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/147): administrator-set mandatory event/channel pairs
         # issue 14 (https://github.com/JustApu/CheckYourAmbulance/issues/14): administrator overrides of the default recipients
         "M": {
+            "maintenance_work_draft",  # issue #808: edited in place until posted (MWK-2)
             "custom_role",  # issue #579: current custom Inventory role identity
             "notification_policy",
             "notification_recipient_rule",
@@ -490,6 +495,10 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "paper_entry_kit_version",
                         "paper_entry_invalidation_event",
                         "maintenance_grant",
+                        "maintenance_problem_link",
+                        "maintenance_completion",
+                        "maintenance_work_version",
+                        "maintenance_work",
                         "maintenance_rule_version",
                         "maintenance_rule",
                         "maintenance_template",
@@ -629,6 +638,10 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "paper_entry_kit_version",
                     "paper_entry_invalidation_event",
                     "maintenance_grant",
+                    "maintenance_problem_link",
+                    "maintenance_completion",
+                    "maintenance_work_version",
+                    "maintenance_work",
                     "maintenance_rule_version",
                     "maintenance_rule",
                     "maintenance_template",

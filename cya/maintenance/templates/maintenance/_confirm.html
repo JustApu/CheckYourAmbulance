@@ -1,0 +1,1 @@
+{% for box in confirmations %}<p><label><input type="checkbox" name="confirm_{{ box.kind }}" value="{{ box.token }}"{% if box.checked %} checked{% endif %}> {{ box.label }}</label></p>{% endfor %}

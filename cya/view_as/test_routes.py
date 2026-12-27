@@ -11,6 +11,7 @@ import uuid
 from collections import Counter
 from contextlib import ExitStack
 from datetime import timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import urlencode, urlsplit
@@ -192,9 +193,10 @@ def _route_path(name, pattern, route_values=None):
     for key, value_key in INVENTORY_ROUTE_KWARGS.get(name, ()):
         kwargs[key] = route_values.get(value_key, kwargs[key])
     if name.startswith(("vehicle-maintenance", "equipment-maintenance")):
-        # Their rules and templates are not the checklists' (issue #807).
+        # Their rules, templates and records are not the other modules' (issues #807 and #808).
         module = name.split("-")[0]
-        for key in {"rule_id", "template_id"} & set(kwargs):
+        own = {"rule_id", "template_id", "work_id", "draft_id", "reading_id", "meter"}
+        for key in own & set(kwargs):
             kwargs[key] = route_values.get(f"{module}_maintenance_{key}", kwargs[key])
     path = reverse(name, kwargs=kwargs)
     query = dict(ROUTE_QUERY.get(name, {}))
@@ -525,8 +527,8 @@ class ReadableRouteViewAsTests(ScopeCase):
             )
 
     def _seed_maintenance_fixtures(self):
-        """One rule, and one template of each maintenance module (issue #807)."""
-        from cya.maintenance import rules
+        """One rule, posted work with a reading and a draft, and one template of each module."""
+        from cya.maintenance import rules, work
         from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE
 
         text = rules.RuleText(name="Synthetic service", time_amount=1, time_unit="years")
@@ -548,7 +550,19 @@ class ReadableRouteViewAsTests(ScopeCase):
             text=text,
             start=rules.Start(timezone.now().date()),
         )
+        vehicle_id = str(self.vehicles[0].pk)
+        done = {"kind": "REPAIR", "description": "Synthetic repair", "performed_by": "Synthetic"}
+        posted = run(
+            work.post_work,
+            vehicle_id=vehicle_id,
+            text=work.WorkText(**done, performed_at=timezone.now(), readings={"hours": Decimal(1)}),
+        )
+        draft = run(work.save_draft, vehicle_id=vehicle_id, text=work.WorkText(**done))
         return {
+            "vehicle_maintenance_work_id": posted["work_id"],
+            "vehicle_maintenance_draft_id": draft["draft_id"],
+            "vehicle_maintenance_reading_id": posted["entries"]["hours"],
+            "vehicle_maintenance_meter": "hours",
             "vehicle_maintenance_rule_id": rule["rules"][0]["rule_id"],
             "vehicle_maintenance_template_id": template(VEHICLE_MAINTENANCE),
             "equipment_maintenance_template_id": template(EQUIPMENT_MAINTENANCE),
