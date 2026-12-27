@@ -566,6 +566,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             original_sha256="0" * 64,
             content_hash="0" * 64,
             size_bytes=1,
+            invoice=False,
         )
         return {
             "vehicle_maintenance_work_id": posted["work_id"],
