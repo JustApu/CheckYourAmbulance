@@ -14,6 +14,7 @@ from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
 from cya.maintenance import assets
 from cya.maintenance.access import user_groups
+from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 from cya.shell import navigation
 from cya.shell.views import deny_section
@@ -122,6 +123,7 @@ def _revision(request):
 def _page(request, template, context, *, status=200):
     from cya.core.admin_pages import new_operation_id
 
+    groups = context.pop("groups", ())
     operation_ids = {
         name: new_operation_id()
         for name in ("update", "move", "retire", "restore", "add_to_inventory")
@@ -134,7 +136,10 @@ def _page(request, template, context, *, status=200):
             "saved": request.method == "GET" and request.GET.get("saved") == "1",
             "operation_id": new_operation_id(),
             "operation_ids": operation_ids,
-            "can_manage_equipment": "manage_equipment" in context.pop("groups", ()),
+            "can_manage_equipment": "manage_equipment" in groups,
+            "cya_module_nav": module_nav(
+                EQUIPMENT_MAINTENANCE, groups, "assets", top=template == "asset_list"
+            ),
             **context,
         },
         status=status,

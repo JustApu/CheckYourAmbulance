@@ -56,29 +56,31 @@ def _open(request, module, group="view"):
     return user, groups, None
 
 
-def _page(request, template, module, groups, context, *, status=200, current=""):
-    """Render with the module's own navigation: daily pages, then setup for those who may."""
-    pages = []
+def module_nav(module, groups, current="", *, top=False):
+    """The module's own navigation: daily pages, then setup for those who may."""
     if module == VEHICLE_MAINTENANCE:
         pages = [("", "What is due"), ("vehicles", "Vehicles"), ("work-list", "Work")]
     else:
-        pages = [("", "Overview")]
+        pages = [("", "Overview"), ("assets", "Assets")]
     if rules.GROUP in groups:
         pages.append(("setup", "Templates and warnings"))
-    nav = {
+    return {
         "label": MODULE_LABELS[module],
         "workspaces": [
             {
                 "label": label,
-                "url": _url(module, page),
+                "url": reverse("equipment-assets") if page == "assets" else _url(module, page),
                 "current": page == current,
-                "exact": page == current and context.get("top", False),
+                "exact": page == current and top,
             }
             for page, label in pages
         ],
     }
+
+
+def _page(request, template, module, groups, context, *, status=200, current=""):
     context = {
-        "cya_module_nav": nav,
+        "cya_module_nav": module_nav(module, groups, current, top=context.get("top", False)),
         "can_manage_rules": rules.GROUP in groups,
         "can_record_work": "record_work" in groups,
         "saved": request.method == "GET" and request.GET.get("saved") == "1",
@@ -166,7 +168,7 @@ def _latest(organization_id, vehicle_ids):
 @never_cache
 @require_GET
 def equipment_home(request):
-    """Equipment maintenance before it has assets (issue #811): what can be set up now."""
+    """Equipment maintenance before it has rules and work (issue #812): what is here now."""
     module = EQUIPMENT_MAINTENANCE
     user, groups, refused = _open(request, module)
     if refused:

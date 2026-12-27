@@ -2,12 +2,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
+from django.urls import reverse
 
 from cya.core.audit_commands import CommandRefused
 from cya.equipment_maintenance import asset_pages
 from cya.maintenance.tests.test_grants import GrantCase
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, test_agency_modules
+from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 
 class EquipmentAssetPageTests(GrantCase):
@@ -230,3 +232,31 @@ class EquipmentAssetPageTests(GrantCase):
                 self.assertContains(response, "Restore asset")
             else:
                 self.assertNotContains(response, "Restore asset")
+
+
+@override_settings(**real_collaborator_settings())
+class EquipmentAssetNavigationTests(GrantCase):
+    """The pages as a person meets them, from the module's first page on."""
+
+    def test_the_assets_are_reached_from_the_module_and_keep_its_menu(self):
+        harness = RoleHttpHarness(organization=self.org)
+        admin, reader = harness.sign_in("admin")[0], harness.sign_in("supervisor")[0]
+        assets_url, home = reverse("equipment-assets"), reverse("equipment-maintenance")
+        asset_id = asset_pages.assets.create_equipment_asset(
+            values={"asset_tag": "EQA-NAV", "name": "Synthetic stretcher"}, **self.context()
+        ).body["asset_id"]
+        for client in (admin, reader):
+            page = client.get(home)
+            self.assertContains(page, f'<li><a href="{assets_url}">Assets</a></li>', html=True)
+            self.assertContains(page, "Open equipment assets")
+            page = client.get(assets_url)
+            self.assertContains(page, f'<a href="{assets_url}" aria-current="page">Assets</a>')
+            self.assertContains(page, "Synthetic stretcher")
+            page = client.get(reverse("equipment-asset", args=[asset_id]))
+            self.assertContains(page, f'<a href="{assets_url}" aria-current="true">Assets</a>')
+        new = reverse("equipment-asset-new")
+        self.assertContains(
+            admin.get(new), f'<a href="{assets_url}" aria-current="true">Assets</a>'
+        )
+        self.assertEqual(reader.get(new).status_code, 403)
+        self.assertNotContains(reader.get(assets_url), new)
