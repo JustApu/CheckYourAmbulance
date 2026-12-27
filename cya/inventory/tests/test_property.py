@@ -2284,4 +2284,3 @@ class SharedAssetMigrationTests(PropertyCase):
                 "cya_asset_evt_vehicle_org_fk",
                 connection.introspection.get_constraints(cursor, "property_asset_event"),
             )
-

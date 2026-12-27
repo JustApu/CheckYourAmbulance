@@ -904,4 +904,3 @@ def property_detail(request, asset_id):
         },
         status=status or 200,
     )
-

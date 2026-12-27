@@ -1122,4 +1122,3 @@ def location_has_property(organization_id, location_id):
         rows.filter(home_location_id=location_id).exists()
         or rows.filter(location_id=location_id).exclude(status__in=CLOSED_STATUSES).exists()
     )
-

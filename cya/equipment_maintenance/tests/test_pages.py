@@ -243,4 +243,3 @@ class EquipmentAssetPageTests(GrantCase):
                 self.assertContains(response, "Restore asset")
             else:
                 self.assertNotContains(response, "Restore asset")
-

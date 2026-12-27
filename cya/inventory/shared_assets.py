@@ -765,4 +765,3 @@ def _change_equipment_status(*, asset_id, revision, status, reason, **context):
         {"asset_id": str(asset_id), "revision": revision, "reason": reason},
         build,
     )
-
