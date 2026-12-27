@@ -470,7 +470,7 @@ def work_list(request):
         "vehicles": list(fleet.values()),
         "drafts": [
             {"row": row, "vehicle": fleet[row.vehicle_id], "kind": kinds[row.kind]}
-            for row in drafts.order_by("-updated_at", "-pk")
+            for row in drafts.order_by("-recorded_at", "-pk")
         ],
         "page": page,
         "rows": [

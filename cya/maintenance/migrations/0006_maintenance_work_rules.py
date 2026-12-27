@@ -32,7 +32,7 @@ TABLES = {
         {
             "command_id": "command_receipt",
             "created_by_id": "user",
-            "updated_by_id": "user",
+            "actor_user_id": "user",
             "work_id": "maintenance_work",
         },
     ),
@@ -111,8 +111,8 @@ PROBLEM_COMMANDS = (
 def _draft_receipt(states):
     return _refuse(
         "NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id "
-        "AND r.organization_id=NEW.organization_id AND r.recorded_at=NEW.updated_at "
-        f"AND r.actor_user_id=NEW.updated_by_id AND r.service_identity IS NULL AND ({states}))",
+        "AND r.organization_id=NEW.organization_id AND r.recorded_at=NEW.recorded_at "
+        f"AND r.actor_user_id=NEW.actor_user_id AND r.service_identity IS NULL AND ({states}))",
         "maintenance receipt attribution mismatch",
     )
 
@@ -162,8 +162,8 @@ TRIGGERS = {
     "cya_maintenance_work_draft_bi": _insert(
         "maintenance_work_draft",
         _refuse(
-            "NEW.revision<>1 OR NEW.state<>'OPEN' OR NEW.created_at<>NEW.updated_at "
-            "OR NEW.created_by_id<>NEW.updated_by_id",
+            "NEW.revision<>1 OR NEW.state<>'OPEN' OR NEW.created_at<>NEW.recorded_at "
+            "OR NEW.created_by_id<>NEW.actor_user_id",
             "a maintenance draft starts open",
         )
         + _draft_receipt("r.command_type='MAINTENANCE_WORK_DRAFT_SAVE'"),

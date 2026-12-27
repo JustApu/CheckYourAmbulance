@@ -493,8 +493,8 @@ class MaintenanceWorkDraft(models.Model):
     command = models.ForeignKey(
         "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
     )
-    updated_by = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
-    updated_at = models.DateTimeField()
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    recorded_at = models.DateTimeField()
 
     class Meta:
         db_table = "maintenance_work_draft"
@@ -523,7 +523,7 @@ class MaintenanceWorkDraft(models.Model):
             ),
         ]
         indexes = [
-            models.Index(fields=["organization", "state", "updated_at"], name="maint_work_d_open"),
+            models.Index(fields=["organization", "state", "recorded_at"], name="maint_work_d_open"),
         ]
 
     def __str__(self):

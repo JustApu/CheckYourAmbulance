@@ -221,7 +221,7 @@ def _write_draft(draft_id, receipt, actor, **changes):
     for name, value in changes.items():
         setattr(draft, name, value)
     draft.revision += 1
-    draft.command, draft.updated_by, draft.updated_at = receipt, actor.user, receipt.recorded_at
+    draft.command, draft.actor_user, draft.recorded_at = receipt, actor.user, receipt.recorded_at
     draft.save()
 
 
@@ -262,8 +262,8 @@ def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, **con
                 created_by=current.user,
                 created_at=receipt.recorded_at,
                 command=receipt,
-                updated_by=current.user,
-                updated_at=receipt.recorded_at,
+                actor_user=current.user,
+                recorded_at=receipt.recorded_at,
                 **_draft_columns(text),
             )
 

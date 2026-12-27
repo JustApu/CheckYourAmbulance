@@ -91,7 +91,7 @@ class Migration(migrations.Migration):
                 ("hours", models.DecimalField(decimal_places=1, max_digits=10, null=True)),
                 ("rule_ids", models.JSONField(default=list)),
                 ("created_at", models.DateTimeField()),
-                ("updated_at", models.DateTimeField()),
+                ("recorded_at", models.DateTimeField()),
                 (
                     "command",
                     models.ForeignKey(
@@ -117,7 +117,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 (
-                    "updated_by",
+                    "actor_user",
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.PROTECT,
                         related_name="+",
@@ -323,7 +323,7 @@ class Migration(migrations.Migration):
         migrations.AddIndex(
             model_name="maintenanceworkdraft",
             index=models.Index(
-                fields=["organization", "state", "updated_at"], name="maint_work_d_open"
+                fields=["organization", "state", "recorded_at"], name="maint_work_d_open"
             ),
         ),
         migrations.AddConstraint(

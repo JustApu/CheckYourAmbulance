@@ -13,7 +13,7 @@
 {% if drafts %}
 <h2>Open work</h2>
 <p>These drafts are not posted yet, so they change nothing.</p>
-<ul class="home-list" aria-label="Open work">{% for item in drafts %}<li><a href="{% url 'vehicle-maintenance-draft' item.row.pk %}"><strong>{{ item.row.description|truncatechars:80|default:"No description yet" }}</strong></a> · {{ item.vehicle.display_name }}<br>{{ item.kind }}. Last saved {{ item.row.updated_at|station_time }}.</li>{% endfor %}</ul>
+<ul class="home-list" aria-label="Open work">{% for item in drafts %}<li><a href="{% url 'vehicle-maintenance-draft' item.row.pk %}"><strong>{{ item.row.description|truncatechars:80|default:"No description yet" }}</strong></a> · {{ item.vehicle.display_name }}<br>{{ item.kind }}. Last saved {{ item.row.recorded_at|station_time }}.</li>{% endfor %}</ul>
 {% endif %}
 <h2>Posted work</h2>
 {% if rows %}

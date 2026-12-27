@@ -4,7 +4,7 @@
 <p><a href="{% url 'vehicle-maintenance-vehicle' vehicle.pk %}">{{ vehicle.display_name }}</a></p>
 {% include "maintenance/_messages.html" %}
 {% if draft.state == "POSTED" %}<p>This draft was posted. <a href="{% url 'vehicle-maintenance-work' draft.work_id %}">Open the work record</a></p>
-{% elif draft.state == "CANCELLED" %}<p>This draft was cancelled {{ draft.updated_at|station_time }}. It changed nothing.</p>
+{% elif draft.state == "CANCELLED" %}<p>This draft was cancelled {{ draft.recorded_at|station_time }}. It changed nothing.</p>
 {% else %}<p>This work is not posted yet, so it changes nothing.</p>{% endif %}
 <dl>
   <dt>Kind of work</dt><dd>{{ kind }}</dd>
