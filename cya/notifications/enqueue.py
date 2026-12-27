@@ -87,7 +87,11 @@ def digest_due(instant, zone, frequency):
 
 
 def fixed_daily_due(instant, zone):
-    """The current agency day's 07:00 boundary for an event whose cadence is fixed daily."""
+    """The current agency day's 07:00 boundary for a fixed-daily event.
+
+    When a run records an event after 07:00, that boundary is already past and the next digest
+    worker pass sends it. The daily maintenance run writes all of that day's events together.
+    """
     local = instant.astimezone(zone)
     return datetime.combine(local.date(), DIGEST_HOUR, tzinfo=zone)
 

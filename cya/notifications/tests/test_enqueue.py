@@ -1,6 +1,7 @@
 """Enqueue: atomic with the causing command, de-duplicated, mandatory over optional."""
 
 from unittest import mock
+from datetime import UTC, datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -111,6 +112,25 @@ class EnqueueTests(NotificationCase):
             rows[0].recorded_at.astimezone(ZoneInfo(self.org.station_zone)).date(),
         )
         self.assertEqual(self.outbox(source_event_id=source).count(), 1)
+
+    def test_fixed_daily_event_after_seven_is_due_on_the_next_digest_pass(self):
+        event = "maintenance.vehicle_rule_due"
+        zone = ZoneInfo(self.org.station_zone)
+        after_seven = datetime(2026, 12, 27, 15, 0, tzinfo=UTC)
+        with (
+            test_agency_modules({VEHICLE_MAINTENANCE}),
+            mock.patch("cya.core.audit_commands.timezone.now", return_value=after_seven),
+        ):
+            _source, rows = self.emit(
+                event_type=event,
+                channels=("EMAIL",),
+                user_ids=[str(self.crew.pk)],
+            )
+        local = rows[0].recorded_at.astimezone(zone)
+        due = rows[0].digest_due_at.astimezone(zone)
+        self.assertGreater(local.hour, 7)
+        self.assertLess(due, local)
+        self.assertEqual((due.date(), due.hour), (local.date(), 7))
 
     def test_email_only_event_rejects_an_in_app_outbox_row(self):
         with (

@@ -59,7 +59,12 @@ def _open(request, module, group="view"):
 def module_nav(module, groups, current="", *, top=False):
     """The module's own navigation: daily pages, then setup for those who may."""
     if module == VEHICLE_MAINTENANCE:
-        pages = [("", "What is due"), ("vehicles", "Vehicles"), ("work-list", "Work")]
+        pages = [
+            ("", "What is due"),
+            ("vehicles", "Vehicles"),
+            ("work-list", "Work"),
+            ("reports", "Reports"),
+        ]
     else:
         pages = [("", "Overview"), ("assets", "Assets")]
     pages.append(("vendors", "Vendors"))
