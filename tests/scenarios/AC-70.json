@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "AC-70",
+  "criterion": "AC-70",
+  "requirements": [
+    "PNT-1",
+    "PNT-2",
+    "PNT-3",
+    "PNT-4",
+    "PLK-1",
+    "PLK-2",
+    "PLK-3"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "users with different scopes and with and without amounts",
+    "an order linked to a work record on a vehicle",
+    "open and closed orders under an archive rule"
+  ],
+  "when": [
+    "each user opens the dashboard, reports, exports and notifications",
+    "work and purchase totals are read",
+    "the maintenance module is ended and subscribed again",
+    "the archive rule runs"
+  ],
+  "then": [
+    "every surface keeps to the reader's lines and amounts, and emails hold no amount",
+    "each event arrives once",
+    "linked costs are not added together and no rule is completed",
+    "the link stays by name and opens again",
+    "only closed orders are archived and they remain searchable"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for proposed SPEC amendment 20.0.0 (issue #621). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}
