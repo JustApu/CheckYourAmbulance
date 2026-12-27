@@ -8,28 +8,6 @@ import cya.accounts.fields
 import cya.inventory.models
 
 
-def _asset_pair_foreign_keys():
-    """Return the original composite asset keys from the owning rules migration."""
-    rules = import_module("cya.inventory.migrations.0002_database_rules_reset")
-    names = {
-        "cya_property_asset_item_org_fk",
-        "cya_property_asset_home_org_fk",
-        "cya_property_asset_evt_home_org_fk",
-    }
-    matches = [entry for entry in rules.FOREIGN_KEYS if entry[1] in names]
-    if {name for _table, name, _sql in matches} != names:
-        raise RuntimeError("Unexpected property-asset composite foreign keys")
-    return matches
-
-
-_ASSET_PAIR_FOREIGN_KEYS = _asset_pair_foreign_keys()
-_DROP_ASSET_PAIR_FOREIGN_KEYS = [
-    f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`"
-    for table, name, _sql in _ASSET_PAIR_FOREIGN_KEYS
-]
-_ADD_ASSET_PAIR_FOREIGN_KEYS = [sql for _table, _name, sql in _ASSET_PAIR_FOREIGN_KEYS]
-
-
 def _asset_triggers():
     """Adapt the installed asset guards to the shared identity and place columns."""
     old = import_module("cya.inventory.migrations.0002_database_rules_reset").TRIGGERS
@@ -380,46 +358,71 @@ class Migration(migrations.Migration):
     dependencies = [("cya_inventory", "0014_issuance_entitlement_rules")]
 
     operations = [
-        # The inventory migration owns these composite organization-scoped keys, so Django's
-        # AlterField operations cannot drop them when making the referenced columns nullable.
-        # The paired operations also give reverse migration a safe drop/restore sequence.
-        migrations.RunSQL(
-            sql=_DROP_ASSET_PAIR_FOREIGN_KEYS,
-            reverse_sql=_ADD_ASSET_PAIR_FOREIGN_KEYS,
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    sql="ALTER TABLE `property_asset` MODIFY `item_id` "
+                    "CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL",
+                    reverse_sql="ALTER TABLE `property_asset` MODIFY `item_id` "
+                    "CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+                )
+            ],
+            state_operations=[
+                migrations.AlterField(
+                    model_name="propertyasset",
+                    name="item",
+                    field=models.ForeignKey(
+                        null=True,
+                        on_delete=models.PROTECT,
+                        related_name="assets",
+                        to="cya_inventory.catalogitem",
+                    ),
+                )
+            ],
         ),
-        migrations.AlterField(
-            model_name="propertyasset",
-            name="item",
-            field=models.ForeignKey(
-                null=True,
-                on_delete=models.PROTECT,
-                related_name="assets",
-                to="cya_inventory.catalogitem",
-            ),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    sql="ALTER TABLE `property_asset` MODIFY `home_location_id` "
+                    "CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL",
+                    reverse_sql="ALTER TABLE `property_asset` MODIFY `home_location_id` "
+                    "CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+                )
+            ],
+            state_operations=[
+                migrations.AlterField(
+                    model_name="propertyasset",
+                    name="home_location",
+                    field=models.ForeignKey(
+                        null=True,
+                        on_delete=models.PROTECT,
+                        related_name="+",
+                        to="cya_inventory.storagelocation",
+                    ),
+                )
+            ],
         ),
-        migrations.AlterField(
-            model_name="propertyasset",
-            name="home_location",
-            field=models.ForeignKey(
-                null=True,
-                on_delete=models.PROTECT,
-                related_name="+",
-                to="cya_inventory.storagelocation",
-            ),
-        ),
-        migrations.AlterField(
-            model_name="propertyassetevent",
-            name="home_location",
-            field=models.ForeignKey(
-                null=True,
-                on_delete=models.PROTECT,
-                related_name="+",
-                to="cya_inventory.storagelocation",
-            ),
-        ),
-        migrations.RunSQL(
-            sql=_ADD_ASSET_PAIR_FOREIGN_KEYS,
-            reverse_sql=_DROP_ASSET_PAIR_FOREIGN_KEYS,
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    sql="ALTER TABLE `property_asset_event` MODIFY `home_location_id` "
+                    "CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL",
+                    reverse_sql="ALTER TABLE `property_asset_event` MODIFY `home_location_id` "
+                    "CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL",
+                )
+            ],
+            state_operations=[
+                migrations.AlterField(
+                    model_name="propertyassetevent",
+                    name="home_location",
+                    field=models.ForeignKey(
+                        null=True,
+                        on_delete=models.PROTECT,
+                        related_name="+",
+                        to="cya_inventory.storagelocation",
+                    ),
+                )
+            ],
         ),
         migrations.AddField(
             model_name="propertyasset",

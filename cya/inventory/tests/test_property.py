@@ -1549,6 +1549,27 @@ class SharedAssetMigrationTests(PropertyCase):
             ):
                 self.assertIn(required, event_body)
 
+    def test_shared_asset_identity_columns_remain_nullable_ascii_bin(self):
+        expected = {
+            ("property_asset", "item_id"),
+            ("property_asset", "home_location_id"),
+            ("property_asset_event", "home_location_id"),
+        }
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT TABLE_NAME, COLUMN_NAME, IS_NULLABLE, COLLATION_NAME "
+                "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() "
+                "AND (TABLE_NAME, COLUMN_NAME) IN "
+                "(('property_asset','item_id'), ('property_asset','home_location_id'), "
+                "('property_asset_event','home_location_id'))"
+            )
+            actual = {
+                (table, column): (nullable, collation)
+                for table, column, nullable, collation in cursor.fetchall()
+            }
+        self.assertEqual(set(actual), expected)
+        self.assertEqual(set(actual.values()), {("YES", "ascii_bin")})
+
     def test_module_link_migration_replaces_each_vehicle_guard_and_adds_both_keys(self):
         from importlib import import_module
 
