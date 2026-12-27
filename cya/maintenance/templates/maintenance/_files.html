@@ -8,7 +8,7 @@
   <form method="post" action="{% url 'vehicle-maintenance-file-change' file.id %}">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ file.operation_ids.mark }}"><input type="hidden" name="do" value="{% if file.state.invoice %}not-invoice{% else %}invoice{% endif %}"><button type="submit" class="button" aria-label="{% if file.state.invoice %}{{ file.name }} is not an invoice{% else %}Mark {{ file.name }} as an invoice{% endif %}">{% if file.state.invoice %}Not an invoice{% else %}Mark as an invoice{% endif %}</button></form>
   {% endif %}
   {% if file.may_remove %}
-  <details><summary aria-label="Remove {{ file.name }}">Remove</summary>
+  <details><summary class="inventory-disclosure-summary" aria-label="Remove {{ file.name }}">Remove</summary>
     <form method="post" class="admin-form" action="{% url 'vehicle-maintenance-file-change' file.id %}">
       {% csrf_token %}
       <input type="hidden" name="operation_id" value="{{ file.operation_ids.remove }}">
@@ -39,11 +39,11 @@
 </form>
 {% elif files.full %}<p>This work has {{ files.max }} files, the most it can. Remove one to add another.</p>{% endif %}
 {% if files.removed %}
-<details><summary>Removed files ({{ files.removed|length }})</summary>
+<details><summary class="inventory-disclosure-summary">Removed files ({{ files.removed|length }})</summary>
 <p>A removed file can no longer be opened. The record keeps who removed it and why.</p>
 <ul class="home-list" aria-label="Removed files">
   {% for file in files.removed %}<li>{{ file.name }}, added by {{ file.who }}, removed {{ file.state.removed.recorded_at|station_time }} by {{ file.removed_by }}: {{ file.state.removed.reason }}{% if file.state.purged %}. Deleted for good {{ file.state.purged.recorded_at|station_time }} by {{ file.purged_by }}: {{ file.state.purged.reason }}{% elif file.may_purge %}
-  <details><summary aria-label="Purge {{ file.name }}">Purge</summary>
+  <details><summary class="inventory-disclosure-summary" aria-label="Purge {{ file.name }}">Purge</summary>
     <form method="post" class="admin-form" action="{% url 'vehicle-maintenance-file-change' file.id %}">
       {% csrf_token %}
       <input type="hidden" name="operation_id" value="{{ file.operation_ids.purge }}">
