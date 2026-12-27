@@ -1783,14 +1783,18 @@
       "setup": [
         "approval_rules_with_levels",
         "requests_by_value",
-        "named_person_without_grant"
+        "named_person_without_grant",
+        "agencies_by_approval_setting"
       ],
       "actions": [
         "decide_own_and_other_request",
         "decide_stale_revision",
         "change_after_approval",
         "order_same_quantity_twice",
-        "decide_level_concurrently"
+        "decide_level_concurrently",
+        "submit_around_threshold",
+        "split_purchase_under_threshold",
+        "change_approval_setting_while_waiting"
       ],
       "assert": [
         "own_request_not_approved",
@@ -1799,7 +1803,11 @@
         "stale_decision_refused",
         "material_change_reapproved",
         "approval_orders_nothing",
-        "quantity_ordered_once"
+        "quantity_ordered_once",
+        "no_approval_needed_recorded",
+        "threshold_measures_whole_total",
+        "possible_split_warned_not_blocked",
+        "setting_change_clears_nothing_by_itself"
       ],
       "requirements": [
         "PRQ-1",
@@ -1814,7 +1822,10 @@
         "PAP-6",
         "PAP-7",
         "PAP-8",
-        "PAP-9"
+        "PAP-9",
+        "PAP-10",
+        "PAP-11",
+        "PAP-12"
       ]
     },
     "AC-67": {
@@ -1831,7 +1842,7 @@
         "send_during_read_only_access"
       ],
       "assert": [
-        "only_approved_revision_placed",
+        "only_cleared_revision_placed",
         "one_email_per_operation",
         "sent_document_unchanged_and_clean",
         "supplier_told_revision_shown",

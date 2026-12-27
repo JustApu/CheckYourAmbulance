@@ -40,7 +40,7 @@
     "the outstanding quantity is derived and ends when closed short",
     "stock rises once, only by a receipt, with lot and expiry, or waits for a stock manager",
     "services and free text never enter stock and damaged goods are not usable",
-    "amounts are withheld from a user who may only receive, if that group exists (OQ-116)",
+    "amounts are withheld from a user who may only receive",
     "voiding changes no stock and the two kinds of discrepancy stay apart",
     "earlier deliveries add no stock later"
   ],

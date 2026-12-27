@@ -15,27 +15,38 @@
     "PAP-6",
     "PAP-7",
     "PAP-8",
-    "PAP-9"
+    "PAP-9",
+    "PAP-10",
+    "PAP-11",
+    "PAP-12"
   ],
   "fixture": "../fixtures/base.json",
   "synthetic": true,
   "given": [
     "the starting rule and a rule for a second level",
     "requests of 400.00, 600.00 and an unknown price",
-    "a named person without approve"
+    "a named person without approve",
+    "agencies with approval on, above 500.00, and off"
   ],
   "when": [
     "the requester and another person decide",
     "a revision changes while it is being decided",
     "an approved purchase changes supplier, then quantity",
-    "two buyers order the same request, and two approvers decide at once"
+    "two buyers order the same request, and two approvers decide at once",
+    "requests and orders just below, at and above the amount, and with an unknown price, are submitted and later raised",
+    "two orders under the amount go to one supplier in a week",
+    "approval is turned off and on while purchases wait and others are cleared"
   ],
   "then": [
     "one's own request is not approved, and another's decision counts",
     "levels are needed in order, with an unknown price treated as above the limit",
     "the stale decision is refused",
     "only the material change needs approval again",
-    "each quantity is ordered once, each level is decided once, and approval orders nothing"
+    "each quantity is ordered once, each level is decided once, and approval orders nothing",
+    "below the amount or with approval off nothing waits, the record says that no approval was needed, and a person still places the order",
+    "at the amount, with an unknown price, or once raised to it, approval is needed",
+    "the possible split is warned about and reported, not blocked",
+    "changing the setting clears nothing by itself and leaves cleared purchases cleared"
   ],
   "status": "contract",
   "notes": "Language-neutral contract for proposed SPEC amendment 20.0.0 (issue #621). The scenario is not yet bound to application commands.",
