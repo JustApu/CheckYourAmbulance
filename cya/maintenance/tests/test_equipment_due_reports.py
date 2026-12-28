@@ -52,9 +52,7 @@ class EquipmentDueReportTests(WorkCase):
             callable(registered_hooks("NOTIFICATION_VISIBILITY")[EQUIPMENT_MAINTENANCE])
         )
         self.assertTrue(
-            callable(
-                registered_hooks("NOTIFICATION_VISIBILITY_BATCH")[EQUIPMENT_MAINTENANCE]
-            )
+            callable(registered_hooks("NOTIFICATION_VISIBILITY_BATCH")[EQUIPMENT_MAINTENANCE])
         )
         self.assertTrue(
             callable(registered_hooks("HOME_PANELS")["equipment_maintenance_attention"])
@@ -103,9 +101,7 @@ class EquipmentDueReportTests(WorkCase):
         self.assertEqual(row.payload["rule_name"], "Annual equipment service")
         self.assertIn(str(self.rule_id), row.deep_link)
         self.assertTrue(alerts.still_visible(row, self.admin))
-        self.assertFalse(
-            MaintenanceAlertEvent.objects.filter(module=VEHICLE_MAINTENANCE).exists()
-        )
+        self.assertFalse(MaintenanceAlertEvent.objects.filter(module=VEHICLE_MAINTENANCE).exists())
 
     def test_vehicle_and_equipment_alert_cycles_are_independent(self):
         now = datetime(2026, 12, 15, 12, tzinfo=UTC)
@@ -132,9 +128,7 @@ class EquipmentDueReportTests(WorkCase):
 
         self.assertEqual((report.baselined, report.transitions, report.notifications), (1, 0, 0))
         self.assertEqual(event.outcome, "BASELINE")
-        self.assertFalse(
-            NotificationOutbox.objects.filter(source_event_id=str(event.pk)).exists()
-        )
+        self.assertFalse(NotificationOutbox.objects.filter(source_event_id=str(event.pk)).exists())
 
     def test_alert_database_rules_reject_mixed_module_and_subject_pairs(self):
         now = datetime(2026, 12, 15, 12, tzinfo=UTC)
@@ -298,9 +292,7 @@ class EquipmentDueReportTests(WorkCase):
             ),
             **self.context(self.admin),
         )
-        result = reports.run_report(
-            self.admin, ASSET_SCOPE, "costs", {"asset": self.asset_id}
-        )
+        result = reports.run_report(self.admin, ASSET_SCOPE, "costs", {"asset": self.asset_id})
         self.assertEqual(result.columns[0], ("asset", "Asset"))
         self.assertEqual(result.total, 1)
         self.assertEqual(result.rows[0]["total"], Decimal("7.25"))

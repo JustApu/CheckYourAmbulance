@@ -25,7 +25,6 @@ from cya.maintenance.costs import GROUP as COSTS_GROUP
 from cya.maintenance.due_list import current_versions, due_items, rule_items
 from cya.maintenance.models import MaintenanceWorkVersion
 from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE, SubjectScope
-from cya.maintenance.vehicles import vehicles
 from cya.routing.modules import module_is_subscribed
 from cya.shell.templatetags.station_time import station_strftime
 
@@ -104,8 +103,7 @@ def columns_for(scope, kind):
     label = subject_label(scope)
     field = scope.kind
     columns = tuple(
-        (field, label) if key == "vehicle" else (key, heading)
-        for key, heading in _COLUMNS[kind]
+        (field, label) if key == "vehicle" else (key, heading) for key, heading in _COLUMNS[kind]
     )
     if scope == ASSET_SCOPE and kind == "due":
         columns += (("place", "Place"),)
@@ -242,10 +240,7 @@ def _current_work(organization_id):
 
 
 def _subject_names(scope, organization_id, wanted=None):
-    return {
-        str(row.pk): row.display_name
-        for row in scope.subjects(organization_id, wanted)
-    }
+    return {str(row.pk): row.display_name for row in scope.subjects(organization_id, wanted)}
 
 
 def _due_rows(user, scope, filters):

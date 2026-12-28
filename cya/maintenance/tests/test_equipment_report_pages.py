@@ -11,8 +11,12 @@ from cya.maintenance import assets, work
 from cya.maintenance.subjects import ASSET_SCOPE
 from cya.maintenance.tests.test_work_pages import WorkPageCase
 from cya.maintenance.work import WorkText
-from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, VEHICLE_MAINTENANCE
-from cya.routing.modules import test_agency_modules
+from cya.routing.modules import (
+    EQUIPMENT_MAINTENANCE,
+    INVENTORY,
+    VEHICLE_MAINTENANCE,
+    test_agency_modules,
+)
 from cya.testing.role_http import real_collaborator_settings
 
 
