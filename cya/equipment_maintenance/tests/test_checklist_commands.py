@@ -855,12 +855,8 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
             f'name="source_version_id" value="{source_version_id}"',
             status_code=409,
         )
-        self.assertContains(
-            first_refusal, 'name="expected_revision" value="0"', status_code=409
-        )
-        self.assertContains(
-            first_refusal, 'name="expected_draft_id" value=""', status_code=409
-        )
+        self.assertContains(first_refusal, 'name="expected_revision" value="0"', status_code=409)
+        self.assertContains(first_refusal, 'name="expected_draft_id" value=""', status_code=409)
         self.assertContains(first_refusal, "Reload the latest draft", status_code=409)
         self.assertFalse(EquipmentChecklistDraft.objects.filter(asset_id=self.asset_id).exists())
 
@@ -876,9 +872,7 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
             f'name="source_version_id" value="{source_version_id}"',
             status_code=409,
         )
-        self.assertContains(
-            second_refusal, 'name="expected_revision" value="0"', status_code=409
-        )
+        self.assertContains(second_refusal, 'name="expected_revision" value="0"', status_code=409)
         self.assertFalse(EquipmentChecklistDraft.objects.filter(asset_id=self.asset_id).exists())
 
     def test_stale_publish_parse_error_preserves_revision_and_reload(self):

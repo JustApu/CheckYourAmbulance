@@ -245,9 +245,7 @@ def _page(
         "draft_checklist_id": draft_checklist_id or "",
         "active_checklist_id": active_checklist_id or "",
         "source_version_id": (
-            posted_source_version_id
-            if posted_source_version_id is not None
-            else source_version_id
+            posted_source_version_id if posted_source_version_id is not None else source_version_id
         ),
         "expected_revision": expected_revision,
         "expected_draft_id": expected_draft_id,
