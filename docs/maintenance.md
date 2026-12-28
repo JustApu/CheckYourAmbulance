@@ -245,7 +245,8 @@ checks and problems of assets (SPEC 22.0.0 §11.12). Agencies see nothing of it 
 - **Gate.** `check_gate.py` holds one switch, closed until issue #845. While it is closed the groups
   *check equipment* and *manage checks* do not exist: nobody has them, the permissions page does not
   offer them, a new subscriber is not given them, and they do not count for "someone keeps every
-  permission" (MAZ-3). A page of equipment checks uses `equipment_checks_page` and answers 404. A job,
+  permission" (MAZ-3). The settings that both kinds of check share (EQC-17) also stay closed for an
+  agency with only Equipment maintenance. A page of equipment checks uses `equipment_checks_page` and answers 404. A job,
   list or email asks `equipment_checks_open`. Tests open it with
   `cya.testing.equipment_checks.open_equipment_checks`.
 - **Groups.** *Manage checks* includes *check equipment*. Neither brings view, as every other group

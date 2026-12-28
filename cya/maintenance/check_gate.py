@@ -10,6 +10,9 @@ copy its answer.
 - A page or a posted form is wrapped in ``equipment_checks_page`` and answers 404.
 - A job, a list, a report or an email asks ``equipment_checks_open`` and leaves equipment checks
   out.
+- The settings that both kinds of check share (``CHECK_SETTINGS`` in ``cya.routing.modules``) stay
+  closed for an agency with only Equipment maintenance; ``cya.maintenance.apps`` registers this
+  switch for them.
 
 Tests open it with ``cya.testing.equipment_checks.open_equipment_checks``.
 """

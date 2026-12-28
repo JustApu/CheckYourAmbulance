@@ -32,7 +32,14 @@ from cya.maintenance.check_policy import (
 from cya.maintenance.grants import set_role_groups
 from cya.maintenance.models import MaintenanceGrant
 from cya.maintenance.tests.test_grants import BOTH, GrantCase
-from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE, test_agency_modules
+from cya.routing.modules import (
+    CHECK_SETTINGS,
+    EQUIPMENT_MAINTENANCE,
+    VEHICLE_CHECKS,
+    VEHICLE_MAINTENANCE,
+    has_module,
+    test_agency_modules,
+)
 from cya.testing.equipment_checks import open_equipment_checks
 
 CHECKS = {"check_equipment", "manage_checks"}
@@ -121,6 +128,17 @@ class PolicyTests(SimpleTestCase):
         for action in ("enter_own_paper_record", "", None):
             with self.subTest(action=action), self.assertRaises(ValueError):
                 access.may(action)
+
+
+class SharedSettingsGateTests(SimpleTestCase):
+    def test_the_shared_check_settings_follow_this_gate(self):
+        """EQC-17, §2.1d: the real switch, as ``cya.maintenance.apps`` registers it."""
+        for is_open in (False, True):
+            with self.subTest(is_open=is_open), open_equipment_checks(is_open):
+                self.assertIs(has_module({EQUIPMENT_MAINTENANCE}, CHECK_SETTINGS), is_open)
+                self.assertTrue(has_module({VEHICLE_CHECKS}, CHECK_SETTINGS))
+                self.assertTrue(has_module({VEHICLE_CHECKS, EQUIPMENT_MAINTENANCE}, CHECK_SETTINGS))
+                self.assertFalse(has_module({VEHICLE_MAINTENANCE}, CHECK_SETTINGS))
 
 
 class ClosedGateTests(GrantCase):

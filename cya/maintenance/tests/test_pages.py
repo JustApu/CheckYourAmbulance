@@ -5,6 +5,7 @@ import uuid
 from itertools import combinations
 
 from django.test import override_settings
+from django.urls import reverse
 
 from cya.authorization.custom_roles import assign_custom_role
 from cya.core.models import AuditEvent
@@ -131,6 +132,17 @@ class MaintenancePageTests(GrantCase):
             self.assertContains(
                 client.post(ACCESS, again), "The form was not valid", status_code=400
             )
+
+    def test_the_shared_check_settings_open_with_equipment_checks(self):
+        """EQC-17, §2.1d: with only Equipment maintenance, for an Administrator and nobody else."""
+        url = reverse("deficiency-configuration")
+        only = {EQUIPMENT_MAINTENANCE}
+        with test_agency_modules(only), test_agency_modules(only, agency_id=str(self.org.pk)):
+            admin, supervisor = self.client_for("admin"), self.client_for("supervisor")
+            self.assertEqual(admin.get(url).status_code, 404)
+            with open_equipment_checks():
+                self.assertEqual(admin.get(url).status_code, 200)
+                self.assertEqual(supervisor.get(url).status_code, 403)
 
     def test_check_equipment_alone_opens_no_maintenance_page(self):
         """MAZ-1, MAZ-5: no rule, work, file or service vendor, and no link that is refused."""
