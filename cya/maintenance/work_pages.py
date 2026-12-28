@@ -31,6 +31,7 @@ from cya.maintenance.rule_pages import (
     _save,
     _subject,
     _url,
+    about_subject,
     subject_items,
 )
 from cya.maintenance.rules import UNSET_NAME, version_names
@@ -217,6 +218,7 @@ def _submit(request, user, scope, subject, *, draft=None):
 
 @never_cache
 @METHODS
+@about_subject
 def new_work(request, module, subject_id):
     scope = scope_for_module(module)
     user, groups, refused = _open(request, module, RECORD)
