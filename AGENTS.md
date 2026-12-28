@@ -64,14 +64,14 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/docs/coordination.md](docs/coordination.md) | `949323365631998641aaeaa06d09b04c84e4ee4f` | Normative |
 | [/docs/review.md](docs/review.md) | `4a0964ec9c600b5730e8b752ed97cc63f3ad8c98` | Normative |
 | [/docs/engineering-standards.md](docs/engineering-standards.md) | `d1925678721544be0e2adc20ef589b34da329c35` | Normative |
-| [/docs/ci-routing.md](docs/ci-routing.md) | `a7f03cbbe985fb8b94d6d44d2948845f8fc2ffcf` | Non-normative |
-| [/docs/modules.md](docs/modules.md) | `071f7c202bbae46f709147d1390d6fb280b2efbf` | Non-normative |
+| [/docs/ci-routing.md](docs/ci-routing.md) | `de84926f9c5e6b2d796c909542fb258b2fbba28f` | Non-normative |
+| [/docs/modules.md](docs/modules.md) | `0a91ce72083d408b69bfffaa11b3d76ce06013e6` | Non-normative |
 | [/docs/inventory-reports.md](docs/inventory-reports.md) | `4629bfacbbd86ee31fd5428e31a7259f77adcc85` | Non-normative |
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
-| [/CONTRIBUTING.md](CONTRIBUTING.md) | `0124230d31c88e6ddf88a5de4b5a8c985d38962b` | Non-normative |
+| [/CONTRIBUTING.md](CONTRIBUTING.md) | `c7c3328619661d53ae0db131c9a610bcc5811a31` | Non-normative |
 | [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `a08956d422652142b3bde52fdbb6e7df978875c4` | Non-normative |
 | [/docs/routing-concurrency.md](docs/routing-concurrency.md) | `3df247a2c58db972c974980ba78a3bb719494abf` | Non-normative |
-| [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `e93f25e0dd0d6bbd39543d5e6d91714bd6082fdc` | Non-normative |
+| [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `63111c043b55a1562cd29a32df58a9b291f50723` | Non-normative |
 | [/docs/production-release-plan.md](docs/production-release-plan.md) | `ad9ef60a8989523733a6f3c69057729fc2b6cc5a` | Non-normative |
 
 ## Model and reasoning efficiency

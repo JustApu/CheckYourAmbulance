@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
 """Print the host checks a change needs: advisory, offline, and never run by CI (issue #725).
 
-Reads changed paths (both names of a rename) one per line on standard input, the way
-tools/ci_lanes.py does, and prints a checklist for an operator or agent to run on a test host.
+Before a merge, a test host runs only what CI does not (issue #823, owner decision 2026-12-27).
+CI runs the test suites, the module-alone runs, the static checks and the equivalence check on the
+pull request's head, so this plan never repeats them.
+
+Reads changed paths (both names of a rename) one per line on standard input and prints a checklist for an operator or agent to run on a test host.
 Nothing here connects to a host or changes one; no CI job calls it.
 
-- A change inside one module's paths, or in several, needs that module's checks only: the Django
-  checks, the migration check, a per-app migration round trip for changed migrations, the audit
-  verification when a registry or a migration changed, and a serial run of the module's declared
-  ``host_checks.serial`` labels (its lane labels when it declares none). Another module's apps and
-  labels are listed only when that module declares it uses the changed provider.
-- Core, shared, tooling, full-suite and unowned paths, deployment files, requirements, settings,
-  a module manifest, an invalid module contract, a list that may be incomplete, and ``--release``
-  need the full host validation.
-- Documentation and repository metadata need no host check.
+- A changed migration, code that a migration imports, the migrate command or a dependency needs
+  the migration round trips and the audit verification after them.
+- A module registry, the code that collects the registries, the audit enforcement tool or the
+  schema inspector needs the audit verification.
+- A changed deployment file needs a trial on a throwaway host before the release that ships it.
+- Anything else needs no host check before a merge.
+- A list that the caller does not call complete needs every step above.
+- ``--release`` prints the full host validation, whatever changed.
 
-Usage: tools/host_check_plan.py [--release] [--changed-files N | --complete] [--query-failed]
-       < paths
+Usage: git diff --no-renames --name-only origin/main...HEAD | tools/host_check_plan.py --complete
+       tools/host_check_plan.py --release
 
-Without a trustworthy count (--changed-files, or --complete for a local `git diff --name-only`) the
-plan is the full host validation, as the classifier fails closed for a list that may be truncated.
+Nothing in a list shows what is missing from it, not even a file count, because a rename has two
+names. So --complete is the caller's statement that the list holds the whole change.
 """
 
 import argparse
@@ -32,153 +34,90 @@ else:  # Executed directly as ``python tools/host_check_plan.py``.
     import ci_lanes
 
 MANAGE = "local/venv/bin/python manage.py"
-FULL_REFERENCE = "docs/deployment-runbook.md"
-INSTALL_GRAPH_TEST = "cya.tests.test_module_installation_contract"
-REGISTRY_PATH = re.compile(r"^cya/[A-Za-z_][A-Za-z0-9_]*/registry\.py$")
+RUNBOOK = "docs/deployment-runbook.md"
+MIGRATION_RUNNER = re.compile(
+    r"^(?:cya/routing/migration_reset\.py|cya/routing/management/commands/migrate\.py"
+    r"|cya/routing/management/commands/migrate_agencies\.py|cya/core/db\.py|requirements/.+)$"
+)
+AUDIT_PATH = re.compile(
+    r"^(?:cya/[A-Za-z_][A-Za-z0-9_]*/registry\.py|cya/routing/registries\.py"
+    r"|cya/core/audit_schema\.py|tools/audit_enforcement\.py)$"
+)
+DEPLOYMENT_PATH = re.compile(r"^deploy/.+")
 
 
 def _step(step_id, text, command=None):
     return {"id": step_id, "text": text, "command": command}
 
 
-def _full_plan(reason):
-    return {
-        "scope": "full",
-        "modules": (),
-        "reason": reason,
-        "steps": (
-            _step(
-                "full-validation",
-                "Run the full host validation: every module's checks, the whole suite, every "
-                f"migration round trip and the audit verification (see {FULL_REFERENCE}).",
-                f"{MANAGE} test cya --noinput",
-            ),
-        ),
-    }
+ROUND_TRIPS = _step(
+    "round-trips",
+    "Migration round trips on synthetic databases: take every app to zero and forward again, and "
+    "compare the schema digest with a fresh database. Reverse each changed migration with rows in "
+    "the tables it changes.",
+    f"{MANAGE} migrate <app> <previous migration>; {MANAGE} migrate <app>",
+)
+AUDIT = _step(
+    "audit",
+    "Audit verification, after any round trip.",
+    f"{MANAGE} verify_audit_schema; {MANAGE} verify_audit_runtime",
+)
+DEPLOYMENT = _step(
+    "deployment",
+    "Try the changed deployment files on a throwaway host before the release that ships them "
+    f"(see {RUNBOOK}). The merge need not wait for it.",
+)
 
 
-def _none_plan(reason):
-    return {"scope": "none", "modules": (), "reason": reason, "steps": ()}
+def _changes_migrations(path):
+    return bool(
+        ci_lanes.MIGRATION_PATH.match(path)
+        or path in ci_lanes.MIGRATION_IMPORTS
+        or MIGRATION_RUNNER.match(path)
+    )
 
 
-def _app_label(path):
-    match = ci_lanes.MIGRATION_APP.match(path)
-    return f"cya_{match.group(1)}" if match else None
+def _pre_merge(reason, steps):
+    return {"scope": "pre-merge", "reason": reason, "steps": tuple(steps)}
 
 
-def plan(paths, *, release=False, query_failed=False, changed_files=None, root=None):
-    """Return {"scope", "modules", "reason", "steps"} for the changed paths."""
-    paths = sorted({p.strip() for p in paths if p.strip()})
+def plan(paths, *, complete=False, release=False):
+    """Return {"scope", "reason", "steps"} for the changed paths."""
+    paths = {path.strip() for path in paths if path.strip()}
     if release:
-        return _full_plan("a release candidate always gets the full host validation")
-    count = ci_lanes.parse_count(changed_files)
-    if query_failed or not paths or count is None or not 0 <= count < ci_lanes.FILE_LIST_LIMIT:
-        return _full_plan("the changed-file list may be missing or incomplete")
-    contract, error = ci_lanes.load_contract(root)
-    if error is not None:
-        return _full_plan(f"module contract invalid ({type(error).__name__})")
-    try:
-        owners = {path: contract.owner(path) for path in paths}
-    except ci_lanes.ManifestError as error:
-        return _full_plan(f"module ownership invalid ({type(error).__name__})")
-
-    modules = []
-    for path, owner in owners.items():
-        if ci_lanes.MANIFEST_PATH.match(path):
-            return _full_plan("a module manifest changed; its lane is not trusted from itself")
-        if ci_lanes._neutral(path):
-            continue
-        if owner in contract.modules:
-            modules.append(owner)
-        else:
-            return _full_plan(f"a path outside the modules changed (owner: {owner or 'none'})")
-    modules = tuple(dict.fromkeys(modules))
-    if not modules:
-        return _none_plan("documentation and repository metadata only")
-
-    module_paths = [path for path, owner in owners.items() if owner in contract.modules]
-    migrations = [path for path in module_paths if ci_lanes.MIGRATION_PATH.match(path)]
-    registries = [path for path in module_paths if REGISTRY_PATH.match(path)]
-    steps = [
-        _step("check", "Django system checks.", f"{MANAGE} check --fail-level WARNING"),
-        _step(
-            "makemigrations",
-            "No model change is missing a migration.",
-            f"{MANAGE} makemigrations --check --dry-run",
-        ),
-    ]
-    apps = tuple(dict.fromkeys(filter(None, (_app_label(path) for path in migrations))))
-    for app in apps:
-        steps.append(
-            _step(
-                f"round-trip-{app}",
-                f"Migration round trip for {app} only: migrate back to its previous migration "
-                "and forward again, and compare the schema digest before and after.",
-                f"{MANAGE} migrate {app} <previous migration>; {MANAGE} migrate {app}",
-            )
-        )
-    dependents = []
-    for path in migrations:
-        for other in contract.dependent_modules(owners[path], _app_label(path)):
-            labels = contract.migration_labels(other)
-            if labels and other not in dependents:
-                dependents.append(other)
-                steps.append(
-                    _step(
-                        f"dependent-migrations-{other}",
-                        f"A migration the {other} module's apps depend on changed: run only "
-                        f"the {other} module's own migration tests, serially.",
-                        f"{MANAGE} test {' '.join(labels)} --noinput",
-                    )
-                )
-    if migrations:
-        steps.append(
-            _step(
-                "install-graph-contract",
-                "The module install sets still match the live migration graph (a changed "
-                "migration can change which apps another module depends on).",
-                f"{MANAGE} test {INSTALL_GRAPH_TEST} --noinput",
-            )
-        )
-    if migrations or registries:
-        steps.append(
-            _step(
-                "audit",
-                "Audit verification: a registry's audit tables or a migration changed.",
-                f"{MANAGE} verify_audit_schema; {MANAGE} verify_audit_runtime",
-            )
-        )
-    for key in modules:
-        manifest = contract.modules[key]
-        labels = manifest["host_checks"]["serial"] or contract.lane_labels(key)
-        steps.append(
-            _step(
-                f"serial-{key}",
-                f"Run the {key} module's host checks serially (no --parallel).",
-                f"{MANAGE} test {' '.join(labels)} --noinput",
-            )
-        )
-    for key, manifest in contract.modules.items():
-        if key in modules:
-            continue
-        declared = tuple(
-            label for provider in modules for label in manifest["uses"].get(provider, ())
-        )
-        if declared:
-            steps.append(
+        return {
+            "scope": "full",
+            "reason": "a release candidate always gets the full host validation",
+            "steps": (
                 _step(
-                    f"uses-{key}",
-                    f"The {key} module declares that it uses a changed module; run only the "
-                    "tests it declares for it.",
-                    f"{MANAGE} test {' '.join(dict.fromkeys(declared))} --noinput",
-                )
-            )
-    return {
-        "scope": "module",
-        "modules": modules,
-        "reason": "changes are inside " + ", ".join(modules),
-        "steps": tuple(steps),
-    }
+                    "full-validation",
+                    "Run the full host validation: every module's checks, the whole suite, every "
+                    f"migration round trip and the audit verification (see {RUNBOOK}).",
+                    f"{MANAGE} test cya --noinput",
+                ),
+            ),
+        }
+    if complete is not True or not paths:
+        return _pre_merge(
+            "the changed-file list may be missing or incomplete", (ROUND_TRIPS, AUDIT, DEPLOYMENT)
+        )
+    # Documentation and other neutral paths are not checked on a host, wherever they are.
+    paths = {path for path in paths if not ci_lanes._neutral(path)}
+    migrations = any(map(_changes_migrations, paths))
+    steps, reasons = [], []
+    if migrations:
+        steps.append(ROUND_TRIPS)
+        reasons.append("migrations or what they run with")
+    if migrations or any(map(AUDIT_PATH.match, paths)):
+        steps.append(AUDIT)
+        if not migrations:
+            reasons.append("an audit registration")
+    if any(map(DEPLOYMENT_PATH.match, paths)):
+        steps.append(DEPLOYMENT)
+        reasons.append("deployment files")
+    if not steps:
+        return {"scope": "none", "reason": "CI covers every changed path", "steps": ()}
+    return _pre_merge("changed: " + ", ".join(reasons), steps)
 
 
 def render(result):
@@ -189,6 +128,8 @@ def render(result):
         lines.append(f"{number}. [{step['id']}] {step['text']}")
         if step["command"]:
             lines.append(f"   {step['command']}")
+    if result["scope"] != "full":
+        lines.append("CI must have passed at the same head; this plan does not repeat its checks.")
     lines.append("This plan is advisory: it runs nothing and no CI job calls it.")
     return "\n".join(lines) + "\n"
 
@@ -196,23 +137,14 @@ def render(result):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--release", action="store_true", help="a release candidate: full plan")
-    parser.add_argument("--query-failed", action="store_true")
-    parser.add_argument("--changed-files", help="the PR's total changed-file count")
     parser.add_argument(
         "--complete",
         action="store_true",
-        help="the list is the whole change, as from a local `git diff --name-only`",
+        help="the list holds the whole change, both names of each rename included",
     )
     args = parser.parse_args(argv)
-    paths = [] if args.query_failed else sys.stdin.read().splitlines()
-    if args.complete and args.changed_files is None:
-        args.changed_files = len([path for path in paths if path.strip()])
-    result = plan(
-        paths,
-        release=args.release,
-        query_failed=args.query_failed,
-        changed_files=args.changed_files,
-    )
+    paths = [] if args.release else sys.stdin.read().splitlines()
+    result = plan(paths, complete=args.complete, release=args.release)
     sys.stdout.write(render(result))
     return 0
 
