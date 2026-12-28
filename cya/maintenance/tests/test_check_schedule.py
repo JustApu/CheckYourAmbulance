@@ -219,6 +219,43 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(due.grace_until, due.due_at + timedelta(days=3))
         self.assertIsNone(first_due_time(boat, "UTC", datetime(9999, 12, 2, tzinfo=UTC)))
 
+    def test_the_last_dates_of_the_calendar_are_due(self):
+        """Up to 31 December 9999, wherever the local time still has an instant."""
+        december = datetime(9999, 12, 29, 12, tzinfo=UTC)
+        for repetition in (
+            daily(date(9999, 12, 30)),
+            on_days(3, 4, first=date(9999, 12, 30)),
+            every_days(1, date(9999, 12, 30)),
+        ):
+            with self.subTest(repetition=repetition):
+                found = list(
+                    due_times(
+                        schedule(repetition),
+                        "UTC",
+                        LONG_AGO,
+                        december,
+                        datetime.max.replace(tzinfo=UTC),
+                    )
+                )
+                self.assertEqual([due.due_date.day for due in found], [30, 31])
+                self.assertEqual(found[0].next_opens_at, found[1].opens_at)
+                self.assertIsNone(found[1].next_opens_at)
+        last = first_due_time(schedule(every_months(1, date(9999, 10, 31))), "UTC", december)
+        self.assertEqual(last.due_date, date(9999, 12, 31))
+        # Three days of grace would pass the last instant that a datetime can hold.
+        self.assertEqual(last.grace_until, datetime.max.replace(tzinfo=UTC))
+
+    def test_the_last_evening_west_of_utc_has_no_instant(self):
+        late = schedule(daily(date(9999, 12, 30)), at=time(20))
+        end = datetime.max.replace(tzinfo=UTC)
+        for zone, days in ((NEW_YORK, [30]), ("UTC", [30, 31]), ("Asia/Tokyo", [30, 31])):
+            with self.subTest(zone=zone):
+                start = datetime(9999, 12, 30, tzinfo=UTC)
+                found = list(due_times(late, zone, LONG_AGO, start, end))
+                self.assertEqual([due.due_date.day for due in found], days)
+                self.assertIsNone(found[-1].next_opens_at)
+        self.assertIsNone(first_due_time(late, "Asia/Tokyo", end))
+
 
 class ClockChangeTests(unittest.TestCase):
     def test_a_skipped_time_is_the_first_instant_after_the_gap(self):

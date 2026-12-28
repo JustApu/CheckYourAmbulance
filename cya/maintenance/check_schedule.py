@@ -28,8 +28,7 @@ HOUR, DAY = 3600, 86_400
 MAX_SECONDS = 2_147_483_647
 # The Gregorian calendar repeats exactly after 400 years.
 CYCLE_MONTHS, CYCLE_DAYS = 4_800, 146_097
-# Later dates may not have an instant in every zone.
-LAST_DATE = date.max - timedelta(days=2)
+LAST_INSTANT = datetime.max.replace(tzinfo=UTC)
 
 
 class ScheduleRefused(ValueError):
@@ -164,22 +163,31 @@ def _from(schedule: CheckSchedule, zone: ZoneInfo, start: datetime) -> Iterator[
     for day, due_at in _instants(schedule, zone, start):
         if current is not None:
             opens = due_at - window
-            until = min(current[1] + grace, opens - timedelta.resolution)
+            until = min(_later(current[1], grace), opens - timedelta.resolution)
             yield DueTime(*current, current[1] - window, until, opens)
         current = (day, due_at)
     if current is not None:
-        yield DueTime(*current, current[1] - window, current[1] + grace, None)
+        yield DueTime(*current, current[1] - window, _later(current[1], grace), None)
+
+
+def _later(instant: datetime, by: timedelta) -> datetime:
+    """``instant`` moved later, but not past the last instant that a datetime can hold."""
+    return instant + min(by, LAST_INSTANT - instant)
 
 
 def _instants(
     schedule: CheckSchedule, zone: ZoneInfo, start: datetime
 ) -> Iterator[tuple[date, datetime]]:
     """Yield each due date with its instant, from ``start`` on, each instant once."""
-    # Two days earlier covers every offset, and a date that a zone skipped (Pacific/Apia, 2011).
-    earliest = start.astimezone(zone).toordinal() - 2
+    # Three days before the UTC date covers every offset, and a date that a zone skipped
+    # (Pacific/Apia, 2011).
+    earliest = start.toordinal() - 3
     previous = None
     for day in _dates(schedule.repetition, earliest):
-        due_at = _instant(day, schedule.due_time, zone)
+        try:
+            due_at = _instant(day, schedule.due_time, zone)
+        except OverflowError:
+            return  # the last evening of the calendar, west of UTC, has no instant
         # A skipped date's due time falls on the next date's first instant, which may be due too.
         if due_at >= start and due_at != previous:
             previous = due_at
@@ -195,7 +203,7 @@ def _dates(repetition: Repetition, earliest: int) -> Iterator[date]:
         return
     step = repetition.every if repetition.repeat == "days" else 1
     begin = earliest + (first - earliest) % step
-    for ordinal in range(begin, LAST_DATE.toordinal() + 1, step):
+    for ordinal in range(begin, date.max.toordinal() + 1, step):
         day = date.fromordinal(ordinal)
         if repetition.repeat != "days_of_week" or day.weekday() in repetition.weekdays:
             yield day
@@ -205,10 +213,10 @@ def _month_dates(repetition: Repetition, earliest: date) -> Iterator[date]:
     """Each date counts from the first one, so a short month never shifts later dates (MRL-6)."""
     first, every = repetition.first_date, repetition.every
     months = (earliest.year - first.year) * 12 + earliest.month - first.month
-    last = (LAST_DATE.year - first.year) * 12 + LAST_DATE.month - first.month
+    last = (date.max.year - first.year) * 12 + date.max.month - first.month
     for passed in range(months // every * every, last + 1, every):
         day = _add_time(first, TimeInterval(passed, "months"))
-        if earliest <= day <= LAST_DATE:
+        if day >= earliest:
             yield day
 
 
