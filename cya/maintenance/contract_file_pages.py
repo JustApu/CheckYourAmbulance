@@ -89,8 +89,7 @@ def file_context(request, user, module, view, *, at=None, failed=None):
                 ),
                 "url": _url(module, "contract-file", view.id, row.id),
                 "operation_ids": {
-                    action: admin_pages.new_operation_id()
-                    for action in ("remove", "mark", "purge")
+                    action: admin_pages.new_operation_id() for action in ("remove", "mark", "purge")
                 },
             }
         )

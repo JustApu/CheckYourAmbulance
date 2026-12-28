@@ -25,6 +25,7 @@ from cya.maintenance.tests.test_files import FileStore
 from cya.maintenance.tests.test_readings import day
 from cya.maintenance.work import WorkText
 from cya.routing.modules import VEHICLE_CHECKS, VEHICLE_MAINTENANCE, test_agency_modules
+from cya.testing.role_http import RoleHttpHarness
 
 
 class ContractFileCase(FileStore, ContractCase):
@@ -71,7 +72,7 @@ class FileTests(ContractFileCase):
             {
                 "do": "coverage",
                 "subject_kind": "asset",
-                "subjects": str(self.asset.pk),
+                "subjects": self.asset,
                 "coverage": "Annual calibration",
             }
         )
@@ -79,7 +80,7 @@ class FileTests(ContractFileCase):
         response = client.post(f"/vehicle-maintenance/contracts/{contract_id}/change/", values)
         self.assertEqual(response.status_code, 302)
         view = contract_view(self.both, VEHICLE_SCOPE, contract_id)
-        self.assertEqual(view.sections["asset"].subjects[0].id, str(self.asset.pk))
+        self.assertEqual(view.sections["asset"].subjects[0].id, self.asset)
         self.assertEqual(view.sections["asset"].coverage, "Annual calibration")
 
     def test_single_module_user_cannot_post_other_kind_coverage(self):
@@ -127,6 +128,28 @@ class FileTests(ContractFileCase):
         (view,) = files.contract_files(self.admin, VEHICLE_SCOPE, contract_id)
         self.assertTrue(view.invoice)
 
+    def test_a_refused_form_is_open_and_marks_only_its_own_field(self):
+        contract_id = self.create()
+        client = RoleHttpHarness(organization=self.org).sign_in("both")[0]
+        url = f"/vehicle-maintenance/contracts/{contract_id}/"
+        page = client.get(url).content.decode()
+        self.assertNotIn("<details open>", page)
+        forms = re.findall(r"<form.*?</form>", page, re.S)
+        for marker, changed, invalid, opened in (
+            ('name="do" value="renew"', {"end_on": "2020-01-01"}, "renewal-end", 1),
+            ('id="term-start-1"', {"do": "term-save", "end_on": "2020-01-01"}, "term-end-1", 0),
+            ('name="subject_kind" value="vehicle"', {"text_revision": "x"}, "", 1),
+        ):
+            with self.subTest(marker=marker):
+                form = next(one for one in forms if marker in one)
+                values = dict(re.findall(r'name="([^"]+)" value="([^"]*)"', form))
+                response = client.post(f"{url}change/", {**values, **changed})
+                self.assertEqual(response.status_code, 400)
+                shown = response.content.decode()
+                self.assertEqual(shown.count("<details open>"), opened)
+                marked = re.findall(r'<input id="([^"]+)"[^>]* aria-invalid="true"', shown)
+                self.assertEqual(marked, [invalid] if invalid else [])
+
     def test_an_ended_contract_renders_and_saves_cost_only(self):
         contract_id = self.create()
         self.end(contract_id)
@@ -141,9 +164,7 @@ class FileTests(ContractFileCase):
         values = dict(re.findall(r'name="([^\"]+)" value="([^\"]*)"', cost_form))
         values.update({"do": "term-save", "cost": "925.00"})
 
-        response = client.post(
-            f"/vehicle-maintenance/contracts/{contract_id}/change/", values
-        )
+        response = client.post(f"/vehicle-maintenance/contracts/{contract_id}/change/", values)
         self.assertEqual(response.status_code, 302)
         view = contract_view(self.both, VEHICLE_SCOPE, contract_id)
         self.assertEqual(view.terms[0].cost, Decimal("925.00"))

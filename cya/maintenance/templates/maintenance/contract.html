@@ -8,7 +8,7 @@
 {% if contract.number %}<p><strong>Number</strong> {{ contract.number }}</p>{% endif %}
 <p><strong>State</strong> {{ state_label }}{% if contract.state.until %} through {{ contract.state.until }}{% endif %}{% if contract.state.interval %} (within {{ contract.state.interval }} days){% endif %}</p>
 {% if contract.withheld %}<p class="banner" role="status">This contract also covers others. Some details are not shown.</p>{% endif %}
-{% if can_edit_basics %}<details><summary class="inventory-disclosure-summary">Change shared contract details</summary>
+{% if can_edit_basics %}<details{% if failed_action == "basics" %} open{% endif %}><summary class="inventory-disclosure-summary">Change shared contract details</summary>
 <form method="post" class="admin-form" action="{{ change_url }}">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ change_operation_id }}"><input type="hidden" name="do" value="basics"><input type="hidden" name="expected_revision" value="{{ form_revision }}">
   <p><label for="edit-contract-kind">Kind</label><br><select id="edit-contract-kind" name="kind"{% if error_field == "kind" %} aria-invalid="true" aria-describedby="form-error"{% endif %}>{% for value, label in kind_choices %}<option value="{{ value }}"{% if failed_action == "basics" %}{% if form_values.kind == value %} selected{% endif %}{% elif contract.kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
   <p><label for="edit-contract-name">Name</label><br><input id="edit-contract-name" name="name" maxlength="200" required value="{% if failed_action == "basics" %}{{ form_values.name }}{% else %}{{ contract.name }}{% endif %}"{% if error_field == "name" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
@@ -41,11 +41,11 @@
 </form>
 {% endif %}{% endwith %}{% endfor %}
 {% endif %}
-{% if can_edit_terms %}<details><summary class="inventory-disclosure-summary">Add a renewal term</summary>
+{% if can_edit_terms %}<details{% if failed_action == "renew" %} open{% endif %}><summary class="inventory-disclosure-summary">Add a renewal term</summary>
 <form method="post" class="admin-form" action="{{ change_url }}">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ renewal_operation_id }}"><input type="hidden" name="do" value="renew">
-  <p><label for="renewal-start">Starts</label><br><input id="renewal-start" type="date" name="start_on" value="{{ renewal_values.start_on }}" required{% if error_field == "start_on" or error_field == "terms" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
-  <p><label for="renewal-end">Ends (optional)</label><br><input id="renewal-end" type="date" name="end_on" value="{{ renewal_values.end_on }}"{% if error_field == "end_on" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
-  {% if "costs" in contract.can %}<p><label for="renewal-cost">Cost (blank means unknown)</label><br><input id="renewal-cost" name="cost" inputmode="decimal" value="{{ renewal_values.cost }}"{% if error_field == "cost" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>{% else %}<p>You may add a term, but its cost stays unknown unless you may enter costs in every module the contract covers.</p>{% endif %}
+  <p><label for="renewal-start">Starts</label><br><input id="renewal-start" type="date" name="start_on" value="{{ renewal_values.start_on }}" required{% if failed_action == "renew" and error_field == "start_on" or failed_action == "renew" and error_field == "terms" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+  <p><label for="renewal-end">Ends (optional)</label><br><input id="renewal-end" type="date" name="end_on" value="{{ renewal_values.end_on }}"{% if failed_action == "renew" and error_field == "end_on" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+  {% if "costs" in contract.can %}<p><label for="renewal-cost">Cost (blank means unknown)</label><br><input id="renewal-cost" name="cost" inputmode="decimal" value="{{ renewal_values.cost }}"{% if failed_action == "renew" and error_field == "cost" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>{% else %}<p>You may add a term, but its cost stays unknown unless you may enter costs in every module the contract covers.</p>{% endif %}
   <button class="button" type="submit">Add term</button>
 </form></details>{% endif %}
 {% for kind, section in sections %}
@@ -55,7 +55,7 @@
   {% if section.subjects %}<ul>{% for subject in section.subjects %}<li>{{ subject.name }}{% if subject.removed_on %} · covered through {{ subject.removed_on }}{% endif %}</li>{% endfor %}</ul>{% else %}<p>No subjects are shown.</p>{% endif %}
 </section>
 {% endfor %}
-{% if can_edit_coverage %}{% for editor in coverage_editors %}<details><summary class="inventory-disclosure-summary">Change covered {{ editor.label|lower }} and coverage</summary>
+{% if can_edit_coverage %}{% for editor in coverage_editors %}<details{% if editor.kind == failed_coverage_kind %} open{% endif %}><summary class="inventory-disclosure-summary">Change covered {{ editor.label|lower }} and coverage</summary>
 <form method="post" class="admin-form" action="{{ change_url }}">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ editor.operation_id }}"><input type="hidden" name="do" value="coverage"><input type="hidden" name="subject_kind" value="{{ editor.kind }}"><input type="hidden" name="text_revision" value="{{ editor.revision }}">
   {% for subject_id in editor.baseline %}<input type="hidden" name="baseline_subjects" value="{{ subject_id }}">{% endfor %}
   <fieldset><legend>{{ editor.label }} covered by this contract</legend>
@@ -84,7 +84,7 @@
   </form>{% endif %}
 </section>
 {% if contract.ended_on %}<h2>Ended early</h2><p>Ended {{ contract.ended_on }}.</p>{% if contract.reason %}<p>{{ contract.reason }}</p>{% endif %}{% endif %}
-{% if can_end_contract %}<details><summary class="inventory-disclosure-summary">End this contract early</summary>
+{% if can_end_contract %}<details{% if failed_action == "end" %} open{% endif %}><summary class="inventory-disclosure-summary">End this contract early</summary>
 <form method="post" class="admin-form" action="{{ change_url }}">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ end_operation_id }}"><input type="hidden" name="do" value="end"><input type="hidden" name="expected_revision" value="{{ form_revision }}"><p>Ending is permanent and takes effect today.</p><p><label for="contract-end-reason">Reason</label><br><textarea id="contract-end-reason" name="reason" rows="3" maxlength="4000" required{% if error_field == "reason" %} aria-invalid="true" aria-describedby="form-error"{% endif %}>{% if failed_action == "end" %}{{ form_values.reason }}{% endif %}</textarea></p><button class="button" type="submit">End contract</button></form></details>{% endif %}
 <p><a class="button" href="{{ history_url }}">View history</a></p>
 {% endblock %}
