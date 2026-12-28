@@ -14,6 +14,7 @@ from cya.notifications.models import NotificationOutbox, NotificationPref
 from cya.notifications.rules import NotificationError
 from cya.notifications.tests.support import NotificationCase
 from cya.routing.modules import VEHICLE_MAINTENANCE, test_agency_modules
+from cya.testing.installed import requires_module
 
 
 class EnqueueTests(NotificationCase):
@@ -84,6 +85,7 @@ class EnqueueTests(NotificationCase):
                 self.emit(**{"user_ids": [str(self.crew.pk)], **kwargs})
         self.assertFalse(NotificationOutbox.objects.exists())
 
+    @requires_module("vehicle_maintenance")
     def test_fixed_daily_event_ignores_frequency_and_uses_only_email(self):
         event = "maintenance.vehicle_rule_due"
         with test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)):
@@ -113,6 +115,7 @@ class EnqueueTests(NotificationCase):
         )
         self.assertEqual(self.outbox(source_event_id=source).count(), 1)
 
+    @requires_module("vehicle_maintenance")
     def test_fixed_daily_event_after_seven_is_due_on_the_next_digest_pass(self):
         event = "maintenance.vehicle_rule_due"
         zone = ZoneInfo(self.org.station_zone)
@@ -132,6 +135,7 @@ class EnqueueTests(NotificationCase):
         self.assertLess(due, local)
         self.assertEqual((due.date(), due.hour), (local.date(), 7))
 
+    @requires_module("vehicle_maintenance")
     def test_email_only_event_rejects_an_in_app_outbox_row(self):
         with (
             test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)),
@@ -145,6 +149,7 @@ class EnqueueTests(NotificationCase):
         self.assertEqual(caught.exception.code, "INVALID_CHANNEL")
         self.assertFalse(NotificationOutbox.objects.exists())
 
+    @requires_module("vehicle_maintenance")
     def test_fixed_daily_digest_includes_only_declared_maintenance_details_and_link(self):
         with test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)):
             _source, rows = self.emit(
@@ -253,6 +258,7 @@ class PreferenceTests(NotificationCase):
         self.assertEqual(audits.filter(outcome="SUCCEEDED").count(), 2)
         self.assertEqual(audits.filter(outcome="DENIED").count(), 2)
 
+    @requires_module("vehicle_maintenance")
     def test_email_only_event_rejects_an_in_app_mandatory_policy_or_preference(self):
         event = "maintenance.vehicle_rule_due"
         with test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)):

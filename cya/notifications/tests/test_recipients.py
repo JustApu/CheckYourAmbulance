@@ -12,6 +12,7 @@ from cya.notifications.models import RECIPIENT_KINDS, NotificationOutbox
 from cya.notifications.rules import NotificationError
 from cya.notifications.tests.support import NotificationCase
 from cya.routing.modules import VEHICLE_MAINTENANCE, test_agency_modules
+from cya.testing.installed import requires_module
 
 
 class DefaultsTests(NotificationCase):
@@ -72,6 +73,7 @@ class DefaultsTests(NotificationCase):
         for available, _default in defaults.values():
             self.assertLessEqual(set(available), set(RECIPIENT_KINDS))
 
+    @requires_module("vehicle_maintenance")
     def test_maintenance_alert_is_email_only_and_fixed_daily(self):
         event = "maintenance.vehicle_rule_due"
         self.assertEqual(recipients.available_channels(event), ("EMAIL",))
