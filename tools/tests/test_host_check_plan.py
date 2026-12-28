@@ -85,8 +85,15 @@ class PreMergePlanTests(unittest.TestCase):
                 self.assert_steps(make_plan(path), ["round-trips", "audit"])
 
     def test_an_audit_registration_needs_only_the_audit_verification(self):
-        for path in ("cya/inventory/registry.py", "tools/audit_enforcement.py"):
+        for path in (
+            "cya/inventory/registry.py",
+            "cya/vehicle_maintenance/registry.py",
+            "cya/routing/registries.py",
+            "cya/core/audit_schema.py",
+            "tools/audit_enforcement.py",
+        ):
             with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file(), path)
                 self.assert_steps(make_plan(path), ["audit"])
 
     def test_a_deployment_file_is_tried_before_the_release_and_not_its_documentation(self):
@@ -125,6 +132,13 @@ class PreMergePlanTests(unittest.TestCase):
         self.assert_steps(host_check_plan.plan([*one, " "], changed_files=2), ALL_STEPS)
         # One renamed file supplies two paths.
         self.assert_steps(host_check_plan.plan([*one, INVENTORY_PATH], changed_files=1), [])
+
+    def test_more_paths_than_the_count_allows_means_the_two_do_not_match(self):
+        three = [AMBULANCE_PATH, INVENTORY_PATH, "cya/settings.py"]
+        self.assert_steps(host_check_plan.plan(three, changed_files=1), ALL_STEPS)
+        self.assert_steps(host_check_plan.plan(three, changed_files=0), ALL_STEPS)
+        self.assert_steps(host_check_plan.plan(three, changed_files=2), [])
+        self.assert_steps(host_check_plan.plan(three, changed_files=3), [])
 
     def test_a_release_candidate_always_gets_the_full_validation(self):
         for paths in ((AMBULANCE_PATH,), (MIGRATION,), ("README.md",), ()):

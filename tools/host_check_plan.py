@@ -11,7 +11,8 @@ Nothing here connects to a host or changes one; no CI job calls it.
 
 - A changed migration, code that a migration imports, the migrate command or a dependency needs
   the migration round trips and the audit verification after them.
-- A module registry or the audit enforcement tool needs the audit verification.
+- A module registry, the code that collects the registries, the audit enforcement tool or the
+  schema inspector needs the audit verification.
 - A changed deployment file needs a trial on a throwaway host before the release that ships it.
 - Anything else needs no host check before a merge.
 - A list that may be incomplete needs every step above.
@@ -39,7 +40,8 @@ MIGRATION_RUNNER = re.compile(
     r"|cya/routing/management/commands/migrate_agencies\.py|cya/core/db\.py|requirements/.+)$"
 )
 AUDIT_PATH = re.compile(
-    r"^(?:cya/[A-Za-z_][A-Za-z0-9_]*/registry\.py|tools/audit_enforcement\.py)$"
+    r"^(?:cya/[A-Za-z_][A-Za-z0-9_]*/registry\.py|cya/routing/registries\.py"
+    r"|cya/core/audit_schema\.py|tools/audit_enforcement\.py)$"
 )
 DEPLOYMENT_PATH = re.compile(r"^deploy/.+")
 
@@ -96,13 +98,14 @@ def plan(paths, *, release=False, query_failed=False, changed_files=None):
             ),
         }
     count = ci_lanes.parse_count(changed_files)
-    # A rename supplies both of its names, so a whole list has at least as many paths as the count.
+    # A changed file supplies one path, or two for a rename, so a count outside that range means that
+    # the list and the count do not describe the same change.
     if (
         query_failed
         or not paths
         or count is None
         or not 0 <= count < ci_lanes.FILE_LIST_LIMIT
-        or count > len(paths)
+        or not count <= len(paths) <= 2 * count
     ):
         return _pre_merge(
             "the changed-file list may be missing or incomplete", (ROUND_TRIPS, AUDIT, DEPLOYMENT)

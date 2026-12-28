@@ -394,7 +394,7 @@ and no CI job calls it.
 | Changed | Host check |
 |---|---|
 | A migration, code that a migration imports (`MIGRATION_IMPORTS`), the migrate commands, the migration reset, the database session checks, or `requirements/**` | Every app to zero and forward again, compared with a fresh database; each changed migration reversed with rows; then `verify_audit_schema` and `verify_audit_runtime` |
-| A module registry or `tools/audit_enforcement.py` | `verify_audit_schema` and `verify_audit_runtime` |
+| A module registry, `cya/routing/registries.py`, `cya/core/audit_schema.py` or `tools/audit_enforcement.py` | `verify_audit_schema` and `verify_audit_runtime` |
 | `deploy/**` | A trial on a throwaway host before the release that ships it; the merge need not wait |
 | Anything else | None |
 
