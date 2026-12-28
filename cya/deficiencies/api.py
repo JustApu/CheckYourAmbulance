@@ -873,7 +873,7 @@ def acknowledgement_maximum(request):
 def age_rule(request):
     """GET the age rule in force (now or as_of) with its history; POST appends a revision.
 
-    Setting the rule is the administrator's configure_schedules_thresholds_notifications
+    Setting the rule is the administrator's configure_problem_limits
     permission; reading it needs only a signed-in member. Until a revision is recorded nothing is
     highlighted (the owner's decision of 2026-10-27), and there is no age-based notification.
     """

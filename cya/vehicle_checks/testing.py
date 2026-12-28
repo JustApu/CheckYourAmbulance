@@ -15,9 +15,9 @@ from cya.checks.models import CheckObligationLink, CheckRecord
 from cya.deficiencies.acknowledgement import acknowledgement_maximum
 from cya.deficiencies.closure import close_administrator
 from cya.deficiencies.models import (
+    Deficiency,
     DeficiencyAgeRule,
     DeficiencyCategory,
-    Deficiency,
     DeficiencyEvent,
     DeficiencyEvidence,
     DeficiencyProjection,

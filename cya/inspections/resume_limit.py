@@ -19,6 +19,7 @@ from cya.inspections.models import (
     MAX_RESUME_LIMIT_HOURS,
     SessionResumeLimit,
 )
+from cya.routing.modules import CHECK_SETTINGS
 
 LIMIT_COMMAND = "SESSION_RESUME_LIMIT_SET"
 LIMIT_ACTION = "set_inspection_resume_limit"
@@ -92,6 +93,7 @@ def set_resume_limit(
             new_snapshot={"schema_version": 1, "values": body},
         )
 
+    build.cya_module = CHECK_SETTINGS
     return run_command(
         organization_id=org,
         operation_id=operation_id,

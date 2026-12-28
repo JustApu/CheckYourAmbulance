@@ -83,9 +83,7 @@ class EquipmentOnlySharedCheckTests(AgencyCase):
                 "resume_limit": resume_limit_hours(organization_id),
             }
 
-        self.assertEqual(
-            settings_for(self.equipment_org.pk), settings_for(self.vehicle_org.pk)
-        )
+        self.assertEqual(settings_for(self.equipment_org.pk), settings_for(self.vehicle_org.pk))
         equipment_settings = settings_for(self.equipment_org.pk)
         self.assertEqual(
             [row[0] for row in equipment_settings["categories"]],

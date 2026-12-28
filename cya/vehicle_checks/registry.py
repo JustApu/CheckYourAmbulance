@@ -399,6 +399,7 @@ ACTIONS = frozenset(
         "rejoin_inspection_session",
         "end_inspection_session",
         "set_inspection_resume_limit",
+        "configure_problem_limits",
         "correct_check",
         "record_independent_check",
         "invalidate_others_check",
