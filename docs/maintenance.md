@@ -4,7 +4,7 @@
 warning margins and the due list of the Vehicle maintenance module, and templates and margins of
 Equipment maintenance (SPEC 19.0.0 §11.3, §11.4).
 [Issue #812](https://github.com/JustApu/CheckYourAmbulance/issues/812) lets the same commands work on
-the shared assets of Equipment maintenance (below). [Issue #808](https://github.com/JustApu/CheckYourAmbulance/issues/808) adds readings
+the shared assets of Equipment maintenance (below), and adds equipment alerts and reports. [Issue #808](https://github.com/JustApu/CheckYourAmbulance/issues/808) adds readings
 and work records (§11.5). [Issue #809](https://github.com/JustApu/CheckYourAmbulance/issues/809) adds
 service vendors and costs (§11.6), and photos and documents (PHO-11). Issue #810 adds daily
 vehicle-rule alerts and filtered vehicle-maintenance reports with CSV and Excel exports (§11.9,
@@ -205,10 +205,12 @@ Daily work and setup are separate entries of the module's navigation, and setup 
 those who may use it (MDUE-7). The filter by place names a place as the asset pages do, so a
 place that the user may not see stays unnamed. A vehicle has no place.
 
-Reports reuse the derived due-state calculation and the effective work-version history. A costs
-report can be filtered by vehicle, service vendor and the agency-local performed date. It uses the
+Reports reuse the derived due-state calculation and the effective work-version history. Both
+modules have the same reports, each only of its own vehicles or assets. Equipment maintenance also
+lists the assets with their places, and its report of what is due can be filtered by place. A costs
+report can be filtered by vehicle or asset, service vendor and the agency-local performed date. It uses the
 stored total when present, otherwise a complete set of cost lines, and marks an unknown amount as
-unknown. Totals are grouped by vehicle, service vendor and agency-local month. Known totals exclude
+unknown. Totals are grouped by vehicle or asset, service vendor and agency-local month. Known totals exclude
 unknown amounts, which are counted separately. Exports are size-bounded, formula-safe, and audited
 without placing cost amounts in the audit record. Scheduled report delivery is separate work in
 M13.
