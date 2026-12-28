@@ -179,10 +179,7 @@ class CheckSubjectTests(SimpleTestCase):
             )
             if matches:
                 found[path.relative_to(root).as_posix()] = matches
-        expected = {
-            path: tuple(call for call, _reason in entries)
-            for path, entries in allowlisted.items()
-        }
+        expected = {path: tuple(call for call, _reason in entries) for path, entries in allowlisted.items()}
         self.assertEqual(found, expected)
         self.assertTrue(
             all(reason.strip() for entries in allowlisted.values() for _, reason in entries)
