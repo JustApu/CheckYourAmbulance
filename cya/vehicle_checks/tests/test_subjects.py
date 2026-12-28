@@ -47,18 +47,22 @@ class CheckSubjectTests(SimpleTestCase):
 
     def test_default_shared_record_managers_hide_asset_rows(self):
         models_and_paths = (
-            (CheckRecord, '"vehicle_id" IS NOT NULL'),
-            (Deficiency, '"vehicle_id" IS NOT NULL'),
-            (DeficiencyProjection, '"vehicle_id" IS NOT NULL'),
-            (InspectionSession, '"vehicle_id" IS NOT NULL'),
-            (SessionProjection, '"vehicle_id" IS NOT NULL'),
-            (Obligation, '"vehicle_id" IS NOT NULL'),
-            (ObligationProjection, '"vehicle_id" IS NOT NULL'),
+            CheckRecord,
+            Deficiency,
+            DeficiencyProjection,
+            InspectionSession,
+            SessionProjection,
+            Obligation,
+            ObligationProjection,
         )
-        for model, predicate in models_and_paths:
+        for model in models_and_paths:
             with self.subTest(model=model.__name__):
-                self.assertIn(predicate, str(model.objects.all().query))
-                self.assertNotIn(predicate, str(model.all_subjects.all().query))
+                self.assertRegex(
+                    str(model.objects.all().query), r"[`\"]vehicle_id[`\"] IS NOT NULL"
+                )
+                self.assertNotRegex(
+                    str(model.all_subjects.all().query), r"[`\"]vehicle_id[`\"] IS NOT NULL"
+                )
 
     def test_all_subjects_reads_are_explicitly_allowlisted(self):
         root = Path(__file__).resolve().parents[3]
