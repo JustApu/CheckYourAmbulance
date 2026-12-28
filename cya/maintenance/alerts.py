@@ -6,6 +6,7 @@ from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
 from django.db import DatabaseError
+from django.urls import reverse
 from django.utils import timezone
 
 from cya.accounts.models import Organization, User
@@ -21,7 +22,7 @@ from cya.maintenance.models import (
     MaintenanceSetting,
     MaintenanceWorkVersion,
 )
-from cya.maintenance.subjects import VEHICLE_SCOPE, SubjectScope
+from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE, SubjectScope, scope_for_module
 from cya.notifications.enqueue import MAX_RECIPIENTS, enqueue
 from cya.routing.modules import module_is_subscribed
 from tools.command_identity import worker_operation_id
@@ -30,6 +31,8 @@ logger = logging.getLogger(__name__)
 SERVICE = "worker.maintenance_alerts"
 COMMAND = "MAINTENANCE_DUE_ALERT_DAILY"
 EVENT = "maintenance.vehicle_rule_due"
+EQUIPMENT_EVENT = "maintenance.equipment_rule_due"
+EVENTS = {VEHICLE_SCOPE: EVENT, ASSET_SCOPE: EQUIPMENT_EVENT}
 SOURCE = "maintenance_rule_due_transition"
 
 
@@ -103,7 +106,7 @@ def _job(organization_id, key, scope, *, baseline, snapshot_at, report):
         # after run_command has acquired it, so a concurrent rule/work/reading change cannot be
         # overwritten by an older snapshot computed before the transaction.
         org = Organization.objects.get(pk=organization_id)
-        items = list(due_items(org, at=snapshot_at))
+        items = list(due_items(org, scope=scope, at=snapshot_at))
         if baseline:
             items = _baseline_items(organization_id, scope, items, snapshot_at)
         values = {**request, "rules_checked": len(items)}
@@ -115,7 +118,7 @@ def _job(organization_id, key, scope, *, baseline, snapshot_at, report):
                 if item.state not in {"due_soon", "overdue"}:
                     continue
                 rule_id = str(item.version.rule_id)
-                subject_id = str(item.vehicle.pk)
+                subject_id = str(item.subject.pk)
                 cycle_key = _cycle(item)
                 stage = item.state.upper()
                 event_id = _event_id(
@@ -177,20 +180,27 @@ def _job(organization_id, key, scope, *, baseline, snapshot_at, report):
                     report.backdated += 1
                     continue
                 if recipients_now is None:
-                    recipients_now = _view_recipients(organization_id, scope.module)
+                    recipients_now = _view_recipients(organization_id, scope)
+                event_type = EVENTS[scope]
+                subject_field = f"{scope.kind}_name"
+                deep_link = (
+                    f"/vehicle-maintenance/vehicles/{item.subject.pk}/"
+                    if scope == VEHICLE_SCOPE
+                    else reverse("equipment-maintenance-rule", args=[item.version.rule_id])
+                )
                 for start in range(0, len(recipients_now), MAX_RECIPIENTS):
                     rows = enqueue(
                         receipt,
                         source_event_type=SOURCE,
                         source_event_id=event.pk,
-                        event_type=EVENT,
-                        template_key=EVENT,
+                        event_type=event_type,
+                        template_key=event_type,
                         payload={
-                            "vehicle_name": item.vehicle.display_name,
+                            subject_field: item.subject.display_name,
                             "rule_name": item.version.name,
                             "state": stage.lower().replace("_", " "),
                         },
-                        deep_link=f"/vehicle-maintenance/vehicles/{item.vehicle.pk}/",
+                        deep_link=deep_link,
                         user_ids=recipients_now[start : start + MAX_RECIPIENTS],
                         channels=("EMAIL",),
                     )
@@ -244,29 +254,38 @@ def _baseline_items(organization_id, scope, items, resumed_at):
         recorded_at__gt=resumed_at,
     ).exists():
         return []
-    vehicle_ids = {str(item.vehicle.pk) for item in candidates}
-    changed = vehicles.reading_changes_after(organization_id, vehicle_ids, resumed_at)
+    subject_ids = {str(item.subject.pk) for item in candidates}
+    changed = (
+        vehicles.reading_changes_after(organization_id, subject_ids, resumed_at)
+        if scope.has_readings
+        else set()
+    )
     changed.update(
-        str(vehicle_id)
-        for vehicle_id in MaintenanceWorkVersion.objects.filter(
+        str(subject_id)
+        for subject_id in MaintenanceWorkVersion.objects.filter(
             organization_id=organization_id,
-            work__vehicle_id__in=vehicle_ids,
+            **{f"work__{scope.column}__in": subject_ids},
             recorded_at__gt=resumed_at,
         )
-        .values_list("work__vehicle_id", flat=True)
+        .values_list(f"work__{scope.column}", flat=True)
         .distinct()
     )
-    return [item for item in candidates if str(item.vehicle.pk) not in changed]
+    return [item for item in candidates if str(item.subject.pk) not in changed]
 
 
-def _view_recipients(organization_id, module):
+def _view_recipients(organization_id, scope):
     """Keep MAL-2's current viewers as the email audience for each due transition.
 
     MAL-4 permits naming additional recipients, and NOT-1 requires those recipients to have the
     same permission. Since every user with that permission is already in this audience, enabled
     targets must never replace or narrow the baseline.
     """
-    if module != VEHICLE_SCOPE.module:
+    if isinstance(scope, str):
+        try:
+            scope = scope_for_module(scope)
+        except ValueError:
+            return []
+    if scope not in {VEHICLE_SCOPE, ASSET_SCOPE} or not module_is_subscribed(scope.module):
         return []
     candidates = User.objects.filter(organization_id=organization_id, active=True).select_related(
         "organization"
@@ -274,7 +293,7 @@ def _view_recipients(organization_id, module):
     return [
         str(user.pk)
         for user in candidates.order_by("id").iterator()
-        if has_group(user, module, "view")
+        if has_group(user, scope.module, "view")
     ]
 
 
@@ -322,7 +341,7 @@ def _backdated_input(item, stage, observed_at):
     settings = (
         MaintenanceSetting.objects.filter(
             organization_id=item.version.organization_id,
-            module=VEHICLE_SCOPE.module,
+            module=item.scope.module,
         )
         .order_by("-revision")
         .first()
@@ -340,9 +359,9 @@ def _backdated_input(item, stage, observed_at):
         if part.kind != "usage":
             continue
         reading_kind = "hours" if part.unit == "engine_hours" else "odometer"
-        if vehicles.reading_changes_after(
+        if item.scope.has_readings and vehicles.reading_changes_after(
             item.version.organization_id,
-            [item.vehicle.pk],
+            [item.subject.pk],
             latest_recorded_at,
             kind=reading_kind,
         ):
@@ -350,8 +369,9 @@ def _backdated_input(item, stage, observed_at):
 
     historical = due_items(
         item.version.organization,
+        scope=item.scope,
         at=latest_recorded_at,
-        subject_rules={str(item.vehicle.pk): {str(item.version.rule_id)}},
+        subject_rules={str(item.subject.pk): {str(item.version.rule_id)}},
     )
     return any(
         str(candidate.version.rule_id) == str(item.version.rule_id)
@@ -374,12 +394,12 @@ def still_visible_many(rows, user):
     row_by_id = {
         row.pk: row
         for row in rows
-        if row.event_type == EVENT
+        if row.event_type in EVENTS.values()
         and row.source_event_type == SOURCE
         and row.recipient_user_id == user.pk
         and row.organization_id == user.organization_id
     }
-    if not row_by_id or not has_group(user, VEHICLE_SCOPE.module, "view"):
+    if not row_by_id:
         return result
     alerts = {
         alert.outbox_id: alert
@@ -393,25 +413,47 @@ def still_visible_many(rows, user):
     for outbox_id, alert in alerts.items():
         row = row_by_id[outbox_id]
         event = alert.event
+        scope = next(
+            (
+                candidate
+                for candidate in (VEHICLE_SCOPE, ASSET_SCOPE)
+                if candidate.module == event.module and candidate.kind == event.subject_kind
+            ),
+            None,
+        )
         if (
-            event.module == VEHICLE_SCOPE.module
-            and event.subject_kind == VEHICLE_SCOPE.kind
+            scope is not None
+            and row.event_type == EVENTS[scope]
+            and module_is_subscribed(scope.module)
+            and has_group(user, scope.module, "view")
             and event.outcome == "SENT"
             and str(row.source_event_id) == str(event.pk)
         ):
-            valid[outbox_id] = alert
+            valid[outbox_id] = (alert, scope)
     if not valid:
         return result
     from cya.maintenance.due_list import due_items
 
-    subject_rules = {}
-    for alert in valid.values():
-        subject_rules.setdefault(str(alert.event.subject_id), set()).add(str(alert.event.rule_id))
-    items = due_items(user.organization, subject_rules=subject_rules)
-    current = {(str(item.vehicle.pk), str(item.version.rule_id)): item for item in items}
-    for outbox_id, alert in valid.items():
+    current = {}
+    for scope in (VEHICLE_SCOPE, ASSET_SCOPE):
+        subject_rules = {}
+        for alert, alert_scope in valid.values():
+            if alert_scope == scope:
+                subject_rules.setdefault(str(alert.event.subject_id), set()).add(
+                    str(alert.event.rule_id)
+                )
+        if subject_rules:
+            current.update(
+                {
+                    (scope, str(item.subject.pk), str(item.version.rule_id)): item
+                    for item in due_items(
+                        user.organization, scope=scope, subject_rules=subject_rules
+                    )
+                }
+            )
+    for outbox_id, (alert, scope) in valid.items():
         event = alert.event
-        item = current.get((str(event.subject_id), str(event.rule_id)))
+        item = current.get((scope, str(event.subject_id), str(event.rule_id)))
         result[outbox_id] = bool(
             item and item.state.upper() == event.stage and _cycle(item) == event.cycle_key
         )

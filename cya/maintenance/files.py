@@ -47,8 +47,8 @@ from cya.maintenance.models import (
 from cya.maintenance.readings import GROUP as RECORD
 from cya.maintenance.rules import GROUP as MANAGE
 from cya.maintenance.rules import _run, _snapshot
+from cya.maintenance.subjects import VEHICLE_SCOPE
 from cya.maintenance.work import WorkRefused, _reason, current_draft, current_work
-from cya.routing.modules import VEHICLE_MAINTENANCE
 
 ADD = "MAINTENANCE_FILE_ADD"
 MARK = "MAINTENANCE_FILE_MARK"
@@ -149,8 +149,15 @@ def file_states(organization_id, *, draft_id=None, work_id=None):
     return _states(_of(organization_id, draft_id=draft_id, work_id=work_id))
 
 
-def file_state(organization_id, file_id):
-    found = _states(MaintenanceFile.objects.filter(organization_id=organization_id, pk=file_id))
+def file_state(organization_id, file_id, scope=VEHICLE_SCOPE):
+    """A file of this scope's work or drafts, or None."""
+    column = f"{scope.column}__isnull"
+    rows = MaintenanceFile.objects.filter(
+        Q(**{f"draft__{column}": False}) | Q(**{f"work__{column}": False}),
+        organization_id=organization_id,
+        pk=file_id,
+    )
+    found = _states(rows)
     return found[0] if found else None
 
 
@@ -171,11 +178,11 @@ def may_mark(groups, state):
     return RECORD in groups and may_open(groups, state)
 
 
-def _command(command_type, request, prepare, context, *, group="view", role=None):
+def _command(command_type, scope, request, prepare, context, *, group="view", role=None):
     return _run(
         command_type,
-        VEHICLE_MAINTENANCE,
-        request,
+        scope.module,
+        {"scope": scope.key, **request},
         prepare,
         agency_lock=False,
         context=context,
@@ -184,10 +191,10 @@ def _command(command_type, request, prepare, context, *, group="view", role=None
     )
 
 
-def _hold_open(organization_id, draft_id, work_id):
+def _hold_open(scope, organization_id, draft_id, work_id):
     """Take the lock of the record a file is added to, or refuse one that takes no more."""
     if draft_id is not None:
-        draft = current_draft(organization_id, draft_id, lock=True)
+        draft = current_draft(organization_id, draft_id, scope, lock=True)
         if draft is None:
             raise WorkRefused("DRAFT_NOT_FOUND")
         if draft.state != "OPEN":
@@ -196,9 +203,9 @@ def _hold_open(organization_id, draft_id, work_id):
     held = MaintenanceWork.objects.select_for_update().filter(
         organization_id=organization_id, pk=work_id
     )
-    if held.first() is None:
+    if scope.only(held).first() is None:
         raise WorkRefused("WORK_NOT_FOUND")
-    if current_work(organization_id, work_id).event == "VOIDED":
+    if current_work(organization_id, work_id, scope).event == "VOIDED":
         raise WorkRefused("WORK_VOIDED")
 
 
@@ -214,6 +221,7 @@ def add_file(
     draft_id=None,
     work_id=None,
     invoice=None,
+    scope=VEHICLE_SCOPE,
     **context,
 ):
     """Record a file already written to the agency's file store as ``stored_file_id``.
@@ -233,7 +241,7 @@ def add_file(
     owner = {"draft_id": draft_id} if draft_id else {"work_id": work_id}
 
     def prepare(_actor):
-        _hold_open(organization_id, draft_id, work_id)
+        _hold_open(scope, organization_id, draft_id, work_id)
         states = file_states(organization_id, **owner)
         if sum(state.removed is None for state in states) >= MAX_FILES:
             raise WorkRefused("FILE_LIMIT_REACHED", "file")
@@ -284,23 +292,24 @@ def add_file(
 
     # The stored file's id is new on each try, so a repeat is known by what was uploaded.
     request = {**owner, "original_sha256": original_sha256, "invoice": invoice}
-    return _command(ADD, request, prepare, context, group=RECORD)
+    return _command(ADD, scope, request, prepare, context, group=RECORD)
 
 
-def _hold_file(actor, organization_id, file_id):
+def _hold_file(scope, actor, organization_id, file_id):
     """(the file as it is now, the actor's groups), with the record's row held."""
-    row = MaintenanceFile.objects.filter(organization_id=organization_id, pk=file_id).first()
-    if row is None or FILES.lock_owner(organization_id, row) is None:
+    found = file_state(organization_id, file_id, scope)
+    if found is None or FILES.lock_owner(organization_id, found.row) is None:
         raise WorkRefused("FILE_NOT_FOUND")
-    return file_state(organization_id, file_id), user_groups(actor.user, VEHICLE_MAINTENANCE)
+    state = file_state(organization_id, file_id, scope)  # as it is under the lock
+    return state, user_groups(actor.user, scope.module)
 
 
-def _change(command_type, code, file_id, event_type, reason, check, context, **who):
+def _change(command_type, code, scope, file_id, event_type, reason, check, context, **who):
     """One event of a file. ``check(actor, state, groups)`` refuses what is not allowed."""
     organization_id, file_id = context["organization_id"], str(canonical_id(file_id))
 
     def prepare(actor):
-        state, groups = _hold_file(actor, organization_id, file_id)
+        state, groups = _hold_file(scope, actor, organization_id, file_id)
         check(actor, state, groups)
 
         def apply(receipt, current):
@@ -317,10 +326,10 @@ def _change(command_type, code, file_id, event_type, reason, check, context, **w
         )
 
     request = {"file_id": file_id, "event": event_type, "reason": reason}
-    return _command(command_type, request, prepare, context, **who)
+    return _command(command_type, scope, request, prepare, context, **who)
 
 
-def mark_file(*, file_id, invoice, **context):
+def mark_file(*, file_id, invoice, scope=VEHICLE_SCOPE, **context):
     """Say whether a file is an invoice, which only the costs group may open (PHO-11)."""
     if not isinstance(invoice, bool):
         raise WorkRefused("INVALID_REQUEST")
@@ -334,10 +343,12 @@ def mark_file(*, file_id, invoice, **context):
             raise WorkRefused("NO_CHANGE")
 
     event_type = "INVOICE" if invoice else "NOT_INVOICE"
-    return _change(MARK, "FILE_MARKED", file_id, event_type, "", check, context, group=RECORD)
+    return _change(
+        MARK, "FILE_MARKED", scope, file_id, event_type, "", check, context, group=RECORD
+    )
 
 
-def remove_file(*, file_id, reason, **context):
+def remove_file(*, file_id, reason, scope=VEHICLE_SCOPE, **context):
     """Take a file off the record, with a reason. The record keeps that it was there."""
 
     def check(actor, state, groups):
@@ -348,10 +359,12 @@ def remove_file(*, file_id, reason, **context):
         if state.removed:
             raise WorkRefused("FILE_REMOVED")
 
-    return _change(REMOVE, "FILE_REMOVED", file_id, "REMOVE", _reason(reason), check, context)
+    return _change(
+        REMOVE, "FILE_REMOVED", scope, file_id, "REMOVE", _reason(reason), check, context
+    )
 
 
-def purge_file(*, file_id, reason, **context):
+def purge_file(*, file_id, reason, scope=VEHICLE_SCOPE, **context):
     """Delete a removed file for good (PHO-7): the copies go, the record of it stays."""
 
     def check(actor, state, groups):
@@ -365,6 +378,7 @@ def purge_file(*, file_id, reason, **context):
     return _change(
         PURGE,
         "FILE_PURGED",
+        scope,
         file_id,
         "PURGE",
         _reason(reason),

@@ -2,8 +2,9 @@
 
 [Issue #807](https://github.com/JustApu/CheckYourAmbulance/issues/807) adds rule templates, rules,
 warning margins and the due list of the Vehicle maintenance module, and templates and margins of
-Equipment maintenance (SPEC 19.0.0 §11.3, §11.4). Equipment gets rules with its shared assets (issues
-#811 and #812). [Issue #808](https://github.com/JustApu/CheckYourAmbulance/issues/808) adds readings
+Equipment maintenance (SPEC 19.0.0 §11.3, §11.4).
+[Issue #812](https://github.com/JustApu/CheckYourAmbulance/issues/812) lets the same commands work on
+the shared assets of Equipment maintenance (below), and adds equipment alerts and reports. [Issue #808](https://github.com/JustApu/CheckYourAmbulance/issues/808) adds readings
 and work records (§11.5). [Issue #809](https://github.com/JustApu/CheckYourAmbulance/issues/809) adds
 service vendors and costs (§11.6), and photos and documents (PHO-11). Issue #810 adds daily
 vehicle-rule alerts and filtered vehicle-maintenance reports with CSV and Excel exports (§11.9,
@@ -14,17 +15,36 @@ Code, all in `cya/maintenance/`: `rules.py` (commands), `due_state.py` (the calc
 #808), `costs.py`, `vendors.py` and `files.py` (issue #809), `alerts.py` and `reports.py` (issue
 #810), and the pages: `rule_pages.py`, `rule_forms.py`, `work_pages.py`, `work_forms.py`,
 `file_pages.py`, `vendor_pages.py` and `report_pages.py`. The two module
-packages hold their routes and first page. Vehicles and readings come from Ambulance checks through the
+packages hold their routes, and Equipment maintenance the pages of its assets. Vehicles and readings come from Ambulance checks through the
 `VEHICLE_RECORDS` hooks (`vehicles.py`), and `cya_module_links` holds a rule's key to its vehicle
 ([modules](modules.md)). Tables: [data model contracts](data-model-contracts.md).
+
+## A vehicle or an asset
+
+A rule, a work record and a draft belong to one vehicle or to one asset; the database refuses both,
+neither, and a later change of it. `subjects.py` names the two scopes: Vehicle maintenance with its
+vehicles, Equipment maintenance with its assets.
+
+- A command that names the subject takes `vehicle_id` or `asset_id`. Any other takes `scope`, which
+  the module's own route passes, never a form value.
+- The permission is checked in the scope's module first. Then only that scope's records are looked
+  for, so a record of the other module is refused as an unknown id, also for someone with every
+  permission in both. The scope is part of the request, so an operation id used in one module is not
+  answered in the other.
+- An asset's rule counts time only, and its work has no readings and no problems (MRL-2).
+- Locks are taken in one order: the agency, then the vehicle or asset (several in the order of their
+  ids), then the draft, work or rule. Assets come through the `ASSET_RECORDS` hook `subjects`,
+  which needs no permission of Inventory and works without it.
+- An asset out of use is treated as an inactive vehicle: its past work can still be recorded, and
+  its rules ended.
 
 ## Changing something
 
 | Command | What it does |
 |---|---|
 | `MAINTENANCE_TEMPLATE_SAVE`, `MAINTENANCE_TEMPLATE_SET_ACTIVE` | Add or change a template; take it out of use and back. Rules made from it never change |
-| `MAINTENANCE_TEMPLATE_APPLY` | Give 1 to 100 vehicles their own rule: all of them, or none |
-| `MAINTENANCE_RULE_CREATE`, `MAINTENANCE_RULE_CHANGE` | Write a rule for one vehicle; change what it says or counts from |
+| `MAINTENANCE_TEMPLATE_APPLY` | Give 1 to 100 vehicles, or assets, their own rule: all of them, or none |
+| `MAINTENANCE_RULE_CREATE`, `MAINTENANCE_RULE_CHANGE` | Write a rule for one vehicle or asset; change what it says or counts from |
 | `MAINTENANCE_RULE_END`, `MAINTENANCE_RULE_RESTART` | End a rule with a reason; restart an ended one from a new starting point |
 | `MAINTENANCE_MARGINS_SET` | The agency's warning margins for one module |
 
@@ -35,7 +55,7 @@ packages hold their routes and first page. Vehicles and readings come from Ambul
   whose command or actor does not match.
 - The caller sends the revision its page showed. If there is a newer one, nothing changes. A repeat
   of an operation id returns the first result.
-- Rule changes lock the vehicle. Template and margin changes lock the agency's row, which rule
+- Rule changes lock the vehicle or asset. Template and margin changes lock the agency's row, which rule
   changes read in share mode.
 - A distance is in the unit of the vehicle's readings, and is never converted (MRL-3). When a
   template is in the other unit, the user enters that vehicle's distance in its own unit; until
@@ -74,8 +94,8 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
 | `MAINTENANCE_WORK_CORRECT`, `MAINTENANCE_WORK_VOID` | A new version with a reason; the earlier ones stay |
 | `MAINTENANCE_WORK_PROBLEM_LINK`, `MAINTENANCE_WORK_PROBLEM_UNLINK` | Link the work to a problem of the same vehicle, or remove the link |
 
-- Each needs the **record work** group, checked again under lock, holds the vehicle's row, and is
-  idempotent by operation id. There is no `--dry-run`.
+- Each needs the **record work** group, checked again under lock, holds the row of the vehicle or asset, and
+  is idempotent by operation id. There is no `--dry-run`.
 - A work record names its reading by the reading's first entry, so a later correction or replacement
   is followed. Correcting when the work was done leaves its reading where it is, unless its author
   replaces it in the same step.
@@ -144,45 +164,53 @@ A usage part that cannot be computed is **Unknown**, and the page says what to e
 
 ## Due alerts
 
-`notify_maintenance_due_alerts` observes Vehicle maintenance rules daily through
-`cya-notify-maintenance-alerts`. It appends an audited event for each due-soon or overdue stage
-and, for each eligible recipient, writes its email outbox row in the same transaction. The event
-ledger also records a resume baseline or a transition suppressed because newly entered work or
-readings have past effective dates. A stage is recorded once per rule and due cycle, including
-when nobody receives an email. A corrected rule anchor or due target starts a new cycle. Each
-agency-local day uses one job identity, so rerunning a completed pass changes nothing. When
-Vehicle maintenance resumes after being off, its first pass baselines the rules at the resume
-instant, then handles any new transition since that instant.
+`notify_maintenance_due_alerts` observes each subscribed Vehicle maintenance and Equipment
+maintenance scope daily through `cya-notify-maintenance-alerts`. The shared worker checks vehicle
+rules and asset rules independently, and skips a scope while its module is off. It appends an
+audited event for each due-soon or overdue stage and, for each eligible recipient, writes its email
+outbox row in the same transaction. The event ledger also records a resume baseline or a transition
+suppressed because newly entered work or readings have past effective dates. A stage is recorded
+once per rule and due cycle, including when nobody receives an email. A corrected rule anchor or
+due target starts a new cycle. Each agency-local day uses one job identity, so rerunning a completed
+pass changes nothing. When either maintenance module resumes after being off, its first pass
+baselines that module's rules at its resume instant, then handles any new transition since that
+instant.
 
-Recipients are active users who currently have Vehicle maintenance view access. A named
-notification recipient still needs that access. Each recipient may switch off the email. The
-hourly shared digest worker groups alert rows into one email for the agency's daily boundary. At
-send time the event owner checks the user's current access, the rule, and its current due stage and
-cycle again. A due-soon event that has become overdue is dropped, then the overdue stage can be
-sent separately. The digest names the vehicle, rule and state, includes a same-site link, and
-contains no cost. Work or usage readings entered with past effective dates do not start an email
+Recipients are active users who currently have view access to the module that owns the subject.
+A named notification recipient still needs that access. Each recipient may switch off the email.
+The hourly shared digest worker groups alert rows into one email for the agency's daily boundary.
+At send time the event owner checks the user's current access, the rule, and its current due stage
+and cycle again. A due-soon event that has become overdue is dropped, then the overdue stage can be
+sent separately. The digest names the vehicle or asset, rule and state, includes a same-site link,
+and contains no cost. Work or usage readings entered with past effective dates do not start an email
 transition.
 
 ## Pages
 
+Both modules use the same views and templates. A route passes its module to the view, which works in
+that module's scope, and `{% maintenance_url %}` builds a link to a page of the same module, so a page
+of one module never leads to a record of the other.
+
 | Page | Permission |
 |---|---|
-| What is due, with filters by state, vehicle and rule; Vehicles; one vehicle's rules; one rule with its history | view |
-| Work: open drafts and posted work; one work record; a vehicle's readings and one reading | view |
-| Record, draft, correct or void work; link a problem; add a file; add, correct or replace a reading | record work |
+| What is due, with filters by state, vehicle or asset, rule and, for assets, place; the vehicles or assets; the rules of one; one rule with its history | view |
+| Work: open drafts and posted work; one work record; a vehicle's readings and one reading (Vehicle maintenance only) | view |
+| Record, draft, correct or void work; add a file; for a vehicle, link a problem and add, correct or replace a reading | record work |
 | Invalidate another person's reading | view, and the Administrator role |
 | Add, change, end or restart a rule | manage rules |
 | Templates and warnings; apply a template | manage rules |
 | Filtered reports and their CSV/Excel exports | view; costs are included only with costs |
 
 Daily work and setup are separate entries of the module's navigation, and setup is shown only to
-those who may use it (MDUE-7). The filter by place comes with equipment rules (issue #812): a vehicle has
-no place.
+those who may use it (MDUE-7). The filter by place names a place as the asset pages do, so a
+place that the user may not see stays unnamed. A vehicle has no place.
 
-Reports reuse the derived due-state calculation and the effective work-version history. A costs
-report can be filtered by vehicle, service vendor and the agency-local performed date. It uses the
+Reports reuse the derived due-state calculation and the effective work-version history. Both
+modules have the same reports, each only of its own vehicles or assets. Equipment maintenance also
+lists the assets with their places, and its report of what is due can be filtered by place. A costs
+report can be filtered by vehicle or asset, service vendor and the agency-local performed date. It uses the
 stored total when present, otherwise a complete set of cost lines, and marks an unknown amount as
-unknown. Totals are grouped by vehicle, service vendor and agency-local month. Known totals exclude
+unknown. Totals are grouped by vehicle or asset, service vendor and agency-local month. Known totals exclude
 unknown amounts, which are counted separately. Exports are size-bounded, formula-safe, and audited
 without placing cost amounts in the audit record. Scheduled report delivery is separate work in
 M13.

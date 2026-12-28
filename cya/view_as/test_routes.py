@@ -196,6 +196,7 @@ def _route_path(name, pattern, route_values=None):
         # Their rules, templates and records are not the other modules' (issues #807 and #808).
         module = name.split("-")[0]
         own = {"rule_id", "template_id", "work_id", "draft_id", "reading_id", "file_id", "meter"}
+        own.add("subject_id")
         for key in own & set(kwargs):
             kwargs[key] = route_values.get(f"{module}_maintenance_{key}", kwargs[key])
     if name.startswith("purchasing") and "kind" in kwargs:
@@ -550,11 +551,12 @@ class ReadableRouteViewAsTests(ScopeCase):
         return {"value_id": value.body["value_id"]}
 
     def _seed_maintenance_fixtures(self):
-        """One rule, posted work with a reading and a draft, and one template of each module."""
-        from cya.maintenance import files, rules, work
-        from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE
+        """A rule, a template, posted work, a draft and its file of each maintenance module."""
+        from cya.maintenance import assets, files, rules, work
+        from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE
 
         text = rules.RuleText(name="Synthetic service", time_amount=1, time_unit="years")
+        done = {"kind": "REPAIR", "description": "Synthetic repair", "performed_by": "Synthetic"}
 
         def run(command, **values):
             return command(
@@ -564,43 +566,50 @@ class ReadableRouteViewAsTests(ScopeCase):
                 **values,
             ).body
 
-        def template(module):
-            return run(rules.create_template, module=module, text=text)["template_id"]
-
-        rule = run(
-            rules.create_rule,
-            vehicle_id=str(self.vehicles[0].pk),
-            text=text,
-            start=rules.Start(timezone.now().date()),
-        )
-        vehicle_id = str(self.vehicles[0].pk)
-        done = {"kind": "REPAIR", "description": "Synthetic repair", "performed_by": "Synthetic"}
-        posted = run(
-            work.post_work,
-            vehicle_id=vehicle_id,
-            text=work.WorkText(**done, performed_at=timezone.now(), readings={"hours": Decimal(1)}),
-        )
-        draft = run(work.save_draft, vehicle_id=vehicle_id, text=work.WorkText(**done))
-        file = run(
-            files.add_file,
-            draft_id=draft["draft_id"],
-            stored_file_id=str(uuid.uuid4()),
-            kind="PDF",
-            original_sha256="0" * 64,
-            content_hash="0" * 64,
-            size_bytes=1,
-            invoice=False,
-        )
-        return {
-            "vehicle_maintenance_work_id": posted["work_id"],
-            "vehicle_maintenance_draft_id": draft["draft_id"],
-            "vehicle_maintenance_file_id": file["file_id"],
-            "vehicle_maintenance_reading_id": posted["entries"]["hours"],
-            "vehicle_maintenance_meter": "hours",
-            "vehicle_maintenance_rule_id": rule["rules"][0]["rule_id"],
-            "vehicle_maintenance_template_id": template(VEHICLE_MAINTENANCE),
-            "equipment_maintenance_template_id": template(EQUIPMENT_MAINTENANCE),
-        }
+        subjects = [(VEHICLE_SCOPE, str(self.vehicles[0].pk))]
+        if installed("equipment_maintenance"):  # Without it there are no assets and no routes.
+            asset = run(
+                assets.create_equipment_asset,
+                values={"asset_tag": "SYN-ROUTE", "name": "Synthetic monitor"},
+            )
+            subjects.append((ASSET_SCOPE, asset["asset_id"]))
+        found = {}
+        for scope, subject_id in subjects:
+            named = {scope.column: subject_id}
+            template = run(rules.create_template, module=scope.module, text=text)
+            rule = run(
+                rules.create_rule, **named, text=text, start=rules.Start(timezone.now().date())
+            )
+            readings = {"hours": Decimal(1)} if scope.has_readings else {}
+            posted = run(
+                work.post_work,
+                **named,
+                text=work.WorkText(**done, performed_at=timezone.now(), readings=readings),
+            )
+            draft = run(work.save_draft, **named, text=work.WorkText(**done))
+            file = run(
+                files.add_file,
+                scope=scope,
+                draft_id=draft["draft_id"],
+                stored_file_id=str(uuid.uuid4()),
+                kind="PDF",
+                original_sha256="0" * 64,
+                content_hash="0" * 64,
+                size_bytes=1,
+                invoice=False,
+            )
+            values = {
+                "subject_id": subject_id,
+                "work_id": posted["work_id"],
+                "draft_id": draft["draft_id"],
+                "file_id": file["file_id"],
+                "rule_id": rule["rules"][0]["rule_id"],
+                "template_id": template["template_id"],
+            }
+            if scope.has_readings:
+                values.update(reading_id=posted["entries"]["hours"], meter="hours")
+            found.update({f"{scope.module}_{key}": value for key, value in values.items()})
+        return found
 
     def _seed_route_family_fixtures(self):
         """Synthetic, cross-linked checklist, kit, session, paper and deficiency rows."""

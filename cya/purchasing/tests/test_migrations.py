@@ -51,7 +51,7 @@ class RoundTripTests(PurchasingCase):
         self.assertEqual({table for kind, table, _name in before if kind == "TABLES"}, set(TABLES))
         try:
             MigrationExecutor(connection).migrate(
-                [("cya_module_links", "0006_maintenance_files"), ("cya_purchasing", None)]
+                [("cya_module_links", "0007_maintenance_assets"), ("cya_purchasing", None)]
             )
             self.assertEqual(rules(), [])
         finally:
@@ -72,5 +72,5 @@ class ReverseGuardTests(PurchasingCase):
         with self.assertRaisesRegex(RuntimeError, "hold rows"):
             self.reverse("cya.purchasing.migrations.0002_database_rules")
         # The keys to other modules may go while nothing names their records.
-        self.reverse("cya.module_links.migrations.0007_purchasing_references")
+        self.reverse("cya.module_links.migrations.0008_purchasing_references")
         self.assertEqual(PurchasingListValue.objects.count(), 1)

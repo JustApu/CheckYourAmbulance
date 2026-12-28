@@ -324,6 +324,8 @@ JOB_MODULES = MappingProxyType(
         "deliver_notifications": CORE,
         # A shared digest may contain events from any installed module.
         "send_inventory_digests": CORE,
+        # One job observes each subscribed maintenance module; either enables the shared worker.
+        "notify_maintenance_due_alerts": MAINTENANCE,
         # Photo retention, purge propagation, restoration and orphan cleanup must continue
         # even after an agency ends Ambulance checks; these jobs enforce lifecycle obligations
         # on data the agency retains while the module is off (SPEC 16.5 PHO-7/8).

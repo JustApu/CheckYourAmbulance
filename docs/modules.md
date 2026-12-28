@@ -111,6 +111,10 @@ use it; an agency has the mark while it has at least one of them:
 What they do is in [Maintenance rules and due state](maintenance.md). Neither is a separate install. "Alone" for them means an agency that subscribes to that module only,
 in a service that has every app.
 
+The shared `notify_maintenance_due_alerts` job is marked `maintenance`, so `for_agencies` runs it
+for an agency with either maintenance module. The worker checks each subscribed scope separately
+and obtains that module's resume boundary independently.
+
 `cya/purchasing/` is the Purchasing module
 ([issue #622](https://github.com/JustApu/CheckYourAmbulance/issues/622), SPEC 20.0.0 §11a). Its code
 and tables are its own, and what it does is in [Purchasing](purchasing.md). It reaches Inventory

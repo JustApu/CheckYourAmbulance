@@ -12,6 +12,7 @@ from cya.notifications import delivery, recipients
 from cya.notifications.models import NotificationPolicy, NotificationPref, NotificationRead
 from cya.notifications.tests.support import NotificationCase
 from cya.routing.modules import (
+    EQUIPMENT_MAINTENANCE,
     INVENTORY,
     VEHICLE_CHECKS,
     VEHICLE_MAINTENANCE,
@@ -300,7 +301,8 @@ class RecipientRuleEndpointTests(NotificationHttpCase):
         self.assertEqual(self.change(self.client, self.token).status_code, 403)
         admin, _, token = self.as_role("ADMINISTRATOR", "notify-admin")
         with test_agency_modules(
-            {VEHICLE_CHECKS, INVENTORY, VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)
+            {VEHICLE_CHECKS, INVENTORY, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE},
+            agency_id=str(self.org.pk),
         ):
             listing = admin.get(self.URL).json()
         defaults = recipients.defaults()

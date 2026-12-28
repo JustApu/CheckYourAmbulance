@@ -1,8 +1,9 @@
-"""Vehicle maintenance pages (SPEC 19.0.0 §11). The rest are in cya/maintenance/rule_pages.py."""
+"""Vehicle maintenance pages (SPEC 19.0.0 §11). The rest are in cya/maintenance/."""
 
 from cya.maintenance.rule_pages import due_list
+from cya.routing.modules import VEHICLE_MAINTENANCE
 
 
 def home(request):
     """What is due (MDUE-7)."""
-    return due_list(request)
+    return due_list(request, VEHICLE_MAINTENANCE)

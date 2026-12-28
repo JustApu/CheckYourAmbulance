@@ -5,8 +5,8 @@
 {% if templates %}
 <div class="table-scroll" role="region" aria-label="Templates" tabindex="0">
 <table aria-label="Templates">
-  <thead><tr><th scope="col">Template</th><th scope="col">Interval</th><th scope="col">In use</th>{% if usage %}<th scope="col">Apply</th>{% endif %}</tr></thead>
-  <tbody>{% for item in templates %}<tr><td><a href="{{ item.url }}">{{ item.row.name }}</a></td><td>{{ item.interval }}</td><td>{% if item.row.active %}Yes{% else %}No{% endif %}</td>{% if usage %}<td>{% if item.apply_url %}<a class="button" href="{{ item.apply_url }}" aria-label="Apply {{ item.row.name }} to vehicles">Apply to vehicles</a>{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody>
+  <thead><tr><th scope="col">Template</th><th scope="col">Interval</th><th scope="col">In use</th><th scope="col">Apply</th></tr></thead>
+  <tbody>{% for item in templates %}<tr><td><a href="{{ item.url }}">{{ item.row.name }}</a></td><td>{{ item.interval }}</td><td>{% if item.row.active %}Yes{% else %}No{% endif %}</td><td>{% if item.apply_url %}<a class="button" href="{{ item.apply_url }}" aria-label="Apply {{ item.row.name }} to {{ subject_kind }}s">Apply to {{ subject_kind }}s</a>{% endif %}</td></tr>{% endfor %}</tbody>
 </table>
 </div>
 {% else %}<p>No templates yet. A template describes work that several {% if usage %}vehicles{% else %}pieces of equipment{% endif %} need, for example {% if usage %}an oil change every 6 months or 5,000 miles{% else %}a yearly inspection{% endif %}.</p>{% endif %}

@@ -26,8 +26,8 @@ from cya.maintenance.models import (
     MaintenanceWorkVersion,
 )
 from cya.maintenance.rules import current_margins
-from cya.maintenance.vehicles import current_readings, latest_readings, vehicles
-from cya.routing.modules import VEHICLE_MAINTENANCE
+from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE, SubjectScope
+from cya.maintenance.vehicles import current_readings, latest_readings
 
 # MDUE-7: due and overdue first. Unknown comes before not due, as it needs someone to act.
 STATES = ("overdue", "due_soon", "unknown", "not_due")
@@ -35,13 +35,19 @@ STATES = ("overdue", "due_soon", "unknown", "not_due")
 
 @dataclass(frozen=True)
 class DueItem:
-    """One rule with what it is due for. ``result`` is None for an ended rule."""
+    """One rule for a vehicle or asset. ``result`` is None for an ended rule."""
 
     version: MaintenanceRuleVersion
-    vehicle: object
+    subject: object
     result: RuleResult | None
     reading_recorded_at: object = None
     backdated_reading_units: frozenset[str] = frozenset()
+    scope: SubjectScope = VEHICLE_SCOPE
+
+    @property
+    def vehicle(self):
+        """The former vehicle field, kept for existing Vehicle maintenance callers."""
+        return self.subject
 
     @property
     def state(self):
@@ -53,8 +59,10 @@ class DueItem:
         return min(dates, default=None)
 
 
-def calculator_rule(version):
-    """The stored version as the calculator reads it."""
+def calculator_rule(version, scope=VEHICLE_SCOPE):
+    """The stored version as the calculator reads it for this maintenance scope."""
+    if scope not in {VEHICLE_SCOPE, ASSET_SCOPE}:
+        raise TypeError("due-state calculation requires a supported maintenance scope")
     intervals = []
     if version.time_amount is not None:
         intervals.append(
@@ -74,7 +82,7 @@ def calculator_rule(version):
     if version.start_hours is not None:
         readings.append(MeterReading(version.start_hours, "engine_hours", version.start_on))
     return MaintenanceRule(
-        subject_kind="vehicle",
+        subject_kind="vehicle" if scope == VEHICLE_SCOPE else "equipment",
         starting_point=StartingPoint(version.start_on, tuple(readings)),
         intervals=tuple(intervals),
         fixed_calendar=version.fixed_calendar,
@@ -100,12 +108,14 @@ def completed_work(organization_id, rule_ids) -> dict[str, tuple[CompletedWork, 
     if not links:
         return {}
     versions = [link.version for link in links]
-    readings = current_readings(
-        organization_id,
-        {
-            "odometer": {v.odometer_reading_id for v in versions if v.odometer_reading_id},
-            "hours": {v.hours_reading_id for v in versions if v.hours_reading_id},
-        },
+    reading_ids = {
+        "odometer": {v.odometer_reading_id for v in versions if v.odometer_reading_id},
+        "hours": {v.hours_reading_id for v in versions if v.hours_reading_id},
+    }
+    readings = (
+        current_readings(organization_id, reading_ids)
+        if any(reading_ids.values())
+        else {"odometer": {}, "hours": {}}
     )
     zone = ZoneInfo(links[0].organization.station_zone)
     work = {}
@@ -143,56 +153,64 @@ def current_versions(organization_id):
     )
 
 
-def _items(organization, versions, at, *, active_only=False):
+def _items(organization, versions, at, *, scope, active_only=False):
     organization_id = str(organization.pk)
     zone = ZoneInfo(organization.station_zone)
     today = (at or timezone.now()).astimezone(zone).date()
     versions = list(versions)
+    subject_ids = {scope.of(version.rule) for version in versions}
     subjects = {
-        str(vehicle.pk): vehicle
-        for vehicle in vehicles(
-            organization_id,
-            {version.rule.vehicle_id for version in versions},
-            active_only=active_only,
-        )
+        str(subject.pk): subject
+        for subject in scope.subjects(organization_id, subject_ids, active_only=active_only)
     }
-    versions = [version for version in versions if version.rule.vehicle_id in subjects]
-    _revision, margins = current_margins(organization_id, VEHICLE_MAINTENANCE)
-    reading_rows = latest_readings(organization_id, list(subjects))
+    versions = [version for version in versions if scope.of(version.rule) in subjects]
+    _revision, margins = current_margins(organization_id, scope.module)
+    reading_rows = (
+        latest_readings(organization_id, list(subjects)) if scope == VEHICLE_SCOPE else {}
+    )
     readings = {
-        vehicle_id: {
+        subject_id: {
             row.unit: MeterReading(row.value, row.unit, row.at.astimezone(zone).date())
             for row in found.values()
         }
-        for vehicle_id, found in reading_rows.items()
+        for subject_id, found in reading_rows.items()
     }
     work = completed_work(organization_id, [version.rule_id for version in versions])
     items = [
         DueItem(
             version,
-            subjects[version.rule.vehicle_id],
+            subjects[scope.of(version.rule)],
             calculate_due_state(
-                calculator_rule(version),
+                calculator_rule(version, scope),
                 work.get(version.rule_id, ()),
-                readings[version.rule.vehicle_id],
+                readings.get(scope.of(version.rule), {}),
                 today,
                 agency_time_margin_days=margins.time_margin_days,
                 agency_usage_margins=margins.usage(),
             )
             if version.active
             else None,
-            {
-                reading.unit: reading.recorded_at
-                for reading in reading_rows.get(version.rule.vehicle_id, {}).values()
-                if reading.recorded_at is not None
-            },
-            frozenset(
-                reading.unit
-                for reading in reading_rows.get(version.rule.vehicle_id, {}).values()
-                if reading.performed_at is not None
-                and reading.recorded_at is not None
-                and reading.performed_at.astimezone(zone).date()
-                < reading.recorded_at.astimezone(zone).date()
+            scope=scope,
+            reading_recorded_at=(
+                {
+                    reading.unit: reading.recorded_at
+                    for reading in reading_rows.get(scope.of(version.rule), {}).values()
+                    if reading.recorded_at is not None
+                }
+                if scope == VEHICLE_SCOPE
+                else {}
+            ),
+            backdated_reading_units=(
+                frozenset(
+                    reading.unit
+                    for reading in reading_rows.get(scope.of(version.rule), {}).values()
+                    if reading.performed_at is not None
+                    and reading.recorded_at is not None
+                    and reading.performed_at.astimezone(zone).date()
+                    < reading.recorded_at.astimezone(zone).date()
+                )
+                if scope == VEHICLE_SCOPE
+                else frozenset()
             ),
         )
         for version in versions
@@ -204,7 +222,7 @@ def _items(organization, versions, at, *, active_only=False):
             order[item.state],
             item.due_on is None,
             item.due_on or today,
-            item.vehicle.display_name.casefold(),
+            item.subject.display_name.casefold(),
             item.version.name.casefold(),
             str(item.version.rule_id),
         ),
@@ -214,23 +232,34 @@ def _items(organization, versions, at, *, active_only=False):
 def due_items(
     organization,
     *,
+    scope=VEHICLE_SCOPE,
     at=None,
+    subject_id=None,
+    subject_ids=None,
     vehicle_id=None,
     rule_id=None,
     vehicle_ids=None,
     rule_ids=None,
     subject_rules=None,
 ):
-    """Every active rule of an active vehicle (MDUE-6), the most urgent first.
+    """Every active rule of an active subject (MDUE-6), the most urgent first.
 
-    A vehicle that is Out of Service is active, so it stays listed. ``vehicle_id`` narrows the
-    query before calculating due state, for filtered reports and subject pages.
+    A vehicle that is Out of Service is active, so it stays listed. Vehicle-named filters remain
+    available to existing callers. Subject-named filters work for either supported scope.
     """
-    versions = current_versions(str(organization.pk)).filter(active=True)
-    if vehicle_id is not None:
-        versions = versions.filter(rule__vehicle_id=vehicle_id)
-    if vehicle_ids is not None:
-        versions = versions.filter(rule__vehicle_id__in=vehicle_ids)
+    if scope not in {VEHICLE_SCOPE, ASSET_SCOPE}:
+        raise TypeError("due items require a supported maintenance scope")
+    if vehicle_id is not None or vehicle_ids is not None:
+        if scope != VEHICLE_SCOPE:
+            raise TypeError("vehicle filters require Vehicle maintenance scope")
+        if subject_id is not None or subject_ids is not None:
+            raise TypeError("use one set of subject filters")
+        subject_id, subject_ids = vehicle_id, vehicle_ids
+    versions = scope.only(current_versions(str(organization.pk)), path="rule__").filter(active=True)
+    if subject_id is not None:
+        versions = versions.filter(**{f"rule__{scope.column}": subject_id})
+    if subject_ids is not None:
+        versions = versions.filter(**{f"rule__{scope.column}__in": subject_ids})
     if rule_id is not None:
         versions = versions.filter(rule_id=rule_id)
     if rule_ids is not None:
@@ -238,22 +267,31 @@ def due_items(
     if subject_rules is not None:
         pairs = Q(pk__in=[])
         for subject_id, subject_rule_ids in subject_rules.items():
-            pairs |= Q(rule__vehicle_id=subject_id, rule_id__in=subject_rule_ids)
+            pairs |= Q(**{f"rule__{scope.column}": subject_id}, rule_id__in=subject_rule_ids)
         versions = versions.filter(pairs)
-    return _items(organization, versions, at, active_only=True)
+    return _items(organization, versions, at, scope=scope, active_only=True)
 
 
-def rule_items(organization, *, vehicle_ids=None, at=None):
-    """Every rule of the selected vehicles, ended ones last."""
-    versions = current_versions(str(organization.pk))
+def rule_items(organization, *, scope=VEHICLE_SCOPE, subject_ids=None, vehicle_ids=None, at=None):
+    """Every rule of the selected subjects, ended ones last.
+
+    ``vehicle_ids`` remains an alias for existing Vehicle maintenance callers.
+    """
+    if scope not in {VEHICLE_SCOPE, ASSET_SCOPE}:
+        raise TypeError("rule items require a supported maintenance scope")
     if vehicle_ids is not None:
-        versions = versions.filter(rule__vehicle_id__in=vehicle_ids)
-    return _items(organization, versions, at)
+        if scope != VEHICLE_SCOPE or subject_ids is not None:
+            raise TypeError("vehicle filters require Vehicle maintenance scope")
+        subject_ids = vehicle_ids
+    versions = scope.only(current_versions(str(organization.pk)), path="rule__")
+    if subject_ids is not None:
+        versions = versions.filter(**{f"rule__{scope.column}__in": subject_ids})
+    return _items(organization, versions, at, scope=scope)
 
 
 def vehicle_items(organization, vehicle_id, *, at=None):
     """Every rule of one vehicle, ended ones last."""
-    return rule_items(organization, vehicle_ids={vehicle_id}, at=at)
+    return rule_items(organization, subject_ids={vehicle_id}, at=at)
 
 
 def rule_history(organization_id, rule_id):
