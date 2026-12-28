@@ -128,3 +128,45 @@ def readings_history(
             )
         )
     return rows, total
+
+
+def changed_vehicles_after(organization_id, vehicle_ids, instant, *, kind=None):
+    """Vehicle ids with a reading entry or reading decision recorded after ``instant``.
+
+    The existence checks are bounded by the supplied vehicle ids and use indexed database
+    predicates. Callers that need a conservative resume baseline can avoid scanning each
+    vehicle's complete append-only reading history.
+    """
+    vehicle_ids = {str(vehicle_id) for vehicle_id in vehicle_ids}
+    if not vehicle_ids:
+        return set()
+    found = set()
+    if kind is not None and kind not in MODELS:
+        raise ValueError("kind must be odometer or hours")
+    selected = MODELS.items() if kind is None else ((kind, MODELS[kind]),)
+    for _kind, model in selected:
+        found.update(
+            str(vehicle_id)
+            for vehicle_id in model.objects.filter(
+                organization_id=organization_id,
+                vehicle_id__in=vehicle_ids,
+                recorded_at__gt=instant,
+            )
+            .values_list("vehicle_id", flat=True)
+            .distinct()
+        )
+    events = ReadingEvent.objects.filter(organization_id=organization_id, recorded_at__gt=instant)
+    roots = (
+        ("odometer", "root_odometer__vehicle_id"),
+        ("hours", "root_hours__vehicle_id"),
+    )
+    for root_kind, vehicle_field in roots:
+        if kind is not None and kind != root_kind:
+            continue
+        found.update(
+            str(vehicle_id)
+            for vehicle_id in events.filter(**{f"{vehicle_field}__in": vehicle_ids})
+            .values_list(vehicle_field, flat=True)
+            .distinct()
+        )
+    return found

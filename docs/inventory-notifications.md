@@ -79,12 +79,19 @@ A preference for an inventory event's **email** may carry `frequency`: `IMMEDIAT
 
 When an email is written for a daily or weekly recipient, its outbox row gets `digest_due_at`: the next 07:00 in the agency's time zone (daily) or the next Monday at 07:00 (weekly). The frequency in force then decides; a later change affects only later emails. Immediate delivery (`deliver_notifications`) skips held rows and does not count them as pending.
 
-`send_inventory_digests` runs hourly (`deploy/rocky9/cya-notify-inventory-digests.timer`) through `for_agencies`, only for agencies with Inventory. For each recipient and due time it takes the held rows that are due and not yet resolved, and looks at each again:
+`send_inventory_digests` runs hourly (`deploy/rocky9/cya-notify-inventory-digests.timer`) through `for_agencies` as a shared core job. It processes visible events from every module the agency currently has, including Inventory and Vehicle maintenance. For each recipient and due time it takes the held rows that are due and not yet resolved, and looks at each again:
 
 - the recipient switched that optional email off since: `GAVE_UP` with `PREFERENCE_DISABLED` (never for a row or pair that is mandatory);
 - the recipient may no longer see the event (the read check runs again from the row's source): `GAVE_UP` with `NOT_VISIBLE`.
 
-The rest go out as one email: a fixed subject, how many of each event, and a link to the recipient's My notifications page. No payload text. Each row gets its delivery event through the delivery worker's own command, so attempts, job keys and the database's attribution checks match immediate delivery. A failed send is retried by the next run until the attempts run out. A rerun finds the rows resolved and sends nothing. `NOT_VISIBLE` and `PREFERENCE_DISABLED` are not failures: they are not listed in failed notifications and cannot be sent again.
+The rest go out as one email with a fixed subject and a link to the recipient's My notifications
+page. Events may include explicitly declared details. Otherwise, the digest gives event counts.
+Only allowlisted digest fields are rendered, never arbitrary payload text. Maintenance due alerts
+name the vehicle, rule and state, and never include costs. Each row gets its delivery event through
+the delivery worker's own command, so attempts, job keys and the database's attribution checks
+match immediate delivery. A failed send is retried by the next run until the attempts run out. A
+rerun finds the rows resolved and sends nothing. `NOT_VISIBLE` and `PREFERENCE_DISABLED` are not
+failures. They are not listed in failed notifications and cannot be sent again.
 
 ## My notifications
 

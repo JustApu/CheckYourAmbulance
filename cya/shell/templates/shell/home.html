@@ -19,6 +19,20 @@
 {% for tab in home.maintenance %}
 <section class="home-section panel" aria-labelledby="home-{{ tab.key }}"><h2 id="home-{{ tab.key }}">{{ tab.title }}</h2><p><a class="button primary" href="{% url tab.url_name %}">Open {{ tab.title }}</a></p></section>
 {% endfor %}
+{% for attention in home.maintenance_attention %}
+{% if attention.unavailable %}<p class="notice" role="status">{{ attention.title }} due information is unavailable right now.</p>
+{% elif attention.rows %}
+<section class="home-section panel" aria-labelledby="home-{{ attention.key }}-attention">
+  <h2 id="home-{{ attention.key }}-attention">{{ attention.title }} needs attention</h2>
+  <ul class="home-list">
+  {% for row in attention.rows %}
+    <li><a href="{{ row.url }}">{{ row.rule }}</a> <span class="muted">{{ row.vehicle }} · {{ row.state }}{% if row.due_on %} · due <time>{{ row.due_on }}</time>{% endif %}</span></li>
+  {% endfor %}
+  </ul>
+  {% if attention.total > attention.rows|length %}<p class="muted">The first {{ attention.rows|length }} of {{ attention.total }} are shown. <a href="{% url attention.url_name %}">See all {{ attention.title }} rules</a></p>{% endif %}
+</section>
+{% endif %}
+{% endfor %}
 {# SPEC 16.0.0 TEN-7 (issue #541): every section below is Ambulance checks. #}
 {% if home.vehicle_checks %}
 {% include "shell/home_truck.html" %}

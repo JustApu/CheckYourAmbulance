@@ -86,6 +86,16 @@ def digest_due(instant, zone, frequency):
         day += timedelta(days=1)
 
 
+def fixed_daily_due(instant, zone):
+    """The current agency day's 07:00 boundary for a fixed-daily event.
+
+    When a run records an event after 07:00, that boundary is already past and the next digest
+    worker pass sends it. The daily maintenance run writes all of that day's events together.
+    """
+    local = instant.astimezone(zone)
+    return datetime.combine(local.date(), DIGEST_HOUR, tzinfo=zone)
+
+
 def _digest_frequencies(organization_id, event_type, user_ids):
     """{user id: DAILY or WEEKLY} for this event's email, read when the row is written."""
     from cya.notifications.recipients import digestible
@@ -133,6 +143,12 @@ def enqueue(
     event_type, template_key = rules.event_type(event_type), rules.template_key(template_key)
     payload, deep_link = rules.payload(payload), rules.deep_link(deep_link)
     channels = tuple(dict.fromkeys(rules.channel(c) for c in channels))
+    from cya.notifications import recipients as recipient_rules
+
+    if not set(channels) <= set(recipient_rules.available_channels(event_type)):
+        raise rules.NotificationError(
+            "channel is not available for this notification", code="INVALID_CHANNEL", status=400
+        )
     organization_id = receipt.organization_id
     excluded = set(exclude_user_ids)
     recipients = [
@@ -142,17 +158,23 @@ def enqueue(
     ]
     policy = _policy(organization_id, event_type)
     off = _switched_off(organization_id, event_type, [u.pk for u in recipients])
-    # IRP-1 (issue #602): the frequency is captured now; a later preference change affects only
-    # later rows. Only the email waits; the in-app row is always immediate.
+    # The user's DAILY/WEEKLY choice is captured for digestible events. A fixed-daily event uses
+    # the same next-daily boundary for every recipient, ignoring old or posted frequency values.
     held = {}
     if "EMAIL" in channels:
-        frequencies = _digest_frequencies(organization_id, event_type, [u.pk for u in recipients])
-        if frequencies:
+        if recipient_rules.fixed_daily(event_type):
             zone = ZoneInfo(Organization.objects.get(pk=organization_id).station_zone)
-            held = {
-                user_id: digest_due(receipt.recorded_at, zone, frequency)
-                for user_id, frequency in frequencies.items()
-            }
+            held = {user.pk: fixed_daily_due(receipt.recorded_at, zone) for user in recipients}
+        else:
+            frequencies = _digest_frequencies(
+                organization_id, event_type, [u.pk for u in recipients]
+            )
+            if frequencies:
+                zone = ZoneInfo(Organization.objects.get(pk=organization_id).station_zone)
+                held = {
+                    user_id: digest_due(receipt.recorded_at, zone, frequency)
+                    for user_id, frequency in frequencies.items()
+                }
     rows = [
         NotificationOutbox(
             organization_id=organization_id,

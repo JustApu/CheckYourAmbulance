@@ -33,6 +33,7 @@ from cya.authorization.policy import Role
 from cya.notifications import rules
 from cya.notifications.enqueue import enqueue
 from cya.notifications.models import (
+    CHANNELS,
     RECIPIENT_KINDS,
     NotificationRecipientRule,
     NotificationRecipientTarget,
@@ -89,9 +90,52 @@ def accepts_targets(event_type):
     return _flags().get(event_type, (False, False, event_type))[0]
 
 
+@cache
+def _channel_flags():
+    """Per-event channels and fixed-daily email behavior, defaulting to SPEC 13 channels."""
+    data = json.loads(DEFAULTS_FILE.read_text(encoding="utf-8"))
+    found = {}
+    for event, entry in data["events"].items():
+        raw_channels = entry.get("channels", CHANNELS)
+        available = tuple(raw_channels) if isinstance(raw_channels, (list, tuple)) else ()
+        fixed_daily = entry.get("fixed_daily", False)
+        raw_detail_fields = entry.get("digest_fields", [])
+        detail_fields = tuple(raw_detail_fields) if isinstance(raw_detail_fields, list) else ()
+        if (
+            not available
+            or not set(available) <= set(CHANNELS)
+            or len(available) != len(set(available))
+            or not isinstance(fixed_daily, bool)
+            or (fixed_daily and available != ("EMAIL",))
+            or not isinstance(raw_detail_fields, list)
+            or (detail_fields and (not fixed_daily or "EMAIL" not in available))
+            or any(
+                not isinstance(field, str) or not field.isidentifier() for field in detail_fields
+            )
+        ):
+            raise ValueError(f"default_recipients.json: bad channels for {event}")
+        found[event] = (available, fixed_daily, detail_fields)
+    return found
+
+
+def available_channels(event_type):
+    """The channels this event can use. Older event definitions allow both channels."""
+    return _channel_flags().get(event_type, (CHANNELS, False, ()))[0]
+
+
+def fixed_daily(event_type):
+    """Whether email for this event always joins the next fixed daily digest."""
+    return _channel_flags().get(event_type, (CHANNELS, False, ()))[1]
+
+
+def digest_fields(event_type):
+    """Safe, explicitly declared payload fields the digest may show for this event."""
+    return _channel_flags().get(event_type, (CHANNELS, False, ()))[2]
+
+
 def digestible(event_type):
     """Whether a user may collect this event's email into a daily or weekly digest."""
-    return _flags().get(event_type, (False, False, event_type))[1]
+    return _flags().get(event_type, (False, False, event_type))[1] and not fixed_daily(event_type)
 
 
 def label(event_type):

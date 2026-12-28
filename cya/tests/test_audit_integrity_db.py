@@ -282,6 +282,8 @@ class AuditIntegrityTests(TestCase):
             "maintenance_rule",  # issue #807
             "maintenance_template",  # issue #807
             "maintenance_setting",  # issue #807
+            "maintenance_alert_event",  # issue #810
+            "maintenance_alert",  # issue #810
             "custom_role_event",  # issue #579: custom-role identity history
             "custom_role_assignment",  # issue #579: receipt-linked user membership history
             "requirement_binding",  # issue 59 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/59): binds a vehicle's template to a schedule slot
@@ -498,6 +500,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "paper_entry_kit_version",
                         "paper_entry_invalidation_event",
                         "maintenance_grant",
+                        "maintenance_alert",
+                        "maintenance_alert_event",
                         "maintenance_file_event",
                         "maintenance_file",
                         "maintenance_problem_link",
@@ -644,6 +648,8 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "paper_entry_kit_version",
                     "paper_entry_invalidation_event",
                     "maintenance_grant",
+                    "maintenance_alert",
+                    "maintenance_alert_event",
                     "maintenance_file_event",
                     "maintenance_file",
                     "maintenance_problem_link",

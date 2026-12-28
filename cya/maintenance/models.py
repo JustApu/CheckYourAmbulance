@@ -364,6 +364,95 @@ class MaintenanceSetting(_Revision):
         return f"MaintenanceSetting {self.module}/{self.revision}"
 
 
+ALERT_MODULES = ("vehicle_maintenance",)
+ALERT_STAGES = ("DUE_SOON", "OVERDUE")
+ALERT_OUTCOMES = ("SENT", "BASELINE", "BACKDATED")
+
+
+class MaintenanceAlertEvent(models.Model):
+    """One module/subject due-cycle event, including baselines and suppressed past entries."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey("cya_accounts.Organization", on_delete=models.PROTECT)
+    module = models.CharField(max_length=32)
+    subject_kind = models.CharField(max_length=16)
+    subject_id = IdentityIDField()
+    rule_id = IdentityIDField()
+    cycle_key = models.CharField(max_length=64, db_collation="ascii_bin")
+    stage = models.CharField(max_length=10)
+    outcome = models.CharField(max_length=10)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, db_constraint=False, related_name="+"
+    )
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "maintenance_alert_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_alert_e_org_id"),
+            models.UniqueConstraint(
+                fields=[
+                    "organization",
+                    "module",
+                    "subject_kind",
+                    "subject_id",
+                    "rule_id",
+                    "cycle_key",
+                    "stage",
+                ],
+                name="maint_alert_e_transition",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(module__in=ALERT_MODULES, subject_kind="vehicle"),
+                name="maint_alert_e_module_subject",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(stage__in=ALERT_STAGES), name="maint_alert_e_stage"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(outcome__in=ALERT_OUTCOMES), name="maint_alert_e_outcome"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(cycle_key__regex=r"^[0-9a-f]{64}$"),
+                name="maint_alert_e_cycle",
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceAlertEvent {self.module}/{self.stage}/{self.outcome} ({self.pk})"
+
+
+class MaintenanceAlert(models.Model):
+    """One visible due-state transition for one recipient and one due cycle (MAL-3)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey("cya_accounts.Organization", on_delete=models.PROTECT)
+    event = models.ForeignKey(
+        MaintenanceAlertEvent, on_delete=models.PROTECT, db_constraint=False, related_name="alerts"
+    )
+    recipient_user = models.ForeignKey(
+        "cya_accounts.User", on_delete=models.PROTECT, db_constraint=False
+    )
+    outbox = models.OneToOneField(
+        "cya_notifications.NotificationOutbox",
+        on_delete=models.PROTECT,
+        related_name="+",
+        db_constraint=False,
+    )
+
+    class Meta:
+        db_table = "maintenance_alert"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_alert_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "event", "recipient_user"], name="maint_alert_recipient"
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceAlert {self.event_id}/{self.recipient_user_id}"
+
+
 WORK_KINDS = ("PREVENTIVE", "REPAIR", "OTHER")
 MAX_PERFORMER = 200
 

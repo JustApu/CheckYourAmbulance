@@ -105,6 +105,12 @@ def set_policy(*, event_type, channel, mandatory, **context):
 
     def build(actor):
         _require_visible_event(org, event)
+        if chan not in recipients.available_channels(event):
+            raise NotificationError(
+                "channel is not available for this notification",
+                code="INVALID_CHANNEL",
+                status=400,
+            )
         row = (
             NotificationPolicy.objects.select_for_update()
             .filter(organization_id=org, event_type=event, channel=chan)
@@ -241,6 +247,12 @@ def set_preference(*, event_type, channel, enabled, frequency=None, **context):
 
     def build(actor):
         _require_visible_event(org, event)
+        if chan not in recipients.available_channels(event):
+            raise NotificationError(
+                "channel is not available for this notification",
+                code="INVALID_CHANNEL",
+                status=400,
+            )
         if (
             not enabled
             and NotificationPolicy.objects.filter(
