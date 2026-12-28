@@ -53,5 +53,6 @@ HOME_PANELS = {"vehicle_maintenance_attention": "cya.vehicle_maintenance.facade.
 _READ_ONLY_PAGES = PAGES - {"vehicle-maintenance-report-export"}
 VIEW_AS_READABLE = _READ_ONLY_PAGES
 READABLE_WHILE_OFFBOARDING = _READ_ONLY_PAGES | FILE
+ACTIONS = frozenset({"configure_vehicle_maintenance_expiry_warnings"})
 APPS = frozenset({"cya.vehicle_maintenance"})
 URLCONFS = (("", "cya.vehicle_maintenance.urls"),)

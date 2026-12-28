@@ -421,6 +421,8 @@ class RoutingAuditCleanup:
                             "maintenance_grant",
                             "maintenance_alert",
                             "maintenance_alert_event",
+                            "maintenance_contract_alert",
+                            "maintenance_contract_alert_event",
                             "maintenance_contract_link",
                             "maintenance_contract_subject",
                             "maintenance_contract_coverage",

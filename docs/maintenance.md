@@ -162,6 +162,53 @@ had it been entered so. Without such work a rule counts from its starting point.
 
 A usage part that cannot be computed is **Unknown**, and the page says what to enter (MDUE-4).
 
+## Warranties and service contracts
+
+SPEC 19.0.0 §11.8 ([issue #813](https://github.com/JustApu/CheckYourAmbulance/issues/813)). One
+contract may cover vehicles, assets or both, and belongs to neither module.
+
+| File in `cya/maintenance/` | What it holds |
+|---|---|
+| `contract_state.py` | The state on a day, terms that overlap, and when a detail was shared by both modules. It reads no database. |
+| `contracts.py` | The only readers of the contract tables (`contract_view`, `contract_list`, `contract_history`, `contracts_in_force`) and the commands that change them. |
+| `contract_files.py` | The files of a contract. |
+| `contract_links.py` | Contracts linked to work. |
+| `contract_alerts.py` | The daily emails. |
+
+**Terms and state.** A renewal adds a term; terms never overlap. Terms that follow each other
+without a gap are one run, so a renewal entered in time stops the warning. In a gap before a later
+term the contract reads *Not started*. *Expiring* uses the warning days of the module whose page
+it is (*Administration → Expiration warnings*). Ending is final and takes effect on the day it is
+recorded, which is still in force; only costs may be added after it.
+
+**Who sees what (MCO-6).** Pages, lists, reports, emails and files all use the views above, which
+leave a withheld detail out:
+- the name, number, provider, terms and state: *contracts* in either module that has a subject;
+- the subjects, the coverage text and files about one module: *contracts* in that module;
+- the reason it ended and files about both: *contracts* in both modules, once it covered both;
+- costs and invoices: *costs* as well, in both modules once it covered both.
+
+What was in effect while the contract covered both modules stays withheld after the other
+module's last subject is removed. What is recorded later does not. A module that the agency does
+not have counts as one the user may not see. The page says only that the contract also covers
+others and that some details are not shown. The audit trail records that a cost, a reason or a
+coverage text was entered, not what it says.
+
+**Who changes what.** What both modules see needs *contracts* in each module that has a subject,
+among those the agency has. A cost needs *contracts* and *costs* in every such module, so someone
+who cannot see costs may renew a contract, and the cost of the new term stays unknown. Subjects
+and coverage text need *contracts* in their own module; a file needs it in each module it is about.
+
+**Files** are maintenance files whose owner is the contract (`maintenance_file.contract_id`,
+`about`). The server keeps its copy until 30 days after the last term or the end. A contract holds
+at most ten files, withheld ones included, so the limit can be reached with fewer on the page.
+
+**Emails.** `notify_maintenance_due_alerts` also checks contracts, once a day for each module. An
+event is one contract, the term its cover ends with, that date and the interval (0 for expired).
+Everyone with *contracts* in the module is told once, also when they have both modules. Not told:
+a term that had already ended when it was entered, and what happened while the module was off. Each
+line is checked again before the daily email goes out.
+
 ## Due alerts
 
 `notify_maintenance_due_alerts` observes each subscribed Vehicle maintenance and Equipment

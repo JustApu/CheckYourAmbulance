@@ -88,7 +88,13 @@ class AuditEvent(models.Model):
         return f"AuditEvent {self.pk}"
 
 
-EXPIRY_SCOPES = ("DEFAULT", "VEHICLE_CHECKS", "INVENTORY")
+EXPIRY_SCOPES = (
+    "DEFAULT",
+    "VEHICLE_CHECKS",
+    "INVENTORY",
+    "VEHICLE_MAINTENANCE",
+    "EQUIPMENT_MAINTENANCE",
+)
 MAX_EXPIRY_INTERVALS = 5
 MAX_EXPIRY_DAYS = 365
 
@@ -96,8 +102,9 @@ MAX_EXPIRY_DAYS = 365
 class ExpiryWarningSetting(models.Model):
     """One revision of an organization's expiration warning intervals (SPEC 18.0.0 EXW-1, EXW-4).
 
-    DEFAULT is the agency's core default; a module scope (VEHICLE_CHECKS, or INVENTORY from
-    issue #601) overrides it for that module, or says use_default. The latest revision per
+    DEFAULT is the agency's core default; a module scope (VEHICLE_CHECKS, INVENTORY from
+    issue #601, or either maintenance module from issue #813) overrides it for that module, or
+    says use_default. The latest revision per
     (organization, scope) applies. days lists 0 to 5 distinct whole days from 1 to 365, largest
     first. Append-only; written only by the EXPIRY_WARNING_SET command.
     """

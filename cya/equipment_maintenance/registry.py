@@ -54,5 +54,6 @@ NOTIFICATION_VISIBILITY_BATCH = {
     "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible_many"
 }
 HOME_PANELS = {"equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention"}
+ACTIONS = frozenset({"configure_equipment_maintenance_expiry_warnings"})
 APPS = frozenset({"cya.equipment_maintenance"})
 URLCONFS = (("", "cya.equipment_maintenance.urls"),)

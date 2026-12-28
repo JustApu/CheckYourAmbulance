@@ -756,9 +756,11 @@ class MaintenanceProblemLink(_Revision):
 
 
 class MaintenanceFile(models.Model):
-    """One photo or document of a draft or of posted work, with a stored file of its own (PHO-11).
+    """One photo or document of a draft, of posted work or of a contract, with a stored file of its
+    own (PHO-11).
 
-    ``sequence`` numbers the files of a work record and of the draft it came from together.
+    ``sequence`` numbers the files of a work record and of the draft it came from together, and
+    those of a contract. A contract's are never shown by number: that would count withheld ones.
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
@@ -771,6 +773,14 @@ class MaintenanceFile(models.Model):
     work = models.ForeignKey(
         MaintenanceWork, null=True, on_delete=models.PROTECT, related_name="files"
     )
+    contract = models.ForeignKey(
+        "cya_maintenance.MaintenanceContract",
+        null=True,
+        on_delete=models.PROTECT,
+        related_name="files",
+    )
+    # Which module's subjects a contract's file is about (MCO-1); empty for a file of work.
+    about = models.CharField(max_length=7, default="", blank=True)
     stored_file = models.OneToOneField(
         "cya_stored_files.StoredFile", on_delete=models.PROTECT, related_name="+"
     )
@@ -796,9 +806,18 @@ class MaintenanceFile(models.Model):
             models.UniqueConstraint(fields=["draft", "sequence"], name="maint_file_draft_seq"),
             models.UniqueConstraint(fields=["work", "sequence"], name="maint_file_work_seq"),
             models.CheckConstraint(condition=models.Q(sequence__gte=1), name="maint_file_seq"),
+            models.UniqueConstraint(fields=["contract", "sequence"], name="maint_file_con_seq"),
             models.CheckConstraint(
-                condition=models.Q(draft__isnull=False, work__isnull=True)
-                | models.Q(draft__isnull=True, work__isnull=False),
+                condition=models.Q(
+                    draft__isnull=False, work__isnull=True, contract__isnull=True, about=""
+                )
+                | models.Q(draft__isnull=True, work__isnull=False, contract__isnull=True, about="")
+                | models.Q(
+                    draft__isnull=True,
+                    work__isnull=True,
+                    contract__isnull=False,
+                    about__in=("vehicle", "asset", "both"),
+                ),
                 name="maint_file_one_owner",
             ),
         ]
@@ -1092,3 +1111,75 @@ class MaintenanceContractLink(_Revision):
 
     def __str__(self):
         return f"MaintenanceContractLink {self.work_id}/{self.contract_id}/{self.revision}"
+
+
+class MaintenanceContractAlertEvent(models.Model):
+    """One contract that entered a warning interval or expired, for one module (MAL-1, MAL-3)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    module = models.CharField(max_length=32)
+    contract = models.ForeignKey(MaintenanceContract, on_delete=models.PROTECT, related_name="+")
+    # The term that the cover ends with, and its last day: a changed or added term is a new event.
+    number = models.PositiveIntegerField()
+    end_on = models.DateField()
+    # The warning interval that it entered; 0 when it expired.
+    days = models.PositiveIntegerField()
+    outcome = models.CharField(max_length=10)
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "maintenance_contract_alert_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_con_e_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "module", "contract", "number", "end_on", "days"],
+                name="maint_con_e_once",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(module__in=("vehicle_maintenance", "equipment_maintenance")),
+                name="maint_con_e_module",
+            ),
+            models.CheckConstraint(condition=models.Q(days__lte=365), name="maint_con_e_days"),
+            models.CheckConstraint(
+                condition=models.Q(outcome__in=ALERT_OUTCOMES), name="maint_con_e_outcome"
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceContractAlertEvent {self.module}/{self.contract_id}/{self.days}"
+
+
+class MaintenanceContractAlert(models.Model):
+    """One event told to one person, in the daily email (MAL-3)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    event = models.ForeignKey(
+        MaintenanceContractAlertEvent, on_delete=models.PROTECT, related_name="alerts"
+    )
+    recipient_user = models.ForeignKey(
+        "cya_accounts.User", on_delete=models.PROTECT, related_name="+"
+    )
+    outbox = models.OneToOneField(
+        "cya_notifications.NotificationOutbox", on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        db_table = "maintenance_contract_alert"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_con_a_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "event", "recipient_user"], name="maint_con_a_recipient"
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceContractAlert {self.event_id}/{self.recipient_user_id}"

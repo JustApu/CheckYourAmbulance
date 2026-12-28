@@ -7,6 +7,7 @@ from django.urls import reverse
 
 from cya.core.expiry_warnings import (
     DEFAULT,
+    EQUIPMENT_MAINTENANCE,
     INVENTORY,
     VEHICLE_CHECKS,
     default_days,
@@ -89,3 +90,23 @@ class ExpiryWarningPageTests(CrewUiCase):
             self.assertEqual(effective_days(org, VEHICLE_CHECKS), [30])
             self.post(scope="inventory", source="default", days="")
             self.assertEqual(effective_days(org, INVENTORY), [30])
+
+    @requires_module("equipment_maintenance")
+    def test_a_maintenance_module_has_its_own_days_for_its_contracts(self):
+        """SPEC 19.0.0 MAL-1."""
+        org, module = str(self.org.pk), "equipment_maintenance"
+        self.post(scope="default", days="30")
+        with test_agency_modules({MODULE_VEHICLE_CHECKS}):
+            self.assertContains(
+                self.post(scope=module, source="own", days="10"),
+                "The agency does not have Equipment maintenance.",
+                status_code=400,
+            )
+        with test_agency_modules({MODULE_VEHICLE_CHECKS, module}):
+            self.assertNotContains(self.admin_client.get(self.url), "Save Vehicle maintenance")
+            wrong = self.post(scope=module, source="own", days="soon")
+            self.assertContains(wrong, 'value="soon"', count=1, status_code=400)
+            self.assertContains(wrong, 'aria-invalid="true"', count=1, status_code=400)
+            self.post(scope=module, source="own", days="60")
+            self.assertEqual(effective_days(org, EQUIPMENT_MAINTENANCE), [60])
+            self.assertEqual(effective_days(org, VEHICLE_CHECKS), [30])

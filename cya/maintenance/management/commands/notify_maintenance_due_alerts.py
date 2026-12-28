@@ -1,9 +1,10 @@
-"""Daily rule-state alert job (SPEC MAL-1 to MAL-4)."""
+"""Daily alert job for rules and contracts (SPEC MAL-1 to MAL-4)."""
 
 from django.core.management.base import BaseCommand, CommandError
 
 from cya.accounts.models import Organization
 from cya.maintenance.alerts import notify_due_alerts
+from cya.maintenance.contract_alerts import notify_contract_alerts
 from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE
 from cya.routing.modules import (
     EQUIPMENT_MAINTENANCE,
@@ -14,7 +15,7 @@ from cya.routing.modules import (
 
 
 class Command(BaseCommand):
-    help = "Record new Vehicle and Equipment maintenance due states and enqueue daily emails."
+    help = "Record new Vehicle and Equipment maintenance due states and contract expiries and enqueue daily emails."
 
     def handle(self, *args, **options):
         errors = 0
@@ -26,11 +27,9 @@ class Command(BaseCommand):
             ):
                 if not module_is_subscribed(module):
                     continue
-                report = notify_due_alerts(
-                    str(organization.pk),
-                    scope,
-                    resumed_at=current_resumed_at(module),
-                )
+                resumed_at = current_resumed_at(module)
+                report = notify_due_alerts(str(organization.pk), scope, resumed_at=resumed_at)
+                notify_contract_alerts(str(organization.pk), scope, report, resumed_at=resumed_at)
                 totals["transitions"] += report.transitions
                 totals["notifications"] += report.notifications
                 totals["baselined"] += report.baselined

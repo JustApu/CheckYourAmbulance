@@ -159,7 +159,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
         groups = (
             modules.CORE_ACTIONS,
             modules.VEHICLE_CHECKS_ACTIONS,
-            modules.INVENTORY_ACTIONS,
+            frozenset(modules.REGISTERED_ACTIONS),
             modules.BOTH_ACTIONS,
             frozenset(modules.SHARED_ACTIONS),
         )
@@ -174,6 +174,8 @@ class RequiredModuleMarkTests(SimpleTestCase):
             ROW_PARTS["configure_notifications"], "configure_schedules_thresholds_notifications"
         )
         self.assertEqual(modules.action_module("map_inspection_item_catalog_items"), modules.BOTH)
+        for module in (modules.VEHICLE_MAINTENANCE, modules.EQUIPMENT_MAINTENANCE):
+            self.assertEqual(modules.action_module(f"configure_{module}_expiry_warnings"), module)
         self.assertTrue(policy._module_gate is not None, "the module gate is not installed")
 
     def test_every_command_is_marked_by_the_application_that_runs_it(self):
