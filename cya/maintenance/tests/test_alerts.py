@@ -9,6 +9,8 @@ from unittest.mock import patch
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
+from cya.authorization.backend import AuthorizationUnavailable
+from cya.core.models import CommandReceipt
 from cya.maintenance import alerts, home_panels, readings, rules, vehicles, work
 from cya.maintenance.models import MaintenanceAlert, MaintenanceAlertEvent
 from cya.maintenance.subjects import VEHICLE_SCOPE
@@ -492,6 +494,32 @@ class AlertTests(RuleCase):
     def test_view_recipients_include_each_current_module_view_user(self):
         recipients = set(alerts._view_recipients(str(self.org.pk), VEHICLE_SCOPE.module))
         self.assertEqual(recipients, {str(user_id) for user_id in self.viewer_ids})
+
+    def test_unavailable_authorization_rolls_back_and_the_daily_job_can_retry(self):
+        operation_id = alerts._operation(
+            str(self.org.pk),
+            '["DAILY","vehicle_maintenance","vehicle","2026-07-10"]',
+        )
+        with patch(
+            "cya.maintenance.alerts._view_recipients",
+            side_effect=AuthorizationUnavailable("authorization backend unavailable"),
+        ):
+            failed = self.run_at(self.at(10))
+
+        self.assertEqual(failed.errors, 1)
+        self.assertFalse(
+            CommandReceipt.objects.filter(organization=self.org, operation_id=operation_id).exists()
+        )
+        self.assertFalse(MaintenanceAlert.objects.exists())
+        self.assertFalse(MaintenanceAlertEvent.objects.exists())
+        self.assertFalse(NotificationOutbox.objects.filter(event_type=alerts.EVENT).exists())
+
+        retried = self.run_at(self.at(10))
+        self.assertEqual(retried.errors, 0)
+        self.assertEqual(retried.transitions, 1)
+        self.assertTrue(
+            CommandReceipt.objects.filter(organization=self.org, operation_id=operation_id).exists()
+        )
 
     def test_no_configured_recipients_defaults_to_all_current_view_users(self):
         self.assertIn(
