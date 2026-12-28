@@ -7,7 +7,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.http import QueryDict
-from django.test import SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase
 
 from cya.maintenance import (
     contract_file_pages,
@@ -357,6 +357,45 @@ class ContractReportProjectionTests(SimpleTestCase):
         self.assertEqual(panel["contract_total"], 1)
         self.assertEqual(panel["contract_rows"][0]["name"], "Synthetic warranty")
         self.assertEqual(panel["contract_rows"][0]["url"], "/contract/")
+
+    def test_history_page_uses_names_from_entries_without_reprojecting_each_time(self):
+        user = SimpleNamespace()
+        current = SimpleNamespace(name="Current plan")
+        entry = SimpleNamespace(
+            at=datetime(2026, 2, 3, 8, 15, tzinfo=UTC),
+            actor_name="Synthetic user",
+            what="Renamed",
+            detail="Synthetic detail",
+            name="Earlier plan",
+            kind="WARRANTY",
+        )
+        request = RequestFactory().get("/")
+        with (
+            patch.object(
+                contract_pages,
+                "_open",
+                return_value=(user, {"contracts"}, None),
+            ),
+            patch.object(contract_pages.contracts, "contract_view", return_value=current) as view,
+            patch.object(
+                contract_pages.contracts,
+                "contract_history",
+                return_value=(entry,),
+            ),
+            patch.object(contract_pages, "_url", return_value="/contract/"),
+            patch.object(
+                contract_pages,
+                "_page",
+                side_effect=lambda _request, _template, _module, _groups, context, **_kwargs: context,
+            ),
+        ):
+            context = contract_pages.contract_history(
+                request, "vehicle_maintenance", "00000000-0000-0000-0000-000000000001"
+            )
+
+        view.assert_called_once_with(user, VEHICLE_SCOPE, "00000000-0000-0000-0000-000000000001")
+        self.assertEqual(context["history"][0]["name"], "Earlier plan")
+        self.assertEqual(context["history"][0]["kind_label"], "Warranty")
 
     def test_contract_file_page_hides_invoice_mark_when_content_is_withheld(self):
         request = SimpleNamespace(method="GET", POST={}, cya_view_as_context=None)

@@ -724,9 +724,6 @@ def contract_history(request, module, contract_id):
         raise Http404
     history = []
     for entry in contracts.contract_history(user, scope, str(contract_id)):
-        view = contracts.contract_view(user, scope, str(contract_id), at=entry.at)
-        if view is None:
-            continue
         history.append(
             {
                 "at": entry.at,
@@ -737,8 +734,8 @@ def contract_history(request, module, contract_id):
                     f"{_url(module, 'contract', contract_id)}?"
                     f"{urlencode({'at': entry.at.isoformat()})}"
                 ),
-                "kind_label": KIND_LABELS.get(view.kind, "Contract"),
-                "name": view.name,
+                "kind_label": KIND_LABELS.get(entry.kind, "Contract"),
+                "name": entry.name,
             }
         )
     return _page(
