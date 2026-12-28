@@ -53,8 +53,6 @@ NOTIFICATION_VISIBILITY = {
 NOTIFICATION_VISIBILITY_BATCH = {
     "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible_many"
 }
-HOME_PANELS = {
-    "equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention"
-}
+HOME_PANELS = {"equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention"}
 APPS = frozenset({"cya.equipment_maintenance"})
 URLCONFS = (("", "cya.equipment_maintenance.urls"),)

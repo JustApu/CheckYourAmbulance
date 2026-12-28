@@ -13,15 +13,12 @@ from cya.maintenance.models import MaintenanceAlertEvent
 from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE
 from cya.routing.modules import (
     EQUIPMENT_MAINTENANCE,
-    INVENTORY,
-    VEHICLE_CHECKS,
     VEHICLE_MAINTENANCE,
     test_agency_modules,
 )
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
 from cya.testing.installed import requires_full_install
 from cya.vehicle_checks.testing import Vehicle
-
 
 YEARLY = rules.RuleText(name="Synthetic yearly alert test", time_amount=1, time_unit="years")
 
@@ -98,6 +95,4 @@ class EquipmentAlertMigrationTests(InventoryAuditCleanup, AgencyCase):
             self.migrate()
 
         restored = MaintenanceAlertEvent.objects.get(pk=event.pk)
-        self.assertEqual(
-            (restored.module, restored.subject_kind), (VEHICLE_MAINTENANCE, "vehicle")
-        )
+        self.assertEqual((restored.module, restored.subject_kind), (VEHICLE_MAINTENANCE, "vehicle"))
