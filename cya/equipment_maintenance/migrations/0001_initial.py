@@ -346,7 +346,9 @@ class Migration(migrations.Migration):
                         name="eq_chk_item_identity_pin",
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(("kind__in", ("condition", "count", "measurement", "expiration_date"))),
+                        condition=models.Q(
+                            ("kind__in", ("condition", "count", "measurement", "expiration_date"))
+                        ),
                         name="eq_chk_item_kind",
                     ),
                 ],
@@ -401,8 +403,13 @@ class Migration(migrations.Migration):
                     ),
                     models.CheckConstraint(
                         condition=models.Q(
-                            models.Q(("checklist_id__isnull", True), ("source_version_id__isnull", True)),
-                            models.Q(("checklist_id__isnull", False), ("source_version_id__isnull", False)),
+                            models.Q(
+                                ("checklist_id__isnull", True), ("source_version_id__isnull", True)
+                            ),
+                            models.Q(
+                                ("checklist_id__isnull", False),
+                                ("source_version_id__isnull", False),
+                            ),
                             _connector="OR",
                         ),
                         name="eq_chk_draft_source",
@@ -445,7 +452,9 @@ class Migration(migrations.Migration):
             options={
                 "db_table": "equipment_checklist_version",
                 "constraints": [
-                    models.UniqueConstraint(fields=("organization", "id"), name="eq_chk_ver_org_id"),
+                    models.UniqueConstraint(
+                        fields=("organization", "id"), name="eq_chk_ver_org_id"
+                    ),
                     models.UniqueConstraint(
                         fields=("organization", "id", "checklist_id", "asset_id"),
                         name="eq_chk_ver_parent_pin",
@@ -462,9 +471,7 @@ class Migration(migrations.Migration):
                         condition=models.Q(("revision__gte", 1)), name="eq_chk_ver_rev_pos"
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(
-                            ("effective_at__gte", models.F("recorded_at"))
-                        ),
+                        condition=models.Q(("effective_at__gte", models.F("recorded_at"))),
                         name="eq_chk_ver_effective_after_publish",
                     ),
                 ],
@@ -525,8 +532,14 @@ class Migration(migrations.Migration):
                 ("expected_count", models.PositiveIntegerField(null=True)),
                 ("count_unit", models.CharField(max_length=40, null=True)),
                 ("measurement_unit", models.CharField(max_length=40, null=True)),
-                ("measurement_min", models.DecimalField(decimal_places=3, max_digits=12, null=True)),
-                ("measurement_max", models.DecimalField(decimal_places=3, max_digits=12, null=True)),
+                (
+                    "measurement_min",
+                    models.DecimalField(decimal_places=3, max_digits=12, null=True),
+                ),
+                (
+                    "measurement_max",
+                    models.DecimalField(decimal_places=3, max_digits=12, null=True),
+                ),
                 (
                     "organization",
                     models.ForeignKey(
@@ -551,7 +564,9 @@ class Migration(migrations.Migration):
                         fields=("organization", "id", "asset_id"), name="eq_chk_vi_asset_pin"
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(("kind__in", ("condition", "count", "measurement", "expiration_date"))),
+                        condition=models.Q(
+                            ("kind__in", ("condition", "count", "measurement", "expiration_date"))
+                        ),
                         name="eq_chk_vi_kind",
                     ),
                     models.CheckConstraint(
@@ -648,7 +663,11 @@ class Migration(migrations.Migration):
                 _receipt_guard(table, command_type, "bi", "INSERT")
                 for table, command_type in RECEIPT_COMMANDS
             ]
-            + [_receipt_guard("equipment_checklist_draft", "EQUIPMENT_CHECKLIST_DRAFT_SAVE", "bu", "UPDATE")],
+            + [
+                _receipt_guard(
+                    "equipment_checklist_draft", "EQUIPMENT_CHECKLIST_DRAFT_SAVE", "bu", "UPDATE"
+                )
+            ],
             reverse_sql=[
                 f"DROP TRIGGER IF EXISTS `cya_{table}_{suffix}`"
                 for table, _command_type in reversed(RECEIPT_COMMANDS)

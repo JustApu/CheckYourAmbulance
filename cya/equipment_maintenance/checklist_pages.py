@@ -84,23 +84,24 @@ def _asset(request, asset_id):
 
 
 def _display_item(item, position):
-    values = dict(item) if isinstance(item, dict) else {
-        "item_id": str(item.item_id),
-        "name": item.name,
-        "instructions": item.instructions,
-        "kind": item.kind,
-        "expected_count": item.expected_count,
-        "count_unit": item.count_unit,
-        "measurement_unit": item.measurement_unit,
-        "measurement_min": item.measurement_min,
-        "measurement_max": item.measurement_max,
-    }
+    values = (
+        dict(item)
+        if isinstance(item, dict)
+        else {
+            "item_id": str(item.item_id),
+            "name": item.name,
+            "instructions": item.instructions,
+            "kind": item.kind,
+            "expected_count": item.expected_count,
+            "count_unit": item.count_unit,
+            "measurement_unit": item.measurement_unit,
+            "measurement_min": item.measurement_min,
+            "measurement_max": item.measurement_max,
+        }
+    )
     values["position"] = position
     values["unit"] = (
-        values.get("unit")
-        or values.get("count_unit")
-        or values.get("measurement_unit")
-        or ""
+        values.get("unit") or values.get("count_unit") or values.get("measurement_unit") or ""
     )
     minimum = values.get("minimum", values.get("measurement_min"))
     maximum = values.get("maximum", values.get("measurement_max"))
@@ -237,7 +238,10 @@ def _run(request, command, **values):
             "CHECKLIST_ENDED_OR_CHANGED",
             "SCHEDULED_VERSION_BLOCKS_EARLIER",
         }
-        return None, (409 if refusal.reason_code in conflict else 400, REFUSALS.get(refusal.reason_code, "The request was not valid."))
+        return None, (
+            409 if refusal.reason_code in conflict else 400,
+            REFUSALS.get(refusal.reason_code, "The request was not valid."),
+        )
     except (OperationConflict, ValueError):
         return None, (409, "Reload the page and try again.")
     except admin_pages.UNAVAILABLE as error:
@@ -302,7 +306,9 @@ def _posted_items(request):
         expected = fields["expected_count"][index].strip()
         minimum = fields["minimum"][index].strip()
         maximum = fields["maximum"][index].strip()
-        if not any((item_id, draft_item_id, name, instructions.strip(), unit, expected, minimum, maximum)):
+        if not any(
+            (item_id, draft_item_id, name, instructions.strip(), unit, expected, minimum, maximum)
+        ):
             continue
         if not item_id and not draft_item_id:
             draft_item_id = str(uuid.uuid4())
@@ -346,7 +352,9 @@ def _posted_display_rows(request):
     removed = set(request.POST.getlist("remove_item"))
     rows = []
     for index in range(size):
-        values = {name: field[index] if index < len(field) else "" for name, field in fields.items()}
+        values = {
+            name: field[index] if index < len(field) else "" for name, field in fields.items()
+        }
         identity = values["item_id"] or values["draft_item_id"]
         if identity and identity in removed:
             continue
@@ -435,7 +443,9 @@ def _effective_at(request):
         return value.astimezone(UTC)
     from cya.vehicle_checks.facade import resolve_equipment_local_time
 
-    return resolve_equipment_local_time(value.date(), value.time(), request.cya_user.organization.station_zone)
+    return resolve_equipment_local_time(
+        value.date(), value.time(), request.cya_user.organization.station_zone
+    )
 
 
 @never_cache
@@ -458,8 +468,16 @@ def publish_draft(request, asset_id):
         effective_at=effective_at,
     )
     if failure:
-        return _page(request, asset_id, error=failure[1], status=failure[0], effective_at=request.POST.get("effective_at", ""))
-    return HttpResponseRedirect(reverse("equipment-checklist", args=[asset_id]) + "?result=published")
+        return _page(
+            request,
+            asset_id,
+            error=failure[1],
+            status=failure[0],
+            effective_at=request.POST.get("effective_at", ""),
+        )
+    return HttpResponseRedirect(
+        reverse("equipment-checklist", args=[asset_id]) + "?result=published"
+    )
 
 
 @never_cache
@@ -482,7 +500,9 @@ def discard_draft(request, asset_id):
     )
     if failure:
         return _page(request, asset_id, error=failure[1], status=failure[0])
-    return HttpResponseRedirect(reverse("equipment-checklist", args=[asset_id]) + "?result=discarded")
+    return HttpResponseRedirect(
+        reverse("equipment-checklist", args=[asset_id]) + "?result=discarded"
+    )
 
 
 @never_cache

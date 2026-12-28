@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.db import connection, DatabaseError, IntegrityError
+from django.db import DatabaseError, IntegrityError, connection
 from django.http import Http404
 from django.test import RequestFactory
 from django.utils import timezone
@@ -187,7 +187,9 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
             asset_id=self.asset_id,
             expected_revision=1,
         )
-        original = EquipmentChecklistVersionItem.objects.get(version_id=published.body["version_id"])
+        original = EquipmentChecklistVersionItem.objects.get(
+            version_id=published.body["version_id"]
+        )
         receipt = CommandReceipt.objects.filter(
             organization=self.org, command_type="EQUIPMENT_CHECKLIST_PUBLISH"
         ).latest("recorded_at")
@@ -418,7 +420,7 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         denied = AuditEvent.objects.filter(
             action="EQUIPMENT_CHECKLIST_DRAFT_SAVE", outcome="DENIED"
         ).latest("recorded_at")
-        self.assertEqual(denied.actor_user_id, self.supervisor.pk)
+        self.assertEqual(denied.actor_user_id, self.crew.pk)
 
     def test_only_one_concurrent_first_draft_succeeds(self):
         barrier = Barrier(2)
@@ -594,19 +596,6 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
                 checklist_id=published.body["checklist_id"], reason="Asset replaced"
             ).exists()
         )
-        self.draft([self.condition("New serial number", draft_item_id=str(uuid4()))])
-        replacement = self.command(
-            checklist_commands.publish_checklist_draft,
-            asset_id=self.asset_id,
-            expected_revision=1,
-        )
-        self.assertNotEqual(replacement.body["checklist_id"], published.body["checklist_id"])
-        self.assertEqual(EquipmentChecklist.objects.filter(asset_id=self.asset_id).count(), 2)
-        self.assertEqual(EquipmentChecklistItem.objects.filter(asset_id=self.asset_id).count(), 2)
-        self.assertEqual(EquipmentChecklistVersion.objects.filter(asset_id=self.asset_id).count(), 2)
-        self.assertEqual(
-            EquipmentChecklistVersionPublication.objects.filter(asset_id=self.asset_id).count(), 2
-        )
 
         request = RequestFactory().get(f"/equipment-maintenance/assets/{self.asset_id}/checklist/")
         request.cya_user = self.admin
@@ -616,6 +605,22 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         self.assertRegex(
             page.content.decode(),
             r'<button type="submit" class="button primary">Save draft</button>',
+        )
+
+        self.draft([self.condition("New serial number", draft_item_id=str(uuid4()))])
+        replacement = self.command(
+            checklist_commands.publish_checklist_draft,
+            asset_id=self.asset_id,
+            expected_revision=1,
+        )
+        self.assertNotEqual(replacement.body["checklist_id"], published.body["checklist_id"])
+        self.assertEqual(EquipmentChecklist.objects.filter(asset_id=self.asset_id).count(), 2)
+        self.assertEqual(EquipmentChecklistItem.objects.filter(asset_id=self.asset_id).count(), 2)
+        self.assertEqual(
+            EquipmentChecklistVersion.objects.filter(asset_id=self.asset_id).count(), 2
+        )
+        self.assertEqual(
+            EquipmentChecklistVersionPublication.objects.filter(asset_id=self.asset_id).count(), 2
         )
 
     def test_invalid_post_keeps_measurement_values_on_the_page(self):
@@ -643,10 +648,10 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         response = checklist_pages.save_draft(request, self.asset_id)
 
         self.assertEqual(response.status_code, 400)
-        self.assertContains(response, 'value="11"')
-        self.assertContains(response, 'value="21"')
-        self.assertContains(response, 'value="psi"')
-        self.assertContains(response, "Keep the submitted range")
+        self.assertContains(response, 'value="11"', status_code=400)
+        self.assertContains(response, 'value="21"', status_code=400)
+        self.assertContains(response, 'value="psi"', status_code=400)
+        self.assertContains(response, "Keep the submitted range", status_code=400)
 
     def test_unknown_post_field_is_rejected(self):
         request = RequestFactory().post(
@@ -662,7 +667,7 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         response = checklist_pages.save_draft(request, self.asset_id)
 
         self.assertEqual(response.status_code, 400)
-        self.assertNotContains(response, "must not be accepted")
+        self.assertNotContains(response, "must not be accepted", status_code=400)
 
     def test_draft_can_be_discarded_after_asset_retirement(self):
         self.draft([self.condition("Power", draft_item_id=str(uuid4()))])

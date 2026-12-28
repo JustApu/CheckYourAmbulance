@@ -85,9 +85,7 @@ APPEND_ONLY_TABLES = frozenset(
     }
 )
 MUTABLE_TABLES = frozenset({"equipment_checklist_draft", "equipment_checklist_open"})
-VERSIONED_TABLES = frozenset(
-    {"equipment_checklist_version", "equipment_checklist_version_item"}
-)
+VERSIONED_TABLES = frozenset({"equipment_checklist_version", "equipment_checklist_version_item"})
 # Test transactions commit these records before the agency fixture is flushed. Empty child rows
 # first so retained-history triggers and their tenant-pinned keys do not block cleanup.
 TEST_TRUNCATE_TABLES = (

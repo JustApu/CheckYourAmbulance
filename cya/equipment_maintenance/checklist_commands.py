@@ -36,7 +36,9 @@ _KIND_FIELDS = {
 _ALLOWED = _COMMON | {"item_id", "draft_item_id"} | set().union(*_KIND_FIELDS.values())
 
 
-def _execute(*, user, operation_id, correlation_id, request_attempt_id, command_type, intent, build):
+def _execute(
+    *, user, operation_id, correlation_id, request_attempt_id, command_type, intent, build
+):
     organization_id, actor_id = str(user.organization_id), str(user.pk)
     canonical_id(organization_id)
     canonical_id(actor_id)
@@ -124,7 +126,9 @@ def _normalize_items(items, *, source_ids, removed_ids, removed_draft_ids):
     normalized, used_ids, used_draft_ids = [], set(), set()
     for raw in items:
         if not isinstance(raw, dict) or set(raw) - _ALLOWED:
-            raise CommandRefused("INVALID_CHECKLIST_ITEM", "An item has fields the form does not allow")
+            raise CommandRefused(
+                "INVALID_CHECKLIST_ITEM", "An item has fields the form does not allow"
+            )
         item_id, draft_item_id = raw.get("item_id"), raw.get("draft_item_id")
         if bool(item_id) == bool(draft_item_id):
             raise CommandRefused("INVALID_CHECKLIST_ITEM", "An item needs one valid identity")
@@ -132,14 +136,20 @@ def _normalize_items(items, *, source_ids, removed_ids, removed_draft_ids):
         try:
             identity = canonical_id(identity)
         except (TypeError, ValueError):
-            raise CommandRefused("INVALID_CHECKLIST_ITEM", "The item identity is not valid") from None
+            raise CommandRefused(
+                "INVALID_CHECKLIST_ITEM", "The item identity is not valid"
+            ) from None
         if item_id:
             if identity not in source_ids or identity in removed_ids or identity in used_ids:
-                raise CommandRefused("INVALID_CHECKLIST_ITEM", "That item is not in this draft's source version")
+                raise CommandRefused(
+                    "INVALID_CHECKLIST_ITEM", "That item is not in this draft's source version"
+                )
             used_ids.add(identity)
         else:
             if identity in removed_draft_ids or identity in used_draft_ids:
-                raise CommandRefused("INVALID_CHECKLIST_ITEM", "That draft item was already removed")
+                raise CommandRefused(
+                    "INVALID_CHECKLIST_ITEM", "That draft item was already removed"
+                )
             used_draft_ids.add(identity)
 
         kind = raw.get("kind")
@@ -153,7 +163,9 @@ def _normalize_items(items, *, source_ids, removed_ids, removed_draft_ids):
         elif kind == "measurement":
             required.add("unit")
         if set(raw) - allowed or not required <= set(raw):
-            raise CommandRefused("INVALID_CHECKLIST_ITEM", "An item has fields that do not match its kind")
+            raise CommandRefused(
+                "INVALID_CHECKLIST_ITEM", "An item has fields that do not match its kind"
+            )
         item = {
             "name": _text(raw.get("name"), "item name", MAX_ITEM_NAME, required=True),
             "instructions": _text(
@@ -178,7 +190,9 @@ def _normalize_items(items, *, source_ids, removed_ids, removed_draft_ids):
             low = _decimal(raw.get("minimum"), "lowest value")
             high = _decimal(raw.get("maximum"), "highest value")
             if low is not None and high is not None and low > high:
-                raise CommandRefused("INVALID_CHECKLIST_ITEM", "The lowest value exceeds the highest")
+                raise CommandRefused(
+                    "INVALID_CHECKLIST_ITEM", "The lowest value exceeds the highest"
+                )
             item["measurement_min"] = str(low) if low is not None else None
             item["measurement_max"] = str(high) if high is not None else None
         normalized.append(item)
@@ -209,9 +223,11 @@ def save_checklist_draft(
         if type(expected_revision) is not int or expected_revision < 0:
             raise CommandRefused("INVALID_CHECKLIST_REVISION")
         _lock_asset(org, asset_id)
-        opened = EquipmentChecklistOpen.objects.select_for_update().filter(
-            organization_id=org, asset_id=asset_id
-        ).first()
+        opened = (
+            EquipmentChecklistOpen.objects.select_for_update()
+            .filter(organization_id=org, asset_id=asset_id)
+            .first()
+        )
         if checklist_id is None:
             if opened is not None:
                 raise CommandRefused("CHECKLIST_EXISTS")
@@ -393,9 +409,11 @@ def publish_checklist_draft(*, asset_id, expected_revision, effective_at=None, *
             raise CommandRefused("STALE_CHECKLIST_DRAFT")
         if not draft.items:
             raise CommandRefused("CHECKLIST_NEEDS_ITEMS")
-        opened = EquipmentChecklistOpen.objects.select_for_update().filter(
-            organization_id=org, asset_id=asset_id
-        ).first()
+        opened = (
+            EquipmentChecklistOpen.objects.select_for_update()
+            .filter(organization_id=org, asset_id=asset_id)
+            .first()
+        )
         if draft.checklist_id:
             checklist_id = str(draft.checklist_id)
             if opened is None or str(opened.checklist_id) != checklist_id:
@@ -535,7 +553,11 @@ def publish_checklist_draft(*, asset_id, expected_revision, effective_at=None, *
 def discard_checklist_draft(*, asset_id, expected_revision, checklist_id=None, **context):
     """Discard a draft, including one whose asset has since been retired or written off."""
     org = str(context["organization_id"])
-    intent = {"asset_id": asset_id, "checklist_id": checklist_id, "expected_revision": expected_revision}
+    intent = {
+        "asset_id": asset_id,
+        "checklist_id": checklist_id,
+        "expected_revision": expected_revision,
+    }
 
     def build(actor):
         nonlocal asset_id, checklist_id
@@ -597,9 +619,11 @@ def end_checklist(*, asset_id, checklist_id, reason, **context):
             raise CommandRefused("INVALID_CHECKLIST_REFERENCE") from None
         reason = _text(reason, "reason", 2_000, required=True)
         _lock_asset(org, asset_id, allow_closed=True)
-        opened = EquipmentChecklistOpen.objects.select_for_update().filter(
-            organization_id=org, asset_id=asset_id, checklist_id=checklist_id
-        ).first()
+        opened = (
+            EquipmentChecklistOpen.objects.select_for_update()
+            .filter(organization_id=org, asset_id=asset_id, checklist_id=checklist_id)
+            .first()
+        )
         if opened is None:
             raise CommandRefused("CHECKLIST_ENDED_OR_CHANGED")
         if EquipmentChecklistEnd.objects.filter(

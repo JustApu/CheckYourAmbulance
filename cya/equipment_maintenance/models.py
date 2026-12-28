@@ -251,9 +251,7 @@ class EquipmentChecklistVersionItem(models.Model):
             models.UniqueConstraint(
                 fields=("organization", "id", "asset_id"), name="eq_chk_vi_asset_pin"
             ),
-            models.CheckConstraint(
-                condition=models.Q(kind__in=ITEM_KINDS), name="eq_chk_vi_kind"
-            ),
+            models.CheckConstraint(condition=models.Q(kind__in=ITEM_KINDS), name="eq_chk_vi_kind"),
             models.CheckConstraint(
                 condition=models.Q(position__gte=1), name="eq_chk_vi_position_pos"
             ),

@@ -27,9 +27,7 @@ class EquipmentCheckSubjectFacadeTests(SimpleTestCase):
 
     def test_station_local_publication_time_uses_the_shared_dst_rule(self):
         self.assertEqual(
-            facade.resolve_equipment_local_time(
-                date(2026, 3, 8), time(2, 30), "America/New_York"
-            ),
+            facade.resolve_equipment_local_time(date(2026, 3, 8), time(2, 30), "America/New_York"),
             datetime(2026, 3, 8, 7, 0, tzinfo=UTC),
         )
 
