@@ -36,15 +36,17 @@
     "an asset in Inventory is checked and marked out of service here, with Inventory on and after it is ended",
     "each user checks, reports, changes a checklist, a schedule and a service status, invalidates another person's check, and closes a problem without verification, also by direct request; check equipment is then taken from Crew",
     "an operation id is repeated, and two people check one item at once, on an asset with a schedule and on one without",
-    "Equipment maintenance is ended over several due times and subscribed again"
+    "Equipment maintenance is ended over several due times and subscribed again",
+    "an asset with 10 items becomes overdue, and another is completed late before the daily email is sent"
   ],
   "then": [
     "the monitor keeps its checklist, schedule, problem and history, each check keeps its place, and neither checklist satisfies the other",
     "it works in each agency that has Equipment maintenance; no vehicle figure counts an asset, nothing about vehicles' inspections is shown without Vehicle checks, and the agency with only Inventory sees no checklist",
     "the check is recorded; the status change is refused while Inventory is on and recorded after it is ended",
-    "every built-in role checks and reports; only Supervisor and Administrator set up and change status; only an Administrator invalidates and closes; each refusal is audited; Crew then sees nothing of any asset's checks",
+    "every built-in role checks and reports; only Supervisor and Administrator set up and change status; only an Administrator invalidates and closes; each refusal is audited; Crew then sees no asset, check or problem in Equipment maintenance, and still sees property assigned to them in Inventory",
     "nothing new is recorded for the repeat; the second person is warned and both checks are kept",
-    "nothing is owed or emailed for the time the module was off"
+    "nothing is owed or emailed for the time the module was off",
+    "the attention list and the email have one entry for the first, with the number of items left, and the email has none for the second"
   ],
   "status": "contract",
   "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). The scenario is not yet bound to application commands.",

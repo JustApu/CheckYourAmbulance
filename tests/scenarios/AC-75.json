@@ -23,23 +23,29 @@
   ],
   "when": [
     "the monitor is checked at 05:59, at 06:30 or at 14:00, or not at all before 06:00 the next day",
-    "the boat is checked on 30 March at 09:00, on 20 April, or not at all before 28 April at 08:00",
+    "the boat is checked on 29 March at 09:00, on 20 April, or not at all before 28 April at 08:00",
     "due times are listed for the schedule that starts on 31 January",
     "the asset without a schedule is checked twice in one week",
     "4 of 5 items are checked and the session is ended by hand",
     "a daily schedule with 13 hours each side is saved",
     "a schedule is ended and an item is removed, each while one check is overdue and while one is open and not yet due",
-    "a schedule is started, and the agency's time zone is changed"
+    "a schedule is started, and the agency's time zone is changed",
+    "the boat's due time is moved from 08:00 to 10:00 after its check on 29 March",
+    "one person checks 3 of 5 items at 06:10 and ends the session, another starts one at 06:40, and a third at noon when all are done",
+    "a version published at 06:30 adds an item, changes a limit and removes an item"
   ],
   "then": [
     "05:59 is kept and satisfies nothing, 06:30 is on time, 14:00 is late, and from 06:00 the next day what was not done is Missed",
-    "30 March is on time for 1 April, 20 April completes it late, and from 28 April at 08:00 it is Missed",
+    "29 March is on time for 1 April, 20 April completes it late, and from 28 April at 08:00 it is Missed",
     "the next due dates are the last day of February and 31 March",
     "both checks are in history and the asset is never due, overdue or missed",
     "the asset is not shown as checked and the fifth item stays owed",
     "it is refused",
     "the overdue check becomes Missed and the open one is no longer owed, as the preview said",
-    "nothing is owed for earlier times, and the local due time stays the same"
+    "nothing is owed for earlier times, and the local due time stays the same",
+    "nothing is asked for again before the May window",
+    "the second session shows 3 items as done and asks for 2; the third asks for all 5 and satisfies nothing",
+    "the added item and the new limit count from the next day's check, and the removed item is not owed from 06:30"
   ],
   "status": "contract",
   "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). The scenario is not yet bound to application commands.",

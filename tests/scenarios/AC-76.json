@@ -30,15 +30,17 @@
     "a user with manage checks marks the monitor out of service over two due times and then back in service, and it is checked meanwhile",
     "the asset is retired, checked, and later restored",
     "20 and then 21 days pass with no new check of the flares",
-    "a problem is reported about the asset without a checklist and its repair is recorded"
+    "a problem is reported about the asset without a checklist and its repair is recorded",
+    "an item with an open problem is removed, once before and once after its repair is recorded, and its check is then corrected by its author"
   ],
   "then": [
     "the problem is on the monitor, no status changes, only the verification closes it, and the invalidation leaves it open",
     "the problem is unchanged",
-    "both due times are Exempt and not Passed, the check is kept, the problem's deadline and the rule stay, and only the next due time is owed afterwards",
+    "both due times are Exempt and not Passed, the check is kept, the problem's deadline and the rule stay, nothing is owed for those due times afterwards, and the next one counts as usual",
     "nothing is owed and the check is refused, history is readable and the problem stays open, and nothing is owed for the time between",
     "the flares show as Expiring and, after the date, as Expired; no problem opens and no check changes",
-    "the problem is reported, the repair is refused for an empty scope, and only an explicit closure closes it"
+    "the problem is reported, the repair is refused for an empty scope, and only an explicit closure closes it",
+    "a user with manage checks may close the first with an explanation, only an Administrator the second, and the correction is recorded"
   ],
   "status": "contract",
   "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). The scenario is not yet bound to application commands.",

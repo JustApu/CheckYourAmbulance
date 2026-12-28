@@ -2160,7 +2160,10 @@
         "end_session_with_item_unchecked",
         "save_overlapping_schedule",
         "end_schedule_and_remove_item",
-        "start_schedule_and_change_time_zone"
+        "start_schedule_and_change_time_zone",
+        "move_due_time_after_early_check",
+        "continue_and_repeat_in_new_sessions",
+        "publish_version_inside_window"
       ],
       "assert": [
         "check_before_window_satisfies_nothing",
@@ -2171,7 +2174,11 @@
         "overlapping_windows_refused",
         "ended_schedule_leaves_missed_or_superseded",
         "nothing_owed_for_earlier_times",
-        "local_due_time_kept"
+        "local_due_time_kept",
+        "early_check_counts_after_schedule_change",
+        "satisfied_items_done_in_next_session",
+        "open_window_keeps_its_version",
+        "removed_item_not_owed"
       ],
       "requirements": [
         "EQC-7",
@@ -2198,7 +2205,8 @@
         "mark_out_of_service_and_back",
         "retire_check_and_restore",
         "pass_expiration_date",
-        "report_problem_without_checklist"
+        "report_problem_without_checklist",
+        "remove_item_with_open_problem"
       ],
       "assert": [
         "asset_failure_changes_no_status",
@@ -2210,7 +2218,9 @@
         "maintenance_stays_listed_out_of_service",
         "retired_asset_owes_nothing",
         "expiration_is_warning_only",
-        "empty_scope_closed_explicitly"
+        "empty_scope_closed_explicitly",
+        "unverifiable_problem_closed_explicitly",
+        "earlier_check_still_correctable"
       ],
       "requirements": [
         "EQC-11",
@@ -2240,7 +2250,8 @@
         "change_status_of_inventory_asset",
         "try_equipment_actions_by_role",
         "repeat_operation_and_check_at_once",
-        "end_and_resubscribe_module"
+        "end_and_resubscribe_module",
+        "list_and_email_overdue_assets"
       ],
       "assert": [
         "checklist_and_history_follow_asset",
@@ -2254,7 +2265,8 @@
         "refusals_audited",
         "replay_records_nothing_new",
         "concurrent_checks_warned_and_kept",
-        "nothing_owed_while_module_off"
+        "nothing_owed_while_module_off",
+        "one_entry_per_asset_and_due_time"
       ],
       "requirements": [
         "EQC-1",
