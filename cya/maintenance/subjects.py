@@ -53,14 +53,22 @@ class SubjectScope:
         """These rows, without those of the other kind. ``path`` leads to the subject's row."""
         return rows.filter(**{f"{path}{self.column}__isnull": False})
 
+    def subjects(self, organization_id, subject_ids=None, **options):
+        """The agency's own subjects by name, all or these; for reading, without their rows held.
+
+        Each has ``pk``, ``display_name`` and ``active``; ``active_only`` leaves out the others.
+        """
+        read = vehicles if self.kind == "vehicle" else asset_subjects
+        return read(organization_id, subject_ids, **options)
+
     def hold(self, organization_id, subject_ids):
         """{id: subject} of the agency's own subjects among these, with their rows held.
 
         Rows are taken in the order of their ids. An inactive subject is found too: its rules can
         be ended and its past work recorded.
         """
-        read = vehicles if self.kind == "vehicle" else asset_subjects
-        return {str(row.pk): row for row in read(organization_id, subject_ids, lock=True)}
+        held = self.subjects(organization_id, subject_ids, lock=True)
+        return {str(row.pk): row for row in held}
 
 
 VEHICLE_SCOPE = SubjectScope(VEHICLE_MAINTENANCE, "vehicle")

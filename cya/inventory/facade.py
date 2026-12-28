@@ -111,11 +111,13 @@ def asset_record_contexts(user, asset_ids):
     return shared_assets.asset_record_contexts(user, asset_ids)
 
 
-def asset_subjects(organization_id, asset_ids, *, lock=False):
-    """The agency's assets a maintenance command names, with their rows held if asked."""
+def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=False):
+    """The agency's assets for maintenance, by tag; ``lock`` holds the rows, in id order."""
     from cya.inventory import shared_assets
 
-    return shared_assets.asset_subjects(organization_id, asset_ids, lock=lock)
+    return shared_assets.asset_subjects(
+        organization_id, asset_ids, active_only=active_only, lock=lock
+    )
 
 
 def asset_record_options(user, *, active_only=True, limit=500, offset=0):

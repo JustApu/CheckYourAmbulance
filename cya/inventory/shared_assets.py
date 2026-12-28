@@ -55,6 +55,10 @@ class AssetSubject(NamedTuple):
     name: str
     active: bool
 
+    @property
+    def display_name(self):
+        return f"{self.asset_tag} — {self.name}"
+
 
 PLACE_HIDDEN = "Place not visible"
 STORAGE_HIDDEN = "Storage location not visible"
@@ -124,20 +128,25 @@ def _place_visible(access, row, place_kind, location_id, *, inventory_enabled):
     return place_kind != "STORAGE" or bool(location_id and access.allows("property", location_id))
 
 
-def asset_subjects(organization_id, asset_ids, *, lock=False):
-    """The agency's own assets among these; ``lock`` holds their rows, in the order of their ids.
+def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=False):
+    """The agency's own assets, or those among ``asset_ids``, in the order of their tags.
 
-    For a maintenance command, which has checked its own permission: this needs none of
-    Inventory's, and tells no place. The caller already holds the agency's row in share mode, so
-    the order of locks is the one of every asset command: the agency, then the asset.
+    For Equipment maintenance, which has checked its own permission: this needs none of
+    Inventory's, and tells no place. ``lock`` holds the rows, in the order of their ids. A command
+    already holds the agency's row in share mode, so the order of locks is the one of every asset
+    command: the agency, then the asset.
     """
     if not _available(organization_id):
         return []
-    rows = PropertyAsset.objects.filter(
-        organization_id=organization_id, pk__in={str(value) for value in asset_ids}
-    ).order_by("pk")
+    rows = PropertyAsset.objects.filter(organization_id=organization_id)
+    if asset_ids is not None:
+        rows = rows.filter(pk__in={str(value) for value in asset_ids})
+    if active_only:
+        rows = rows.exclude(status__in=property_assets.CLOSED_STATUSES)
     if lock:
-        rows = rows.select_for_update()
+        rows = rows.select_for_update().order_by("pk")
+    else:
+        rows = rows.order_by("asset_tag", "pk")
     return [
         AssetSubject(str(pk), tag, name, status not in property_assets.CLOSED_STATUSES)
         for pk, tag, name, status in rows.values_list("pk", "asset_tag", "name", "status")

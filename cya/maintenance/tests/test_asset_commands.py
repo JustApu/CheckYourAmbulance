@@ -30,7 +30,6 @@ from cya.maintenance.tests.test_rules import OIL, YEARLY
 from cya.maintenance.tests.test_work_races import RaceCase
 from cya.maintenance.vehicles import ReadingRefused
 from cya.maintenance.work import WorkText
-from cya.odometer.models import OdometerEntry
 from cya.routing.modules import (
     EQUIPMENT_MAINTENANCE,
     INVENTORY,
@@ -159,25 +158,26 @@ class AssetCommandTests(AssetCase):
         for command in (work.save_draft, work.post_work):
             for reading in ({"odometer": (Decimal(5), MI)}, {"hours": Decimal(5)}):
                 with self.subTest(command=command.__name__, reading=reading):
-                    refusal = self.fails(
+                    self.not_done(  # and no reading was written
                         "TIME_ONLY",
+                        self.tech,
                         command,
+                        field="readings",
                         error=ReadingRefused,
                         asset_id=self.asset,
                         text=self.asset_text(readings=reading),
                     )
-                    self.assertEqual(refusal.field, "readings")
         work_id = self.asset_work()
-        self.fails(
+        self.not_done(
             "TIME_ONLY",
+            self.on_asset,
             work.correct_work,
-            scope=ASSET_SCOPE,
+            error=ReadingRefused,
             work_id=work_id,
             expected_revision=1,
             reason="x",
             text=self.asset_text(readings={"hours": Decimal(5)}),
         )
-        self.assertFalse(OdometerEntry.objects.exists())
 
     def test_work_of_an_asset_from_draft_to_void(self):
         own, other = self.asset_rule(), self.asset_rule(self.other_asset)
@@ -242,6 +242,28 @@ class AssetCommandTests(AssetCase):
         self.assertFalse(row.active)
         self.asset_work(rule_id)
         self.on_asset(rules.end_rule, rule_id=rule_id, expected_revision=1, reason="Retired")
+
+    def test_each_scope_lists_its_own_subjects(self):
+        self.do(
+            assets.retire_equipment_asset,
+            actor=self.admin,
+            asset_id=self.asset,
+            revision=1,
+            reason="Worn out",
+        )
+        listed = ASSET_SCOPE.subjects(str(self.org.pk))
+        self.assertEqual(
+            [(row.pk, row.display_name, row.active) for row in listed],
+            [
+                (self.asset, "SYN-1 — Synthetic monitor SYN-1", False),
+                (self.other_asset, "SYN-2 — Synthetic monitor SYN-2", True),
+            ],
+        )
+        in_use = ASSET_SCOPE.subjects(str(self.org.pk), active_only=True)
+        self.assertEqual([row.pk for row in in_use], [self.other_asset])
+        vehicle = str(self.medic1.pk)
+        self.assertEqual(ASSET_SCOPE.subjects(str(self.org.pk), [vehicle]), [])
+        self.assertEqual(VEHICLE_SCOPE.subjects(str(self.org.pk), [self.asset]), [])
 
     def test_a_command_names_one_subject(self):
         vehicle, asset = str(self.medic1.pk), self.asset
