@@ -5,6 +5,7 @@ the manage-rules group. Every view takes the module from its route, so both main
 """
 
 import logging
+from functools import wraps
 from zoneinfo import ZoneInfo
 
 from django.core.paginator import Paginator
@@ -315,6 +316,21 @@ def subject(request, module, subject_id):
     return _page(request, "subject", module, groups, context, current=f"{scope.kind}s")
 
 
+def vehicle(request, vehicle_id):
+    return subject(request, VEHICLE_MAINTENANCE, vehicle_id)
+
+
+def about_subject(view):
+    """For a page whose route names its subject: ``vehicle_id`` or ``subject_id``."""
+
+    @wraps(view)
+    def page(request, module, **route):
+        (subject_id,) = route.values()
+        return view(request, module, subject_id)
+
+    return page
+
+
 def subject_items(organization, scope, subject_id):
     """Every rule of one subject with what it is due for, ended ones last."""
     return rule_items(organization, scope=scope, subject_ids={subject_id})
@@ -429,6 +445,7 @@ def _read_rule(request):
 
 @never_cache
 @require_http_methods(["GET", "POST"])
+@about_subject
 def new_rule(request, module, subject_id):
     scope = scope_for_module(module)
     user, groups, refused = _open(request, module, rules.GROUP)

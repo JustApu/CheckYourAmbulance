@@ -493,7 +493,9 @@ def seed_view_as_records(*, organization, crew, admin_context):
     ):
         supplier = Supplier.objects.get(
             pk=suppliers.create_supplier(
-                values={"name": "Synthetic view-as supplier"}, **admin_context()
+                # It does maintenance too, so that a contract can name it (issue #813).
+                values={"name": "Synthetic view-as supplier", "service_vendor": True},
+                **admin_context(),
             ).body["supplier_id"]
         )
 

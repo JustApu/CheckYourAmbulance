@@ -211,10 +211,14 @@ CORE_ACTIONS = frozenset(
         "configure_notifications",
     }
 )
-# What a module registers for itself: {action: module}.
 REGISTERED_ACTIONS = registries.merged_set("ACTIONS")
 INVENTORY_ACTIONS = frozenset(
     action for action, module in REGISTERED_ACTIONS.items() if module == INVENTORY
+)
+MAINTENANCE_ACTIONS = frozenset(
+    action
+    for action, module in REGISTERED_ACTIONS.items()
+    if module in (VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE)
 )
 # §3.3a: "Map an inspection item to equivalent catalog items" needs both modules (INT-1).
 BOTH_ACTIONS = frozenset(
@@ -380,7 +384,7 @@ def action_module(action):
         return CORE
     if action in SHARED_ACTIONS:
         return SHARED_ACTIONS[action]
-    if action in REGISTERED_ACTIONS:
+    if action in INVENTORY_ACTIONS | MAINTENANCE_ACTIONS:
         return REGISTERED_ACTIONS[action]
     if action in VEHICLE_CHECKS_ACTIONS:
         return VEHICLE_CHECKS

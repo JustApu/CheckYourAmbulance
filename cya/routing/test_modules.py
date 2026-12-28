@@ -121,6 +121,8 @@ class RequiredModuleMarkTests(SimpleTestCase):
                 event: (
                     modules.INVENTORY
                     if event.startswith("inventory.")
+                    else modules.EQUIPMENT_MAINTENANCE
+                    if event.startswith("maintenance.equipment_")
                     else modules.VEHICLE_MAINTENANCE
                     if event.startswith("maintenance.")
                     else modules.VEHICLE_CHECKS
@@ -159,7 +161,8 @@ class RequiredModuleMarkTests(SimpleTestCase):
         groups = (
             modules.CORE_ACTIONS,
             modules.VEHICLE_CHECKS_ACTIONS,
-            frozenset(modules.REGISTERED_ACTIONS),
+            modules.INVENTORY_ACTIONS,
+            modules.MAINTENANCE_ACTIONS,
             modules.BOTH_ACTIONS,
             frozenset(modules.SHARED_ACTIONS),
         )

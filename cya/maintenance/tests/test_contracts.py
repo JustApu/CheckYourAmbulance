@@ -2,13 +2,15 @@
 
 import json
 from dataclasses import asdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from cya.authorization.custom_roles import assign_custom_role
 from cya.authorization.inventory_bootstrap import bootstrap_supplier_access
@@ -27,6 +29,7 @@ from cya.maintenance.contracts import (
 )
 from cya.maintenance.models import MaintenanceContract, MaintenanceContractTerm
 from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE
+from cya.maintenance.tests.test_rules import RuleCase
 from cya.maintenance.tests.test_work_races import RaceCase
 from cya.maintenance.vendors import service_vendors
 from cya.routing.modules import (
@@ -68,6 +71,11 @@ class ContractCase(RaceCase):
         self.both = self.person("both", both)
         self.no_costs = self.person("nocosts", {module: all_groups[:2] for module in both})
         self.viewer = self.person("viewer", {module: ("view",) for module in both})
+
+    def do(self, command, **values):
+        """A second after the last one: what one instant recorded counts as one command."""
+        self.at(timezone.now() + timedelta(seconds=1))
+        return super().do(command, **values)
 
     def make_vendor(self, name="Synthetic Garage"):
         """Added on the supplier page, as people do: the directory belongs to Inventory too."""
@@ -149,15 +157,18 @@ class ContractCase(RaceCase):
 class VisibilityTests(ContractCase):
     def test_a_shared_contract_shows_each_module_its_own_part(self):
         """AC-62(1), both ways round."""
-        contract_id = self.create()
+        # Its name has no word that the rest of the contract has too.
+        medic = RuleCase.vehicle(self, "Medic 9")
+        cover = CoverChange("vehicle", (str(medic.pk),), text="vehicle words")
+        contract_id = self.create(cover=(cover,))
         self.share(contract_id)
         cases = (
-            (self.vehicles_only, VEHICLE_SCOPE, "Medic 1", "vehicle words"),
-            (self.assets_only, ASSET_SCOPE, "Synthetic monitor", "asset words"),
+            (self.vehicles_only, VEHICLE_SCOPE, "Medic 9", "vehicle words"),
+            (self.assets_only, ASSET_SCOPE, "SYN-1 — Synthetic monitor", "asset words"),
         )
         hidden = {
-            "vehicle": (self.asset, "Synthetic monitor", "asset words"),
-            "asset": (str(self.medic1.pk), "Medic 1", "vehicle words"),
+            "vehicle": (self.asset, "SYN-1 — Synthetic monitor", "asset words"),
+            "asset": (str(medic.pk), "Medic 9", "vehicle words"),
         }
         for user, scope, name, words in cases:
             with self.subTest(scope.kind):
@@ -181,6 +192,49 @@ class VisibilityTests(ContractCase):
             self.assertFalse(view.withheld)
             self.assertIsNone(contract_view(self.viewer, scope, contract_id))
 
+    def test_taking_out_the_last_own_subject_tells_no_more_than_the_page_does(self):
+        """MCO-6: that others are covered is told; what they are, or how many, is not."""
+        shared, once_shared = self.create(), self.create()
+        for contract_id in (shared, once_shared):
+            self.share(contract_id)
+        self.cover(once_shared, CoverChange("asset", remove=(self.asset,)))
+        last = CoverChange("vehicle", remove=(str(self.medic1.pk),))
+        self.refused(
+            "NO_SUBJECT",
+            contracts.save_cover,
+            actor=self.vehicles_only,
+            scope=VEHICLE_SCOPE,
+            contract_id=once_shared,
+            cover=(last,),
+        )
+        answer = self.cover(shared, last, actor=self.vehicles_only)
+        self.assertNotIn(self.asset, str(answer))
+        self.assertIsNone(contract_view(self.vehicles_only, VEHICLE_SCOPE, shared))
+        self.assertEqual(
+            contract_view(self.assets_only, ASSET_SCOPE, shared).sections["asset"].subjects[0].id,
+            self.asset,
+        )
+
+    def test_the_limit_on_subjects_does_not_count_the_withheld_ones(self):
+        contract_id = self.create()
+        self.share(contract_id)
+        medic3 = str(RuleCase.vehicle(self, "Medic 3").pk)
+        with patch.object(contracts, "MAX_SUBJECTS", 2):
+            # Two vehicles and an asset are more than two together.
+            self.cover(
+                contract_id,
+                CoverChange("vehicle", (str(self.medic2.pk),)),
+                actor=self.vehicles_only,
+            )
+            self.refused(
+                "TOO_MANY_SUBJECTS",
+                contracts.save_cover,
+                actor=self.vehicles_only,
+                scope=VEHICLE_SCOPE,
+                contract_id=contract_id,
+                cover=(CoverChange("vehicle", (medic3,)),),
+            )
+
     def test_a_contract_of_one_module_is_not_marked_as_covering_others(self):
         contract_id = self.create()
         self.assertFalse(contract_view(self.vehicles_only, VEHICLE_SCOPE, contract_id).withheld)
@@ -188,7 +242,7 @@ class VisibilityTests(ContractCase):
 
     def test_a_cost_of_a_shared_contract_needs_costs_in_both_modules(self):
         """MCO-6: an entered cost and no cost look the same to someone who may not see it."""
-        paid = self.create(terms=(TermChange(YEAR.start_on, YEAR.end_on, cost="1200.50"),))
+        paid = self.create(terms=(TermChange(YEAR.start_on, YEAR.end_on, cost=Decimal("1200.50")),))
         unknown = self.create()
         self.assertEqual(
             contract_view(self.vehicles_only, VEHICLE_SCOPE, paid).terms[0].cost,
@@ -217,12 +271,19 @@ class VisibilityTests(ContractCase):
 
     def test_what_was_shared_stays_withheld_after_the_other_module_is_removed(self):
         """MCO-6, before, during and after."""
-        contract_id = self.create(terms=(TermChange(YEAR.start_on, YEAR.end_on, cost="10"),))
+        contract_id = self.create(
+            terms=(TermChange(YEAR.start_on, YEAR.end_on, cost=Decimal("10")),)
+        )
         self.share(contract_id)
         self.terms(
             contract_id,
             TermChange(
-                YEAR.start_on, YEAR.end_on, number=1, revision=1, cost="777", cost_revision=1
+                YEAR.start_on,
+                YEAR.end_on,
+                number=1,
+                revision=1,
+                cost=Decimal("777"),
+                cost_revision=1,
             ),
         )
         self.cover(contract_id, CoverChange("asset", remove=(self.asset,)))
@@ -236,7 +297,12 @@ class VisibilityTests(ContractCase):
         self.terms(
             contract_id,
             TermChange(
-                YEAR.start_on, YEAR.end_on, number=1, revision=1, cost="888", cost_revision=2
+                YEAR.start_on,
+                YEAR.end_on,
+                number=1,
+                revision=1,
+                cost=Decimal("888"),
+                cost_revision=2,
             ),
         )
         view = contract_view(self.vehicles_only, VEHICLE_SCOPE, contract_id)
@@ -258,7 +324,9 @@ class VisibilityTests(ContractCase):
 
     def test_a_module_that_the_agency_lacks_is_withheld_from_everyone(self):
         """AC-62(1): the same when the agency does not have the other module."""
-        contract_id = self.create(terms=(TermChange(YEAR.start_on, YEAR.end_on, cost="10"),))
+        contract_id = self.create(
+            terms=(TermChange(YEAR.start_on, YEAR.end_on, cost=Decimal("10")),)
+        )
         self.share(contract_id)
         only = {VEHICLE_CHECKS, VEHICLE_MAINTENANCE}
         with test_agency_modules(only, agency_id=str(self.org.pk)), test_agency_modules(only):
@@ -273,7 +341,7 @@ class VisibilityTests(ContractCase):
 
     def test_the_audit_trail_does_not_repeat_what_is_withheld(self):
         contract_id = self.create(
-            terms=(TermChange(YEAR.start_on, YEAR.end_on, cost="4321.09"),),
+            terms=(TermChange(YEAR.start_on, YEAR.end_on, cost=Decimal("4321.09")),),
             cover=(CoverChange("vehicle", (str(self.medic1.pk),), text=SECRET),),
         )
         self.share(contract_id, text=SECRET)
@@ -302,7 +370,9 @@ class ChangeTests(ContractCase):
 
     def test_a_renewal_keeps_the_earlier_term_and_says_nothing_about_its_cost(self):
         """AC-62(2)."""
-        contract_id = self.create(terms=(TermChange(YEAR.start_on, YEAR.end_on, cost="10"),))
+        contract_id = self.create(
+            terms=(TermChange(YEAR.start_on, YEAR.end_on, cost=Decimal("10")),)
+        )
         self.share(contract_id)
         self.terms(
             contract_id,
@@ -414,7 +484,8 @@ class ChangeTests(ContractCase):
             **known,
         )
         self.terms(
-            contract_id, TermChange(YEAR.start_on, YEAR.end_on, number=1, revision=1, cost="5")
+            contract_id,
+            TermChange(YEAR.start_on, YEAR.end_on, number=1, revision=1, cost=Decimal("5")),
         )
         view = contract_view(self.both, VEHICLE_SCOPE, contract_id)
         self.assertEqual((view.terms[0].cost, view.can), (Decimal("5"), {"costs"}))
@@ -448,8 +519,8 @@ class ChangeTests(ContractCase):
             ("VENDOR_NOT_FOUND", {"text": ContractText("SERVICE", "x", str(uuid4()))}),
             ("INVALID_CONTRACT", {"terms": ()}),
             ("TERM_ENDS_FIRST", {"terms": (TermChange(date(2026, 2, 1), date(2026, 1, 1)),)}),
-            ("INVALID_COST", {"terms": (TermChange(date(2026, 2, 1), cost="-1"),)}),
-            ("INVALID_COST", {"terms": (TermChange(date(2026, 2, 1), cost="NaN"),)}),
+            ("INVALID_COST", {"terms": (TermChange(date(2026, 2, 1), cost=Decimal("-1")),)}),
+            ("INVALID_COST", {"terms": (TermChange(date(2026, 2, 1), cost=Decimal("NaN")),)}),
             ("NO_SUBJECT", {"cover": (CoverChange("asset", (self.asset,)),)}),
             ("VEHICLE_NOT_FOUND", {"cover": (CoverChange("vehicle", (str(uuid4()),)),)}),
         )

@@ -76,8 +76,8 @@ class FileTests(ContractFileCase):
         self.change(files.remove_contract_file, contract_id, gone, reason="Wrong one")
         self.assertEqual(self.seen(self.vehicles_only, VEHICLE_SCOPE, contract_id), {early, gone})
         self.share(contract_id)
-        # The removed one was never part of a shared contract.
-        self.assertEqual(self.seen(self.vehicles_only, VEHICLE_SCOPE, contract_id), {gone})
+        self.assertEqual(self.seen(self.vehicles_only, VEHICLE_SCOPE, contract_id), set())
+        # Afterwards the one that was removed before the contract was shared is known again.
         self.cover(contract_id, CoverChange("asset", remove=(self.asset,)))
         self.assertEqual(self.seen(self.vehicles_only, VEHICLE_SCOPE, contract_id), {gone})
         late = self.attach_to(contract_id)

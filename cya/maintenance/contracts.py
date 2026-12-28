@@ -704,7 +704,8 @@ def _plan_cover(actor, access, organization_id, changes, records=None, contract_
             )
     if not any(covered.values()):
         raise ContractRefused("NO_SUBJECT", "subjects")
-    if sum(map(len, covered.values())) > MAX_SUBJECTS:
+    # For each module alone: a limit on both would tell how many withheld ones there are.
+    if any(len(ids) > MAX_SUBJECTS for ids in covered.values()):
         raise ContractRefused("TOO_MANY_SUBJECTS", "subjects")
     return rows, covered
 

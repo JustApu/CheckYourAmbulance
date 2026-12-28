@@ -5,12 +5,13 @@ from django.urls import path
 from cya.maintenance import contract_file_pages, contract_pages, file_pages, report_pages, vendor_pages, work_pages
 from cya.maintenance import rule_pages as pages
 from cya.routing.modules import VEHICLE_MAINTENANCE
+from cya.vehicle_maintenance import views
 
 MODULE = {"module": VEHICLE_MAINTENANCE}
 SETUP = "vehicle-maintenance/setup/"
 
 urlpatterns = [
-    path("vehicle-maintenance/", pages.due_list, MODULE, name="vehicle-maintenance"),
+    path("vehicle-maintenance/", views.home, name="vehicle-maintenance"),
     path(
         "vehicle-maintenance/contracts/",
         contract_pages.contract_list,
@@ -73,13 +74,12 @@ urlpatterns = [
     ),
     path("vehicle-maintenance/vehicles/", pages.vehicles, name="vehicle-maintenance-vehicles"),
     path(
-        "vehicle-maintenance/vehicles/<uuid:subject_id>/",
-        pages.subject,
-        MODULE,
+        "vehicle-maintenance/vehicles/<uuid:vehicle_id>/",
+        pages.vehicle,
         name="vehicle-maintenance-vehicle",
     ),
     path(
-        "vehicle-maintenance/vehicles/<uuid:subject_id>/rules/new/",
+        "vehicle-maintenance/vehicles/<uuid:vehicle_id>/rules/new/",
         pages.new_rule,
         MODULE,
         name="vehicle-maintenance-rule-new",
@@ -145,7 +145,7 @@ urlpatterns = [
         name="vehicle-maintenance-file-change",
     ),
     path(
-        "vehicle-maintenance/vehicles/<uuid:subject_id>/work/new/",
+        "vehicle-maintenance/vehicles/<uuid:vehicle_id>/work/new/",
         work_pages.new_work,
         MODULE,
         name="vehicle-maintenance-work-new",

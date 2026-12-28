@@ -1,6 +1,7 @@
 """Emails about contracts (SPEC 19.0.0 MAL-1 to MAL-4, AC-62(3), AC-62(4); issue #813)."""
 
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 from django.db import DatabaseError, transaction
 from django.utils import timezone
@@ -17,8 +18,8 @@ from cya.routing.modules import VEHICLE_MAINTENANCE
 
 
 def at(day):
-    """Noon of a day: the job's own clock is an argument."""
-    return datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
+    """An evening: the job's own clock is an argument, and is after what a test wrote that day."""
+    return datetime(day.year, day.month, day.day, 18, tzinfo=UTC)
 
 
 class ContractAlertTests(ContractCase):
@@ -51,7 +52,7 @@ class ContractAlertTests(ContractCase):
     def test_each_interval_and_the_end_are_told_once_to_who_has_contracts(self):
         self.create(terms=(self.term,))
         self.assertEqual(self.run_job(self.before(31)).transitions, 0)
-        people = ["User admin", "User both", "User nocosts", "User vehicles"]
+        people = ["Synthetic admin", "User both", "User nocosts", "User vehicles"]
         for day, days in ((30, 30), (29, None), (7, 7), (0, None), (-1, 0), (-2, None)):
             with self.subTest(day=day):
                 report = self.run_job(self.before(day))
@@ -66,7 +67,7 @@ class ContractAlertTests(ContractCase):
 
     def test_a_person_with_both_modules_is_told_once_and_each_email_names_its_own(self):
         contract_id = self.create(
-            terms=(TermChange(self.term.start_on, self.term.end_on, cost="4321"),),
+            terms=(TermChange(self.term.start_on, self.term.end_on, cost=Decimal("4321")),),
             cover=(CoverChange("vehicle", (str(self.medic1.pk), str(self.medic2.pk))),),
         )
         self.share(contract_id)
@@ -74,17 +75,18 @@ class ContractAlertTests(ContractCase):
         self.run_job(self.before(30), ASSET_SCOPE)
         self.assertEqual(
             sorted(name for name, _days in self.told()),
-            ["User admin", "User assets", "User both", "User nocosts", "User vehicles"],
+            ["Synthetic admin", "User assets", "User both", "User nocosts", "User vehicles"],
         )
         emails = {
             row.recipient_user.display_name: row
             for row in NotificationOutbox.objects.filter(source_event_type=contract_alerts.SOURCE)
         }
+        first = min(self.medic1.display_name, self.medic2.display_name)
         vehicle, asset = emails["User vehicles"], emails["User assets"]
-        self.assertEqual(vehicle.payload["vehicle_name"], "Medic 1 and 1 more")
-        self.assertEqual(asset.payload["asset_name"], "Synthetic monitor")
+        self.assertEqual(vehicle.payload["vehicle_name"], f"{first} and 1 more")
+        self.assertEqual(asset.payload["asset_name"], "SYN-1 — Synthetic monitor")
         self.assertNotIn("monitor", str(vehicle.payload))
-        self.assertNotIn("Medic", str(asset.payload))
+        self.assertNotIn(first, str(asset.payload))
         self.assertNotIn("4321", str(vehicle.payload) + str(asset.payload))
 
     def test_each_module_warns_by_its_own_days(self):
