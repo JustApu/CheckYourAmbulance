@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from django.db import DatabaseError
 from django.http import HttpResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
@@ -26,8 +27,7 @@ from cya.maintenance import reports, work_forms
 from cya.maintenance import rules as rule_commands
 from cya.maintenance.models import MaintenanceWorkVersion
 from cya.maintenance.rule_pages import _open, _page
-from cya.maintenance.subjects import scope_for_module
-from cya.maintenance.vehicles import vehicles
+from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE, scope_for_module
 from cya.maintenance.vendors import service_vendors
 from cya.routing.modules import VEHICLE_MAINTENANCE
 
@@ -40,23 +40,31 @@ FILTER_LABELS = {
     "from": "Performed on or after",
     "to": "Performed on or before",
 }
+REPORT_ROUTES = {
+    VEHICLE_SCOPE: ("vehicle-maintenance-reports", "vehicle-maintenance-report-export"),
+    ASSET_SCOPE: ("equipment-maintenance-reports", "equipment-maintenance-report-export"),
+}
 DATE_FILTERS = frozenset({"from", "to"})
 DATE_COLUMNS = frozenset({"due_on", "start_on", "performed_at", "recorded_at"})
 
 
-def _values(request, kind):
-    return {key: request.GET.get(key, "") for key in reports.FILTERS[kind] if request.GET.get(key)}
+def _values(request, kind, scope=VEHICLE_SCOPE):
+    return {
+        key: request.GET.get(key, "")
+        for key in reports.filter_names(scope, kind)
+        if request.GET.get(key)
+    }
 
 
-def _filter_rows(kind, values):
+def _filter_rows(kind, values, scope):
     return [
         {
             "key": key,
-            "label": FILTER_LABELS[key],
+            "label": reports.subject_label(scope) if key == scope.kind else FILTER_LABELS[key],
             "value": values.get(key, ""),
             "date": key in DATE_FILTERS,
         }
-        for key in reports.FILTERS[kind]
+        for key in reports.filter_names(scope, kind)
     ]
 
 
@@ -68,13 +76,13 @@ def _export_query(kind, values, fmt, operation_id):
 
 def _context(user, scope, kind, values, *, result=None, error="", invalid_fields=()):
     organization_id = str(user.organization_id)
-    vehicle_choices = [
+    subject_choices = [
         {
             "id": str(row.pk),
             "name": row.display_name,
-            "selected": str(row.pk) == values.get("vehicle"),
+            "selected": str(row.pk) == values.get(scope.kind),
         }
-        for row in vehicles(organization_id)
+        for row in scope.subjects(organization_id, active_only=(kind == "due"))
     ]
     vendor_map = {row["id"]: row["name"] for row in service_vendors(organization_id)}
     named_vendor_ids = set(
@@ -108,23 +116,37 @@ def _context(user, scope, kind, values, *, result=None, error="", invalid_fields
             summaries.append(
                 {
                     **row,
-                    "group_label": reports.SUMMARY_GROUP_LABELS.get(row["group"], row["group"]),
+                    "group_label": (
+                        reports.subject_label(scope)
+                        if row["group"] == "subject"
+                        else reports.SUMMARY_GROUP_LABELS.get(row["group"], row["group"])
+                    ),
                     "known_total_label": work_forms.money(row["known_total"]),
                 }
             )
+    reports_url, export_url = REPORT_ROUTES[scope]
+    subject_label = reports.subject_label(scope)
     return {
-        "title": "Vehicle maintenance reports",
-        "kinds": [(key, reports.LABELS[key]) for key in reports.available_reports(user, scope)],
+        "title": f"{subject_label} maintenance reports",
+        "kinds": [
+            (key, reports.label_for(scope, key)) for key in reports.available_reports(user, scope)
+        ],
         "kind": kind,
-        "label": reports.LABELS[kind],
-        "filters": _filter_rows(kind, values),
-        "vehicle_choices": vehicle_choices,
+        "label": reports.label_for(scope, kind),
+        "filters": _filter_rows(kind, values, scope),
+        "subject_filter": scope.kind,
+        "subject_label": subject_label,
+        "subject_plural": "vehicles" if scope == VEHICLE_SCOPE else "assets",
+        "subject_choices": subject_choices,
+        "vehicle_choices": subject_choices if scope == VEHICLE_SCOPE else (),
         "vendor_choices": vendor_choices,
         "result": result,
         "display_rows": display_rows,
         "summaries": summaries,
         "error": error,
         "invalid_fields": frozenset(invalid_fields),
+        "reports_url": reverse(reports_url),
+        "report_export_url": reverse(export_url),
         "export_csv_query": _export_query(kind, values, "csv", admin_pages.new_operation_id()),
         "export_xlsx_query": _export_query(kind, values, "xlsx", admin_pages.new_operation_id()),
     }
@@ -145,7 +167,7 @@ def report_page(request, module=MODULE):
             module,
             groups,
             {
-                "title": "Vehicle maintenance reports",
+                "title": f"{reports.subject_label(scope)} maintenance reports",
                 "kinds": (),
                 "kind": "",
                 "error": "Reports are not available.",
@@ -168,7 +190,7 @@ def report_page(request, module=MODULE):
             status=400,
             current="reports",
         )
-    values = _values(request, kind)
+    values = _values(request, kind, scope)
     result, error, invalid_fields = None, "", ()
     if request.GET.get("run") == "1":
         try:
@@ -337,7 +359,8 @@ def _export(request, user, kind, values, fmt, operation_id, module):
         else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
     response = HttpResponse(produced["data"], content_type=content_type)
-    response["Content-Disposition"] = f'attachment; filename="vehicle-maintenance-{kind}.{fmt}"'
+    filename = "vehicle-maintenance" if module == VEHICLE_MAINTENANCE else "equipment-maintenance"
+    response["Content-Disposition"] = f'attachment; filename="{filename}-{kind}.{fmt}"'
     response["Cache-Control"] = "no-store"
     return response
 
@@ -373,7 +396,7 @@ def export(request, module=MODULE):
             if refused:
                 return refused
         return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
-    values = _values(request, kind)
+    values = _values(request, kind, scope)
     raw_operation_id = request.GET.get("operation_id", "")
     try:
         value = UUID(raw_operation_id)

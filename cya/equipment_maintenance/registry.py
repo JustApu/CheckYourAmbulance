@@ -46,5 +46,15 @@ URL_NAMES = ROUTES
 _READ_ONLY_PAGES = PAGES - {"equipment-maintenance-report-export"}
 VIEW_AS_READABLE = _READ_ONLY_PAGES
 READABLE_WHILE_OFFBOARDING = _READ_ONLY_PAGES | FILE
+NOTIFICATION_EVENTS = frozenset({"maintenance.equipment_rule_due"})
+NOTIFICATION_VISIBILITY = {
+    "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible"
+}
+NOTIFICATION_VISIBILITY_BATCH = {
+    "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible_many"
+}
+HOME_PANELS = {
+    "equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention"
+}
 APPS = frozenset({"cya.equipment_maintenance"})
 URLCONFS = (("", "cya.equipment_maintenance.urls"),)

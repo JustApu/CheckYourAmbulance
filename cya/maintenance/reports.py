@@ -1,9 +1,9 @@
-"""Filtered vehicle-maintenance reports (SPEC 19.0.0 MRP-1 and RPT-2).
+"""Filtered vehicle and equipment maintenance reports (SPEC 19.0.0 MRP-1 and RPT-2).
 
 Reports are read-only projections of current rule state and the immutable work history. The
 permission check lives here as well as at the page boundary, so an export cannot widen access.
-The first implementation is vehicle-scoped. Equipment uses the same report contract when its
-asset pages are integrated, while contract reports are supplied by the shared contract module.
+Vehicle and equipment reports share one contract while remaining isolated by trusted subject
+scope. Contract reports are supplied by the shared contract module.
 """
 
 import csv
@@ -24,7 +24,7 @@ from cya.maintenance.access import has_group
 from cya.maintenance.costs import GROUP as COSTS_GROUP
 from cya.maintenance.due_list import current_versions, due_items, rule_items
 from cya.maintenance.models import MaintenanceWorkVersion
-from cya.maintenance.subjects import VEHICLE_SCOPE, SubjectScope  # noqa: F401
+from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE, SubjectScope
 from cya.maintenance.vehicles import vehicles
 from cya.routing.modules import module_is_subscribed
 from cya.shell.templatetags.station_time import station_strftime
@@ -47,6 +47,36 @@ FILTERS = {
     "work": ("vehicle", "vendor", "from", "to"),
     "costs": ("vehicle", "vendor", "from", "to"),
 }
+
+
+def filter_names(scope, kind):
+    """Filter names for one trusted subject scope, preserving the vehicle-facing API."""
+    if scope not in {VEHICLE_SCOPE, ASSET_SCOPE}:
+        raise TypeError("reports require a supported maintenance scope")
+    keys = FILTERS[kind]
+    if scope == VEHICLE_SCOPE:
+        return keys
+    return tuple(scope.kind if key == "vehicle" else key for key in keys)
+
+
+def subject_label(scope):
+    if scope == VEHICLE_SCOPE:
+        return "Vehicle"
+    if scope == ASSET_SCOPE:
+        return "Asset"
+    raise TypeError("reports require a supported maintenance scope")
+
+
+def label_for(scope, kind):
+    if kind == "costs":
+        return f"Costs by {subject_label(scope).lower()}, vendor and period"
+    return LABELS[kind]
+
+
+def columns_for(scope, kind):
+    label = subject_label(scope)
+    field = scope.kind
+    return tuple((field, label) if key == "vehicle" else (key, heading) for key, heading in _COLUMNS[kind])
 
 
 class ReportError(ValueError):
@@ -112,8 +142,9 @@ _COLUMNS = {
 }
 
 
-def _filters(kind, values):
-    if not isinstance(values, dict) or set(values) - set(FILTERS[kind]):
+def _filters(kind, values, scope=VEHICLE_SCOPE):
+    allowed = filter_names(scope, kind)
+    if not isinstance(values, dict) or set(values) - set(allowed):
         raise ReportError("INVALID_FILTER")
     cleaned = {}
     for key, value in values.items():
@@ -121,7 +152,7 @@ def _filters(kind, values):
             continue
         if not isinstance(value, str) or len(value) > 100:
             raise ReportError("INVALID_FILTER")
-        if key == "vehicle":
+        if key in {"vehicle", "asset"}:
             try:
                 canonical_id(value)
             except ValueError:
@@ -173,24 +204,30 @@ def _current_work(organization_id):
     )
 
 
-def _vehicle_names(organization_id, wanted=None):
-    return {str(row.pk): row.display_name for row in vehicles(organization_id, wanted)}
+def _subject_names(scope, organization_id, wanted=None):
+    return {
+        str(row.pk): row.display_name
+        for row in scope.subjects(organization_id, wanted)
+    }
 
 
 def _due_rows(organization, scope, filters):
-    if filters.get("vehicle") and not vehicles(str(organization.pk), {filters["vehicle"]}):
+    subject_filter = filters.get(scope.kind)
+    if subject_filter and not scope.subjects(
+        str(organization.pk), {subject_filter}, active_only=True
+    ):
         raise ReportError("INVALID_FILTER")
-    versions = current_versions(str(organization.pk)).filter(active=True)
-    if filters.get("vehicle"):
-        versions = versions.filter(rule__vehicle_id=filters["vehicle"])
+    versions = scope.only(current_versions(str(organization.pk)), path="rule__").filter(active=True)
+    if subject_filter:
+        versions = versions.filter(**{f"rule__{scope.column}": subject_filter})
     if versions.count() > MAX_SOURCE_ROWS:
         raise ReportTooLarge("Narrow the filters and try again.")
-    rows = due_items(organization, vehicle_id=filters.get("vehicle"))
+    rows = due_items(organization, scope=scope, subject_id=subject_filter)
     if filters.get("state"):
         rows = [row for row in rows if row.state == filters["state"]]
     return [
         {
-            "vehicle": row.vehicle.display_name,
+            scope.kind: row.subject.display_name,
             "rule": row.version.name,
             "state": _state_label(row.state),
             "due_on": _date_label(row.due_on),
@@ -201,25 +238,27 @@ def _due_rows(organization, scope, filters):
 
 
 def _rule_rows(organization, scope, filters):
-    if filters.get("vehicle") and not vehicles(str(organization.pk), {filters["vehicle"]}):
+    subject_filter = filters.get(scope.kind)
+    if subject_filter and not scope.subjects(str(organization.pk), {subject_filter}):
         raise ReportError("INVALID_FILTER")
-    versions = current_versions(str(organization.pk))
-    if filters.get("vehicle"):
-        versions = versions.filter(rule__vehicle_id=filters["vehicle"])
+    versions = scope.only(current_versions(str(organization.pk)), path="rule__")
+    if subject_filter:
+        versions = versions.filter(**{f"rule__{scope.column}": subject_filter})
     if versions.count() > MAX_SOURCE_ROWS:
         raise ReportTooLarge("Narrow the filters and try again.")
     items = rule_items(
         organization,
-        vehicle_ids={filters["vehicle"]} if filters.get("vehicle") else None,
+        scope=scope,
+        subject_ids={subject_filter} if subject_filter else None,
     )
     items.sort(
-        key=lambda item: (item.vehicle.display_name.casefold(), item.version.name.casefold())
+        key=lambda item: (item.subject.display_name.casefold(), item.version.name.casefold())
     )
     if filters.get("state"):
         items = [item for item in items if item.state == filters["state"]]
     return [
         {
-            "vehicle": item.vehicle.display_name,
+            scope.kind: item.subject.display_name,
             "rule": item.version.name,
             "active": "Yes" if item.version.active else "No",
             "start_on": _date_label(item.version.start_on),
@@ -233,9 +272,10 @@ def _rule_rows(organization, scope, filters):
 
 def _work_records(user, scope, filters, *, current_only):
     organization_id = str(user.organization_id)
-    wanted = {filters["vehicle"]} if filters.get("vehicle") else None
-    names = _vehicle_names(organization_id, wanted)
-    if filters.get("vehicle") and filters["vehicle"] not in names:
+    subject_filter = filters.get(scope.kind)
+    wanted = {subject_filter} if subject_filter else None
+    names = _subject_names(scope, organization_id, wanted)
+    if subject_filter and subject_filter not in names:
         raise ReportError("INVALID_FILTER")
     query = (
         _current_work(organization_id)
@@ -244,7 +284,7 @@ def _work_records(user, scope, filters, *, current_only):
         .select_related("work")
         .order_by("-performed_at", "work_id", "-revision")
     )
-    query = query.filter(work__vehicle_id__in=names)
+    query = query.filter(**{f"work__{scope.column}__in": names})
     zone = ZoneInfo(user.organization.station_zone)
     if filters.get("from"):
         start = datetime.datetime.combine(
@@ -268,13 +308,13 @@ def _work_records(user, scope, filters, *, current_only):
 
 
 def run_report(user, scope, kind, filters=None):
-    if not isinstance(scope, SubjectScope):
-        raise TypeError("reports require an explicit maintenance subject scope")
+    if scope not in {VEHICLE_SCOPE, ASSET_SCOPE}:
+        raise TypeError("reports require a supported maintenance scope")
     if kind not in REPORTS:
         raise ReportError("UNKNOWN_REPORT")
     if kind not in available_reports(user, scope):
         raise ReportAccessDenied("REPORT_NOT_AVAILABLE")
-    filters = _filters(kind, {} if filters is None else filters)
+    filters = _filters(kind, {} if filters is None else filters, scope)
     if kind == "due":
         rows = _due_rows(user.organization, scope, filters)
     elif kind == "rules":
@@ -301,13 +341,13 @@ def run_report(user, scope, kind, filters=None):
         unknown = 0
         summaries = defaultdict(lambda: {"known_total": Decimal("0"), "unknown": 0, "records": 0})
         for version in versions:
-            vehicle_name = names.get(str(version.work.vehicle_id))
-            if vehicle_name is None:
+            subject_name = names.get(str(getattr(version.work, scope.column)))
+            if subject_name is None:
                 continue
             performed_at = version.performed_at.astimezone(zone)
             recorded_at = version.recorded_at.astimezone(zone)
             row = {
-                "vehicle": vehicle_name,
+                scope.kind: subject_name,
                 "performed_at": _datetime_label(performed_at),
                 "recorded_at": _datetime_label(recorded_at),
                 "kind": dict(work_forms.KIND_LABELS).get(version.kind, version.kind),
@@ -330,7 +370,7 @@ def run_report(user, scope, kind, filters=None):
                     unknown += 1
                 period = performed_at.strftime("%Y-%m")
                 groups = (
-                    ("subject", vehicle_name),
+                    ("subject", subject_name),
                     ("performer", row["performed_by"] or "Not recorded"),
                     ("period", period),
                 )
@@ -342,7 +382,7 @@ def run_report(user, scope, kind, filters=None):
                     else:
                         aggregate["known_total"] += total
                 row = {
-                    "vehicle": vehicle_name,
+                    scope.kind: subject_name,
                     "performed_at": _date_label(performed_at.date()),
                     "vendor": row["performed_by"],
                     "description": version.description,
@@ -363,11 +403,11 @@ def run_report(user, scope, kind, filters=None):
             for (group, name), values in sorted(summaries.items())
         )
         return ReportResult(
-            scope, kind, filters, _COLUMNS[kind], tuple(rows), len(rows), unknown, grouped
+            scope, kind, filters, columns_for(scope, kind), tuple(rows), len(rows), unknown, grouped
         )
     if len(rows) > MAX_REPORT_ROWS:
         raise ReportTooLarge("Narrow the filters and try again.")
-    return ReportResult(scope, kind, filters, _COLUMNS[kind], tuple(rows), len(rows))
+    return ReportResult(scope, kind, filters, columns_for(scope, kind), tuple(rows), len(rows))
 
 
 def render_csv(result):
@@ -379,12 +419,12 @@ def render_csv(result):
         writer.writerow([_csv_cell(result.kind, key, row.get(key)) for key in keys])
     if result.summaries:
         writer.writerow([])
-        writer.writerow(["Totals by vehicle, done by and period"])
+        writer.writerow([f"Totals by {subject_label(result.scope).lower()}, done by and period"])
         writer.writerow(["Group", "Name", "Known total", "Records", "Unknown costs"])
         for row in result.summaries:
             writer.writerow(
                 [
-                    SUMMARY_GROUP_LABELS.get(row["group"], row["group"]),
+                    _summary_group_label(result.scope, row["group"]),
                     neutralize(str(row["name"])),
                     neutralize(_plain_money(row["known_total"])),
                     row["records"],
@@ -413,12 +453,12 @@ def render_xlsx(result):
         sheet.append(values)
     if result.summaries:
         sheet.append([])
-        sheet.append(["Totals by vehicle, done by and period"])
+        sheet.append([f"Totals by {subject_label(result.scope).lower()}, done by and period"])
         sheet.append(["Group", "Name", "Known total", "Records", "Unknown costs"])
         for row in result.summaries:
             sheet.append(
                 [
-                    SUMMARY_GROUP_LABELS.get(row["group"], row["group"]),
+                    _summary_group_label(result.scope, row["group"]),
                     neutralize(str(row["name"])),
                     row["known_total"],
                     row["records"],
@@ -441,6 +481,12 @@ def _date_label(value):
 
 def _datetime_label(value):
     return station_strftime(value, "%Y-%m-%d %H:%M")
+
+
+def _summary_group_label(scope, group):
+    if group == "subject":
+        return subject_label(scope)
+    return SUMMARY_GROUP_LABELS.get(group, group)
 
 
 def _plain_money(value):

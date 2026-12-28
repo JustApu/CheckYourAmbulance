@@ -232,6 +232,15 @@
       "fixed_daily": true,
       "digest_fields": ["vehicle_name", "rule_name", "state"]
     },
+    "maintenance.equipment_rule_due": {
+      "label": "Equipment maintenance alert",
+      "available": [],
+      "default": [],
+      "targets": false,
+      "channels": ["EMAIL"],
+      "fixed_daily": true,
+      "digest_fields": ["asset_name", "rule_name", "state"]
+    },
     "vehicle_assignment.changed": {
       "available": [
         "PERSON",
