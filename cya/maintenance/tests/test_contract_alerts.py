@@ -1,6 +1,7 @@
 """Emails about contracts (SPEC 19.0.0 MAL-1 to MAL-4, AC-62(3), AC-62(4); issue #813)."""
 
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 from django.db import DatabaseError, transaction
 from django.utils import timezone
@@ -66,7 +67,7 @@ class ContractAlertTests(ContractCase):
 
     def test_a_person_with_both_modules_is_told_once_and_each_email_names_its_own(self):
         contract_id = self.create(
-            terms=(TermChange(self.term.start_on, self.term.end_on, cost="4321"),),
+            terms=(TermChange(self.term.start_on, self.term.end_on, cost=Decimal("4321")),),
             cover=(CoverChange("vehicle", (str(self.medic1.pk), str(self.medic2.pk))),),
         )
         self.share(contract_id)
@@ -80,11 +81,12 @@ class ContractAlertTests(ContractCase):
             row.recipient_user.display_name: row
             for row in NotificationOutbox.objects.filter(source_event_type=contract_alerts.SOURCE)
         }
+        first = min(self.medic1.display_name, self.medic2.display_name)
         vehicle, asset = emails["User vehicles"], emails["User assets"]
-        self.assertEqual(vehicle.payload["vehicle_name"], "Medic 1 and 1 more")
-        self.assertEqual(asset.payload["asset_name"], "Synthetic monitor")
+        self.assertEqual(vehicle.payload["vehicle_name"], f"{first} and 1 more")
+        self.assertEqual(asset.payload["asset_name"], "SYN-1 — Synthetic monitor")
         self.assertNotIn("monitor", str(vehicle.payload))
-        self.assertNotIn("Medic", str(asset.payload))
+        self.assertNotIn(first, str(asset.payload))
         self.assertNotIn("4321", str(vehicle.payload) + str(asset.payload))
 
     def test_each_module_warns_by_its_own_days(self):

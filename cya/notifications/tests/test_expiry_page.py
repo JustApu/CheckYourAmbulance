@@ -106,7 +106,7 @@ class ExpiryWarningPageTests(CrewUiCase):
             self.assertNotContains(self.admin_client.get(self.url), "Save Vehicle maintenance")
             wrong = self.post(scope=module, source="own", days="soon")
             self.assertContains(wrong, 'value="soon"', count=1, status_code=400)
-            self.assertContains(wrong, 'aria-invalid="true"', count=1, status_code=400)
+            self.assertContains(wrong, 'days-hint expiry-errors"', count=1, status_code=400)
             self.post(scope=module, source="own", days="60")
             self.assertEqual(effective_days(org, EQUIPMENT_MAINTENANCE), [60])
             self.assertEqual(effective_days(org, VEHICLE_CHECKS), [30])

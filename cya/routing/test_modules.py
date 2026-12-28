@@ -161,7 +161,8 @@ class RequiredModuleMarkTests(SimpleTestCase):
         groups = (
             modules.CORE_ACTIONS,
             modules.VEHICLE_CHECKS_ACTIONS,
-            frozenset(modules.REGISTERED_ACTIONS),
+            modules.INVENTORY_ACTIONS,
+            modules.MAINTENANCE_ACTIONS,
             modules.BOTH_ACTIONS,
             frozenset(modules.SHARED_ACTIONS),
         )

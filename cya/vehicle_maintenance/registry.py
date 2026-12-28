@@ -41,7 +41,9 @@ PAGES = frozenset(
 )
 ROUTES = PAGES | FILE | POSTED
 URL_NAMES = ROUTES
-NOTIFICATION_EVENTS = frozenset({"maintenance.vehicle_rule_due"})
+NOTIFICATION_EVENTS = frozenset(
+    {"maintenance.vehicle_rule_due", "maintenance.vehicle_contract_expiry"}
+)
 NOTIFICATION_VISIBILITY = {"vehicle_maintenance": "cya.vehicle_maintenance.facade.still_visible"}
 NOTIFICATION_VISIBILITY_BATCH = {
     "vehicle_maintenance": "cya.vehicle_maintenance.facade.still_visible_many"
