@@ -44,9 +44,9 @@ FORWARD = [
     "CREATE TRIGGER `cya_maintenance_alert_event_bi` BEFORE INSERT ON `maintenance_alert_event` "
     "FOR EACH ROW BEGIN\n" + RECEIPT + "\n" + SUBJECT + "\nEND",
     "CREATE TRIGGER `cya_maintenance_alert_event_bu` BEFORE UPDATE ON `maintenance_alert_event` "
-    "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'maintenance alert events are append-only'",
+    "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'",
     "CREATE TRIGGER `cya_maintenance_alert_event_bd` BEFORE DELETE ON `maintenance_alert_event` "
-    "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'maintenance alert events are append-only'",
+    "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'",
     "CREATE TRIGGER `cya_maintenance_alert_bi` BEFORE INSERT ON `maintenance_alert` "
     "FOR EACH ROW BEGIN\n"
     "IF NOT EXISTS (SELECT 1 FROM maintenance_alert_event e "
@@ -59,9 +59,9 @@ FORWARD = [
     "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'maintenance alert needs its matching held email'; END IF;\n"
     "END",
     "CREATE TRIGGER `cya_maintenance_alert_bu` BEFORE UPDATE ON `maintenance_alert` "
-    "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'maintenance alerts are append-only'",
+    "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'",
     "CREATE TRIGGER `cya_maintenance_alert_bd` BEFORE DELETE ON `maintenance_alert` "
-    "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'maintenance alerts are append-only'",
+    "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only table'",
 ]
 
 REVERSE = [
