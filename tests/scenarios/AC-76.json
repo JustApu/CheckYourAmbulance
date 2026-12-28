@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "AC-76",
+  "criterion": "AC-76",
+  "requirements": [
+    "EQC-11",
+    "EQC-12",
+    "EQC-13",
+    "EQC-15",
+    "EQC-18",
+    "PRN-5",
+    "PRN-6",
+    "OPS-2",
+    "OPS-7",
+    "INV-3",
+    "VER-4",
+    "MWK-7",
+    "MDUE-6"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a cardiac monitor on Ambulance 2 with a daily schedule and a maintenance rule, both vehicles and asset in service",
+    "a boat whose flares' last recorded date is 20 days ahead, with warning intervals of 30 and 7 days",
+    "an asset that will be retired, with an open problem, and an asset without a checklist"
+  ],
+  "when": [
+    "an item on the monitor is recorded as Failed with critical severity, later as Passed in an ordinary check, then repaired and verified; in a second run the Failed check is invalidated",
+    "maintenance work is posted and linked to the problem",
+    "a user with manage checks marks the monitor out of service over two due times and then back in service, and it is checked meanwhile",
+    "the asset is retired, checked, and later restored",
+    "20 and then 21 days pass with no new check of the flares",
+    "a problem is reported about the asset without a checklist and its repair is recorded"
+  ],
+  "then": [
+    "the problem is on the monitor, no status changes, only the verification closes it, and the invalidation leaves it open",
+    "the problem is unchanged",
+    "both due times are Exempt and not Passed, the check is kept, the problem's deadline and the rule stay, and only the next due time is owed afterwards",
+    "nothing is owed and the check is refused, history is readable and the problem stays open, and nothing is owed for the time between",
+    "the flares show as Expiring and, after the date, as Expired; no problem opens and no check changes",
+    "the problem is reported, the repair is refused for an empty scope, and only an explicit closure closes it"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

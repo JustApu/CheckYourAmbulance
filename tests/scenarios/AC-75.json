@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "AC-75",
+  "criterion": "AC-75",
+  "requirements": [
+    "EQC-7",
+    "EQC-8",
+    "EQC-9",
+    "PRN-1",
+    "SCH-1",
+    "SCH-6",
+    "SCH-7",
+    "TIME-3",
+    "TIME-5",
+    "MRL-6"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a monitor due every day at 07:00 with a window and grace of 1 hour each, and everything done the day before",
+    "a boat due on the first of each month at 08:00 with a window and grace of 3 days each, and an asset due every month from 31 January",
+    "an asset with a checklist and no schedule"
+  ],
+  "when": [
+    "the monitor is checked at 05:59, at 06:30 or at 14:00, or not at all before 06:00 the next day",
+    "the boat is checked on 30 March at 09:00, on 20 April, or not at all before 28 April at 08:00",
+    "due times are listed for the schedule that starts on 31 January",
+    "the asset without a schedule is checked twice in one week",
+    "4 of 5 items are checked and the session is ended by hand",
+    "a daily schedule with 13 hours each side is saved",
+    "a schedule is ended and an item is removed, each while one check is overdue and while one is open and not yet due",
+    "a schedule is started, and the agency's time zone is changed"
+  ],
+  "then": [
+    "05:59 is kept and satisfies nothing, 06:30 is on time, 14:00 is late, and from 06:00 the next day what was not done is Missed",
+    "30 March is on time for 1 April, 20 April completes it late, and from 28 April at 08:00 it is Missed",
+    "the next due dates are the last day of February and 31 March",
+    "both checks are in history and the asset is never due, overdue or missed",
+    "the asset is not shown as checked and the fifth item stays owed",
+    "it is refused",
+    "the overdue check becomes Missed and the open one is no longer owed, as the preview said",
+    "nothing is owed for earlier times, and the local due time stays the same"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

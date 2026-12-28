@@ -45,7 +45,7 @@
     "neither vehicle's operational status changes",
     "each is refused, nothing is saved, and the message asks for the full 17-character VIN and does not mention equipment",
     "it is inspected and maintained as before; the first export and the second VIN are refused, and the export after the first VIN succeeds",
-    "their serial numbers hold the hull identification number and the trailer's VIN, and no checklist or inspection is offered",
+    "their serial numbers hold the hull identification number and the trailer's VIN, and no vehicle checklist, inspection or odometer entry is offered; they are checked as equipment (AC-74)",
     "Vehicle maintenance records readings and work, and Equipment maintenance uses it as a place, with no checklist, inspection or operational status shown",
     "Pumper 3 is chosen from the agency's vehicles"
   ],

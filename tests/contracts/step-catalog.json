@@ -2110,6 +2110,173 @@
       "requirements": [
         "TEN-7"
       ]
+    },
+    "AC-74": {
+      "setup": [
+        "equipment_agency_with_boat_monitor_and_suction_units",
+        "boat_checklist_with_each_item_kind",
+        "suction_unit_template"
+      ],
+      "actions": [
+        "record_values_at_each_limit",
+        "record_lower_engine_hours",
+        "apply_template_after_stale_and_fresh_preview",
+        "start_checklist_from_copy",
+        "publish_version_with_renamed_and_removed_items",
+        "request_excluded_kinds_and_quantity_checklist"
+      ],
+      "assert": [
+        "exact_counts_limits_and_dates",
+        "asset_measurement_is_not_a_meter",
+        "template_applies_all_or_nothing",
+        "asset_checklists_are_independent",
+        "copy_takes_no_history",
+        "versions_keep_earlier_checks",
+        "excluded_kinds_not_offered",
+        "quantity_has_no_checklist"
+      ],
+      "requirements": [
+        "EQC-1",
+        "EQC-2",
+        "EQC-3",
+        "EQC-4",
+        "EQC-5",
+        "EQC-6",
+        "VEH-1",
+        "PROP-3"
+      ]
+    },
+    "AC-75": {
+      "setup": [
+        "daily_monitor_schedule",
+        "monthly_asset_schedules",
+        "asset_without_schedule"
+      ],
+      "actions": [
+        "check_monitor_around_window",
+        "check_boat_around_monthly_due_date",
+        "list_month_end_due_dates",
+        "check_unscheduled_asset",
+        "end_session_with_item_unchecked",
+        "save_overlapping_schedule",
+        "end_schedule_and_remove_item",
+        "start_schedule_and_change_time_zone"
+      ],
+      "assert": [
+        "check_before_window_satisfies_nothing",
+        "late_until_next_window_then_missed",
+        "month_ends_follow_first_date",
+        "unscheduled_asset_never_overdue",
+        "item_checks_not_session_satisfy",
+        "overlapping_windows_refused",
+        "ended_schedule_leaves_missed_or_superseded",
+        "nothing_owed_for_earlier_times",
+        "local_due_time_kept"
+      ],
+      "requirements": [
+        "EQC-7",
+        "EQC-8",
+        "EQC-9",
+        "PRN-1",
+        "SCH-1",
+        "SCH-6",
+        "SCH-7",
+        "TIME-3",
+        "TIME-5",
+        "MRL-6"
+      ]
+    },
+    "AC-76": {
+      "setup": [
+        "monitor_on_ambulance_with_schedule_and_rule",
+        "boat_with_expiring_flares",
+        "asset_with_open_problem_and_asset_without_checklist"
+      ],
+      "actions": [
+        "fail_pass_repair_verify_and_invalidate",
+        "link_work_to_asset_problem",
+        "mark_out_of_service_and_back",
+        "retire_check_and_restore",
+        "pass_expiration_date",
+        "report_problem_without_checklist"
+      ],
+      "assert": [
+        "asset_failure_changes_no_status",
+        "later_pass_leaves_problem_open",
+        "verification_closes_asset_problem",
+        "invalidation_leaves_problem_open",
+        "work_changes_no_problem",
+        "out_of_service_due_times_exempt",
+        "maintenance_stays_listed_out_of_service",
+        "retired_asset_owes_nothing",
+        "expiration_is_warning_only",
+        "empty_scope_closed_explicitly"
+      ],
+      "requirements": [
+        "EQC-11",
+        "EQC-12",
+        "EQC-13",
+        "EQC-15",
+        "EQC-18",
+        "PRN-5",
+        "PRN-6",
+        "OPS-2",
+        "OPS-7",
+        "INV-3",
+        "VER-4",
+        "MWK-7",
+        "MDUE-6"
+      ]
+    },
+    "AC-77": {
+      "setup": [
+        "monitor_and_two_ambulances",
+        "agencies_by_module_combination",
+        "users_of_each_role_with_starting_grants"
+      ],
+      "actions": [
+        "check_move_and_check_again",
+        "run_equipment_checks_in_each_agency",
+        "change_status_of_inventory_asset",
+        "try_equipment_actions_by_role",
+        "repeat_operation_and_check_at_once",
+        "end_and_resubscribe_module"
+      ],
+      "assert": [
+        "checklist_and_history_follow_asset",
+        "check_keeps_its_place",
+        "asset_and_vehicle_checklists_separate",
+        "equipment_checks_need_no_other_module",
+        "vehicle_figures_exclude_assets",
+        "one_service_status_with_inventory",
+        "starting_grants_for_equipment_checks",
+        "administrator_only_actions_kept",
+        "refusals_audited",
+        "replay_records_nothing_new",
+        "concurrent_checks_warned_and_kept",
+        "nothing_owed_while_module_off"
+      ],
+      "requirements": [
+        "EQC-1",
+        "EQC-7",
+        "EQC-10",
+        "EQC-14",
+        "EQC-16",
+        "EQC-17",
+        "MAZ-1",
+        "MAZ-2",
+        "MAZ-3",
+        "MAZ-6",
+        "MNT-9",
+        "MNT-11",
+        "TEN-7",
+        "REC-4",
+        "CON-3",
+        "COR-1",
+        "EQA-5",
+        "EQA-6",
+        "RPT-12"
+      ]
     }
   }
 }

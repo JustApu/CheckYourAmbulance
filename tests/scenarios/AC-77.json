@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "AC-77",
+  "criterion": "AC-77",
+  "requirements": [
+    "EQC-1",
+    "EQC-7",
+    "EQC-10",
+    "EQC-14",
+    "EQC-16",
+    "EQC-17",
+    "MAZ-1",
+    "MAZ-2",
+    "MAZ-3",
+    "MAZ-6",
+    "MNT-9",
+    "MNT-11",
+    "TEN-7",
+    "REC-4",
+    "CON-3",
+    "COR-1",
+    "EQA-5",
+    "EQA-6",
+    "RPT-12"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a cardiac monitor with a checklist, a schedule and an open problem, and two ambulances of which one has the checklist item Monitor present",
+    "agencies with only Equipment maintenance, with Vehicle checks too, with Inventory too, and with only Inventory",
+    "a user of each built-in role with the starting grants"
+  ],
+  "when": [
+    "the monitor is checked on Ambulance 2, moved to Ambulance 4 and checked again, and a move for an earlier time is then recorded; Monitor present is passed",
+    "each agency sets up a checklist, checks an asset, and reports, repairs and verifies a problem",
+    "an asset in Inventory is checked and marked out of service here, with Inventory on and after it is ended",
+    "each user checks, reports, changes a checklist, a schedule and a service status, invalidates another person's check, and closes a problem without verification, also by direct request; check equipment is then taken from Crew",
+    "an operation id is repeated, and two people check one item at once, on an asset with a schedule and on one without",
+    "Equipment maintenance is ended over several due times and subscribed again"
+  ],
+  "then": [
+    "the monitor keeps its checklist, schedule, problem and history, each check keeps its place, and neither checklist satisfies the other",
+    "it works in each agency that has Equipment maintenance; no vehicle figure counts an asset, nothing about vehicles' inspections is shown without Vehicle checks, and the agency with only Inventory sees no checklist",
+    "the check is recorded; the status change is refused while Inventory is on and recorded after it is ended",
+    "every built-in role checks and reports; only Supervisor and Administrator set up and change status; only an Administrator invalidates and closes; each refusal is audited; Crew then sees nothing of any asset's checks",
+    "nothing new is recorded for the repeat; the second person is warned and both checks are kept",
+    "nothing is owed or emailed for the time the module was off"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}
