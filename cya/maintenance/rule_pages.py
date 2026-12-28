@@ -1,10 +1,11 @@
-"""The due list, a vehicle's rules, and the setup of templates and warnings (SPEC 19.0.0 MDUE-7).
+"""What is due, the rules of a vehicle or an asset, and setup (SPEC 19.0.0 MDUE-7).
 
 What is due is daily work, for anyone with a permission of the module. Setup is separate and needs
-the manage-rules group. Every view takes the module, so both maintenance modules use them.
+the manage-rules group. Every view takes the module from its route, so both maintenance modules use them.
 """
 
 import logging
+from functools import wraps
 
 from django.core.paginator import Paginator
 from django.http import Http404, HttpResponseRedirect
@@ -19,18 +20,20 @@ from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConf
 from cya.maintenance import rule_forms as forms
 from cya.maintenance import rules
 from cya.maintenance.access import user_groups
-from cya.maintenance.due_list import STATES, due_items, rule_history, vehicle_items
+from cya.maintenance.assets import asset_contexts
+from cya.maintenance.due_list import STATES, due_items, rule_history, rule_items
 from cya.maintenance.grants import ACTION as ACCESS_ACTION
 from cya.maintenance.models import MaintenanceTemplate
+from cya.maintenance.subjects import VEHICLE_SCOPE, scope_for_module
 from cya.maintenance.vehicles import latest_readings
-from cya.maintenance.vehicles import vehicles as agency_vehicles
-from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE
+from cya.routing.modules import VEHICLE_MAINTENANCE
 from cya.shell import navigation
 from cya.shell.views import deny_section
 
 logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 100
+CHOOSE_AGAIN = "A chosen {kind} is no longer available. Choose the {kind}s again."
 UNAVAILABLE = "The change could not be confirmed. Reload the page before trying again."
 MODULE_LABELS = {
     "vehicle_maintenance": "Vehicle maintenance",
@@ -38,9 +41,14 @@ MODULE_LABELS = {
 }
 
 
+# Pages that are not named after the module and the page.
+OWN_NAMES = {("equipment_maintenance", "assets"): "equipment-assets"}
+
+
 def _url(module, page="", *args):
+    """A page of the module; the same page of the other module has the same name but for it."""
     name = module.replace("_", "-") + (f"-{page}" if page else "")
-    return reverse(name, args=args)
+    return reverse(OWN_NAMES.get((module, page), name), args=args)
 
 
 def _open(request, module, group="view"):
@@ -58,16 +66,14 @@ def _open(request, module, group="view"):
 
 def module_nav(module, groups, current="", *, top=False):
     """The module's own navigation: daily pages, then setup for those who may."""
-    if module == VEHICLE_MAINTENANCE:
-        pages = [
-            ("", "What is due"),
-            ("vehicles", "Vehicles"),
-            ("work-list", "Work"),
-            ("reports", "Reports"),
-        ]
-    else:
-        pages = [("", "Overview"), ("assets", "Assets")]
-    pages.append(("vendors", "Vendors"))
+    kind = scope_for_module(module).kind
+    pages = [
+        ("", "What is due"),
+        (f"{kind}s", f"{kind}s".capitalize()),
+        ("work-list", "Work"),
+        ("reports", "Reports"),
+        ("vendors", "Vendors"),
+    ]
     if rules.GROUP in groups:
         pages.append(("setup", "Templates and warnings"))
     return {
@@ -75,7 +81,7 @@ def module_nav(module, groups, current="", *, top=False):
         "workspaces": [
             {
                 "label": label,
-                "url": reverse("equipment-assets") if page == "assets" else _url(module, page),
+                "url": _url(module, page),
                 "current": page == current,
                 "exact": page == current and top,
             }
@@ -86,6 +92,8 @@ def module_nav(module, groups, current="", *, top=False):
 
 def _page(request, template, module, groups, context, *, status=200, current=""):
     context = {
+        "module": module,
+        "subject_kind": scope_for_module(module).kind,
         "cya_module_nav": module_nav(module, groups, current, top=context.get("top", False)),
         "can_manage_rules": rules.GROUP in groups,
         "can_record_work": "record_work" in groups,
@@ -140,7 +148,7 @@ def _item_row(item):
     return {
         "rule_id": item.version.rule_id,
         "name": item.version.name,
-        "vehicle": item.vehicle,
+        "subject": item.subject,
         "state": item.state,
         "label": label,
         "tone": tone,
@@ -153,21 +161,23 @@ def _can_manage_access(user):
     return admin_pages.can(user, navigation.roles_for(user), ACCESS_ACTION)
 
 
-def _vehicle(user, vehicle_id):
-    found = agency_vehicles(str(user.organization_id), [str(vehicle_id)])
+def _subject(user, scope, subject_id):
+    found = scope.subjects(str(user.organization_id), [str(subject_id)])
     if not found:
         raise Http404
     return found[0]
 
 
-def _latest(organization_id, vehicle_ids):
-    """{vehicle id: its latest readings, for the hint beside a starting reading}."""
+def _latest(organization_id, scope, subject_ids):
+    """{subject id: its latest readings, for the hint beside a starting reading}."""
+    if not scope.has_readings:
+        return {subject_id: {} for subject_id in subject_ids}
     return {
-        vehicle_id: {
+        subject_id: {
             name: {"text": forms.amount_text(row.value, row.unit), "at": row.at, "unit": row.unit}
             for name, row in latest.items()
         }
-        for vehicle_id, latest in latest_readings(organization_id, vehicle_ids).items()
+        for subject_id, latest in latest_readings(organization_id, subject_ids).items()
     }
 
 
@@ -176,37 +186,28 @@ def _latest(organization_id, vehicle_ids):
 
 @never_cache
 @require_GET
-def equipment_home(request):
-    """Equipment maintenance before it has rules and work (issue #812): what is here now."""
-    module = EQUIPMENT_MAINTENANCE
+def due_list(request, module):
+    """Every active rule of an active subject, the most urgent first (MDUE-7)."""
+    scope = scope_for_module(module)
     user, groups, refused = _open(request, module)
     if refused:
         return refused
-    context = {
-        "title": MODULE_LABELS[module],
-        "top": True,
-        "can_manage_access": _can_manage_access(user),
-    }
-    return _page(request, "home", module, groups, context)
-
-
-@never_cache
-@require_GET
-def due_list(request):
-    module = VEHICLE_MAINTENANCE
-    user, groups, refused = _open(request, module)
-    if refused:
-        return refused
-    rows = [_item_row(item) for item in due_items(user.organization)]
-    vehicles = {str(row["vehicle"].pk): row["vehicle"].display_name for row in rows}
+    rows = [_item_row(item) for item in due_items(user.organization, scope=scope)]
+    subjects = {str(row["subject"].pk): row["subject"].display_name for row in rows}
+    # A vehicle has no place of its own. A place the user may not see is named as in the asset pages.
+    places = {}
+    if scope.kind == "asset":
+        found = asset_contexts(user, list(subjects))
+        places = {asset_id: record.place_label for asset_id, record in found.items()}
     names = sorted({row["name"] for row in rows}, key=str.casefold)
-    chosen = {name: request.GET.get(name, "") for name in ("state", "vehicle", "rule")}
+    chosen = {name: request.GET.get(name, "") for name in ("state", scope.kind, "rule", "place")}
     shown = [
         row
         for row in rows
         if (not chosen["state"] or row["state"] == chosen["state"])
-        and (not chosen["vehicle"] or str(row["vehicle"].pk) == chosen["vehicle"])
+        and (not chosen[scope.kind] or str(row["subject"].pk) == chosen[scope.kind])
         and (not chosen["rule"] or row["name"] == chosen["rule"])
+        and (not chosen["place"] or places.get(str(row["subject"].pk)) == chosen["place"])
     ]
     page = Paginator(shown, PAGE_SIZE).get_page(request.GET.get("page"))
     filters = request.GET.copy()
@@ -218,18 +219,23 @@ def due_list(request):
         "total": len(rows),
         "found": len(shown),
         "chosen": chosen,
+        "chosen_subject": chosen[scope.kind],
         "filtered": any(chosen.values()),
         "filter_query": filters.urlencode(),
         "states": [
             (state, forms.STATE_LABELS[state][0], sum(row["state"] == state for row in rows))
             for state in STATES
         ],
-        "vehicles": sorted(vehicles.items(), key=lambda pair: pair[1].casefold()),
+        "subjects": sorted(subjects.items(), key=lambda pair: pair[1].casefold()),
         "names": names,
+        "places": sorted(set(places.values()), key=str.casefold),
         "can_manage_access": _can_manage_access(user),
-        "any_vehicle": bool(rows)
-        or bool(agency_vehicles(str(user.organization_id), active_only=True)),
-        "can_manage_vehicles": admin_pages.can(user, navigation.roles_for(user), "manage_vehicles"),
+        "any_subject": bool(rows)
+        or bool(scope.subjects(str(user.organization_id), active_only=True)),
+        # An asset is added by whoever may manage equipment, a vehicle by its own permission.
+        "can_add_subjects": "manage_equipment" in groups
+        if scope.kind == "asset"
+        else admin_pages.can(user, navigation.roles_for(user), "manage_vehicles"),
     }
     return _page(request, "due_list", module, groups, context)
 
@@ -243,10 +249,10 @@ def vehicles(request):
         return refused
     worst, count = {}, {}
     for item in due_items(user.organization):
-        key = str(item.vehicle.pk)
+        key = str(item.subject.pk)
         worst.setdefault(key, item.state)
         count[key] = count.get(key, 0) + 1
-    fleet = agency_vehicles(str(user.organization_id))
+    fleet = VEHICLE_SCOPE.subjects(str(user.organization_id))
     rows = []
     for vehicle in sorted(fleet, key=lambda vehicle: not vehicle.active):
         state = worst.get(str(vehicle.pk))
@@ -272,28 +278,50 @@ def vehicles(request):
 
 @never_cache
 @require_GET
-def vehicle(request, vehicle_id):
-    module = VEHICLE_MAINTENANCE
+def subject(request, module, subject_id):
+    """One vehicle or asset: its rules, and ways to its work and readings."""
+    scope = scope_for_module(module)
     user, groups, refused = _open(request, module)
     if refused:
         return refused
-    subject = _vehicle(user, vehicle_id)
-    items = vehicle_items(user.organization, str(subject.pk))
+    found = _subject(user, scope, subject_id)
+    items = subject_items(user.organization, scope, str(found.pk))
     context = {
-        "title": subject.display_name,
-        "vehicle": subject,
+        "title": found.display_name,
+        "subject": found,
         "rows": [_item_row(item) for item in items if item.version.active],
         "ended": [_item_row(item) for item in items if not item.version.active],
-        "latest": _latest(str(user.organization_id), [str(subject.pk)])[str(subject.pk)],
+        "has_readings": scope.has_readings,
+        "latest": _latest(str(user.organization_id), scope, [str(found.pk)])[str(found.pk)],
     }
-    return _page(request, "vehicle", module, groups, context, current="vehicles")
+    return _page(request, "subject", module, groups, context, current=f"{scope.kind}s")
 
 
-def _rule_or_404(user, rule_id):
-    version = rules.current_version(str(user.organization_id), str(rule_id))
+def vehicle(request, vehicle_id):
+    return subject(request, VEHICLE_MAINTENANCE, vehicle_id)
+
+
+def about_subject(view):
+    """For a page whose route names its subject: ``vehicle_id`` or ``subject_id``."""
+
+    @wraps(view)
+    def page(request, module, **route):
+        (subject_id,) = route.values()
+        return view(request, module, subject_id)
+
+    return page
+
+
+def subject_items(organization, scope, subject_id):
+    """Every rule of one subject with what it is due for, ended ones last."""
+    return rule_items(organization, scope=scope, subject_ids={subject_id})
+
+
+def _rule_or_404(user, scope, rule_id):
+    version = rules.current_version(str(user.organization_id), str(rule_id), scope)
     if version is None:
         raise Http404
-    return version, _vehicle(user, version.rule.vehicle_id)
+    return version, _subject(user, scope, scope.of(version.rule))
 
 
 def _history_row(version):
@@ -318,14 +346,14 @@ def _history_row(version):
 
 @never_cache
 @require_http_methods(["GET", "POST"])
-def rule(request, rule_id):
+def rule(request, module, rule_id):
     """One rule: what it says, what is due, its history; and ending it."""
-    module = VEHICLE_MAINTENANCE
+    scope = scope_for_module(module)
     ending = request.method == "POST"
     user, groups, refused = _open(request, module, rules.GROUP if ending else "view")
     if refused:
         return refused
-    version, subject = _rule_or_404(user, rule_id)
+    version, subject = _rule_or_404(user, scope, rule_id)
     status, error, problem = 200, None, None
     if ending:
         try:
@@ -333,6 +361,7 @@ def rule(request, rule_id):
                 request,
                 user,
                 rules.end_rule,
+                scope=scope,
                 rule_id=str(rule_id),
                 expected_revision=_revision(request),
                 reason=request.POST.get("reason", ""),
@@ -342,15 +371,15 @@ def rule(request, rule_id):
         if body is not None:
             return HttpResponseRedirect(_url(module, "rule", rule_id) + "?saved=1")
         status, error, problem = failed
-        version, subject = _rule_or_404(user, rule_id)
+        version, subject = _rule_or_404(user, scope, rule_id)
     item = next(
         item
-        for item in vehicle_items(user.organization, str(subject.pk))
+        for item in subject_items(user.organization, scope, str(subject.pk))
         if item.version.rule_id == version.rule_id
     )
     context = {
         "title": version.name,
-        "vehicle": subject,
+        "subject": subject,
         "version": version,
         "row": _item_row(item),
         "details": forms.detail_text(version),
@@ -360,7 +389,7 @@ def rule(request, rule_id):
         "reason": request.POST.get("reason", "") if ending else "",
         "operation_id": admin_pages.new_operation_id(),
     }
-    return _page(request, "rule", module, groups, context, status=status, current="vehicles")
+    return _page(request, "rule", module, groups, context, status=status, current=f"{scope.kind}s")
 
 
 def _rule_form(request, module, groups, context, failed=None, *, current):
@@ -397,13 +426,14 @@ def _read_rule(request):
 
 @never_cache
 @require_http_methods(["GET", "POST"])
-def new_rule(request, vehicle_id):
-    module = VEHICLE_MAINTENANCE
+@about_subject
+def new_rule(request, module, subject_id):
+    scope = scope_for_module(module)
     user, groups, refused = _open(request, module, rules.GROUP)
     if refused:
         return refused
-    subject, failed = _vehicle(user, vehicle_id), None
-    latest = _latest(str(user.organization_id), [str(subject.pk)])[str(subject.pk)]
+    subject, failed = _subject(user, scope, subject_id), None
+    latest = _latest(str(user.organization_id), scope, [str(subject.pk)])[str(subject.pk)]
     if request.method == "POST":
         read, failed = _read_rule(request)
         if read:
@@ -412,7 +442,7 @@ def new_rule(request, vehicle_id):
                     request,
                     user,
                     rules.create_rule,
-                    vehicle_id=str(subject.pk),
+                    **{scope.column: str(subject.pk)},
                     text=read[0],
                     start=read[1],
                 )
@@ -423,31 +453,32 @@ def new_rule(request, vehicle_id):
                 return HttpResponseRedirect(_url(module, "rule", rule_id) + "?saved=1")
     context = {
         "title": "Add a rule",
-        "vehicle": subject,
+        "subject": subject,
         "latest": latest,
         "form": {"distance_unit": latest.get("odometer", {}).get("unit", "mi")},
         "starting": True,
         "submit": "Add the rule",
-        "back": _url(module, "vehicle", subject.pk),
+        "back": _url(module, scope.kind, subject.pk),
         "back_label": subject.display_name,
     }
-    return _rule_form(request, module, groups, context, failed, current="vehicles")
+    return _rule_form(request, module, groups, context, failed, current=f"{scope.kind}s")
 
 
 @never_cache
 @require_http_methods(["GET", "POST"])
-def change_rule(request, rule_id):
+def change_rule(request, module, rule_id):
     """Change an active rule, or restart an ended one with a new starting point (MRL-7)."""
-    module = VEHICLE_MAINTENANCE
+    scope = scope_for_module(module)
     user, groups, refused = _open(request, module, rules.GROUP)
     if refused:
         return refused
-    version, subject = _rule_or_404(user, rule_id)
+    version, subject = _rule_or_404(user, scope, rule_id)
     failed = None
     if request.method == "POST":
         read, failed = _read_rule(request)
         if read:
             values = {
+                "scope": scope,
                 "rule_id": str(rule_id),
                 "expected_revision": _revision(request),
                 "text": read[0],
@@ -466,8 +497,8 @@ def change_rule(request, rule_id):
         form.update(start_on="", start_odometer="", start_hours="")
     context = {
         "title": f"{'Change' if version.active else 'Restart'} {version.name}",
-        "vehicle": subject,
-        "latest": _latest(str(user.organization_id), [str(subject.pk)])[str(subject.pk)],
+        "subject": subject,
+        "latest": _latest(str(user.organization_id), scope, [str(subject.pk)])[str(subject.pk)],
         "form": form,
         "starting": True,
         # After a refusal the page keeps the revision it was opened with.
@@ -476,7 +507,7 @@ def change_rule(request, rule_id):
         "back": _url(module, "rule", rule_id),
         "back_label": version.name,
     }
-    return _rule_form(request, module, groups, context, failed, current="vehicles")
+    return _rule_form(request, module, groups, context, failed, current=f"{scope.kind}s")
 
 
 # Setup: templates and warnings
@@ -545,9 +576,7 @@ def setup(request, module):
                 "row": row,
                 "interval": forms.interval_text(row),
                 "url": _url(module, "template", row.template_key),
-                "apply_url": _url(module, "apply", row.template_key)
-                if usage and row.active
-                else None,
+                "apply_url": _url(module, "apply", row.template_key) if row.active else None,
             }
             for row in _templates(user, module)
         ],
@@ -642,9 +671,9 @@ def template(request, module, template_id):
 
 @never_cache
 @require_http_methods(["GET", "POST"])
-def apply_template(request, template_id):
-    """Choose vehicles, then give each its starting point; all of them get a rule, or none."""
-    module = VEHICLE_MAINTENANCE
+def apply_template(request, module, template_id):
+    """Choose vehicles or assets, then give each its starting point; all get a rule, or none."""
+    scope = scope_for_module(module)
     user, groups, refused = _open(request, module, rules.GROUP)
     if refused:
         return refused
@@ -652,10 +681,10 @@ def apply_template(request, template_id):
     if not row.active:
         raise Http404
     posted = request.method == "POST"
-    chosen = (request.POST if posted else request.GET).getlist("vehicle")
+    chosen = (request.POST if posted else request.GET).getlist(scope.kind)
     fleet = {
-        str(vehicle.pk): vehicle
-        for vehicle in agency_vehicles(str(user.organization_id), active_only=True)
+        str(subject.pk): subject
+        for subject in scope.subjects(str(user.organization_id), active_only=True)
     }
     context = {
         "title": f"Apply {row.name}",
@@ -664,36 +693,37 @@ def apply_template(request, template_id):
         "back": _url(module, "setup"),
         "form_url": _url(module, "apply", template_id),
         "limit": rules.MAX_TARGETS,
+        "usage": scope.has_readings,
     }
-    picked = [vehicle_id for vehicle_id in fleet if vehicle_id in set(chosen)]
+    picked = [subject_id for subject_id in fleet if subject_id in set(chosen)]
     status, error, wrong = 200, None, {}
     if posted and len(picked) != len(chosen):
-        status, error = 409, "A chosen vehicle is no longer available. Choose the vehicles again."
+        status, error = 409, CHOOSE_AGAIN.format(kind=scope.kind)
         picked = []
     elif len(picked) > rules.MAX_TARGETS:
         status, error, picked = 400, forms.REFUSALS["TARGET_COUNT"], []
     if not picked:
         if chosen and not error or (request.GET.get("choose") == "1" and not chosen):
-            status, error = 400, "Choose at least one vehicle."
+            status, error = 400, f"Choose at least one {scope.kind}."
         context.update(fleet=list(fleet.values()), error=error)
         return _page(
             request, "apply_choose", module, groups, context, status=status, current="setup"
         )
 
-    latest = _latest(str(user.organization_id), picked)
+    latest = _latest(str(user.organization_id), scope, picked)
     other_unit = {
-        vehicle_id: latest[vehicle_id]["odometer"]["unit"]
-        for vehicle_id in picked
+        subject_id: latest[subject_id]["odometer"]["unit"]
+        for subject_id in picked
         if row.distance_unit
-        and latest[vehicle_id].get("odometer", {}).get("unit") not in (None, row.distance_unit)
+        and latest[subject_id].get("odometer", {}).get("unit") not in (None, row.distance_unit)
     }
     if posted:
         targets = []
-        for vehicle_id in picked:
+        for subject_id in picked:
             try:
-                targets.append(_target(request.POST, vehicle_id, other_unit.get(vehicle_id)))
+                targets.append(_target(request.POST, subject_id, other_unit.get(subject_id)))
             except rules.RuleRefused as refusal:
-                wrong[vehicle_id] = forms.refusal_text(refusal.reason_code, refusal.field)
+                wrong[subject_id] = forms.refusal_text(refusal.reason_code, refusal.field)
         if wrong:
             status, error = 400, forms.REFUSALS["TARGETS_REFUSED"]
         else:
@@ -702,6 +732,7 @@ def apply_template(request, template_id):
                     request,
                     user,
                     rules.apply_template,
+                    scope=scope,
                     template_id=str(template_id),
                     expected_revision=_revision(request),
                     targets=targets,
@@ -714,24 +745,24 @@ def apply_template(request, template_id):
             if refusal and refusal.targets:
                 error = forms.REFUSALS["TARGETS_REFUSED"]
                 wrong = {
-                    vehicle_id: forms.refusal_text(code)
-                    for vehicle_id, code in refusal.targets.items()
+                    subject_id: forms.refusal_text(code)
+                    for subject_id, code in refusal.targets.items()
                 }
     fields = ("start_on", "start_odometer", "start_hours", "distance", "distance_margin")
     context.update(
         rows=[
             {
-                "vehicle": fleet[vehicle_id],
-                "latest": latest[vehicle_id],
-                "other_unit": other_unit.get(vehicle_id),
-                "other_unit_label": forms.DISTANCE_LABELS.get(other_unit.get(vehicle_id)),
-                "error": wrong.get(vehicle_id),
+                "subject": fleet[subject_id],
+                "latest": latest[subject_id],
+                "other_unit": other_unit.get(subject_id),
+                "other_unit_label": forms.DISTANCE_LABELS.get(other_unit.get(subject_id)),
+                "error": wrong.get(subject_id),
                 "form": {
-                    name: request.POST.get(f"{name}-{vehicle_id}", "") if posted else ""
+                    name: request.POST.get(f"{name}-{subject_id}", "") if posted else ""
                     for name in fields
                 },
             }
-            for vehicle_id in picked
+            for subject_id in picked
         ],
         error=error,
         revision=_revision(request) if posted else row.revision,
@@ -741,12 +772,12 @@ def apply_template(request, template_id):
     return _page(request, "apply", module, groups, context, status=status, current="setup")
 
 
-def _target(post, vehicle_id, other_unit):
-    start = forms.read_start(post, f"-{vehicle_id}")
+def _target(post, subject_id, other_unit):
+    start = forms.read_start(post, f"-{subject_id}")
     if other_unit is None:
-        return rules.Target(vehicle_id, start)
-    amount = forms.number(post, f"distance-{vehicle_id}", "distance_amount")
+        return rules.Target(subject_id, start)
+    amount = forms.number(post, f"distance-{subject_id}", "distance_amount")
     if amount is None:
         raise rules.RuleRefused("INVALID_RULE", "distance_amount")
-    margin = forms.number(post, f"distance_margin-{vehicle_id}", "distance_margin")
-    return rules.Target(vehicle_id, start, amount, other_unit, margin)
+    margin = forms.number(post, f"distance_margin-{subject_id}", "distance_margin")
+    return rules.Target(subject_id, start, amount, other_unit, margin)

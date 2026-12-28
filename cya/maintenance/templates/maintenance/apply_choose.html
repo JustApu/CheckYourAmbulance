@@ -6,10 +6,10 @@
 <form method="get" action="{{ form_url }}" class="admin-form">
   <input type="hidden" name="choose" value="1">
   <fieldset>
-    <legend>Vehicles, up to {{ limit }}</legend>
-    {% for vehicle in fleet %}<p><label><input type="checkbox" name="vehicle" value="{{ vehicle.pk }}"> {{ vehicle.display_name }}{% if vehicle.number %} ({{ vehicle.number }}){% endif %}</label></p>{% endfor %}
+    <legend>{{ subject_kind|capfirst }}s, up to {{ limit }}</legend>
+    {% for subject in fleet %}<p><label><input type="checkbox" name="{{ subject_kind }}" value="{{ subject.pk }}"> {{ subject.display_name }}{% if subject.number %} ({{ subject.number }}){% endif %}</label></p>{% endfor %}
   </fieldset>
   <p><button type="submit" class="button primary">Continue</button> <a class="button" href="{{ back }}">Cancel</a></p>
 </form>
-{% else %}{% include "shell/empty_state.html" with message="No active vehicles." %}{% endif %}
+{% else %}<p>No active {{ subject_kind }}s.</p>{% endif %}
 {% endblock %}

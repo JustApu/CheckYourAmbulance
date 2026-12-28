@@ -111,6 +111,10 @@ use it; an agency has the mark while it has at least one of them:
 What they do is in [Maintenance rules and due state](maintenance.md). Neither is a separate install. "Alone" for them means an agency that subscribes to that module only,
 in a service that has every app.
 
+The shared `notify_maintenance_due_alerts` job is marked `maintenance`, so `for_agencies` runs it
+for an agency with either maintenance module. The worker checks each subscribed scope separately
+and obtains that module's resume boundary independently.
+
 ## Manifests and ownership
 
 Each module manifest is a literal `MANIFEST` dictionary at `cya/<key>/manifest.py`. The static

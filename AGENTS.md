@@ -65,13 +65,13 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/docs/review.md](docs/review.md) | `4a0964ec9c600b5730e8b752ed97cc63f3ad8c98` | Normative |
 | [/docs/engineering-standards.md](docs/engineering-standards.md) | `d1925678721544be0e2adc20ef589b34da329c35` | Normative |
 | [/docs/ci-routing.md](docs/ci-routing.md) | `850b288d317784d2b927c1a7cf6ad08dbdc69264` | Non-normative |
-| [/docs/modules.md](docs/modules.md) | `0421edfbb731288e4dfe5896d54cecfe7f60565b` | Non-normative |
+| [/docs/modules.md](docs/modules.md) | `eaf885fd8bfbf4ebd1c8bc1569f23552017b2f08` | Non-normative |
 | [/docs/inventory-reports.md](docs/inventory-reports.md) | `4629bfacbbd86ee31fd5428e31a7259f77adcc85` | Non-normative |
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
 | [/CONTRIBUTING.md](CONTRIBUTING.md) | `c7c3328619661d53ae0db131c9a610bcc5811a31` | Non-normative |
 | [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `a08956d422652142b3bde52fdbb6e7df978875c4` | Non-normative |
 | [/docs/routing-concurrency.md](docs/routing-concurrency.md) | `3df247a2c58db972c974980ba78a3bb719494abf` | Non-normative |
-| [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `f62ba768c2e3c3b19e7d3f0d9bdd10d1702ebcfc` | Non-normative |
+| [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `e8ac91e2cb92a433c8e98103a75f2f96139bad56` | Non-normative |
 | [/docs/production-release-plan.md](docs/production-release-plan.md) | `ad9ef60a8989523733a6f3c69057729fc2b6cc5a` | Non-normative |
 
 ## Model and reasoning efficiency

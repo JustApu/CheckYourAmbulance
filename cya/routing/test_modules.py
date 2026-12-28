@@ -121,6 +121,8 @@ class RequiredModuleMarkTests(SimpleTestCase):
                 event: (
                     modules.INVENTORY
                     if event.startswith("inventory.")
+                    else modules.EQUIPMENT_MAINTENANCE
+                    if event == "maintenance.equipment_rule_due"
                     else modules.VEHICLE_MAINTENANCE
                     if event.startswith("maintenance.")
                     else modules.VEHICLE_CHECKS
@@ -206,6 +208,20 @@ class RequiredModuleMarkTests(SimpleTestCase):
         self.assertLessEqual(set(modules.JOB_MODULES.values()), modules.MARKS)
         # Core delivery runs, but a module's queued notices pause while that module is inactive.
         self.assertEqual(modules.JOB_MODULES["deliver_notifications"], modules.CORE)
+        self.assertEqual(modules.JOB_MODULES["notify_maintenance_due_alerts"], modules.MAINTENANCE)
+        for selected, expected in (
+            ({modules.VEHICLE_MAINTENANCE}, True),
+            ({modules.EQUIPMENT_MAINTENANCE}, True),
+            ({modules.VEHICLE_MAINTENANCE, modules.EQUIPMENT_MAINTENANCE}, True),
+            (set(), False),
+        ):
+            with self.subTest(selected=selected):
+                self.assertEqual(
+                    modules.has_module(
+                        selected, modules.JOB_MODULES["notify_maintenance_due_alerts"]
+                    ),
+                    expected,
+                )
         # Photo retention, purge propagation and recovery must continue for retained data
         # after an agency ends Ambulance checks.
         photo_lifecycle_jobs = {
@@ -358,6 +374,7 @@ class SharedRecordMarkTests(SimpleTestCase):
             set(hooks),
             {
                 "contexts",
+                "subjects",
                 "options",
                 "place_history",
                 "inventory_add_options",
@@ -602,6 +619,20 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
         self.assertIn("skipped, it does not have vehicle_checks", out)
         run, _out = self.run_job("notify_overdue", have=(modules.VEHICLE_CHECKS,))
         run.assert_called_once()
+
+        # The one maintenance worker runs if either subject module is subscribed.
+        run, out = self.run_job("notify_maintenance_due_alerts")
+        run.assert_not_called()
+        self.assertIn("skipped, it does not have maintenance", out)
+        for selected in (
+            (modules.VEHICLE_MAINTENANCE,),
+            (modules.EQUIPMENT_MAINTENANCE,),
+            (modules.VEHICLE_MAINTENANCE, modules.EQUIPMENT_MAINTENANCE),
+        ):
+            with self.subTest(selected=selected):
+                run, _out = self.run_job("notify_maintenance_due_alerts", have=selected)
+                run.assert_called_once()
+
         run, _out = self.run_job("deliver_notifications")
         run.assert_called_once()
 

@@ -16,6 +16,7 @@ from cya.authorization.backend import AuthorizationUnavailable
 from cya.checklists.models import Vehicle
 from cya.inspections.tests.test_crew_ui import CrewUiCase
 from cya.routing.modules import (
+    EQUIPMENT_MAINTENANCE,
     INVENTORY,
     VEHICLE_CHECKS,
     VEHICLE_MAINTENANCE,
@@ -333,6 +334,8 @@ class HomePanelHookTests(CrewUiCase):
         expected = set(self.PANELS)
         if installed(VEHICLE_MAINTENANCE):
             expected.add("vehicle_maintenance_attention")
+        if installed(EQUIPMENT_MAINTENANCE):
+            expected.add("equipment_maintenance_attention")
         self.assertEqual(set(hooks), expected)
         for name, hook in hooks.items():
             with self.subTest(panel=name):

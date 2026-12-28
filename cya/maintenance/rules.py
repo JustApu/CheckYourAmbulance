@@ -2,7 +2,7 @@
 
 Every change is one command with one receipt and one new append-only revision per thing changed.
 A caller sends the revision its page showed; if there is a newer one, the change is refused.
-Rule changes hold the vehicle's row; template and margin changes hold the agency's row, which
+Rule changes hold the row of the vehicle or asset; template and margin changes hold the agency's row, which
 rule changes read in share mode, so neither can change under the other.
 """
 
@@ -40,7 +40,8 @@ from cya.maintenance.models import (
     MaintenanceSetting,
     MaintenanceTemplate,
 )
-from cya.maintenance.vehicles import latest_readings, vehicles
+from cya.maintenance.subjects import VEHICLE_SCOPE, named_subject
+from cya.maintenance.vehicles import latest_readings
 from cya.routing.modules import VEHICLE_MAINTENANCE
 
 GROUP = "manage_rules"
@@ -57,7 +58,7 @@ MARGINS_SET = "MAINTENANCE_MARGINS_SET"
 
 
 class RuleRefused(CommandRefused):
-    """A refusal a page can place: the field it is about, or {vehicle id: code} for targets."""
+    """A refusal a page can place: the field it is about, or {subject id: code} for targets."""
 
     def __init__(self, reason_code, field=None, targets=None):
         super().__init__(reason_code)
@@ -93,13 +94,13 @@ class Start:
 
 @dataclass(frozen=True)
 class Target:
-    """One vehicle a template is applied to.
+    """One vehicle or asset a template is applied to.
 
     The distance fields are for a vehicle whose readings use the other unit: the interval the
     user entered in that unit, never a conversion (MRL-3).
     """
 
-    vehicle_id: str
+    subject_id: str
     start: Start
     distance_amount: Decimal | None = None
     distance_unit: str | None = None
@@ -449,10 +450,13 @@ def _agency_date(organization, instant):
     return instant.astimezone(ZoneInfo(organization.station_zone)).date()
 
 
-def _check_vehicle(actor, vehicle_id, text, start):
-    """The refusal code for this rule on this vehicle, or None. The vehicle's row is held."""
+def _check_subject(actor, subject_id, text, start):
+    """The refusal code for this rule on this subject, or None. The subject's row is held.
+
+    Only a vehicle's rule has a distance or a reading (MRL-2).
+    """
     if text.distance_unit is not None:
-        unit = vehicle_distance_unit(str(actor.user.organization_id), vehicle_id)
+        unit = vehicle_distance_unit(str(actor.user.organization_id), subject_id)
         if unit is not None and unit != text.distance_unit:
             return "VEHICLE_UNIT"
     # A date to come may be chosen, but nobody knows a reading on it.
@@ -480,32 +484,36 @@ def _create_version(rule, revision, event, text, start, evidence, *, reason=None
     )
 
 
-def _create_rules(command_type, request, context, targets, template_of=None):
-    """New rules, all or none. targets: ((vehicle id, text, start), ...), checked for form."""
+def _create_rules(command_type, scope, request, context, targets, template_of=None):
+    """New rules, all or none. targets: ((subject id, text, start), ...), checked for form."""
     organization_id = context["organization_id"]
+    request = {"scope": scope.key, **request}
 
     def prepare(actor):
         template = template_of() if template_of else None
         plans = targets(template) if callable(targets) else targets
-        ids = [vehicle_id for vehicle_id, _text, _start in plans]
-        found = {str(vehicle.pk) for vehicle in vehicles(organization_id, ids, lock=True)}
+        found = scope.hold(organization_id, [subject_id for subject_id, _text, _start in plans])
         refused = {}
-        for vehicle_id, text, start in plans:
+        for subject_id, text, start in plans:
             code = (
-                "VEHICLE_NOT_FOUND"
-                if vehicle_id not in found
-                else _check_vehicle(actor, vehicle_id, text, start)
+                scope.not_found
+                if subject_id not in found
+                else _check_subject(actor, subject_id, text, start)
             )
             if code:
-                refused[vehicle_id] = code
+                refused[subject_id] = code
         if refused:
             codes = set(refused.values())
             raise RuleRefused(
                 codes.pop() if len(codes) == 1 else "TARGETS_REFUSED", targets=refused
             )
         rules = [
-            (MaintenanceRule(organization_id=organization_id, vehicle_id=vehicle_id), text, start)
-            for vehicle_id, text, start in plans
+            (
+                MaintenanceRule(organization_id=organization_id, **{scope.column: subject_id}),
+                text,
+                start,
+            )
+            for subject_id, text, start in plans
         ]
 
         def apply(receipt, current):
@@ -516,7 +524,7 @@ def _create_rules(command_type, request, context, targets, template_of=None):
                 rule.save(force_insert=True)
                 _create_version(rule, 1, "CREATED", text, start, evidence, template=template)
 
-        made = [{"rule_id": str(rule.pk), "vehicle_id": rule.vehicle_id} for rule, *_ in rules]
+        made = [{"rule_id": str(rule.pk), scope.column: scope.of(rule)} for rule, *_ in rules]
         return Plan(
             response_body={"code": command_type, "rules": made},
             apply=apply,
@@ -532,22 +540,20 @@ def _create_rules(command_type, request, context, targets, template_of=None):
             ),
         )
 
-    return _run(
-        command_type, VEHICLE_MAINTENANCE, request, prepare, agency_lock=False, context=context
-    )
+    return _run(command_type, scope.module, request, prepare, agency_lock=False, context=context)
 
 
-def create_rule(*, vehicle_id, text, start, **context):
-    """A rule written for one vehicle without a template."""
-    canonical_id(vehicle_id)
-    text = clean_text(VEHICLE_MAINTENANCE, text)
+def create_rule(*, text, start, vehicle_id=None, asset_id=None, **context):
+    """A rule written for one vehicle or one asset without a template."""
+    scope, subject_id = named_subject(vehicle_id, asset_id)
+    text = clean_text(scope.module, text)
     start = clean_start(text, start)
-    request = {"vehicle_id": vehicle_id, **_version_values(text, start)}
-    return _create_rules(RULE_CREATE, request, context, ((vehicle_id, text, start),))
+    request = {scope.column: subject_id, **_version_values(text, start)}
+    return _create_rules(RULE_CREATE, scope, request, context, ((subject_id, text, start),))
 
 
-def _target_text(template_text, target):
-    """The template's text for one vehicle, with the interval entered in its own unit if any."""
+def _target_text(module, template_text, target):
+    """The template's text for one target, with the interval entered in its own unit if any."""
     own = (target.distance_amount, target.distance_unit, target.distance_margin)
     if own == (None, None, None):
         return template_text
@@ -559,14 +565,14 @@ def _target_text(template_text, target):
         distance_unit=target.distance_unit,
         distance_margin=target.distance_margin,
     )
-    return clean_text(VEHICLE_MAINTENANCE, RuleText(**values))
+    return clean_text(module, RuleText(**values))
 
 
 def _check_target(target):
     """Refuse a target that is not made of the right types; planning checks its values."""
     if not isinstance(target, Target) or not isinstance(target.start, Start):
         raise RuleRefused("INVALID_RULE")
-    canonical_id(target.vehicle_id)
+    canonical_id(target.subject_id)
     numbers = (
         target.distance_amount,
         target.distance_margin,
@@ -581,8 +587,8 @@ def _check_target(target):
         raise RuleRefused("INVALID_RULE")
 
 
-def apply_template(*, template_id, expected_revision, targets, **context):
-    """Give each vehicle its own rule from the template: every one of them, or none (MRL-1)."""
+def apply_template(*, template_id, expected_revision, targets, scope=VEHICLE_SCOPE, **context):
+    """Give each vehicle or asset its own rule from the template: every one of them, or none (MRL-1)."""
     canonical_id(template_id)
     _revision(expected_revision)
     if not isinstance(targets, (list, tuple)):
@@ -591,12 +597,12 @@ def apply_template(*, template_id, expected_revision, targets, **context):
         raise RuleRefused("TARGET_COUNT")
     for target in targets:
         _check_target(target)
-    if len({target.vehicle_id for target in targets}) != len(targets):
+    if len({target.subject_id for target in targets}) != len(targets):
         raise RuleRefused("INVALID_RULE")
 
     def template_of():
         template = _expected_template(
-            context["organization_id"], VEHICLE_MAINTENANCE, template_id, expected_revision
+            context["organization_id"], scope.module, template_id, expected_revision
         )
         if not template.active:
             raise RuleRefused("TEMPLATE_INACTIVE")
@@ -606,10 +612,10 @@ def apply_template(*, template_id, expected_revision, targets, **context):
         plans, refused = [], {}
         for target in targets:
             try:
-                text = _target_text(text_of(template), target)
-                plans.append((target.vehicle_id, text, clean_start(text, target.start)))
+                text = _target_text(scope.module, text_of(template), target)
+                plans.append((target.subject_id, text, clean_start(text, target.start)))
             except RuleRefused as refusal:
-                refused[target.vehicle_id] = refusal.reason_code
+                refused[target.subject_id] = refusal.reason_code
         if refused:
             raise RuleRefused("TARGETS_REFUSED", targets=refused)
         return plans
@@ -619,45 +625,51 @@ def apply_template(*, template_id, expected_revision, targets, **context):
         "expected_revision": expected_revision,
         "targets": [
             {**_plain(asdict(target)), "start": _plain(asdict(target.start))}
-            for target in sorted(targets, key=lambda target: target.vehicle_id)
+            for target in sorted(targets, key=lambda target: target.subject_id)
         ],
     }
-    return _create_rules(TEMPLATE_APPLY, request, context, planned, template_of)
+    return _create_rules(TEMPLATE_APPLY, scope, request, context, planned, template_of)
 
 
-def current_version(organization_id, rule_id):
-    return (
-        MaintenanceRuleVersion.objects.filter(organization_id=organization_id, rule_id=rule_id)
-        .select_related("rule")
-        .order_by("-revision")
-        .first()
+def current_version(organization_id, rule_id, scope=VEHICLE_SCOPE):
+    """The newest version of a rule of this scope, or None."""
+    versions = MaintenanceRuleVersion.objects.filter(
+        organization_id=organization_id, rule_id=rule_id
     )
+    return scope.only(versions, "rule__").select_related("rule").order_by("-revision").first()
 
 
-def _next_version(command_type, event, context, rule_id, expected_revision, request, values):
+def _next_version(command_type, event, scope, context, rule_id, expected_revision, request, values):
     """One more version of a rule; values(prior) gives (text, start, reason)."""
     canonical_id(rule_id)
     _revision(expected_revision)
     organization_id = context["organization_id"]
-    request = {"rule_id": rule_id, "expected_revision": expected_revision, **request}
+    request = {
+        "scope": scope.key,
+        "rule_id": rule_id,
+        "expected_revision": expected_revision,
+        **request,
+    }
 
     def prepare(actor):
-        rule = MaintenanceRule.objects.filter(organization_id=organization_id, pk=rule_id).first()
+        rules = MaintenanceRule.objects.filter(organization_id=organization_id, pk=rule_id)
+        rule = scope.only(rules).first()
         if rule is None:
             raise RuleRefused("RULE_NOT_FOUND")
-        # The vehicle's row serializes the changes of its rules.
-        if not vehicles(organization_id, [rule.vehicle_id], lock=True):
-            raise RuleRefused("VEHICLE_NOT_FOUND")
-        prior = current_version(organization_id, rule_id)
+        subject_id = scope.of(rule)
+        # The subject's row serializes the changes of its rules.
+        if not scope.hold(organization_id, [subject_id]):
+            raise RuleRefused(scope.not_found)
+        prior = current_version(organization_id, rule_id, scope)
         if prior.revision != expected_revision:
             raise RuleRefused("STALE_RULE")
         if prior.active == (event == "RESTARTED"):
             raise RuleRefused("RULE_ACTIVE" if prior.active else "RULE_ENDED")
         text, start, reason = values(prior)
         if event != "ENDED":
-            code = _check_vehicle(actor, rule.vehicle_id, text, start)
+            code = _check_subject(actor, subject_id, text, start)
             if code:
-                raise RuleRefused(code, targets={rule.vehicle_id: code})
+                raise RuleRefused(code, targets={subject_id: code})
         revision = prior.revision + 1
 
         def apply(receipt, current):
@@ -672,7 +684,7 @@ def _next_version(command_type, event, context, rule_id, expected_revision, requ
                 template=prior.source_template,
             )
 
-        name = {"rule_id": rule_id, "vehicle_id": rule.vehicle_id}
+        name = {"rule_id": rule_id, scope.column: subject_id}
         before = _version_values(
             text_of(prior), start_of(prior), active=prior.active, reason=prior.reason
         )
@@ -684,14 +696,12 @@ def _next_version(command_type, event, context, rule_id, expected_revision, requ
             new_snapshot=_snapshot({**name, "revision": revision, **after}),
         )
 
-    return _run(
-        command_type, VEHICLE_MAINTENANCE, request, prepare, agency_lock=False, context=context
-    )
+    return _run(command_type, scope.module, request, prepare, agency_lock=False, context=context)
 
 
-def change_rule(*, rule_id, expected_revision, text, start, **context):
+def change_rule(*, rule_id, expected_revision, text, start, scope=VEHICLE_SCOPE, **context):
     """Change what an active rule says or counts from (MRL-7, MDUE-4)."""
-    text = clean_text(VEHICLE_MAINTENANCE, text)
+    text = clean_text(scope.module, text)
     start = clean_start(text, start)
 
     def values(prior):
@@ -701,15 +711,16 @@ def change_rule(*, rule_id, expected_revision, text, start, **context):
 
     request = _version_values(text, start)
     return _next_version(
-        RULE_CHANGE, "CHANGED", context, rule_id, expected_revision, request, values
+        RULE_CHANGE, "CHANGED", scope, context, rule_id, expected_revision, request, values
     )
 
 
-def end_rule(*, rule_id, expected_revision, reason, **context):
+def end_rule(*, rule_id, expected_revision, reason, scope=VEHICLE_SCOPE, **context):
     reason = _reason(reason, required=True)
     return _next_version(
         RULE_END,
         "ENDED",
+        scope,
         context,
         rule_id,
         expected_revision,
@@ -718,14 +729,17 @@ def end_rule(*, rule_id, expected_revision, reason, **context):
     )
 
 
-def restart_rule(*, rule_id, expected_revision, text, start, reason=None, **context):
+def restart_rule(
+    *, rule_id, expected_revision, text, start, reason=None, scope=VEHICLE_SCOPE, **context
+):
     """Restart an ended rule from a new starting point (MRL-7)."""
-    text = clean_text(VEHICLE_MAINTENANCE, text)
+    text = clean_text(scope.module, text)
     start = clean_start(text, start)
     reason = _reason(reason, required=False)
     return _next_version(
         RULE_RESTART,
         "RESTARTED",
+        scope,
         context,
         rule_id,
         expected_revision,

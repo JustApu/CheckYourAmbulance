@@ -62,6 +62,7 @@ REFUSALS = {
     "VEHICLE_UNIT": "The vehicle's readings are in another unit. Enter the distance in that unit.",
     "READING_IN_FUTURE": "A reading cannot be from a day that has not come yet.",
     "VEHICLE_NOT_FOUND": "This vehicle is no longer available.",
+    "ASSET_NOT_FOUND": "This asset is no longer available.",
     "NO_CHANGE": "Nothing is different from what is saved.",
     "STALE_RULE": "Someone else changed this rule. Reload the page to see it, then try again.",
     "STALE_TEMPLATE": "Someone else changed this template. Reload the page, then try again.",
@@ -69,8 +70,8 @@ REFUSALS = {
     "RULE_ENDED": "This rule has ended. Restart it to change it.",
     "RULE_ACTIVE": "This rule is already active.",
     "TEMPLATE_INACTIVE": "This template is no longer in use.",
-    "TARGET_COUNT": "Choose from 1 to 100 vehicles.",
-    "TARGETS_REFUSED": "No rule was added. Correct the vehicles marked below.",
+    "TARGET_COUNT": "Choose from 1 to 100.",
+    "TARGETS_REFUSED": "No rule was added. Correct those marked below.",
 }
 CONFLICTS = frozenset(
     {

@@ -1,25 +1,28 @@
 {% extends "shell/base.html" %}
+{% load maintenance_links %}
 {% block main_class %} class="main-wide"{% endblock %}
 {% block content %}
 {% include "maintenance/_messages.html" %}
 {% if total %}
-<form method="get" action="{% url 'vehicle-maintenance' %}" class="admin-form stock-filters" role="search" aria-label="Filter what is due">
+<form method="get" action="{% maintenance_url '' %}" class="admin-form stock-filters" role="search" aria-label="Filter what is due">
   <p><label for="filter-state">State</label><select id="filter-state" name="state"><option value="">Any state</option>{% for key, label, count in states %}<option value="{{ key }}"{% if chosen.state == key %} selected{% endif %}>{{ label }} ({{ count }})</option>{% endfor %}</select></p>
-  <p><label for="filter-vehicle">Vehicle</label><select id="filter-vehicle" name="vehicle"><option value="">All vehicles</option>{% for key, label in vehicles %}<option value="{{ key }}"{% if chosen.vehicle == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+  <p><label for="filter-subject">{{ subject_kind|capfirst }}</label><select id="filter-subject" name="{{ subject_kind }}"><option value="">All {{ subject_kind }}s</option>{% for key, label in subjects %}<option value="{{ key }}"{% if chosen_subject == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
   <p><label for="filter-rule">Rule</label><select id="filter-rule" name="rule"><option value="">All rules</option>{% for name in names %}<option{% if chosen.rule == name %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></p>
-  <p class="stock-filter-actions"><button type="submit" class="button">Show</button>{% if filtered %} <a href="{% url 'vehicle-maintenance' %}">Show all</a>{% endif %}</p>
+  {% if places %}<p><label for="filter-place">Place</label><select id="filter-place" name="place"><option value="">All places</option>{% for name in places %}<option{% if chosen.place == name %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></p>{% endif %}
+  <p class="stock-filter-actions"><button type="submit" class="button">Show</button>{% if filtered %} <a href="{% maintenance_url '' %}">Show all</a>{% endif %}</p>
 </form>
 <p role="status">{{ found }} of {{ total }} rule{{ total|pluralize }}, the most urgent first.</p>
 {% if found %}
-{% include "maintenance/_rows.html" with rows=page label="What is due" show_vehicle=True %}
+{% include "maintenance/_rows.html" with rows=page label="What is due" show_subject=True %}
 {% if page.has_other_pages %}<nav aria-label="Pages"><p>{% if page.has_previous %}<a class="button" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page.previous_page_number }}">Previous</a> {% endif %}Page {{ page.number }} of {{ page.paginator.num_pages }}{% if page.has_next %} <a class="button" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page.next_page_number }}">Next</a>{% endif %}</p></nav>{% endif %}
 {% else %}{% include "shell/empty_state.html" with message="No rule matches these filters." %}{% endif %}
-{% elif not any_vehicle %}
-<p>No maintenance is set up yet. Start with the agency's vehicles.</p>
-{% if can_manage_vehicles %}<p><a class="button primary" href="{% url 'vehicle-admin-list' %}">Add or check vehicles</a></p>{% else %}<p>A Supervisor or an Administrator adds vehicles.</p>{% endif %}
+{% elif not any_subject %}
+<p>No maintenance is set up yet. Start with the agency's {% if subject_kind == "asset" %}equipment{% else %}vehicles{% endif %}.</p>
+{% if subject_kind == "asset" %}<p><a class="button primary" href="{% maintenance_url 'assets' %}">{% if can_add_subjects %}Add or check assets{% else %}See the assets{% endif %}</a></p>
+{% elif can_add_subjects %}<p><a class="button primary" href="{% url 'vehicle-admin-list' %}">Add or check vehicles</a></p>{% else %}<p>A Supervisor or an Administrator adds vehicles.</p>{% endif %}
 {% elif can_manage_rules %}
-<p>No maintenance rules yet. A template lets you set the same work for several vehicles at once.</p>
-<p><a class="button primary" href="{% url 'vehicle-maintenance-setup' %}">Set up templates</a> <a class="button" href="{% url 'vehicle-maintenance-vehicles' %}">Add a rule to one vehicle</a></p>
+<p>No maintenance rules yet. A template lets you set the same work for several {{ subject_kind }}s at once.</p>
+<p><a class="button primary" href="{% maintenance_url 'setup' %}">Set up templates</a> <a class="button" href="{% if subject_kind == "asset" %}{% maintenance_url 'assets' %}{% else %}{% maintenance_url 'vehicles' %}{% endif %}">Add a rule to one {{ subject_kind }}</a></p>
 {% else %}
 {% include "shell/empty_state.html" with message="No maintenance rules yet." hint="Someone who may manage rules adds them." %}
 {% endif %}
