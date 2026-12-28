@@ -24,6 +24,7 @@ from cya.maintenance import rule_forms as forms
 from cya.maintenance import rules
 from cya.maintenance.access import user_groups
 from cya.maintenance.assets import asset_contexts
+from cya.maintenance.check_gate import equipment_checks_open
 from cya.maintenance.due_list import STATES, due_items, rule_history, rule_items
 from cya.maintenance.grants import ACTION as ACCESS_ACTION
 from cya.maintenance.models import MaintenanceTemplate
@@ -81,6 +82,10 @@ def module_nav(module, groups, current="", *, top=False):
         pages.append(("setup", "Templates and warnings"))
     if "contracts" in groups:
         pages.append(("contracts", "Contracts"))
+    if kind == "asset" and equipment_checks_open():
+        problems = ("problems", "Problems")
+        # Someone who may only check equipment has no other page of the module (MAZ-6).
+        pages = [*pages[:2], problems, *pages[2:]] if "view" in groups else [problems]
     return {
         "label": MODULE_LABELS[module],
         "workspaces": [

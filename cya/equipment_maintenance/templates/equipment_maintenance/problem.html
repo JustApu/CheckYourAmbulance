@@ -1,0 +1,202 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block head %}<style>{{ parts.styles }}</style>{% endblock %}
+{% block content %}
+<p><a href="{% url 'equipment-maintenance-problems' %}">All equipment problems</a></p>
+{% if saved_notice %}<p id="saved-notice" class="notice" role="status" tabindex="-1" data-focus-on-load>Saved: {{ saved_notice }}. Current status: {{ status }}.</p>{% endif %}
+{% if error %}<div class="banner banner-error" role="alert" id="form-error" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><p>{{ error }}</p><p><a href="{% url 'equipment-maintenance-problem' problem.pk %}">Reload this page</a></p></div></div>{% endif %}
+<section class="panel deficiency-overview" aria-labelledby="problem-title">
+<h2 id="problem-title">{{ problem.summary }}</h2>
+<p class="deficiency-state"><strong>{{ status }}</strong> · {{ severity.label }} · {{ problem.category_version.label }}</p>
+<p>{{ asset.display_name|default:"Asset not shown" }}{% if asset and not asset.active %} (retired or written off){% endif %}</p>
+<p>{{ problem.description|linebreaksbr }}</p>
+<p>Reported by {{ problem.reporter.display_name }} at {{ problem.reported_at|station_time }}</p>
+<dl class="deficiency-facts">
+<dt>About</dt><dd>{% if about_item %}{{ about_item }}{% else %}The whole asset{% if affected %}: {{ affected|join:", " }}{% endif %}{% endif %}</dd>
+<dt>Assignee</dt><dd>{{ assignee.display_name|default:"Unassigned" }}</dd>
+<dt>Deadline</dt><dd>{% if deadline.base_deadline %}{{ deadline.base_deadline|station_time }}{% else %}Not set{% endif %}</dd>
+<dt>Current deadline</dt><dd>{% if deadline.governing_deadline %}{{ deadline.governing_deadline|station_time }}{% else %}Not set{% endif %}{% if deadline.overdue %} · Overdue{% endif %}</dd>
+<dt>Age since the report</dt><dd>{{ age_days }} day{{ age_days|pluralize }} · {{ deadline.extension_count }} extension request{{ deadline.extension_count|pluralize }}{% if deadline.long_running %} · Long-running{% endif %}</dd>
+</dl>
+{% if dependency %}<p>Work waiting on: {{ dependency.explanation }}</p><p>Follow-up: {% if dependency.follow_up_at %}{{ dependency.follow_up_at|station_time }}{% else %}Not set{% endif %}. The app will not send a reminder.</p>{% endif %}
+</section>
+{{ parts.photos }}
+{% if maintenance_work %}
+<section class="panel" aria-labelledby="work-title"><h2 id="work-title">Maintenance work</h2>
+<p>A link does not correct or verify this problem.</p>
+<ul>{% for row in maintenance_work %}<li><a href="{% url 'equipment-maintenance-work' row.work_id %}">{{ row.description|truncatechars:80 }}</a>, done {{ row.performed_at|station_time }}{% if row.event == "VOIDED" %} (voided){% endif %}</li>{% endfor %}</ul></section>
+{% endif %}
+<section class="panel deficiency-next-action" aria-labelledby="next-action-title">
+<h2 id="next-action-title">Next action</h2>
+{% if awaiting_verification %}
+<h3>Waiting for verification</h3>
+<p>The repair is recorded. Each of these items needs a check that passes, made to verify this repair.</p>
+<ul>{% for row in scope %}<li>{{ row.label }}: {% if row.satisfied %}Verified{% else %}Outstanding{% endif %} · after {{ row.required_after|station_time:"seconds" }}</li>{% endfor %}</ul>
+{% elif steps.repair %}
+<form method="post" class="deficiency-primary-form">{% include "equipment_maintenance/_step.html" with form=steps.repair %}
+<p>Record the repair as complete. Each affected item then needs a check that passes.</p>
+<button type="submit" class="button primary">Record repair</button></form>
+{% elif steps.start_work %}
+<form method="post" class="deficiency-primary-form">{% include "equipment_maintenance/_step.html" with form=steps.start_work %}
+<p>Move this problem from Open to In Progress.</p>
+<button type="submit" class="button primary">Start work</button></form>
+{% elif steps.empty_scope_close %}
+<p>None of the affected items is on the asset's checklist now, so there is nothing to verify.</p>
+{% elif dependency %}
+<p>Work is waiting on the item above. Check its follow-up date.</p>
+{% elif not active %}
+<p>This problem is closed.</p>
+{% elif status == "Open" %}
+<p>Someone who manages checks can start work. Add a note or say what the work waits on under Work updates.</p>
+{% else %}
+<p>Review the status and history for the next update.</p>
+{% endif %}
+{% if steps.empty_scope_close %}{% with form=steps.empty_scope_close %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}
+<h3>Close with no items to check</h3>
+<p>The problem will be marked “Closed — No current verification items.” Only an administrator can reopen it.</p>
+<p><label for="empty-explanation">Explanation</label><br><textarea id="empty-explanation" name="explanation" required maxlength="4000">{{ form.posted.explanation }}</textarea></p>
+<p><button type="submit" class="button primary">Close problem</button></p></form>
+{% endwith %}{% endif %}
+</section>
+{% if steps.note or steps.extension or steps.dependency or steps.dependency_revise %}
+<details class="panel deficiency-details" id="work-updates"{% if updates_open %} open{% endif %}>
+<summary>Work updates and delays</summary>
+{% if steps.note %}{% with form=steps.note %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Add progress note</h2>
+<p><label for="note">Note</label><br><textarea id="note" name="note" required maxlength="4000">{{ form.posted.note }}</textarea></p>
+<p><button type="submit" class="button primary">Add note</button></p></form>
+{% endwith %}{% endif %}
+{% if steps.extension %}{% with form=steps.extension %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Request deadline extension</h2>
+<p><label for="extension-reason">Reason</label><br><textarea id="extension-reason" name="reason" required maxlength="4000">{{ form.posted.reason }}</textarea></p>
+<p><label for="extension-date">Proposed date and time</label><br><input id="extension-date" name="proposed_deadline" type="datetime-local" required value="{{ form.posted.proposed_deadline }}"></p>
+<p><button type="submit" class="button primary">Request extension</button></p></form>
+{% endwith %}{% endif %}
+{% if steps.dependency %}{% with form=steps.dependency %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Waiting on outside work</h2>
+<p><label for="waiting-explanation">Explanation</label><br><textarea id="waiting-explanation" name="explanation" required maxlength="4000">{{ form.posted.explanation }}</textarea></p>
+<p><label for="waiting-follow-up">Follow-up date and time (optional; no automatic reminder)</label><br><input id="waiting-follow-up" name="follow_up_at" type="datetime-local" value="{{ form.posted.follow_up_at }}"></p>
+<p><button type="submit" class="button primary">Record what is pending</button></p></form>
+{% endwith %}{% endif %}
+{% if steps.dependency_revise %}{% with form=steps.dependency_revise %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Update what is holding up the work</h2>
+<p><label for="waiting-explanation">Explanation</label><br><textarea id="waiting-explanation" name="explanation" required maxlength="4000">{% if form.failed %}{{ form.posted.explanation }}{% else %}{{ dependency.explanation }}{% endif %}</textarea></p>
+{% if follow_up_passed %}<p>The follow-up set for {{ follow_up_passed|station_time }} has passed; set a new one or leave it empty.</p>{% endif %}
+<p><label for="waiting-follow-up">Follow-up date and time (optional; no automatic reminder)</label><br><input id="waiting-follow-up" name="follow_up_at" type="datetime-local" value="{% if form.failed %}{{ form.posted.follow_up_at }}{% else %}{{ follow_up_prefill|date:'Y-m-d\TH:i' }}{% endif %}"></p>
+<p><button type="submit" class="button primary">Save update</button></p></form>
+{% endwith %}{% endif %}
+{% if steps.dependency_exit %}{% with form=steps.dependency_exit %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Stop waiting on this work</h2>
+<p><label for="return-to">Return to</label><br><select id="return-to" name="return_to"><option value="">Status before waiting</option><option value="OPEN"{% if form.posted.return_to == "OPEN" %} selected{% endif %}>Open</option><option value="IN_PROGRESS"{% if form.posted.return_to == "IN_PROGRESS" %} selected{% endif %}>In Progress</option></select></p>
+<p><button type="submit" class="button primary">Stop waiting on this work</button></p></form>
+{% endwith %}{% endif %}
+</details>
+{% endif %}
+{% if suspensions %}
+<details class="panel deficiency-details"{% for row in suspensions %}{% if row.form.failed %} open{% endif %}{% endfor %}>
+<summary>Check suspensions — {{ suspended }} in force</summary>
+<p>A suspended check is never a Pass. Suspensions end when the problem is closed. Someone who manages checks may end one early.</p>
+<ul>{% for row in suspensions %}<li>{{ row.label }}: Known Problem — Check Suspended from {{ row.started_at|station_time }}{% if row.ended_at %}; ended {{ row.ended_at|station_time }} ({{ row.end_label }}){% else %}; in force{% endif %}{% if row.explanation %}<p>{{ row.explanation }}</p>{% endif %}
+{% if not row.ended_at and may_end_suspension %}<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" with form=row.form %}<input type="hidden" name="suspension_id" value="{{ row.suspension_id }}">
+<p><label for="end-{{ row.suspension_id }}">Why end it now (optional)</label><br><textarea id="end-{{ row.suspension_id }}" name="explanation" maxlength="4000">{{ row.form.posted.explanation }}</textarea></p>
+<p><button type="submit" class="button" aria-label="End the suspension of {{ row.label }}">End suspension</button></p></form>{% endif %}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% if steps.assign or steps.admin_close or steps.admin_reopen or steps.regrade or steps.expand %}
+<details class="panel deficiency-details"{% if manage_open %} open{% endif %}>
+<summary>Manage this problem</summary>
+{% if steps.assign %}{% with form=steps.assign %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Assign</h2>
+<p><label for="assignee">Assignee</label><br><select id="assignee" name="assignee_id" required><option value="">Choose a person</option>{% for id, name in assignees %}<option value="{{ id }}"{% if form.posted.assignee_id == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></p>
+<p><button type="submit" class="button primary">Assign</button></p></form>
+{% endwith %}{% endif %}
+{% if steps.deadline %}{% with form=steps.deadline %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Set deadline</h2>
+<p>A new deadline replaces any extension decided under the old one; earlier deadlines stay in the history.</p>
+<p><label for="new-deadline">Deadline</label><br><input id="new-deadline" name="deadline" type="datetime-local" required value="{{ form.posted.deadline }}"></p>
+<p><button type="submit" class="button primary">Set deadline</button></p></form>
+{% endwith %}{% endif %}
+{% for row in pending_extensions %}{% with form=row.form id=row.request_event_id %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Decide extension request</h2><input type="hidden" name="request_event_id" value="{{ id }}">
+<p>Requested {{ row.requested_at|station_time }} for {{ row.proposed_deadline|station_time }}: {{ row.reason }}</p>
+<p><label for="decision-{{ id }}">Decision</label><br><select id="decision-{{ id }}" name="decision" required><option value="">Choose a decision</option><option value="APPROVED"{% if form.posted.decision == "APPROVED" %} selected{% endif %}>Approve the proposed date</option><option value="DIFFERENT_DATE"{% if form.posted.decision == "DIFFERENT_DATE" %} selected{% endif %}>Approve a different date</option><option value="DENIED"{% if form.posted.decision == "DENIED" %} selected{% endif %}>Deny</option></select></p>
+<p><label for="decision-date-{{ id }}">Different date (only for a different date)</label><br><input id="decision-date-{{ id }}" name="deadline" type="datetime-local" value="{{ form.posted.deadline }}"></p>
+<p><label for="decision-why-{{ id }}">Explanation</label><br><textarea id="decision-why-{{ id }}" name="explanation" required maxlength="4000">{{ form.posted.explanation }}</textarea></p>
+<p><button type="submit" class="button primary">Record decision</button></p></form>
+{% endwith %}{% endfor %}
+{% if steps.acknowledge %}{% with form=steps.acknowledge %}
+{% if acknowledgement.maximum_days %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Acknowledge escalation</h2>
+{% with current=acknowledgement.acknowledgement %}{% if current and current.active %}<p>Acknowledged until {{ current.acknowledgement_until|station_time }}. A new acknowledgement replaces it from now.</p>{% endif %}{% endwith %}
+<p>While acknowledged, the overdue notice is held back. It never changes the deadline.</p>
+<p><label for="acknowledge-why">Explanation</label><br><textarea id="acknowledge-why" name="explanation" required maxlength="4000">{{ form.posted.explanation }}</textarea></p>
+<p><label for="action-plan">Action plan</label><br><textarea id="action-plan" name="action_plan" required maxlength="4000">{{ form.posted.action_plan }}</textarea></p>
+<p><label for="period-days">Period in days (1 to {{ acknowledgement.maximum_days }})</label><br><input id="period-days" name="period_days" type="number" min="1" max="{{ acknowledgement.maximum_days }}" required value="{{ form.posted.period_days }}"></p>
+<p><button type="submit" class="button primary">Acknowledge</button></p></form>
+{% else %}<h2>Acknowledge escalation</h2><p>An administrator must set the longest acknowledgement period first.</p>{% endif %}
+{% endwith %}{% endif %}
+{% if steps.regrade %}{% with form=steps.regrade %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Re-grade severity</h2>
+<fieldset><legend>Severity, now {{ severity.label }}</legend>{% for level in severities %}<p><label class="severity-choice"><input type="radio" name="severity" value="{{ level.code }}" required{% if form.posted.severity == level.code %} checked{% endif %}> <strong>{{ level.label }}</strong>: {{ level.description }}</label></p>{% endfor %}</fieldset>
+<p><label for="regrade-why">Explanation</label><br><textarea id="regrade-why" name="explanation" required maxlength="4000">{{ form.posted.explanation }}</textarea></p>
+<p><button type="submit" class="button primary">Change severity</button></p></form>
+{% endwith %}{% endif %}
+{% if steps.expand and expandable %}{% with form=steps.expand %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Expand verification scope</h2>
+<p>Each item you add needs its own verification check.</p>
+<fieldset><legend>Items to add</legend>{% for id, name in expandable %}<p><label class="check"><input type="checkbox" name="items" value="{{ id }}"{% if id in form.items %} checked{% endif %}> {{ name }}</label></p>{% endfor %}</fieldset>
+<p><label for="expand-why">Explanation</label><br><textarea id="expand-why" name="explanation" required maxlength="4000">{{ form.posted.explanation }}</textarea></p>
+<p><button type="submit" class="button primary">Expand scope</button></p></form>
+{% endwith %}{% endif %}
+{% if steps.suspend and suspendable %}{% with form=steps.suspend %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Suspend routine checks</h2>
+<p>Choose which checks stop being required while this problem is worked. A suspension is not a Pass, and the asset's status does not change.</p>
+<fieldset><legend>Items of this problem</legend>{% for id, name in suspendable %}<p><label class="check"><input type="checkbox" name="items" value="{{ id }}"{% if id in form.items %} checked{% endif %}> {{ name }}</label></p>{% endfor %}</fieldset>
+<p><label for="suspend-why">Explanation (optional)</label><br><textarea id="suspend-why" name="explanation" maxlength="4000">{{ form.posted.explanation }}</textarea></p>
+<p><button type="submit" class="button primary">Suspend checks</button></p></form>
+{% endwith %}{% endif %}
+{% if steps.admin_close %}{% with form=steps.admin_close %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Close without verification</h2>
+<p>Administrator only. The problem closes as “Closed — Administrator” and any check suspensions end.</p>
+<p><label for="close-why">Explanation</label><br><textarea id="close-why" name="explanation" required maxlength="4000">{{ form.posted.explanation }}</textarea></p>
+<p><button type="submit" class="button">Close problem</button></p></form>
+{% endwith %}{% endif %}
+{% if steps.admin_reopen %}{% with form=steps.admin_reopen %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Reopen</h2>
+<p>Administrator only. Reopens this problem.</p>
+<p><label for="reopen-why">Explanation</label><br><textarea id="reopen-why" name="explanation" required maxlength="4000">{{ form.posted.explanation }}</textarea></p>
+<p><button type="submit" class="button primary">Reopen problem</button></p></form>
+{% endwith %}{% endif %}
+</details>
+{% endif %}
+<details class="panel deficiency-details">
+<summary>History ({{ events|length }} event{{ events|length|pluralize }})</summary>
+<ol>{% for event in events %}<li>{{ event.recorded_at|station_time }} · {{ event.actor_user.display_name }} · {{ event.type_label }} → {{ event.status_label }}
+{% if event.explanation %}<p>{{ event.explanation }}</p>{% endif %}
+{% if event.assignee %}<p>Assignee: {{ event.assignee.display_name }}</p>{% endif %}
+{% if event.deadline %}<p>Deadline: {{ event.deadline|station_time }}</p>{% endif %}
+{% if event.proposed_deadline %}<p>Proposed deadline: {{ event.proposed_deadline|station_time }}</p>{% endif %}
+{% if event.decision %}<p>Decision: {{ event.decision_label }}</p>{% endif %}
+{% if event.action_plan %}<p>Action plan: {{ event.action_plan }}</p>{% endif %}
+{% if event.acknowledgement_until %}<p>Acknowledged until: {{ event.acknowledgement_until|station_time }}</p>{% endif %}
+{% if event.follow_up_at %}<p>Follow-up: {{ event.follow_up_at|station_time }}</p>{% endif %}</li>{% endfor %}</ol>
+</details>
+<details class="panel deficiency-details"{% if steps.link.failed %} open{% endif %}{% for row in related %}{% if row.form.failed %} open{% endif %}{% endfor %}>
+<summary>Related reports ({{ related|length }})</summary>
+<p>Links are informational. Adding or removing one changes neither report.</p>
+{% if related %}<ul>{% for row in related %}<li><a href="{{ row.url }}">{{ row.summary }}</a> · {{ row.vehicle|default:row.asset }} · {{ row.status }}
+{% if row.may_unlink %}<form method="post">{% include "equipment_maintenance/_step.html" with form=row.form %}<input type="hidden" name="related_deficiency_id" value="{{ row.id }}"><button type="submit" class="button" aria-label="Remove the link to {{ row.summary }}">Remove link</button></form>{% endif %}</li>{% endfor %}</ul>{% else %}<p>No related reports.</p>{% endif %}
+{% if steps.link and link_choices.assets or steps.link and link_choices.vehicles %}{% with form=steps.link %}
+<form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}
+<p><label for="related">Add a related report</label><br><select id="related" name="related_deficiency_id" required><option value="">Choose a report</option>
+{% if link_choices.assets %}<optgroup label="Equipment">{% for row in link_choices.assets %}<option value="{{ row.id }}"{% if form.posted.related_deficiency_id == row.id %} selected{% endif %}>{{ row.asset }}: {{ row.summary }} ({{ row.status }})</option>{% endfor %}</optgroup>{% endif %}
+{% if link_choices.vehicles %}<optgroup label="Vehicles">{% for row in link_choices.vehicles %}<option value="{{ row.id }}"{% if form.posted.related_deficiency_id == row.id %} selected{% endif %}>{{ row.vehicle }}: {{ row.summary }} ({{ row.status }})</option>{% endfor %}</optgroup>{% endif %}</select></p>
+<p><button type="submit" class="button">Add informational link</button></p></form>
+{% endwith %}{% endif %}
+</details>
+{% endblock %}
+{% block scripts %}{{ block.super }}<script>
+{{ parts.photos_script }}
+{% include "equipment_maintenance/focus.js" %}
+</script>{% endblock %}

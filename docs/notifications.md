@@ -70,6 +70,21 @@ notification is written by the command that causes it, in its transaction, throu
 | `vehicle.expiration_warning` | the expiration warning job ([below](#expiration-warnings)) | the vehicle's current crew and all supervisors |
 | `vehicle_assignment.changed` | someone else assigned, moved, extended or ended a person's vehicle assignment, including by deactivating the vehicle | the person |
 | `vehicle_assignment.moved_off` | a person moved from one vehicle to another | nobody by default; the crew left on the vehicle they left can be switched on |
+| `equipment_problem.reported` | `REPORTED`, a new problem about an asset (issue #836) | everyone who manages checks of equipment |
+| `equipment_problem.assigned` | `ASSIGNED` on an asset's problem | the new assignee |
+| `equipment_problem.extension_requested` | `EXTENSION_REQUESTED` on an asset's problem | everyone who manages checks of equipment |
+| `equipment_problem.extension_decided` | `EXTENSION_DECIDED` on an asset's problem | the requester and the assignee |
+| `equipment_problem.deadline_overdue` | the overdue job, for an asset's problem | the assignee and everyone who manages checks of equipment |
+| `equipment_problem.administrator_closed` | `ADMINISTRATOR_CLOSED` on an asset's problem | the assignee and the reporter |
+| `equipment_problem.reopened_by_administrator` | `ADMINISTRATOR_REOPENED` on an asset's problem | the assignee and the reporter |
+
+The `equipment_problem.*` events belong to Equipment maintenance, so an agency gets them without
+Vehicle checks; the `deficiency.*` events stay with Vehicle checks and are only about vehicles. For
+an asset's problem "supervisors" are the holders of *manage checks*, and "administrators" are the
+Administrators who may see it (SPEC MAZ-6). Someone who may no longer see the problem
+is not told, and no longer sees an earlier notice of it. The events are not offered while equipment
+checks are closed (SPEC §2.1d). No crew is told of a report, because an asset has none.
+
 | `seal_audit.selected` | an audit program selected a kit or cabinet for a full-content audit ([below](#kit-and-cabinet-audits)) | the vehicle's current crew and all supervisors (administrators can be switched on) |
 | `seal_audit.fulfilled` | a full inspection and reseal fulfilled an audit that an audit program selected | all supervisors (the crew and administrators can be switched on) |
 
@@ -116,7 +131,10 @@ recipient must pass, and daily or weekly email digests: see
 ### Overdue deadlines
 
 An overdue deadline has no event, so `manage.py notify_overdue` runs a bounded pass per active
-organization (cron or a timer, like `deliver_notifications`; `--limit`, default 50 notices). A
+organization (cron or a timer, like `deliver_notifications`; `--limit`, default 50 notices). The
+passes for vehicles' and for assets' problems are separate: each runs for an agency that has its
+module, with that module's resume time and its own limit, and assets only while equipment checks
+are open (issue #836). A retired or written-off asset's problem is skipped. A
 deficiency still being worked whose governing deadline (SPEC DEF-5) has passed is notified **once
 per governing deadline**: a later deadline revision or extension decision that also passes is a new
 notice. While an escalation acknowledgement is active (SPEC §8.4) the notice is suppressed; a later

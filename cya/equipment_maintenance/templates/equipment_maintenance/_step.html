@@ -1,0 +1,1 @@
+{% csrf_token %}<input type="hidden" name="step" value="{{ form.step }}"><input type="hidden" name="operation_id" value="{{ form.operation_id }}"><input type="hidden" name="expected_event_id" value="{{ form.event_id }}">{% if form.failed %}<p class="photos-error" role="note">Nothing was changed. {{ error }}</p>{% endif %}

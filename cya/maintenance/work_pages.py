@@ -1,7 +1,7 @@
 """Work done on a vehicle or an asset, and a vehicle's meter readings (SPEC 19.0.0 §11.5).
 
 Daily work, for anyone with a permission of the module; recording needs the record-work group.
-Views of work take the module from their route; an asset's work has no readings and no problems.
+Views of work take the module from their route; an asset's work has no readings.
 The commands decide again what may be done: a page only leaves out what would be refused.
 """
 
@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from django.core.paginator import Paginator
 from django.http import Http404, HttpResponseRedirect
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
@@ -438,10 +439,7 @@ def work_page(request, user, groups, scope, work_id, failed=None, *, file_failed
     version, subject = _work_or_404(user, scope, work_id)
     status, error, wrong = failed or file_failed or NO_FAILURE
     organization_id = str(user.organization_id)
-    # Problems are found on vehicles, so an asset's work has none to link (MWK-7).
-    of_vehicle = scope.kind == "vehicle"
-    linked = problems.problems_of(organization_id, str(work_id)) if of_vehicle else []
-    taken = {row.pk for row in linked}
+    linked, linkable = _problem_rows(user, scope, organization_id, str(work_id), str(subject.pk))
     history = _work_history(organization_id, str(work_id), costs=COSTS in groups)
     contract_rows, available_contracts = [], []
     if "contracts" in groups:
@@ -488,13 +486,7 @@ def work_page(request, user, groups, scope, work_id, failed=None, *, file_failed
         "costs": history[0]["costs"],
         "rules": version_names(organization_id, commands.rules_of(version)),
         "problems": linked,
-        "open_problems": [
-            row
-            for row in vehicle_problems(organization_id, vehicle_id=str(subject.pk))
-            if row.pk not in taken
-        ]
-        if of_vehicle
-        else [],
+        "open_problems": linkable,
         "error": error,
         "error_field": getattr(wrong, "field", None),
         "reason": request.POST.get("reason", "") if failed else "",
@@ -511,6 +503,36 @@ def work_page(request, user, groups, scope, work_id, failed=None, *, file_failed
         },
     }
     return _page(request, "work", scope.module, groups, context, status=status, current="work-list")
+
+
+def _problem_rows(user, scope, organization_id, work_id, subject_id):
+    """(linked problems, those that may be linked), each {id, name, status, reported_at, url}."""
+
+    def of_vehicle(row, named=False):
+        return {
+            "id": row.pk,
+            "name": f"{row.vehicle_name}: {row.summary}" if named else row.summary,
+            "status": row.status,
+            "reported_at": row.reported_at,
+            "url": reverse("deficiencies-detail", args=[row.pk]),
+        }
+
+    if scope.kind == "vehicle":
+        linked = [of_vehicle(row) for row in problems.problems_of(organization_id, work_id)]
+        found = [
+            of_vehicle(row) for row in vehicle_problems(organization_id, vehicle_id=subject_id)
+        ]
+    else:
+        linked, found = (
+            [{**row, "name": row["summary"]} for row in own]
+            + [of_vehicle(row, named=True) for row in vehicles]
+            for own, vehicles in (
+                problems.problems_of_asset_work(user, work_id),
+                problems.open_problems_for_asset_work(user, subject_id),
+            )
+        )
+    taken = {row["id"] for row in linked}
+    return linked, [row for row in found if row["id"] not in taken]
 
 
 def _files(request, user, groups, scope, *, open_record, **owner):
@@ -580,9 +602,9 @@ def _change_work(request, user, scope, work_id, action):
             "expected_revision": _revision(request),
             "reason": request.POST.get("reason", ""),
         }
-    elif action in ("link", "unlink") and scope.kind == "vehicle":
+    elif action in ("link", "unlink"):
         command = problems.link_problem if action == "link" else problems.unlink_problem
-        values = {"problem_id": problem_id}
+        values = {"scope": scope, "problem_id": problem_id}
         try:
             commands.canonical_id(problem_id)
         except ValueError:
