@@ -1,6 +1,7 @@
-"""Work done on a vehicle, and its meter readings (SPEC 19.0.0 §11.5, issue #808).
+"""Work done on a vehicle or an asset, and a vehicle's meter readings (SPEC 19.0.0 §11.5).
 
 Daily work, for anyone with a permission of the module; recording needs the record-work group.
+Views of work take the module from their route; an asset's work has no readings and no problems.
 The commands decide again what may be done: a page only leaves out what would be refused.
 """
 
@@ -20,7 +21,6 @@ from cya.maintenance import work as commands
 from cya.maintenance import work_forms as forms
 from cya.maintenance.costs import GROUP as COSTS
 from cya.maintenance.costs import NOTHING, costs_of, from_json
-from cya.maintenance.due_list import vehicle_items
 from cya.maintenance.models import MaintenanceWorkDraft, MaintenanceWorkVersion
 from cya.maintenance.rule_pages import (
     _forbidden,
@@ -29,18 +29,17 @@ from cya.maintenance.rule_pages import (
     _page,
     _revision,
     _save,
+    _subject,
     _url,
-    _vehicle,
+    subject_items,
 )
 from cya.maintenance.rules import UNSET_NAME, version_names
+from cya.maintenance.subjects import VEHICLE_SCOPE, scope_for_module
 from cya.maintenance.vehicles import problems as vehicle_problems
 from cya.maintenance.vehicles import readings_history
-from cya.maintenance.vehicles import vehicles as agency_vehicles
 from cya.maintenance.vendors import service_vendors, vendor_names
-from cya.routing.modules import VEHICLE_MAINTENANCE
 from cya.shell import navigation
 
-MODULE = VEHICLE_MAINTENANCE
 RECORD = reading_commands.GROUP
 PAGE_SIZE = 50
 NO_FAILURE = (200, None, None)
@@ -52,13 +51,13 @@ def _who(user):
     return user.display_name or user.email
 
 
-def _back(page, *args, saved=True):
-    return HttpResponseRedirect(_url(MODULE, page, *args) + ("?saved=1" if saved else ""))
+def _back(scope, page, *args, saved=True):
+    return HttpResponseRedirect(_url(scope.module, page, *args) + ("?saved=1" if saved else ""))
 
 
-def _enter(request):
+def _enter(request, scope):
     """Open a page anyone with the module may read, and only a recorder may post to."""
-    return _open(request, MODULE, RECORD if request.method == "POST" else "view")
+    return _open(request, scope.module, RECORD if request.method == "POST" else "view")
 
 
 def _text(value, unit):
@@ -88,10 +87,10 @@ def _vendor_choices(organization_id, chosen, kept):
     return [{**row, "chosen": row["id"] == chosen} for row in rows]
 
 
-def _rule_choices(user, vehicle_id, chosen):
+def _rule_choices(user, scope, subject_id, chosen):
     """Active rules, with what is due first, and the ended ones that the record already names."""
     rows = []
-    for item in vehicle_items(user.organization, vehicle_id):
+    for item in subject_items(user.organization, scope, subject_id):
         rule_id = str(item.version.rule_id)
         if item.version.active or rule_id in chosen:
             rows.append(
@@ -107,7 +106,18 @@ def _rule_choices(user, vehicle_id, chosen):
 
 
 def _work_form(
-    request, user, groups, subject, form, failed, context, *, kept=(), costs=NOTHING, vendor=None
+    request,
+    user,
+    groups,
+    scope,
+    subject,
+    form,
+    failed,
+    context,
+    *,
+    kept=(),
+    costs=NOTHING,
+    vendor=None,
 ):
     """``kept`` names the meters that the work already has a reading for.
 
@@ -120,12 +130,13 @@ def _work_form(
         form = forms.posted_values(request.POST)
         if cost_form and request.POST.get("costs_shown") == "1":
             cost_form = forms.posted_costs(request.POST)
-    latest = _latest(str(user.organization_id), [str(subject.pk)])[str(subject.pk)]
+    latest = _latest(str(user.organization_id), scope, [str(subject.pk)])[str(subject.pk)]
     if not form.get("odometer_unit"):
         form["odometer_unit"] = latest.get("odometer", {}).get("unit", "mi")
-    choices = _rule_choices(user, str(subject.pk), form["rules"])
+    choices = _rule_choices(user, scope, str(subject.pk), form["rules"])
     context = {
-        "vehicle": subject,
+        "subject": subject,
+        "has_readings": scope.has_readings,
         "form": form,
         "costs": cost_form,
         "vendors": _vendor_choices(str(user.organization_id), form.get("vendor"), vendor),
@@ -133,7 +144,7 @@ def _work_form(
         "distance_units": tuple(rule_forms.DISTANCE_LABELS.items()),
         "latest": latest,
         "choices": choices,
-        "adds": [kind for kind in forms.METERS if kind not in kept],
+        "adds": [kind for kind in forms.METERS if kind not in kept] if scope.has_readings else [],
         "confirmations": forms.confirmations(request.POST, refused) if posted else (),
         "missing": forms.missing_readings(
             [row["version"] for row in choices if row["checked"]],
@@ -146,16 +157,18 @@ def _work_form(
         "operation_id": admin_pages.new_operation_id(),
         **context,
     }
-    return _page(request, "work_form", MODULE, groups, context, status=status, current="work-list")
+    return _page(
+        request, "work_form", scope.module, groups, context, status=status, current="work-list"
+    )
 
 
-def _without_reading(request, user, subject, text, kept=()):
+def _without_reading(request, user, scope, subject, text, kept=()):
     """The MWK-5 warning, once, before work that leaves a chosen rule's usage unknown."""
     if request.POST.get("without_reading") == "1" or not text.rule_ids:
         return None
     chosen = [
         item.version
-        for item in vehicle_items(user.organization, str(subject.pk))
+        for item in subject_items(user.organization, scope, str(subject.pk))
         if str(item.version.rule_id) in text.rule_ids
     ]
     if forms.missing_readings(chosen, {*kept, *text.readings}):
@@ -163,14 +176,13 @@ def _without_reading(request, user, subject, text, kept=()):
     return None
 
 
-def _submit(request, user, subject, *, draft=None):
+def _submit(request, user, scope, subject, *, draft=None):
     """Post the work or save the draft: (the answer to send, None), or (None, what failed)."""
-    vehicle_id = str(subject.pk)
-    known = {}
+    known = {scope.column: str(subject.pk)}
     if request.POST.get("do") == "parts":  # the same form with more part lines; nothing is saved
         return None, NO_FAILURE
     if draft is not None:
-        known = {"draft_id": str(draft.pk), "expected_revision": _revision(request)}
+        known.update(draft_id=str(draft.pk), expected_revision=_revision(request))
     try:
         text = forms.read_work(
             request.POST, stored_at=draft.performed_at if draft is not None else None
@@ -184,12 +196,11 @@ def _submit(request, user, subject, *, draft=None):
             user,
             commands.save_draft,
             refused=forms.refusal,
-            vehicle_id=vehicle_id,
             text=text,
             **known,
         )
-        return (_back("draft", body["draft_id"]), None) if body else (None, failed)
-    warning = _without_reading(request, user, subject, text)
+        return (_back(scope, "draft", body["draft_id"]), None) if body else (None, failed)
+    warning = _without_reading(request, user, scope, subject, text)
     if warning:
         return None, warning
     body, failed = _save(
@@ -197,24 +208,24 @@ def _submit(request, user, subject, *, draft=None):
         user,
         commands.post_work,
         refused=forms.refusal,
-        vehicle_id=vehicle_id,
         text=text,
         confirm=forms.confirmed(request.POST),
         **known,
     )
-    return (_back("work", body["work_id"]), None) if body else (None, failed)
+    return (_back(scope, "work", body["work_id"]), None) if body else (None, failed)
 
 
 @never_cache
 @METHODS
-def new_work(request, vehicle_id):
-    user, groups, refused = _open(request, MODULE, RECORD)
+def new_work(request, module, subject_id):
+    scope = scope_for_module(module)
+    user, groups, refused = _open(request, module, RECORD)
     if refused:
         return refused
-    subject, failed = _vehicle(user, vehicle_id), None
+    subject, failed = _subject(user, scope, subject_id), None
     if request.method == "POST":
         try:
-            answer, failed = _submit(request, user, subject)
+            answer, failed = _submit(request, user, scope, subject)
         except CommandDenied:
             return _forbidden(request)
         if answer:
@@ -225,70 +236,72 @@ def new_work(request, vehicle_id):
         "rules": request.GET.getlist("rule"),
         "replace": [],
     }
-    context = {"title": "Record work", "back": _url(MODULE, "vehicle", subject.pk)}
-    return _work_form(request, user, groups, subject, form, failed or NO_FAILURE, context)
+    context = {"title": "Record work", "back": _url(module, scope.kind, subject.pk)}
+    return _work_form(request, user, groups, scope, subject, form, failed or NO_FAILURE, context)
 
 
 @never_cache
 @METHODS
-def draft(request, draft_id):
+def draft(request, module, draft_id):
     """Open work: change it, post it or cancel it. A closed draft only says what became of it."""
-    user, groups, refused = _enter(request)
+    scope = scope_for_module(module)
+    user, groups, refused = _enter(request, scope)
     if refused:
         return refused
-    found = _draft_or_404(user, draft_id)
+    found = _draft_or_404(user, scope, draft_id)
     failed = None
     if request.method == "POST":
-        subject = _vehicle(user, found.vehicle_id)
+        subject = _subject(user, scope, scope.of(found))
         try:
             if request.POST.get("do") == "cancel":
                 body, failed = _save(
                     request,
                     user,
                     commands.cancel_draft,
+                    scope=scope,
                     refused=forms.refusal,
                     draft_id=str(draft_id),
                     expected_revision=_revision(request),
                 )
-                answer = _back("work-list") if body else None
+                answer = _back(scope, "work-list") if body else None
             else:
-                answer, failed = _submit(request, user, subject, draft=found)
+                answer, failed = _submit(request, user, scope, subject, draft=found)
         except CommandDenied:
             return _forbidden(request)
         if answer:
             return answer
-    return draft_page(request, user, groups, draft_id, failed)
+    return draft_page(request, user, groups, scope, draft_id, failed)
 
 
-def _draft_or_404(user, draft_id):
-    found = commands.current_draft(str(user.organization_id), str(draft_id))
+def _draft_or_404(user, scope, draft_id):
+    found = commands.current_draft(str(user.organization_id), str(draft_id), scope)
     if found is None:
         raise Http404
     return found
 
 
-def draft_page(request, user, groups, draft_id, failed=None, *, file_failed=None):
+def draft_page(request, user, groups, scope, draft_id, failed=None, *, file_failed=None):
     """The draft with what failed: a change of it, or one of its files (``file_pages``)."""
-    found = _draft_or_404(user, draft_id)
-    subject = _vehicle(user, found.vehicle_id)
+    found = _draft_or_404(user, scope, draft_id)
+    subject = _subject(user, scope, scope.of(found))
     status, error, wrong = failed or file_failed or NO_FAILURE
     costs = from_json(found.costs) if COSTS in groups else NOTHING
     context = {
         "title": "Draft work",
         "draft": found,
-        "back": _url(MODULE, "work-list"),
+        "back": _url(scope.module, "work-list"),
         # After a refusal the page keeps the revision it was opened with.
         "revision": _revision(request) if failed else found.revision,
         "cancel_operation_id": admin_pages.new_operation_id(),
     }
     if found.state != "POSTED":  # then the work record shows them
         context["files"] = _files(
-            request, user, groups, draft_id=str(found.pk), open_record=found.state == "OPEN"
+            request, user, groups, scope, draft_id=str(found.pk), open_record=found.state == "OPEN"
         )
     if found.state != "OPEN" or RECORD not in groups:
         text = commands.draft_text(found)
         context.update(
-            vehicle=subject,
+            subject=subject,
             text=text,
             kind=dict(forms.KIND_LABELS)[text.kind],
             error=error,
@@ -297,12 +310,15 @@ def draft_page(request, user, groups, draft_id, failed=None, *, file_failed=None
             may_see_costs=COSTS in groups,
             costs=forms.costs_shown(costs),
         )
-        return _page(request, "draft", MODULE, groups, context, status=status, current="work-list")
+        return _page(
+            request, "draft", scope.module, groups, context, status=status, current="work-list"
+        )
     form = forms.form_values(commands.draft_text(found))
     return _work_form(
         request,
         user,
         groups,
+        scope,
         subject,
         form,
         (status, error, wrong),
@@ -321,11 +337,11 @@ def _draft_readings(text):
     return rows
 
 
-def _work_or_404(user, work_id):
-    version = commands.current_work(str(user.organization_id), str(work_id))
+def _work_or_404(user, scope, work_id):
+    version = commands.current_work(str(user.organization_id), str(work_id), scope)
     if version is None:
         raise Http404
-    return version, _vehicle(user, version.work.vehicle_id)
+    return version, _subject(user, scope, scope.of(version.work))
 
 
 def _work_readings(user, version):
@@ -356,34 +372,38 @@ def _work_readings(user, version):
 
 @never_cache
 @METHODS
-def work(request, work_id):
+def work(request, module, work_id):
     """One work record with its history; voiding it, and its links to problems."""
-    user, groups, refused = _enter(request)
+    scope = scope_for_module(module)
+    user, groups, refused = _enter(request, scope)
     if refused:
         return refused
-    _work_or_404(user, work_id)
+    _work_or_404(user, scope, work_id)
     failed, action = None, request.POST.get("do", "")
     if request.method == "POST":
         try:
-            body, failed = _change_work(request, user, str(work_id), action)
+            body, failed = _change_work(request, user, scope, str(work_id), action)
         except CommandDenied:
             return _forbidden(request)
         if body:
-            return _back("work", work_id)
-    return work_page(request, user, groups, work_id, failed)
+            return _back(scope, "work", work_id)
+    return work_page(request, user, groups, scope, work_id, failed)
 
 
-def work_page(request, user, groups, work_id, failed=None, *, file_failed=None):
+def work_page(request, user, groups, scope, work_id, failed=None, *, file_failed=None):
     """The work record with what failed: a change of it, or one of its files (``file_pages``)."""
-    version, subject = _work_or_404(user, work_id)
+    version, subject = _work_or_404(user, scope, work_id)
     status, error, wrong = failed or file_failed or NO_FAILURE
     organization_id = str(user.organization_id)
-    linked = problems.problems_of(organization_id, str(work_id))
+    # Problems are found on vehicles, so an asset's work has none to link (MWK-7).
+    of_vehicle = scope.kind == "vehicle"
+    linked = problems.problems_of(organization_id, str(work_id)) if of_vehicle else []
     taken = {row.pk for row in linked}
     history = _work_history(organization_id, str(work_id), costs=COSTS in groups)
     context = {
         "title": "Work record",
-        "vehicle": subject,
+        "subject": subject,
+        "has_readings": scope.has_readings,
         "version": version,
         "kind": dict(forms.KIND_LABELS)[version.kind],
         "voided": version.event == "VOIDED",
@@ -398,21 +418,28 @@ def work_page(request, user, groups, work_id, failed=None, *, file_failed=None):
             row
             for row in vehicle_problems(organization_id, vehicle_id=str(subject.pk))
             if row.pk not in taken
-        ],
+        ]
+        if of_vehicle
+        else [],
         "error": error,
         "error_field": getattr(wrong, "field", None),
         "reason": request.POST.get("reason", "") if failed else "",
         "files": _files(
-            request, user, groups, work_id=str(work_id), open_record=version.event != "VOIDED"
+            request,
+            user,
+            groups,
+            scope,
+            work_id=str(work_id),
+            open_record=version.event != "VOIDED",
         ),
         "operation_ids": {
             name: admin_pages.new_operation_id() for name in ("void", "link", "unlink")
         },
     }
-    return _page(request, "work", MODULE, groups, context, status=status, current="work-list")
+    return _page(request, "work", scope.module, groups, context, status=status, current="work-list")
 
 
-def _files(request, user, groups, *, open_record, **owner):
+def _files(request, user, groups, scope, *, open_record, **owner):
     """The files section of a work record or draft (PHO-11), as this user may see it.
 
     Someone without costs gets the same section whether or not there is an invoice (MCS-2). So the
@@ -461,7 +488,7 @@ def _files(request, user, groups, *, open_record, **owner):
         "max": files.MAX_FILES,
         "full": may_add and full,
         "may_add": may_add and not full,
-        "add_url": _url(MODULE, page, *owner.values()),
+        "add_url": _url(scope.module, page, *owner.values()),
         "operation_id": admin_pages.new_operation_id(),
         "warning": FILE_WARNING,
         "viewing_as": viewing_as,
@@ -469,15 +496,16 @@ def _files(request, user, groups, *, open_record, **owner):
     }
 
 
-def _change_work(request, user, work_id, action):
+def _change_work(request, user, scope, work_id, action):
     problem_id = request.POST.get("problem", "")
     if action == "void":
         command = commands.void_work
         values = {
+            "scope": scope,
             "expected_revision": _revision(request),
             "reason": request.POST.get("reason", ""),
         }
-    elif action in ("link", "unlink"):
+    elif action in ("link", "unlink") and scope.kind == "vehicle":
         command = problems.link_problem if action == "link" else problems.unlink_problem
         values = {"problem_id": problem_id}
         try:
@@ -520,12 +548,13 @@ def _work_history(organization_id, work_id, *, costs):
 
 @never_cache
 @METHODS
-def correct_work(request, work_id):
+def correct_work(request, module, work_id):
     """A new version of posted work (MWK-4), with a reading added or replaced in the same step."""
-    user, groups, refused = _open(request, MODULE, RECORD)
+    scope = scope_for_module(module)
+    user, groups, refused = _open(request, module, RECORD)
     if refused:
         return refused
-    version, subject = _work_or_404(user, work_id)
+    version, subject = _work_or_404(user, scope, work_id)
     if version.event == "VOIDED":
         raise Http404
     failed = None
@@ -540,12 +569,13 @@ def correct_work(request, work_id):
         given = tuple(kind for kind in forms.METERS if kind not in kept or kind in replace)
         try:
             text = forms.read_work(request.POST, stored_at=version.performed_at, kinds=given)
-            failed = _without_reading(request, user, subject, text, kept)
+            failed = _without_reading(request, user, scope, subject, text, kept)
             if not failed:
                 body, failed = _save(
                     request,
                     user,
                     commands.correct_work,
+                    scope=scope,
                     refused=forms.refusal,
                     work_id=str(work_id),
                     expected_revision=_revision(request),
@@ -556,7 +586,7 @@ def correct_work(request, work_id):
                     confirm=forms.confirmed(request.POST),
                 )
                 if body:
-                    return _back("work", work_id)
+                    return _back(scope, "work", work_id)
         except CommandDenied:
             return _forbidden(request)
         except CommandRefused as wrong:
@@ -581,7 +611,7 @@ def correct_work(request, work_id):
         "correcting": True,
         "has": has,
         "revision": _revision(request) if failed else version.revision,
-        "back": _url(MODULE, "work", work_id),
+        "back": _url(module, "work", work_id),
     }
     costs = NOTHING
     if COSTS in groups:
@@ -590,6 +620,7 @@ def correct_work(request, work_id):
         request,
         user,
         groups,
+        scope,
         subject,
         form,
         failed or NO_FAILURE,
@@ -602,21 +633,24 @@ def correct_work(request, work_id):
 
 @never_cache
 @require_http_methods(["GET"])
-def work_list(request):
+def work_list(request, module):
     """Open drafts first, then posted work, newest first (MWK-2)."""
-    user, groups, refused = _open(request, MODULE)
+    scope = scope_for_module(module)
+    user, groups, refused = _open(request, module)
     if refused:
         return refused
     organization_id = str(user.organization_id)
-    fleet = {str(vehicle.pk): vehicle for vehicle in agency_vehicles(organization_id)}
-    chosen = request.GET.get("vehicle", "")
+    fleet = {str(subject.pk): subject for subject in scope.subjects(organization_id)}
+    chosen = request.GET.get(scope.kind, "")
     if chosen not in fleet:
         chosen = ""
-    drafts = MaintenanceWorkDraft.objects.filter(organization_id=organization_id, state="OPEN")
-    posted = commands.newest_versions(organization_id).select_related("work")
+    drafts = scope.only(
+        MaintenanceWorkDraft.objects.filter(organization_id=organization_id, state="OPEN")
+    )
+    posted = commands.newest_versions(organization_id, scope).select_related("work")
     if chosen:
-        drafts = drafts.filter(vehicle_id=chosen)
-        posted = posted.filter(work__vehicle_id=chosen)
+        drafts = drafts.filter(**{scope.column: chosen})
+        posted = posted.filter(**{f"work__{scope.column}": chosen})
     page = Paginator(posted.order_by("-performed_at", "-work_id"), PAGE_SIZE).get_page(
         request.GET.get("page")
     )
@@ -626,16 +660,16 @@ def work_list(request):
         "title": "Work",
         "top": True,
         "chosen": chosen,
-        "vehicles": list(fleet.values()),
+        "subjects": list(fleet.values()),
         "drafts": [
-            {"row": row, "vehicle": fleet[row.vehicle_id], "kind": kinds[row.kind]}
+            {"row": row, "subject": fleet[scope.of(row)], "kind": kinds[row.kind]}
             for row in drafts.order_by("-recorded_at", "-pk")
         ],
         "page": page,
         "rows": [
             {
                 "row": row,
-                "vehicle": fleet[row.work.vehicle_id],
+                "subject": fleet[scope.of(row.work)],
                 "kind": kinds[row.kind],
                 "voided": row.event == "VOIDED",
                 "performer": _performer(row, names),
@@ -643,7 +677,7 @@ def work_list(request):
             for row in page
         ],
     }
-    return _page(request, "work_list", MODULE, groups, context, current="work-list")
+    return _page(request, "work_list", module, groups, context, current="work-list")
 
 
 # Readings
@@ -675,10 +709,10 @@ def _reading_row(row):
 @METHODS
 def readings(request, vehicle_id):
     """A vehicle's one history of each meter, whichever module a reading came from (ODO-7)."""
-    user, groups, refused = _enter(request)
+    user, groups, refused = _enter(request, VEHICLE_SCOPE)
     if refused:
         return refused
-    subject, failed = _vehicle(user, vehicle_id), None
+    subject, failed = _subject(user, VEHICLE_SCOPE, vehicle_id), None
     posted = request.method == "POST"
     if posted:
         try:
@@ -693,7 +727,7 @@ def readings(request, vehicle_id):
                 confirm=forms.confirmed(request.POST, "taken_at"),
             )
             if body:
-                return _back("readings", vehicle_id)
+                return _back(VEHICLE_SCOPE, "readings", vehicle_id)
         except CommandDenied:
             return _forbidden(request)
         except CommandRefused as wrong:
@@ -718,7 +752,7 @@ def readings(request, vehicle_id):
         offset=offset,
         limit=PAGE_SIZE,
     )
-    latest = _latest(str(user.organization_id), [str(subject.pk)])[str(subject.pk)]
+    latest = _latest(str(user.organization_id), VEHICLE_SCOPE, [str(subject.pk)])[str(subject.pk)]
     form = forms.posted_values(request.POST)
     if not form["odometer_unit"]:
         form["odometer_unit"] = latest.get("odometer", {}).get("unit", "mi")
@@ -743,7 +777,15 @@ def readings(request, vehicle_id):
         "error_field": getattr(wrong, "field", None),
         "operation_id": admin_pages.new_operation_id(),
     }
-    return _page(request, "readings", MODULE, groups, context, status=status, current="vehicles")
+    return _page(
+        request,
+        "readings",
+        VEHICLE_SCOPE.module,
+        groups,
+        context,
+        status=status,
+        current="vehicles",
+    )
 
 
 @never_cache
@@ -753,12 +795,12 @@ def reading(request, vehicle_id, meter, reading_id):
     invalidating = request.method == "POST" and request.POST.get("do") == "invalidate"
     if invalidating:
         # An Administrator needs only to see the module; the command checks the role itself.
-        user, groups, refused = _open(request, MODULE)
+        user, groups, refused = _open(request, VEHICLE_SCOPE.module)
     else:
-        user, groups, refused = _enter(request)
+        user, groups, refused = _enter(request, VEHICLE_SCOPE)
     if refused:
         return refused
-    subject = _vehicle(user, vehicle_id)
+    subject = _subject(user, VEHICLE_SCOPE, vehicle_id)
     if meter not in forms.METERS:
         raise Http404
     failed = None
@@ -769,6 +811,7 @@ def reading(request, vehicle_id, meter, reading_id):
             return _forbidden(request)
         if body:
             return _back(
+                VEHICLE_SCOPE,
                 "reading",
                 vehicle_id,
                 meter,
@@ -813,7 +856,9 @@ def reading(request, vehicle_id, meter, reading_id):
             name: admin_pages.new_operation_id() for name in ("correct", "replace", "invalidate")
         },
     }
-    return _page(request, "reading", MODULE, groups, context, status=status, current="vehicles")
+    return _page(
+        request, "reading", VEHICLE_SCOPE.module, groups, context, status=status, current="vehicles"
+    )
 
 
 def _change_reading(request, user, vehicle_id, meter, reading_id):

@@ -1,0 +1,18 @@
+{% extends "shell/base.html" %}
+{% load maintenance_links station_time %}
+{% block content %}
+<p><a href="{% if subject_kind == "asset" %}{% maintenance_url 'assets' %}{% else %}{% maintenance_url 'vehicles' %}{% endif %}">All {{ subject_kind }}s</a>{% if subject.number %} · Number {{ subject.number }}{% endif %}{% if subject_kind == "asset" %} · <a href="{% url 'equipment-asset' subject.pk %}">Details and place</a>{% endif %}</p>
+{% if not subject.active %}<p>This {{ subject_kind }} is {% if subject_kind == "asset" %}retired{% else %}inactive{% endif %}, so its rules are not listed as due. They count again when it is active.</p>{% endif %}
+{% if has_readings %}<dl>
+  <dt>Odometer</dt><dd>{% if latest.odometer %}{{ latest.odometer.text }}, {{ latest.odometer.at|station_time }}{% else %}No reading yet{% endif %}</dd>
+  <dt>Engine hours</dt><dd>{% if latest.hours %}{{ latest.hours.text }}, {{ latest.hours.at|station_time }}{% else %}No reading yet{% endif %}</dd>
+</dl>{% endif %}
+<p>{% if can_record_work %}<a class="button primary" href="{% maintenance_url 'work-new' subject.pk %}">Record work</a> {% endif %}{% if has_readings %}<a class="button" href="{% url 'vehicle-maintenance-readings' subject.pk %}">{% if can_record_work %}Readings and history{% else %}Reading history{% endif %}</a> {% endif %}<a class="button" href="{% maintenance_url 'work-list' %}?{{ subject_kind }}={{ subject.pk }}">Past work</a></p>
+<h2>Rules</h2>
+{% if rows %}
+{% include "maintenance/_rows.html" with label="Rules" %}
+{% else %}<p>No active rules.</p>{% endif %}
+{% if can_manage_rules %}<p><a class="button{% if not rows and not can_record_work %} primary{% endif %}" href="{% maintenance_url 'rule-new' subject.pk %}">Add a rule</a></p>{% endif %}
+{% if ended %}<h2>Ended rules</h2>
+<ul>{% for row in ended %}<li><a href="{% maintenance_url 'rule' row.rule_id %}">{{ row.name }}</a>: {{ row.interval }}</li>{% endfor %}</ul>{% endif %}
+{% endblock %}

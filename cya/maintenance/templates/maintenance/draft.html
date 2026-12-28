@@ -1,9 +1,9 @@
 {% extends "shell/base.html" %}
-{% load station_time %}
+{% load maintenance_links station_time %}
 {% block content %}
-<p><a href="{% url 'vehicle-maintenance-vehicle' vehicle.pk %}">{{ vehicle.display_name }}</a></p>
+<p><a href="{% maintenance_url subject_kind subject.pk %}">{{ subject.display_name }}</a></p>
 {% include "maintenance/_messages.html" %}
-{% if draft.state == "POSTED" %}<p>This draft was posted. <a href="{% url 'vehicle-maintenance-work' draft.work_id %}">Open the work record</a></p>
+{% if draft.state == "POSTED" %}<p>This draft was posted. <a href="{% maintenance_url 'work' draft.work_id %}">Open the work record</a></p>
 {% elif draft.state == "CANCELLED" %}<p>This draft was cancelled {{ draft.recorded_at|station_time }}. It changed nothing.</p>
 {% else %}<p>This work is not posted yet, so it changes nothing.</p>{% endif %}
 <dl>
