@@ -2,7 +2,6 @@ import re
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
-from django.db import models
 from django.test import SimpleTestCase
 
 from cya.checks.models import CheckRecord
@@ -10,7 +9,7 @@ from cya.deficiencies.models import Deficiency, DeficiencyProjection
 from cya.inspections.models import InspectionSession, SessionProjection
 from cya.obligations.models import Obligation, ObligationProjection
 from cya.vehicle_checks import facade
-from cya.vehicle_checks.subjects import CheckSubject, one_check_subject, subject_id_values
+from cya.vehicle_checks.subjects import CheckSubject, subject_id_values
 
 
 class CheckSubjectTests(SimpleTestCase):
@@ -39,11 +38,6 @@ class CheckSubjectTests(SimpleTestCase):
 
         with self.assertRaises(ValueError):
             CheckSubject("organization", "07a1fcad-2710-4dc2-9a2a-45a3579e8301")
-
-    def test_one_check_subject_constraint_is_named_for_the_schema(self):
-        constraint = one_check_subject("check_subject")
-        self.assertIsInstance(constraint, models.CheckConstraint)
-        self.assertEqual(constraint.name, "check_subject")
 
     def test_default_shared_record_managers_hide_asset_rows(self):
         models_and_paths = (

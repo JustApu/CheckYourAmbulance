@@ -6,8 +6,6 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from django.db import models
-
 SubjectKind = Literal["vehicle", "asset"]
 
 
@@ -67,18 +65,6 @@ class SessionProjectionVehicleOnlyManager(VehicleOnlyManager):
 
 class DeficiencyProjectionVehicleOnlyManager(VehicleOnlyManager):
     vehicle_path = "deficiency__vehicle_id"
-
-
-def one_check_subject(name: str) -> models.CheckConstraint:
-    """Require every shared check row to name one, and only one, subject."""
-
-    return models.CheckConstraint(
-        condition=(
-            models.Q(vehicle_id__isnull=False, asset_id__isnull=True)
-            | models.Q(vehicle_id__isnull=True, asset_id__isnull=False)
-        ),
-        name=name,
-    )
 
 
 def subject_id_values(subject: CheckSubject) -> dict[str, str | None]:
