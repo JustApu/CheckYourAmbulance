@@ -2,16 +2,18 @@
 
 import json
 from dataclasses import asdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from cya.authorization.custom_roles import assign_custom_role
 from cya.authorization.inventory_bootstrap import bootstrap_supplier_access
+from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.maintenance import assets, contracts
@@ -68,6 +70,11 @@ class ContractCase(RaceCase):
         self.both = self.person("both", both)
         self.no_costs = self.person("nocosts", {module: all_groups[:2] for module in both})
         self.viewer = self.person("viewer", {module: ("view",) for module in both})
+
+    def do(self, command, **values):
+        """A second after the last one: what one instant recorded counts as one command."""
+        self.at(timezone.now() + timedelta(seconds=1))
+        return super().do(command, **values)
 
     def make_vendor(self, name="Synthetic Garage"):
         """Added on the supplier page, as people do: the directory belongs to Inventory too."""
@@ -149,15 +156,18 @@ class ContractCase(RaceCase):
 class VisibilityTests(ContractCase):
     def test_a_shared_contract_shows_each_module_its_own_part(self):
         """AC-62(1), both ways round."""
-        contract_id = self.create()
+        # Its name has no word that the rest of the contract has too.
+        medic = Vehicle.objects.create(organization=self.org, display_name="Medic 9")
+        cover = CoverChange("vehicle", (str(medic.pk),), text="vehicle words")
+        contract_id = self.create(cover=(cover,))
         self.share(contract_id)
         cases = (
-            (self.vehicles_only, VEHICLE_SCOPE, self.medic1.display_name, "vehicle words"),
+            (self.vehicles_only, VEHICLE_SCOPE, "Medic 9", "vehicle words"),
             (self.assets_only, ASSET_SCOPE, "SYN-1 — Synthetic monitor", "asset words"),
         )
         hidden = {
             "vehicle": (self.asset, "SYN-1 — Synthetic monitor", "asset words"),
-            "asset": (str(self.medic1.pk), self.medic1.display_name, "vehicle words"),
+            "asset": (str(medic.pk), "Medic 9", "vehicle words"),
         }
         for user, scope, name, words in cases:
             with self.subTest(scope.kind):

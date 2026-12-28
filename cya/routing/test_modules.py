@@ -122,7 +122,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
                     modules.INVENTORY
                     if event.startswith("inventory.")
                     else modules.EQUIPMENT_MAINTENANCE
-                    if event == "maintenance.equipment_rule_due"
+                    if event.startswith("maintenance.equipment_")
                     else modules.VEHICLE_MAINTENANCE
                     if event.startswith("maintenance.")
                     else modules.VEHICLE_CHECKS
