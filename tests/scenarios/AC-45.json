@@ -13,12 +13,12 @@
   "synthetic": true,
   "given": [
     "an agency subscribed only to Inventory, with no vehicle, checklist or problem",
-    "an agency subscribed only to Ambulance checks",
+    "an agency subscribed only to Vehicle checks",
     "the required module test of TEN-7"
   ],
   "when": [
     "users of the Inventory-only agency configure locations, catalog and access, then receive, issue, transfer, count and report",
-    "users of the Ambulance-checks-only agency request every Inventory page, API, live-update group and catalog record",
+    "users of the Vehicle-checks-only agency request every Inventory page, API, live-update group and catalog record",
     "the Inventory-only agency ends Inventory, time passes with thresholds, counts and reminders due, and it subscribes again",
     "the module test enumerates routes, actions, commands and jobs"
   ],

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "EX-mixed-fleet-end-to-end",
+  "criterion": "AC-71",
+  "requirements": [
+    "VEH-1",
+    "VEH-2",
+    "VEH-3",
+    "VEH-5",
+    "VEH-6",
+    "PRN-5",
+    "ODO-1",
+    "ODO-7",
+    "MTR-1",
+    "CHK-1",
+    "KDEF-9",
+    "RPT-11",
+    "IMP-4",
+    "IMP-7"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "one agency with Vehicle checks and Vehicle maintenance, with Ambulance 2 of the type Ambulance and Pumper 3 left Not set",
+    "Ambulance 2 with an airway kit in its cab cabinet and a checklist that inspects it; Pumper 3 with a trauma kit in its officer-side compartment and a checklist that inspects it and has the measurement item Pump hours, in hours",
+    "Reserve 1, a vehicle recorded earlier without a VIN"
+  ],
+  "when": [
+    "crew inspect both vehicles at the same due time: they pass the kits, enter an odometer reading for each and record Pump hours as 412.5 hours",
+    "a nozzle item on Pumper 3 is recorded as Failed with critical severity, and a Supervisor then sets Pumper 3 to Limited Service",
+    "an oil-change rule on Pumper 3 is completed with a reading entered in Vehicle maintenance",
+    "a Supervisor changes Pumper 3 from Not set to Engine or pumper",
+    "an Administrator previews Pumper 3's exported file as it is, with its type removed, with the type Rescue, and with the unknown type Tanker",
+    "an Administrator adds the VIN of Reserve 1 and tries to change it"
+  ],
+  "then": [
+    "each vehicle's obligations, kits and odometer obligation are satisfied by its own checks alone, and Pump hours joins no meter reading",
+    "the failure alone changes no status, Ambulance 2 is unaffected, and only the Supervisor's action makes Pumper 3 Limited Service",
+    "the reading joins Pumper 3's one history, satisfies no odometer obligation, and the rule counts from it and not from Pump hours",
+    "no checklist, obligation, reading, rule, status or permission changes; a report run now shows Engine or pumper for the inspection above, and an as-of view of that inspection's time shows Not set",
+    "the first two previews change nothing, the third shows a change of type, and the fourth is an error that adds no type",
+    "the VIN is added once and the second change is refused; Reserve 1 stays Not set"
+  ],
+  "status": "contract",
+  "spec_refs": [
+    "§4.1",
+    "§4.7",
+    "§9",
+    "§11.5",
+    "§14"
+  ],
+  "notes": "Synthetic end-to-end example for SPEC amendment 21.0.0 (issue #824). Not yet bound: it lists no steps until the feature is built."
+}

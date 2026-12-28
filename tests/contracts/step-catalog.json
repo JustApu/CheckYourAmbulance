@@ -1105,7 +1105,7 @@
     "AC-45": {
       "setup": [
         "inventory_only_agency_without_vehicles",
-        "ambulance_checks_only_agency",
+        "vehicle_checks_only_agency",
         "module_marks_inventory"
       ],
       "actions": [
@@ -1419,7 +1419,7 @@
       ],
       "assert": [
         "module_override_independent",
-        "ambulance_warnings_without_inventory",
+        "vehicle_warnings_without_inventory",
         "warning_never_invalidates"
       ],
       "requirements": [
@@ -1992,6 +1992,109 @@
         "PLK-1",
         "PLK-2",
         "PLK-3"
+      ]
+    },
+    "AC-71": {
+      "setup": [
+        "ambulance_and_pumper_in_one_agency",
+        "pump_hours_measurement_item",
+        "legacy_vehicle_without_vin",
+        "boat_and_trailer_without_odometer",
+        "single_module_and_inventory_agencies"
+      ],
+      "actions": [
+        "inspect_status_and_read_each_vehicle",
+        "record_lower_pump_hours",
+        "record_critical_failure_and_overdue_item",
+        "add_copy_and_import_without_full_vin",
+        "set_missing_vin_once",
+        "add_boat_and_trailer_as_assets",
+        "use_pumper_in_each_single_module_agency",
+        "withdraw_stock_to_pumper"
+      ],
+      "assert": [
+        "vehicles_are_independent",
+        "one_odometer_obligation_each",
+        "pump_hours_are_not_a_meter",
+        "no_automatic_status_change_for_any_vehicle",
+        "vehicle_without_full_vin_refused",
+        "refusal_does_not_suggest_equipment",
+        "legacy_vehicle_vin_set_once",
+        "boat_and_trailer_are_assets",
+        "single_module_agency_uses_vehicle",
+        "withdrawal_names_any_vehicle"
+      ],
+      "requirements": [
+        "PRN-5",
+        "VEH-1",
+        "VEH-2",
+        "ODO-1",
+        "MOV-4",
+        "EQA-1",
+        "EQA-2",
+        "EQA-8"
+      ]
+    },
+    "AC-72": {
+      "setup": [
+        "vehicles_from_before_types",
+        "users_of_each_role",
+        "inactive_type_in_use",
+        "vehicle_files_by_type_case",
+        "single_module_agencies"
+      ],
+      "actions": [
+        "read_untyped_vehicles",
+        "try_type_changes_by_role",
+        "change_built_in_and_duplicate_type",
+        "change_pumper_type",
+        "run_current_and_as_of_reports",
+        "rename_copy_and_round_trip_inactive_type",
+        "import_each_type_case",
+        "open_types_in_each_agency"
+      ],
+      "assert": [
+        "existing_vehicles_not_set",
+        "type_changes_need_vehicle_edit_roles",
+        "built_in_types_fixed",
+        "type_changes_nothing_else",
+        "reports_use_current_type",
+        "as_of_uses_type_then",
+        "inactive_type_kept_not_offered",
+        "copy_of_inactive_type_not_set",
+        "file_type_rules_hold",
+        "types_follow_vehicle_identity_modules"
+      ],
+      "requirements": [
+        "VEH-3",
+        "VEH-4",
+        "VEH-5",
+        "VEH-6",
+        "RPT-11",
+        "IMP-4",
+        "IMP-7",
+        "CFG-4",
+        "CFG-6",
+        "REG-4"
+      ]
+    },
+    "AC-73": {
+      "setup": [
+        "agency_from_before_the_module_name"
+      ],
+      "actions": [
+        "deliver_module_name",
+        "open_pages_console_and_notification",
+        "read_earlier_records"
+      ],
+      "assert": [
+        "module_data_unchanged_by_name",
+        "new_text_says_vehicle_checks",
+        "application_name_unchanged",
+        "earlier_records_keep_their_text"
+      ],
+      "requirements": [
+        "TEN-7"
       ]
     }
   }

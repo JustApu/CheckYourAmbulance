@@ -16,7 +16,7 @@
   "fixture": "../fixtures/base.json",
   "synthetic": true,
   "given": [
-    "agency default warning intervals of 30 and 7 days and an Ambulance checks override of 14",
+    "agency default warning intervals of 30 and 7 days and a Vehicle checks override of 14",
     "Inventory stock and a sealed kit expiring in 30, 14 and 7 days",
     "an agency without Inventory"
   ],
@@ -26,8 +26,8 @@
     "the sealed kit enters a warning interval"
   ],
   "then": [
-    "Inventory warns at 30 and 7 days and Ambulance checks at 14",
-    "ambulance warnings are produced",
+    "Inventory warns at 30 and 7 days and Vehicle checks at 14",
+    "vehicle expiration warnings are produced",
     "the seal still substitutes until SEAL-8 applies, and readiness is unchanged"
   ],
   "status": "contract",

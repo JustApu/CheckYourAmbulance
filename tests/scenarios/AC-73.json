@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "AC-73",
+  "criterion": "AC-73",
+  "requirements": [
+    "TEN-7"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "an agency that used the module while it was named Ambulance checks, with its own settings, warning override, role grants, notification preferences, audit records and sent emails"
+  ],
+  "when": [
+    "the renamed module is delivered",
+    "users open its pages and menus, a system administrator opens the console, and a new notification is sent",
+    "the agency's earlier audit records, emails and exports are read"
+  ],
+  "then": [
+    "the subscription, settings, override, grants, preferences and history are the same, with no step by the agency",
+    "each says Vehicle checks, and the application is still named Check Your Ambulance",
+    "each keeps the text it was written with"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 21.0.0 (issue #824). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}
