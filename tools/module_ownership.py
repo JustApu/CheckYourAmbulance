@@ -74,6 +74,7 @@ MODULE_FULL_USES = {
     "inventory": (
         "tools/module_ownership.py",
         "cya/testing/agency_case.py",
+        "cya/testing/equipment_checks.py",
         "cya/testing/installed.py",
         "cya/testing/notifications.py",
         "cya/testing/vehicles.py",

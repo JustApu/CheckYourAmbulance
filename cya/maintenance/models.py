@@ -17,7 +17,11 @@ GRANT_GROUPS = (
     "costs",
     "contracts",
     "manage_equipment",
+    "check_equipment",
+    "manage_checks",
 )
+# Groups that only Equipment maintenance has.
+EQUIPMENT_GROUPS = ("manage_equipment", "check_equipment", "manage_checks")
 GRANT_EFFECTS = ("ALLOW", "NONE")
 # As the readings of Ambulance checks, which core does not import; a test compares them.
 READING_DIGITS = 10
@@ -82,7 +86,7 @@ class MaintenanceGrant(models.Model):
                 condition=models.Q(group__in=GRANT_GROUPS), name="maint_grant_group"
             ),
             models.CheckConstraint(
-                condition=~models.Q(group="manage_equipment")
+                condition=~models.Q(group__in=EQUIPMENT_GROUPS)
                 | models.Q(module="equipment_maintenance"),
                 name="maint_grant_equipment_only",
             ),

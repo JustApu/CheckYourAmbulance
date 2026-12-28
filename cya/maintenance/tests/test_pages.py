@@ -14,6 +14,7 @@ from cya.maintenance.tests.test_grants import BOTH, GrantCase
 from cya.routing.catalog import MODULE_KEYS
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE, test_agency_modules
 from cya.shell import navigation
+from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.installed import requires_full_install
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
@@ -106,6 +107,44 @@ class MaintenancePageTests(GrantCase):
         )
         self.assertContains(page, words, status_code=409)
         self.assertEqual(user_groups(self.supervisor, VEHICLE_MAINTENANCE), set(every))
+
+    def test_the_groups_for_equipment_checks_show_only_once_they_are_open(self):
+        """§2.1d, MAZ-1: Save shows and sends them like any other group."""
+        client = self.client_for("admin")
+        closed = client.get(ACCESS)
+        self.assertNotContains(closed, "Check equipment")
+        self.assertNotContains(closed, "Manage checks")
+        self.assertContains(closed, "Any other permission brings View with it.")
+        with open_equipment_checks():
+            opened = client.get(ACCESS)
+            self.assertContains(opened, "Check equipment")
+            self.assertContains(opened, "Manage checks brings Check equipment with it.")
+            form = self.form(client, EQUIPMENT_MAINTENANCE, "CREW")
+            self.assertNotIn("current", form)
+            form["groups"] = ["manage_checks"]
+            self.assertRedirects(client.post(ACCESS, form), f"{ACCESS}?saved=1")
+            self.assertEqual(
+                self.groups_of(EQUIPMENT_MAINTENANCE, "CREW"), {"check_equipment", "manage_checks"}
+            )
+            again = self.form(client, VEHICLE_MAINTENANCE, "CREW")
+            again["groups"] = ["check_equipment"]
+            self.assertContains(
+                client.post(ACCESS, again), "The form was not valid", status_code=400
+            )
+
+    def test_check_equipment_alone_opens_no_maintenance_page(self):
+        """MAZ-1, MAZ-5: no rule, work, file or service vendor, and no link that is refused."""
+        home = HOMES[EQUIPMENT_MAINTENANCE]
+        with open_equipment_checks():
+            self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks")
+            crew = self.client_for("crew")
+            for url in (home, f"{home}assets/", f"{home}work/", f"{home}vendors/"):
+                with self.subTest(url=url):
+                    self.assertEqual(crew.get(url).status_code, 403)
+            self.assertNotContains(crew.get("/"), home)
+            self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks", "view")
+            self.assertEqual(crew.get(f"{home}vendors/").status_code, 200)
+            self.assertContains(crew.get("/"), f'href="{home}"')
 
     def test_other_roles_are_refused_and_audited(self):
         for name in ("supervisor", "crew"):

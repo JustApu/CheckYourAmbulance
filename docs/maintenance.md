@@ -120,7 +120,8 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
   (MVN-1). The supplier directory is reached through the `VENDOR_RECORDS` hooks. A vendor that is no
   longer in use, or no longer marked, stays on its records and cannot be chosen for new ones; a draft
   that names one can be saved but not posted.
-- Everyone with a permission of either module sees the **Vendors** page with contact details. The
+- Everyone with **view** of either module sees the **Vendors** page with contact details. *Check
+  equipment* and *manage checks* do not bring view, so they show no vendor. The
   account number and the notes need catalog management (MAZ-5).
 
 ## Photos and documents
@@ -184,6 +185,25 @@ and cycle again. A due-soon event that has become overdue is dropped, then the o
 sent separately. The digest names the vehicle or asset, rule and state, includes a same-site link,
 and contains no cost. Work or usage readings entered with past effective dates do not start an email
 transition.
+
+## Equipment checks: groups, gate and policy
+
+[Issue #832](https://github.com/JustApu/CheckYourAmbulance/issues/832) prepares the checklists,
+checks and problems of assets (SPEC 22.0.0 §11.12). Agencies see nothing of it yet.
+
+- **Gate.** `check_gate.py` holds one switch, closed until issue #845. While it is closed the groups
+  *check equipment* and *manage checks* do not exist: nobody has them, the permissions page does not
+  offer them, a new subscriber is not given them, and they do not count for "someone keeps every
+  permission" (MAZ-3). A page of equipment checks uses `equipment_checks_page` and answers 404. A job,
+  list or email asks `equipment_checks_open`. Tests open it with
+  `cya.testing.equipment_checks.open_equipment_checks`.
+- **Groups.** *Manage checks* includes *check equipment*. Neither brings view, as every other group
+  does (`access.with_included`).
+- **Policy.** `check_policy.py` says who may do what with an asset's checks and problems (MAZ-6), by
+  the names of the SPEC §3.3 rows. A command or page asks `check_access(user).may(action)`, with
+  `author_id` where it matters who made the check or photo. No other code decides this.
+- **Migration.** `0018_equipment_check_groups` widens two CHECKs and changes no row. It cannot be
+  reversed while a grant names one of the two groups.
 
 ## Pages
 

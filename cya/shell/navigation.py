@@ -82,8 +82,8 @@ TABS = (
 )
 
 
-# The maintenance modules (SPEC 19.0.0 §11): shown to whoever has a permission of the module
-# (MAZ-4), as tabs while the bar has room and otherwise under More.
+# The maintenance modules (SPEC 19.0.0 §11): shown to whoever may open the module's first page,
+# which needs view (MAZ-4), as tabs while the bar has room and otherwise under More.
 MAINTENANCE_TABS = (
     Tab(
         "vehicle_maintenance",
@@ -115,7 +115,7 @@ def maintenance_tabs(user):
         return [
             tab
             for tab in MAINTENANCE_TABS
-            if route_available(tab.url_name) and user_groups(user, tab.key)
+            if route_available(tab.url_name) and "view" in user_groups(user, tab.key)
         ]
     except Exception as exc:
         logger.error("maintenance navigation unavailable (%s)", type(exc).__name__)
