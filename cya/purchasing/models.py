@@ -92,7 +92,8 @@ class PurchasingListValueVersion(Evidence):
 class PurchaseAllocation(Evidence):
     """What a purchase, or a line of one, is for (PAL-1, PAL-2).
 
-    It is written once with its parts. A request or an order names one as its default, and a line
+    It is written once, after its parts, and the database refuses it unless they are all there and
+    add up. A request or an order names one as its default, and a line
     names one of its own; a change writes a new allocation (issues #627 and #629). ``total`` is
     what the shares of the parts add up to: 100 percent, or the amount of the line they split.
     """
@@ -140,8 +141,9 @@ class PurchaseAllocationPart(models.Model):
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
+    # No key in the database: the parts are written before the allocation that they complete.
     allocation = models.ForeignKey(
-        PurchaseAllocation, on_delete=models.PROTECT, related_name="parts"
+        PurchaseAllocation, on_delete=models.PROTECT, related_name="parts", db_constraint=False
     )
     ordinal = models.PositiveSmallIntegerField()
     # A percentage or an amount, as the allocation's basis says.
@@ -170,7 +172,8 @@ class PurchaseAllocationPart(models.Model):
                 fields=["organization", "allocation", "ordinal"], name="purch_part_ordinal"
             ),
             models.CheckConstraint(
-                condition=models.Q(ordinal__gte=1, share__gt=0), name="purch_part_share"
+                condition=models.Q(ordinal__gte=1, ordinal__lte=MAX_PARTS, share__gt=0),
+                name="purch_part_share",
             ),
             *(
                 models.CheckConstraint(

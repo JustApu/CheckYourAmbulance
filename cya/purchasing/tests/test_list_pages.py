@@ -1,6 +1,7 @@
 """The Purchasing page and the setup of its lists (SPEC 20.0.0 PAL-1, PAL-4, PAZ-5, AC-63(2))."""
 
 import re
+from html.parser import HTMLParser
 from uuid import uuid4
 
 from django.test import Client, override_settings
@@ -17,6 +18,34 @@ from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 HOME = "/purchasing/"
 CENTERS = f"{HOME}lists/cost-centers/"
 PLACES = f"{HOME}lists/locations/"
+
+
+class Structure(HTMLParser):
+    """What a page's marks refer to, read as a browser or a screen reader resolves them."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.ids, self.labels, self.fields, self.refers, self.headings = [], set(), [], set(), 0
+        self.in_label = False
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        said = dict(attrs)
+        if "id" in said:
+            self.ids.append(said["id"])
+        for name in ("aria-describedby", "aria-labelledby"):
+            self.refers.update((said.get(name) or "").split())
+        if tag == "label":
+            self.labels.add(said.get("for"))
+            self.in_label = True
+        elif tag in ("select", "textarea") or (tag == "input" and said.get("type") != "hidden"):
+            self.fields.append({**said, "in_label": self.in_label})
+        elif tag == "h1":
+            self.headings += 1
+
+    def handle_endtag(self, tag):
+        if tag == "label":
+            self.in_label = False
 
 
 @override_settings(**real_collaborator_settings())
@@ -62,6 +91,40 @@ class ListPageTests(PurchasingCase):
         self.assertContains(self.client.get(CENTERS), "cannot be chosen for new ones")
         self.assertRedirects(self.post(page, {}), f"{page}?saved=1")
         self.assertTrue(self.values()[under].active)
+
+    def test_every_page_names_its_fields_and_what_it_refers_to(self):
+        value = self.add("LOCATION", "Station 1")
+        retired = self.add("LOCATION", "Station 2")
+        self.retire(retired)
+        pages = [
+            self.client.get(url)
+            for url in (
+                HOME,
+                CENTERS,
+                PLACES,
+                f"{PLACES}new/",
+                self.page(value),
+                self.page(retired),
+            )
+        ]
+        for field in ("name", "address", "parent"):
+            data = {"name": "Station 9", "address": "9 Kept Street", field: " "}
+            pages.append(self.post(f"{PLACES}new/", data))
+            self.assertContains(pages[-1], 'aria-describedby="form-error"', status_code=400)
+        for page in pages:
+            with self.subTest(page=page.request["PATH_INFO"], status=page.status_code):
+                found = Structure(page.content.decode())
+                self.assertEqual(found.headings, 1)
+                self.assertEqual(len(found.ids), len(set(found.ids)))
+                self.assertLessEqual(found.refers, set(found.ids))
+                unnamed = [
+                    field
+                    for field in found.fields
+                    if field.get("id") not in found.labels
+                    and "aria-label" not in field
+                    and not field["in_label"]
+                ]
+                self.assertEqual(unnamed, [])
 
     def test_the_start_page_counts_what_is_in_use(self):
         self.add("COST_CENTER", "Training")

@@ -151,6 +151,94 @@ class DatabaseRuleTests(PurchasingCase):
             event="RESTORED",
         )
 
+    def new_version(self, name, parent_id=None, kind="PROJECT"):
+        """A forged new value, past every check of the commands."""
+        value_id = new_id()
+        with transaction.atomic():
+            receipt = self.receipt(lists.VALUE_CREATE)
+            PurchasingListValue.objects.create(
+                id=value_id, kind=kind, command=receipt, **self.identity(receipt)
+            )
+            PurchasingListValueVersion.objects.create(
+                value_id=value_id,
+                revision=1,
+                event="CREATED",
+                active=True,
+                name=name,
+                parent_id=parent_id,
+                **self.said(receipt),
+            )
+        return str(value_id)
+
+    def identity(self, receipt):
+        said = self.said(receipt)
+        del said["command_id"]
+        return said
+
+    def test_a_list_has_five_levels_and_no_circle(self):
+        chain = [None]
+        for level in range(1, 6):
+            chain.append(self.new_version(f"Level {level}", chain[-1]))
+        self.refuses("at most five levels", self.new_version, "Level 6", chain[5])
+        # What is beneath a value moves along with it.
+        pair = self.new_version("Upper")
+        under = self.new_version("Lower", pair)
+        self.refuses("at most five levels", self.version, pair, parent_id=chain[4])
+        self.version(pair, parent_id=chain[3])
+        self.refuses("beneath itself", self.version, chain[1], parent_id=under)
+        self.refuses("beneath itself", self.version, chain[1], parent_id=chain[2])
+
+    def test_a_name_is_used_once_in_a_place(self):
+        top = self.new_version("Grant")
+        year = self.new_version("Year 1", top)
+        for name in ("grant", "GRANT"):
+            self.refuses("has this name", self.new_version, name)
+        self.refuses("has this name", self.new_version, "YEAR 1", top)
+        self.new_version("Grant", kind="CATEGORY")
+        self.new_version("Grant", top)
+        other = self.new_version("Year 2", top)
+        self.refuses("has this name", self.version, other, name="year 1")
+        self.retired(year)
+        self.version(other, name="year 1")
+        self.refuses("has this name", self.version, year, lists.VALUE_RESTORE, event="RESTORED")
+
+    def test_the_commands_refuse_every_name_that_the_database_does(self):
+        """A dotted capital I is a plain i to MariaDB."""
+        self.add("PROJECT", "\u0130zmir")
+        self.refused("NAME_IN_USE", self.add, "PROJECT", "izmir")
+        self.refuses("has this name", self.new_version, "Izmir")
+
+    def test_a_list_has_at_most_a_thousand_values_in_use(self):
+        first = self.new_version("Value 0")
+        with transaction.atomic():
+            receipt = self.receipt(lists.VALUE_CREATE)
+            ids = [new_id() for _ in range(999)]
+            PurchasingListValue.objects.bulk_create(
+                PurchasingListValue(
+                    id=value_id, kind="PROJECT", command=receipt, **self.identity(receipt)
+                )
+                for value_id in ids
+            )
+            PurchasingListValueVersion.objects.bulk_create(
+                PurchasingListValueVersion(
+                    value_id=value_id,
+                    revision=1,
+                    event="CREATED",
+                    active=True,
+                    name=f"Value {number}",
+                    **self.said(receipt),
+                )
+                for number, value_id in enumerate(ids, start=1)
+            )
+        self.refuses("at most 1000 values", self.new_version, "One more")
+        self.version(first, name="Renamed")
+        self.new_version("Elsewhere", kind="CATEGORY")
+        self.retired(first)
+        self.new_version("One more")
+        self.refuses(
+            "at most 1000 values", self.version, first, lists.VALUE_RESTORE, event="RESTORED"
+        )
+
     def test_only_a_purchasing_location_has_an_address(self):
         category, place = self.add("CATEGORY", "Fuel"), self.add("LOCATION", "Station 2")
         self.refuses("only a purchasing location", self.version, category, address=ADDRESS)
@@ -161,18 +249,28 @@ class DatabaseRuleTests(PurchasingCase):
         )
 
     def allocation(self, receipt, total, *shares, count=None, basis="PERCENT", **values):
-        row = PurchaseAllocation.objects.create(
-            basis=basis, total=total, part_count=count or len(shares), **self.said(receipt)
-        )
+        """Raw rows in the order the database wants: the parts, then the allocation."""
+        allocation_id = new_id()
         for ordinal, share in enumerate(shares, start=1):
-            PurchaseAllocationPart.objects.create(
-                organization_id=self.org.pk,
-                allocation=row,
-                ordinal=ordinal,
-                share=share,
+            self.part(allocation_id, ordinal, share, **values)
+        return PurchaseAllocation.objects.create(
+            id=allocation_id,
+            basis=basis,
+            total=total,
+            part_count=count or len(shares),
+            **self.said(receipt),
+        )
+
+    def part(self, allocation_id, ordinal, share=D(1), **values):
+        PurchaseAllocationPart.objects.create(
+            **{
+                "organization_id": self.org.pk,
+                "allocation_id": allocation_id,
+                "ordinal": ordinal,
+                "share": share,
                 **values,
-            )
-        return row
+            }
+        )
 
     def forged(self, *args, command_type="PURCHASE_ALLOCATION_SET", **values):
         return self.allocation(self.receipt(command_type), *args, **values)
@@ -184,15 +282,6 @@ class DatabaseRuleTests(PurchasingCase):
         self.refuses("do not add up", self.forged, D(100), D(60), D("40.01"))
         self.refuses("do not add up", self.forged, D(100), D(60), D(30))
         self.refuses("do not add up", self.forged, D("8.50"), D("8.49"), basis="AMOUNT")
-        self.refuses(
-            "the parts it was written with",
-            self.forged,
-            D(60),
-            D(60),
-            D(40),
-            count=1,
-            basis="AMOUNT",
-        )
         for total, shares, basis in (
             (D(90), (D(90),), "PERCENT"),
             (D(0), (D(0),), "AMOUNT"),
@@ -209,23 +298,34 @@ class DatabaseRuleTests(PurchasingCase):
             command_type="INVENTORY_RECEIPT_POST",
         )
 
+    def test_an_allocation_with_a_part_missing_cannot_be_committed(self):
+        """PAL-2: also for a writer who stops half way."""
+        for count in (1, 3):
+            with self.subTest(count=count):
+                self.refuses(
+                    "after all of its parts",
+                    self.forged,
+                    D(100),
+                    D(60),
+                    D(40),
+                    count=count,
+                )
+        self.refuses("after all of its parts", self.forged, D(100), count=1)
+        # Parts that were left without their allocation are not one, and cannot become one.
+        left = new_id()
+        self.part(left, 1, D(60))
+        self.assertEqual(allocations.load(self.organization_id, [str(left)]), {})
+        self.assertFalse(PurchaseAllocation.objects.exists())
+
     def test_parts_are_written_in_order_and_none_is_added_later(self):
         with transaction.atomic():
             row = self.forged(D(100), D(60), D(40))
-        part = {"organization_id": self.org.pk, "allocation": row, "share": D(1)}
-        create = PurchaseAllocationPart.objects.create
-        self.refuses("the parts it was written with", create, ordinal=3, **part)
-
-        def skipping():
-            row = PurchaseAllocation.objects.create(
-                basis="PERCENT",
-                total=D(100),
-                part_count=2,
-                **self.said(self.receipt("PURCHASE_ALLOCATION_SET")),
-            )
-            create(**{**part, "allocation": row}, ordinal=2)
-
-        self.refuses("written in order", skipping)
+        self.refuses("the parts it was written with", self.part, row.pk, 3)
+        self.refuses("written in order", self.part, new_id(), 2)
+        full = new_id()
+        for ordinal in range(1, 51):
+            self.part(full, ordinal)
+        self.refuses("purch_part_share", self.part, full, 51)
 
     def test_a_part_names_values_of_the_right_list_with_their_names(self):
         category = self.add("CATEGORY", "Fuel")
@@ -255,12 +355,9 @@ class DatabaseRuleTests(PurchasingCase):
         self.refuses("purch", foreign_version)
         with transaction.atomic():
             row = self.forged(D(100), D(100))
-        self.refuses(
-            "purch",
-            PurchaseAllocationPart.objects.create,
-            organization_id=other.pk,
-            allocation=row,
-            ordinal=1,
-            share=D(100),
-        )
         self.assertEqual(allocations.load(str(other.pk), [str(row.pk)]), {})
+        # Another agency's part neither joins an allocation nor completes one.
+        self.refuses("the parts it was", self.part, row.pk, 1, organization_id=other.pk)
+        self.refuses(
+            "after all of its parts", self.forged, D(100), D(100), organization_id=other.pk
+        )

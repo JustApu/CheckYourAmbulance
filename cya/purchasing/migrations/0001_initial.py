@@ -152,6 +152,7 @@ class Migration(migrations.Migration):
                 (
                     "allocation",
                     models.ForeignKey(
+                        db_constraint=False,
                         on_delete=django.db.models.deletion.PROTECT,
                         related_name="parts",
                         to="cya_purchasing.purchaseallocation",
@@ -335,7 +336,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="purchaseallocationpart",
             constraint=models.CheckConstraint(
-                condition=models.Q(("ordinal__gte", 1), ("share__gt", 0)),
+                condition=models.Q(("ordinal__gte", 1), ("ordinal__lte", 50), ("share__gt", 0)),
                 name="purch_part_share",
             ),
         ),

@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
 
+from cya.accounts.fields import new_id
 from cya.purchasing import references
 from cya.purchasing.commands import PurchasingRefused, evidence
 from cya.purchasing.lists import current_values, one_line, record_id
@@ -267,22 +268,27 @@ def part_charges(allocation, charge):
 
 
 def store(allocation, receipt, actor):
-    """Write a cleaned allocation in the command that uses it; its id."""
-    row = PurchaseAllocation.objects.create(
+    """Write a cleaned allocation in the command that uses it; its id.
+
+    The parts come first, one at a time and in order. The allocation completes them: the database
+    refuses it unless every part is there and they add up.
+    """
+    allocation_id = str(new_id())
+    for ordinal, part in enumerate(allocation.parts, start=1):
+        PurchaseAllocationPart.objects.create(
+            organization_id=receipt.organization_id,
+            allocation_id=allocation_id,
+            ordinal=ordinal,
+            **vars(part),
+        )
+    PurchaseAllocation.objects.create(
+        id=allocation_id,
         basis=allocation.basis,
         total=allocation.total,
         part_count=len(allocation.parts),
         **evidence(receipt, actor),
     )
-    # One at a time and in order: the database checks the sum on the last one.
-    for ordinal, part in enumerate(allocation.parts, start=1):
-        PurchaseAllocationPart.objects.create(
-            organization_id=receipt.organization_id,
-            allocation=row,
-            ordinal=ordinal,
-            **vars(part),
-        )
-    return str(row.pk)
+    return allocation_id
 
 
 def load(organization_id, allocation_ids):

@@ -21,11 +21,9 @@ TABLES = {
     "purchase_allocation": ("purch_alloc", ("id",), _WRITTEN),
     "purchase_allocation_part": (
         "purch_part",
-        ("id", "vehicle_id", "asset_id", "storage_location_id"),
-        {
-            "allocation_id": "purchase_allocation",
-            **{f"{field}_id": "purchasing_list_value" for field in LISTS},
-        },
+        ("id", "allocation_id", "vehicle_id", "asset_id", "storage_location_id"),
+        # No key to the allocation: it is written after its parts (see its trigger below).
+        {f"{field}_id": "purchasing_list_value" for field in LISTS},
     ),
 }
 
@@ -114,6 +112,32 @@ SAME_TEXT = (
     "BINARY p.name=BINARY NEW.name AND p.parent_id<=>NEW.parent_id "
     "AND BINARY p.address=BINARY NEW.address AND p.storage_location_id<=>NEW.storage_location_id"
 )
+# What the lists allow, as in cya/purchasing/models.py and lists.py.
+MAX_DEPTH = 5
+MAX_ACTIVE = 1000
+# Other values of the same list that are in use now.
+OTHERS_IN_USE = (
+    "FROM purchasing_list_value v JOIN purchasing_list_value u "
+    "ON u.organization_id=v.organization_id AND BINARY u.kind=BINARY v.kind AND u.id<>v.id "
+    "JOIN purchasing_list_value_version p ON p.organization_id=u.organization_id "
+    "AND p.value_id=u.id AND p.active "
+    f"WHERE v.organization_id=NEW.organization_id AND v.id=NEW.value_id AND {NEWEST}"
+)
+# How many values are above the new revision, and how many levels it has with those beneath it.
+# Each walk stops one step past the limit, so it ends even if the stored rows form a circle.
+ABOVE = (
+    "(WITH RECURSIVE above (id, levels) AS (SELECT NEW.parent_id, 1 UNION ALL "
+    "SELECT p.parent_id, above.levels+1 FROM above JOIN purchasing_list_value_version p "
+    "ON p.organization_id=NEW.organization_id AND p.value_id=above.id "
+    f"WHERE p.parent_id IS NOT NULL AND above.levels<={MAX_DEPTH} AND {NEWEST}) "
+    "SELECT MAX(levels) FROM above WHERE id IS NOT NULL)"
+)
+BENEATH = (
+    "WITH RECURSIVE beneath (id, levels) AS (SELECT NEW.value_id, 1 UNION ALL "
+    "SELECT p.value_id, beneath.levels+1 FROM beneath JOIN purchasing_list_value_version p "
+    "ON p.organization_id=NEW.organization_id AND p.parent_id=beneath.id "
+    f"WHERE beneath.levels<={MAX_DEPTH} AND {NEWEST}) "
+)
 VERSION_COMMANDS = (
     "((NEW.event='CREATED' AND r.command_type='PURCHASING_LIST_VALUE_CREATE') "
     "OR (NEW.event='CHANGED' AND r.command_type='PURCHASING_LIST_VALUE_CHANGE') "
@@ -159,6 +183,26 @@ INSERT_TRIGGERS = (
             f"NOT NEW.active AND EXISTS ({VERSION}p.parent_id=NEW.value_id AND p.active AND {NEWEST})",
             "purchasing list values under this one are in use",
         )
+        + _refuse(
+            "NEW.active AND NEW.parent_id IS NOT NULL AND EXISTS "
+            f"({BENEATH}SELECT 1 FROM beneath WHERE id=NEW.parent_id)",
+            "a purchasing list value cannot stand beneath itself",
+        )
+        + _refuse(
+            f"NEW.active AND COALESCE({ABOVE},0) + ({BENEATH}SELECT MAX(levels) FROM beneath) "
+            f"> {MAX_DEPTH}",
+            "a purchasing list has at most five levels",
+        )
+        + _refuse(
+            f"NEW.active AND EXISTS (SELECT 1 {OTHERS_IN_USE} AND p.parent_id<=>NEW.parent_id "
+            "AND BINARY LOWER(p.name)=BINARY LOWER(NEW.name))",
+            "a purchasing list value in the same place has this name",
+        )
+        + _refuse(
+            "NEW.event IN ('CREATED','RESTORED') AND "
+            f"(SELECT COUNT(*) {OTHERS_IN_USE}) >= {MAX_ACTIVE}",
+            "a purchasing list has at most 1000 values in use",
+        )
         # Only a purchasing location has a delivery address, and always (PAL-4).
         + _refuse(
             f"(NEW.address REGEXP '[^[:space:]]') <> EXISTS ({VALUE}v.id=NEW.value_id "
@@ -168,31 +212,34 @@ INSERT_TRIGGERS = (
         )
         + _receipt(VERSION_COMMANDS),
     ),
-    # The commands of requests and orders (issues #627 and #629) are added with their tables.
+    # The parts are written first and the allocation last, so that one with a part missing never
+    # exists (PAL-2): MariaDB has no check that waits for the end of a transaction. Parts whose
+    # allocation was never written are not an allocation, and nothing can name them.
     _insert(
         "purchase_allocation",
-        _receipt("r.command_type='PURCHASE_ALLOCATION_SET'"),
+        _refuse(
+            "NEW.part_count <> (SELECT COUNT(*) FROM purchase_allocation_part p "
+            "WHERE p.organization_id=NEW.organization_id AND p.allocation_id=NEW.id)",
+            "a purchase allocation is written after all of its parts",
+        )
+        + _refuse(
+            "NEW.total <> (SELECT SUM(p.share) FROM purchase_allocation_part p "
+            "WHERE p.organization_id=NEW.organization_id AND p.allocation_id=NEW.id)",
+            "purchase allocation parts do not add up",
+        )
+        # The commands of requests and orders (issues #627 and #629) are added with their tables.
+        + _receipt("r.command_type='PURCHASE_ALLOCATION_SET'"),
     ),
     _insert(
         "purchase_allocation_part",
         _refuse(
-            "NOT EXISTS (SELECT 1 FROM purchase_allocation a WHERE a.id=NEW.allocation_id "
-            "AND a.organization_id=NEW.organization_id AND NEW.ordinal<=a.part_count)",
+            "EXISTS (SELECT 1 FROM purchase_allocation a WHERE a.id=NEW.allocation_id)",
             "a purchase allocation has the parts it was written with",
         )
         + _refuse(
             "NEW.ordinal <> (SELECT COUNT(*)+1 FROM purchase_allocation_part p "
             "WHERE p.organization_id=NEW.organization_id AND p.allocation_id=NEW.allocation_id)",
             "purchase allocation parts are written in order",
-        )
-        # The last part completes the sum: 100 percent, or the amount of the line (PAL-2).
-        + _refuse(
-            "EXISTS (SELECT 1 FROM purchase_allocation a WHERE a.id=NEW.allocation_id "
-            "AND a.organization_id=NEW.organization_id AND NEW.ordinal=a.part_count "
-            "AND a.total <> NEW.share + (SELECT COALESCE(SUM(p.share),0) "
-            "FROM purchase_allocation_part p WHERE p.organization_id=NEW.organization_id "
-            "AND p.allocation_id=NEW.allocation_id))",
-            "purchase allocation parts do not add up",
         )
         + "".join(
             _refuse(
@@ -214,7 +261,7 @@ APPEND_ONLY = tuple(
 
 def refuse_reverse_with_rows(apps, schema_editor):
     alias = schema_editor.connection.alias
-    for name in ("PurchasingListValue", "PurchaseAllocation"):
+    for name in ("PurchasingListValue", "PurchaseAllocationPart"):
         if apps.get_model("cya_purchasing", name).objects.using(alias).exists():
             raise RuntimeError("cannot reverse the Purchasing rules while their tables hold rows")
 

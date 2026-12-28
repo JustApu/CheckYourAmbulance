@@ -38,6 +38,8 @@ PAL-4). Each needs the **manage settings** group.
 - The caller sends the revision its page showed. If there is a newer one, nothing changes. A repeat
   of an operation id returns the first result.
 - Each locks the agency's row, so two changes, or a change and a use of the lists, never cross.
+- The database refuses the same for a raw write: a wrong revision or parent, a sixth level, a value
+  beneath itself, a name in use in the same place, and more than 1,000 values in use.
 - A value may stand under another of the same list, at most five levels deep. Values in the same
   place have different names, without regard to capitals. A list has at most 1,000 values in use.
 - A value is retired only after those under it, and restored only after the one it is under. A
@@ -60,7 +62,10 @@ with its parts; a change writes a new one.
 - **Default and own.** A request or an order has a default, and a line may have its own
   (`for_line`). The default is split by percentage only, because it applies to lines of any amount.
 - **Exact.** Percentages add up to 100, and amounts to the line's amount, to the cent. An amount
-  split needs a line whose amount is known. The database checks the sum as well.
+  split needs a line whose amount is known.
+- **Whole.** The parts are written first and the allocation last. The database refuses it unless
+  every part is there and they add up, and takes no part afterwards, so half an allocation never
+  exists.
 - **Rounding.** Each part is rounded half up and the last part takes the difference, so the parts
   always add up to the line. No part takes more than is left. `share_charge` shares shipping, tax and
   a discount among lines the same way: by their amounts, or by their quantities while an amount is

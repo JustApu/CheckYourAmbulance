@@ -192,6 +192,15 @@ def beneath(values, value_id):
     return found
 
 
+def name_key(name):
+    """What two names in one place must differ in: more than capitals.
+
+    MariaDB lowers a dotted capital I to a plain i, and Python does not. Whatever the database
+    calls the same name must be the same here, or it would refuse what this module accepted.
+    """
+    return name.replace("\u0130", "i").casefold()
+
+
 def _check_place(values, text, value_id=None):
     """The value may stand where it is put, with a name nothing beside it has."""
     own = beneath(values, value_id) if value_id else set()
@@ -214,7 +223,7 @@ def _check_place(values, text, value_id=None):
         value.active
         and value.id != value_id
         and value.text.parent_id == text.parent_id
-        and value.name.casefold() == text.name.casefold()
+        and name_key(value.name) == name_key(text.name)
         for value in values.values()
     ):
         raise PurchasingRefused("NAME_IN_USE", "name")
