@@ -4,6 +4,7 @@ import json
 from dataclasses import asdict
 from datetime import date, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import connection
@@ -13,7 +14,6 @@ from django.utils import timezone
 
 from cya.authorization.custom_roles import assign_custom_role
 from cya.authorization.inventory_bootstrap import bootstrap_supplier_access
-from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.maintenance import assets, contracts
@@ -29,6 +29,7 @@ from cya.maintenance.contracts import (
 )
 from cya.maintenance.models import MaintenanceContract, MaintenanceContractTerm
 from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE
+from cya.maintenance.tests.test_rules import RuleCase
 from cya.maintenance.tests.test_work_races import RaceCase
 from cya.maintenance.vendors import service_vendors
 from cya.routing.modules import (
@@ -157,7 +158,7 @@ class VisibilityTests(ContractCase):
     def test_a_shared_contract_shows_each_module_its_own_part(self):
         """AC-62(1), both ways round."""
         # Its name has no word that the rest of the contract has too.
-        medic = Vehicle.objects.create(organization=self.org, display_name="Medic 9")
+        medic = RuleCase.vehicle(self, "Medic 9")
         cover = CoverChange("vehicle", (str(medic.pk),), text="vehicle words")
         contract_id = self.create(cover=(cover,))
         self.share(contract_id)
@@ -190,6 +191,49 @@ class VisibilityTests(ContractCase):
             self.assertEqual(set(view.sections), {"vehicle", "asset"})
             self.assertFalse(view.withheld)
             self.assertIsNone(contract_view(self.viewer, scope, contract_id))
+
+    def test_taking_out_the_last_own_subject_tells_no_more_than_the_page_does(self):
+        """MCO-6: that others are covered is told; what they are, or how many, is not."""
+        shared, once_shared = self.create(), self.create()
+        for contract_id in (shared, once_shared):
+            self.share(contract_id)
+        self.cover(once_shared, CoverChange("asset", remove=(self.asset,)))
+        last = CoverChange("vehicle", remove=(str(self.medic1.pk),))
+        self.refused(
+            "NO_SUBJECT",
+            contracts.save_cover,
+            actor=self.vehicles_only,
+            scope=VEHICLE_SCOPE,
+            contract_id=once_shared,
+            cover=(last,),
+        )
+        answer = self.cover(shared, last, actor=self.vehicles_only)
+        self.assertNotIn(self.asset, str(answer))
+        self.assertIsNone(contract_view(self.vehicles_only, VEHICLE_SCOPE, shared))
+        self.assertEqual(
+            contract_view(self.assets_only, ASSET_SCOPE, shared).sections["asset"].subjects[0].id,
+            self.asset,
+        )
+
+    def test_the_limit_on_subjects_does_not_count_the_withheld_ones(self):
+        contract_id = self.create()
+        self.share(contract_id)
+        medic3 = str(RuleCase.vehicle(self, "Medic 3").pk)
+        with patch.object(contracts, "MAX_SUBJECTS", 2):
+            # Two vehicles and an asset are more than two together.
+            self.cover(
+                contract_id,
+                CoverChange("vehicle", (str(self.medic2.pk),)),
+                actor=self.vehicles_only,
+            )
+            self.refused(
+                "TOO_MANY_SUBJECTS",
+                contracts.save_cover,
+                actor=self.vehicles_only,
+                scope=VEHICLE_SCOPE,
+                contract_id=contract_id,
+                cover=(CoverChange("vehicle", (medic3,)),),
+            )
 
     def test_a_contract_of_one_module_is_not_marked_as_covering_others(self):
         contract_id = self.create()

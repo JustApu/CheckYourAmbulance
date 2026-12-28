@@ -18,8 +18,8 @@ from cya.routing.modules import VEHICLE_MAINTENANCE
 
 
 def at(day):
-    """Noon of a day: the job's own clock is an argument."""
-    return datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
+    """An evening: the job's own clock is an argument, and is after what a test wrote that day."""
+    return datetime(day.year, day.month, day.day, 18, tzinfo=UTC)
 
 
 class ContractAlertTests(ContractCase):
