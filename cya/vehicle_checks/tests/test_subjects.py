@@ -1,8 +1,14 @@
+import re
 from dataclasses import FrozenInstanceError
+from pathlib import Path
 
 from django.db import models
 from django.test import SimpleTestCase
 
+from cya.checks.models import CheckRecord
+from cya.deficiencies.models import Deficiency, DeficiencyProjection
+from cya.inspections.models import InspectionSession, SessionProjection
+from cya.obligations.models import Obligation, ObligationProjection
 from cya.vehicle_checks import facade
 from cya.vehicle_checks.subjects import CheckSubject, one_check_subject, subject_id_values
 
@@ -38,3 +44,31 @@ class CheckSubjectTests(SimpleTestCase):
         constraint = one_check_subject("check_subject")
         self.assertIsInstance(constraint, models.CheckConstraint)
         self.assertEqual(constraint.name, "check_subject")
+
+    def test_default_shared_record_managers_hide_asset_rows(self):
+        models_and_paths = (
+            (CheckRecord, '"vehicle_id" IS NOT NULL'),
+            (Deficiency, '"vehicle_id" IS NOT NULL'),
+            (DeficiencyProjection, '"vehicle_id" IS NOT NULL'),
+            (InspectionSession, '"vehicle_id" IS NOT NULL'),
+            (SessionProjection, '"vehicle_id" IS NOT NULL'),
+            (Obligation, '"vehicle_id" IS NOT NULL'),
+            (ObligationProjection, '"vehicle_id" IS NOT NULL'),
+        )
+        for model, predicate in models_and_paths:
+            with self.subTest(model=model.__name__):
+                self.assertIn(predicate, str(model.objects.all().query))
+                self.assertNotIn(predicate, str(model.all_subjects.all().query))
+
+    def test_all_subjects_reads_are_explicitly_allowlisted(self):
+        root = Path(__file__).resolve().parents[3]
+        allowlisted = {}
+        found = {}
+        pattern = re.compile(r"\b[A-Z][A-Za-z0-9_]*\.all_subjects\b")
+        for path in (root / "cya").rglob("*.py"):
+            if "tests" in path.parts:
+                continue
+            matches = tuple(pattern.findall(path.read_text(encoding="utf-8")))
+            if matches:
+                found[path.relative_to(root).as_posix()] = matches
+        self.assertEqual(found, allowlisted)

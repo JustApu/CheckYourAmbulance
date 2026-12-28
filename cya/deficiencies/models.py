@@ -33,6 +33,7 @@ from cya.stored_files.models import (  # noqa: F401  re-exported permanently
     StoredFile,
     StoredFileEvent,
 )
+from cya.vehicle_checks.subjects import DeficiencyProjectionVehicleOnlyManager, VehicleOnlyManager
 
 # REPORTED opens a deficiency. A Failed to Passed Correct-entry appends REPORTED_IN_ERROR when the
 # COR-4 conditions hold and otherwise CORRECTION_NOTICE (the supervisor-notification intent);
@@ -308,6 +309,8 @@ class Deficiency(Evidence):
     vehicle = models.ForeignKey(
         "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
     )
+    objects = VehicleOnlyManager()
+    all_subjects = models.Manager()
     item = models.ForeignKey(
         "cya_checklists.Item", null=True, on_delete=models.PROTECT, related_name="+"
     )
@@ -1447,6 +1450,8 @@ class DeficiencyProjection(models.Model):
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     deficiency = models.OneToOneField(Deficiency, on_delete=models.PROTECT, related_name="+")
+    objects = DeficiencyProjectionVehicleOnlyManager()
+    all_subjects = models.Manager()
     status = models.CharField(max_length=30)
     assignee = models.ForeignKey(
         "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"

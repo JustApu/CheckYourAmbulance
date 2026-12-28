@@ -43,6 +43,28 @@ class CheckSubject:
         return cls("asset", asset_id)
 
 
+class VehicleOnlyManager(models.Manager):
+    """The default reader for a shared table; asset rows require an explicit all-subject path.
+
+    Each manager's ``vehicle_path`` names its direct or related vehicle field. Keeping the filter
+    in the default manager makes existing Vehicle checks readers fail closed when asset rows are
+    added. Shared commands that handle either subject use ``all_subjects`` explicitly.
+    """
+
+    vehicle_path = "vehicle_id"
+
+    def get_queryset(self):
+        return super().get_queryset().filter(**{f"{self.vehicle_path}__isnull": False})
+
+
+class SessionProjectionVehicleOnlyManager(VehicleOnlyManager):
+    vehicle_path = "session__vehicle_id"
+
+
+class DeficiencyProjectionVehicleOnlyManager(VehicleOnlyManager):
+    vehicle_path = "deficiency__vehicle_id"
+
+
 def one_check_subject(name: str) -> models.CheckConstraint:
     """Require every shared check row to name one, and only one, subject."""
 

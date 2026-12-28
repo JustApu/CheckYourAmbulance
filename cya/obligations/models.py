@@ -17,6 +17,7 @@ from django.db.models.functions import SHA256
 from cya.accounts.fields import IdentityIDField, new_id
 from cya.checklists.models import non_blank, organization_fk
 from cya.obligations.state import NO_KIT
+from cya.vehicle_checks.subjects import VehicleOnlyManager
 
 BINDING_ACTIONS = ("BIND", "UNBIND")
 # SCH-3: w_late is captured on each inspection and odometer obligation when it is created. The
@@ -434,6 +435,8 @@ class Obligation(Evidence):
     vehicle = models.ForeignKey(
         "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
     )
+    objects = VehicleOnlyManager()
+    all_subjects = models.Manager()
     item = models.ForeignKey("cya_checklists.Item", on_delete=models.PROTECT, related_name="+")
     kit_instance = models.ForeignKey(
         "cya_checklists.KitInstance", null=True, on_delete=models.PROTECT, related_name="+"
@@ -685,6 +688,8 @@ class ObligationProjection(models.Model):
         db_persist=True,
     )
     refreshed_at = models.DateTimeField()
+    objects = VehicleOnlyManager()
+    all_subjects = models.Manager()
 
     class Meta:
         db_table = "obligation_projection"

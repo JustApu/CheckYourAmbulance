@@ -4,6 +4,7 @@ from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
 from cya.checklists.models import organization_fk
+from cya.vehicle_checks.subjects import SessionProjectionVehicleOnlyManager, VehicleOnlyManager
 
 STATES = ("OPEN", "INCOMPLETE", "CLOSED")
 EVENT_TYPES = (
@@ -45,6 +46,8 @@ class InspectionSession(Evidence):
     vehicle = models.ForeignKey(
         "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
     )
+    objects = VehicleOnlyManager()
+    all_subjects = models.Manager()
     checklist_version = models.ForeignKey(
         "cya_checklists.ChecklistVersion", on_delete=models.PROTECT, related_name="+"
     )
@@ -177,6 +180,8 @@ class SessionProjection(models.Model):
     last_applied_event = models.ForeignKey(SessionEvent, on_delete=models.PROTECT, related_name="+")
     # The session's end instant (SPEC 6.3 SES-9), so the job finds what is due in one query.
     ends_at = models.DateTimeField()
+    objects = SessionProjectionVehicleOnlyManager()
+    all_subjects = models.Manager()
 
     class Meta:
         db_table = "session_projection"

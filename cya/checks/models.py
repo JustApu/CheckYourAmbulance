@@ -22,6 +22,7 @@ from cya.checklists.models import (
     organization_fk,
 )
 from cya.operations.models import MAX_TEXT, Evidence
+from cya.vehicle_checks.subjects import VehicleOnlyManager
 
 OUTCOMES = ("PASSED", "FAILED", "UNABLE_TO_INSPECT", "NOT_APPLICABLE")
 PURPOSES = ("ROUTINE", "VERIFICATION")
@@ -32,6 +33,8 @@ class CheckRecord(Evidence):
     organization = organization_fk()
     operation_id = IdentityIDField()
     vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="+")
+    objects = VehicleOnlyManager()
+    all_subjects = models.Manager()
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="+")
     # Exactly one content source: a checklist item definition, or the content entry of a kit
     # definition placed by the checklist (SPEC 4.6 KDEF-4, KDEF-7; issue #129).

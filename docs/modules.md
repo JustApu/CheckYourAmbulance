@@ -119,9 +119,11 @@ The shared check subject descriptor lives in `cya.vehicle_checks.subjects`. Othe
 only through `cya.vehicle_checks.facade.vehicle_check_subject` or
 `cya.vehicle_checks.facade.equipment_check_subject`, from a trusted route or job. It carries a
 canonical subject identity; it does not authorize access or replace organization-scoped lookup.
-Vehicle checks readers keep explicit vehicle-only predicates before following a vehicle relation.
-Home, inspection history and search, overdue processing, and the vehicle photo API therefore exclude
-asset-owned sessions, checks and problems.
+The default managers of shared subject-owning check records and their projections are vehicle-only.
+A shared command that must read either subject uses the explicit `all_subjects` manager, then
+applies the trusted descriptor and organization-scoped authorization. Home, inspection history and
+search, overdue processing, and the vehicle photo API therefore exclude asset-owned sessions,
+checks and problems.
 
 ## Manifests and ownership
 
