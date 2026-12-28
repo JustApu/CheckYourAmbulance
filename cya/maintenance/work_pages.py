@@ -589,7 +589,9 @@ def _change_work(request, user, scope, work_id, action):
             return None, forms.refusal(commands.WorkRefused("PROBLEM_NOT_FOUND", "problem"))
     elif action in ("link-contract", "unlink-contract"):
         command = (
-            contract_links.link_contract if action == "link-contract" else contract_links.unlink_contract
+            contract_links.link_contract
+            if action == "link-contract"
+            else contract_links.unlink_contract
         )
         values = {"scope": scope, "contract_id": contract_id}
         try:

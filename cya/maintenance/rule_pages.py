@@ -19,9 +19,9 @@ from django.views.decorators.http import require_GET, require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
+from cya.maintenance import contracts as contract_commands
 from cya.maintenance import rule_forms as forms
 from cya.maintenance import rules
-from cya.maintenance import contracts as contract_commands
 from cya.maintenance.access import user_groups
 from cya.maintenance.assets import asset_contexts
 from cya.maintenance.due_list import STATES, due_items, rule_history, rule_items

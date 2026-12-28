@@ -105,7 +105,9 @@ def renewal_values(post, *, costs_allowed):
             cost = None
     elif post.get("cost", "").strip():
         raise ContractRefused("INVALID_COST", "cost")
-    return TermChange(start_on=_date(post, "start_on"), end_on=_date(post, "end_on", optional=True), cost=cost)
+    return TermChange(
+        start_on=_date(post, "start_on"), end_on=_date(post, "end_on", optional=True), cost=cost
+    )
 
 
 def term_values(post, *, costs_allowed, number=None, revision=0, cost_revision=0, removed=False):

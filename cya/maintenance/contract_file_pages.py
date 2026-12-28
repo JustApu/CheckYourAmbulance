@@ -43,8 +43,12 @@ def file_context(request, user, module, view, *, at=None, failed=None):
             and row.purged_at is None
             and not _viewing_as(request)
         )
-        removed_at = row.removed_at if at is None or row.removed_at is None or row.removed_at <= at else None
-        purged_at = row.purged_at if at is None or row.purged_at is None or row.purged_at <= at else None
+        removed_at = (
+            row.removed_at if at is None or row.removed_at is None or row.removed_at <= at else None
+        )
+        purged_at = (
+            row.purged_at if at is None or row.purged_at is None or row.purged_at <= at else None
+        )
         entries.append(
             {
                 "id": row.id,
@@ -60,10 +64,20 @@ def file_context(request, user, module, view, *, at=None, failed=None):
                 "reason": row.reason if removed_at else "",
                 "purged_at": purged_at,
                 "may_open": may_open and removed_at is None and purged_at is None,
-                "may_remove": removed_at is None and "remove" in row.can and at is None and not _viewing_as(request),
-                "may_mark": removed_at is None and "mark" in row.can and at is None and not _viewing_as(request),
+                "may_remove": removed_at is None
+                and "remove" in row.can
+                and at is None
+                and not _viewing_as(request),
+                "may_mark": removed_at is None
+                and "mark" in row.can
+                and at is None
+                and not _viewing_as(request),
                 "may_purge": bool(
-                    administrator and removed_at and not purged_at and at is None and not _viewing_as(request)
+                    administrator
+                    and removed_at
+                    and not purged_at
+                    and at is None
+                    and not _viewing_as(request)
                 ),
                 "url": _url(module, "contract-file", view.id, row.id),
                 "operation_ids": {
@@ -76,17 +90,25 @@ def file_context(request, user, module, view, *, at=None, failed=None):
         "contract_files": entries,
         "file_about_choices": tuple(
             (choice, ABOUT_LABELS[choice]) for choice in commands.may_add_about(user, view)
-        ) if at is None else (),
-        "can_add_contract_file": at is None and bool(commands.may_add_about(user, view)) and not _viewing_as(request),
+        )
+        if at is None
+        else (),
+        "can_add_contract_file": at is None
+        and bool(commands.may_add_about(user, view))
+        and not _viewing_as(request),
         "file_error": failed[1] if failed else "",
         "file_error_field": getattr(failed[2], "field", None) if failed else None,
         "file_operation_id": admin_pages.new_operation_id(),
         "file_form_about": (
             request.POST.get("about", "")
             if failed and request.method == "POST"
-            else commands.may_add_about(user, view)[0] if commands.may_add_about(user, view) else ""
+            else commands.may_add_about(user, view)[0]
+            if commands.may_add_about(user, view)
+            else ""
         ),
-        "file_form_invoice": request.POST.get("invoice", "") if failed and request.method == "POST" else "",
+        "file_form_invoice": request.POST.get("invoice", "")
+        if failed and request.method == "POST"
+        else "",
         "file_warning": "Files are scanned before they are stored. If the scanner is unavailable, the upload is refused.",
     }
 
@@ -103,7 +125,11 @@ def _refusal(refused):
         "FILE_LIMIT_REACHED": "The file could not be added. Check the coverage and try again.",
     }
     message = labels.get(refused.reason_code, "Check the file action and try again.")
-    return (409 if refused.reason_code in {"FILE_REMOVED", "FILE_PURGED"} else 400), message, refused
+    return (
+        (409 if refused.reason_code in {"FILE_REMOVED", "FILE_PURGED"} else 400),
+        message,
+        refused,
+    )
 
 
 @never_cache

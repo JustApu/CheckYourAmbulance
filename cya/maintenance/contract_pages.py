@@ -121,9 +121,7 @@ def _create_context(user, module, scope, cover_scopes, failed=None):
         "vendors": service_vendors(str(user.organization_id)),
         "kind_choices": contract_forms.KINDS,
         "cover_options": options,
-        "costs_allowed": (
-            bool(failed[4]) if failed else COSTS_GROUP in user_groups(user, module)
-        ),
+        "costs_allowed": (bool(failed[4]) if failed else COSTS_GROUP in user_groups(user, module)),
         "form": form,
         "error": failed[2] if failed else "",
         "error_field": failed[3] if failed else None,
@@ -155,11 +153,11 @@ def _create_refusal(refused):
         "VENDOR_INACTIVE": {"vendor": "Choose an active service vendor."},
     }
     field_words = words.get(refused.reason_code, {})
-    return 409 if refused.reason_code in {"TERMS_OVERLAP", "STALE_CONTRACT"} else 400, (
-        field_words.get(field)
-        or field_words.get("subjects")
-        or "Check the form and try again."
-    ), field
+    return (
+        409 if refused.reason_code in {"TERMS_OVERLAP", "STALE_CONTRACT"} else 400,
+        (field_words.get(field) or field_words.get("subjects") or "Check the form and try again."),
+        field,
+    )
 
 
 @never_cache
@@ -186,7 +184,9 @@ def contract_new(request, module):
     failed = None
     if request.method == "POST":
         for key in form:
-            form[key] = request.POST.getlist(key) if key.endswith("_id") else request.POST.get(key, "")
+            form[key] = (
+                request.POST.getlist(key) if key.endswith("_id") else request.POST.get(key, "")
+            )
         selected = [one for one in cover_scopes if request.POST.getlist(f"{one.kind}_id")]
         costs_allowed = bool(selected) and all(
             COSTS_GROUP in user_groups(user, one.module) for one in selected
@@ -317,9 +317,13 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
     files_context = file_context(request, user, module, view, at=at, failed=file_failed)
     section = view.sections.get(scope.kind)
     current_ids = {
-        subject.id for subject in (section.subjects if section else ()) if subject.removed_on is None
+        subject.id
+        for subject in (section.subjects if section else ())
+        if subject.removed_on is None
     }
-    subject_rows = {str(row.pk): row for row in scope.subjects(str(user.organization_id), active_only=True)}
+    subject_rows = {
+        str(row.pk): row for row in scope.subjects(str(user.organization_id), active_only=True)
+    }
     subject_rows.update(
         {
             str(row.pk): row
@@ -341,13 +345,22 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
             ),
             "current": subject_id in current_ids,
         }
-        for subject_id, row in sorted(subject_rows.items(), key=lambda item: item[1].display_name.casefold())
+        for subject_id, row in sorted(
+            subject_rows.items(), key=lambda item: item[1].display_name.casefold()
+        )
     ]
     vendor_rows = service_vendors(str(user.organization_id))
     if view.vendor_id not in {row["id"] for row in vendor_rows}:
         names = vendor_names(str(user.organization_id), [view.vendor_id])
         if view.vendor_id in names:
-            vendor_rows = [*vendor_rows, {"id": view.vendor_id, "name": f"{names[view.vendor_id]} (no longer in use)", "active": False}]
+            vendor_rows = [
+                *vendor_rows,
+                {
+                    "id": view.vendor_id,
+                    "name": f"{names[view.vendor_id]} (no longer in use)",
+                    "active": False,
+                },
+            ]
     today = timezone.now().astimezone(ZoneInfo(user.organization.station_zone)).date()
     latest_end = max((term.end_on for term in view.terms if term.end_on), default=None)
     renewal_start = (latest_end + timedelta(days=1) if latest_end else today).isoformat()
@@ -355,10 +368,14 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
     failed_action = request.POST.get("do", "") if failed and request.method == "POST" else ""
     failed_number = request.POST.get("number", "") if failed and request.method == "POST" else ""
     coverage_baseline = (
-        request.POST.getlist("baseline_subjects") if failed_action == "coverage" else sorted(current_ids)
+        request.POST.getlist("baseline_subjects")
+        if failed_action == "coverage"
+        else sorted(current_ids)
     )
     form_revision = (
-        request.POST.get("expected_revision", "") if failed_action in {"basics", "end"} else view.revision
+        request.POST.get("expected_revision", "")
+        if failed_action in {"basics", "end"}
+        else view.revision
     )
     term_rows = [
         {
@@ -366,28 +383,37 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
             "operation_id": django_admin_pages.new_operation_id(),
             "start_value": (
                 request.POST.get("start_on", "")
-                if failed_action in {"term-save", "term-remove"} and failed_number == str(term.number)
+                if failed_action in {"term-save", "term-remove"}
+                and failed_number == str(term.number)
                 else term.start_on.isoformat()
             ),
             "end_value": (
                 request.POST.get("end_on", "")
-                if failed_action in {"term-save", "term-remove"} and failed_number == str(term.number)
-                else term.end_on.isoformat() if term.end_on else ""
+                if failed_action in {"term-save", "term-remove"}
+                and failed_number == str(term.number)
+                else term.end_on.isoformat()
+                if term.end_on
+                else ""
             ),
             "revision_value": (
                 request.POST.get("revision", "")
-                if failed_action in {"term-save", "term-remove"} and failed_number == str(term.number)
+                if failed_action in {"term-save", "term-remove"}
+                and failed_number == str(term.number)
                 else term.revision
             ),
             "cost_revision_value": (
                 request.POST.get("cost_revision", "")
-                if failed_action in {"term-save", "term-remove"} and failed_number == str(term.number)
+                if failed_action in {"term-save", "term-remove"}
+                and failed_number == str(term.number)
                 else term.cost_revision
             ),
             "cost_value": (
                 request.POST.get("cost", "")
-                if failed_action in {"term-save", "term-remove"} and failed_number == str(term.number)
-                else str(term.cost) if term.cost is not None else ""
+                if failed_action in {"term-save", "term-remove"}
+                and failed_number == str(term.number)
+                else str(term.cost)
+                if term.cost is not None
+                else ""
             ),
         }
         for term in view.terms
@@ -460,13 +486,19 @@ def contract_change(request, module, contract_id):
         elif action == "renew":
             command = contracts.save_terms
             values = {
-                "terms": (contract_forms.renewal_values(request.POST, costs_allowed="costs" in view.can),)
+                "terms": (
+                    contract_forms.renewal_values(request.POST, costs_allowed="costs" in view.can),
+                )
             }
         elif action in {"term-save", "term-remove"}:
             number_value = request.POST.get("number", "")
             revision_value = request.POST.get("revision", "")
             cost_revision_value = request.POST.get("cost_revision", "")
-            if not number_value.isascii() or not number_value.isdigit() or not 1 <= len(number_value) <= 6:
+            if (
+                not number_value.isascii()
+                or not number_value.isdigit()
+                or not 1 <= len(number_value) <= 6
+            ):
                 raise contracts.ContractRefused("INVALID_CONTRACT", "terms")
             if (
                 not revision_value.isascii()
@@ -558,7 +590,9 @@ def _change_refusal(refused):
         },
         "INVALID_COST": {"cost": "Enter a non-negative cost with at most four decimal places."},
         "TERMS_OVERLAP": {"terms": "Terms may not overlap. Adjust the dates and try again."},
-        "STALE_CONTRACT": {"terms": "Someone changed this contract. Reload it before trying again."},
+        "STALE_CONTRACT": {
+            "terms": "Someone changed this contract. Reload it before trying again."
+        },
         "CONTRACT_ENDED": {"terms": "This contract has ended and cannot be changed."},
         "NO_TERM": {"terms": "A contract must keep at least one term."},
         "TERM_ENDS_FIRST": {"end_on": "The term end date must be on or after its start date."},
@@ -566,7 +600,10 @@ def _change_refusal(refused):
         "VEHICLE_NOT_FOUND": {"vehicle": "Choose a vehicle in this agency."},
         "ASSET_NOT_FOUND": {"asset": "Choose an asset in this agency."},
         "NO_SUBJECT": {"subjects": "A contract must cover at least one vehicle or asset."},
-        "SUBJECT_INACTIVE": {"vehicle": "Only active vehicles can be added.", "asset": "Only active assets can be added."},
+        "SUBJECT_INACTIVE": {
+            "vehicle": "Only active vehicles can be added.",
+            "asset": "Only active assets can be added.",
+        },
         "VENDOR_NOT_FOUND": {"vendor": "Choose a service vendor from this agency."},
         "VENDOR_INACTIVE": {"vendor": "Choose an active service vendor."},
         "NO_CHANGE": {"form": "Nothing changed. Review the form and try again."},
@@ -574,9 +611,7 @@ def _change_refusal(refused):
     fields = messages.get(refused.reason_code, {})
     message = fields.get(refused.field) or fields.get("form") or "Check the form and try again."
     status = (
-        409
-        if refused.reason_code in {"STALE_CONTRACT", "TERMS_OVERLAP", "CONTRACT_ENDED"}
-        else 400
+        409 if refused.reason_code in {"STALE_CONTRACT", "TERMS_OVERLAP", "CONTRACT_ENDED"} else 400
     )
     return status, message, refused
 

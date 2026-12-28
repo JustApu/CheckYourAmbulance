@@ -85,7 +85,9 @@ class ContractReportProjectionTests(SimpleTestCase):
             kind="WARRANTY",
             number="W-1",
         )
-        with patch.object(work_pages.contracts, "contracts_in_force", return_value=(view,)) as query:
+        with patch.object(
+            work_pages.contracts, "contracts_in_force", return_value=(view,)
+        ) as query:
             context = work_pages._contract_form_context(
                 user,
                 {"contracts"},
@@ -186,7 +188,6 @@ class ContractReportProjectionTests(SimpleTestCase):
                 reports._filters("contracts", invalid, ASSET_SCOPE)
 
     def test_report_rows_use_only_the_requested_module_section(self):
-        vehicle = SimpleNamespace(name="Visible vehicle")
         asset = SimpleNamespace(name="Visible asset")
         secret = SimpleNamespace(name="Other-module subject must not appear")
         view = SimpleNamespace(
@@ -292,9 +293,7 @@ class ContractReportProjectionTests(SimpleTestCase):
             patch.object(contract_file_pages.navigation, "roles_for", return_value=()),
             patch.object(contract_file_pages, "_url", return_value="/contracts/file/"),
         ):
-            context = contract_file_pages.file_context(
-                request, user, "vehicle_maintenance", view
-            )
+            context = contract_file_pages.file_context(request, user, "vehicle_maintenance", view)
 
         self.assertFalse(context["contract_files"][0]["invoice"])
         self.assertFalse(context["contract_files"][0]["may_open"])
@@ -327,9 +326,7 @@ class ContractReportProjectionTests(SimpleTestCase):
             patch.object(contract_file_pages.navigation, "roles_for", return_value=()),
             patch.object(contract_file_pages, "_url", return_value="/contracts/file/"),
         ):
-            context = contract_file_pages.file_context(
-                request, user, "vehicle_maintenance", view
-            )
+            context = contract_file_pages.file_context(request, user, "vehicle_maintenance", view)
 
         self.assertTrue(context["contract_files"][0]["invoice"])
         self.assertTrue(context["contract_files"][0]["may_open"])
