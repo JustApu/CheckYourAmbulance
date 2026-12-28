@@ -1,7 +1,8 @@
 from unittest import mock
 
-from cya.authorization.policy import POLICY, ROW_PARTS
+from cya.authorization.policy import POLICY, ROW_PARTS, permitted
 from cya.core.audit_commands import CommandDenied
+from cya.core.models import AuditEvent
 from cya.deficiencies import acknowledgement, age, configuration
 from cya.inspections import resume_limit
 from cya.routing.modules import (
@@ -95,6 +96,35 @@ class SharedCheckSettingsTests(AgencyCase):
             for call in calls:
                 with self.subTest(call=call), self.assertRaises(CommandDenied):
                     call()
+
+    def test_equipment_only_closed_gate_denies_settings_actions_and_audits_command(self):
+        actions = (
+            "configure_deficiency_categories_severities",
+            "configure_problem_limits",
+            "set_inspection_resume_limit",
+        )
+        with test_agency_modules({EQUIPMENT_MAINTENANCE}):
+            for action in actions:
+                with self.subTest(action=action):
+                    self.assertFalse(permitted(action, str(self.admin.pk), ("ADMINISTRATOR",)))
+
+            before = AuditEvent.objects.filter(
+                organization_id=self.org.pk,
+                actor_user_id=self.admin.pk,
+                action=resume_limit.LIMIT_COMMAND,
+                outcome="DENIED",
+            ).count()
+            with self.assertRaises(CommandDenied):
+                resume_limit.set_resume_limit(hours=8, **self.context())
+            self.assertEqual(
+                AuditEvent.objects.filter(
+                    organization_id=self.org.pk,
+                    actor_user_id=self.admin.pk,
+                    action=resume_limit.LIMIT_COMMAND,
+                    outcome="DENIED",
+                ).count(),
+                before + 1,
+            )
 
     def test_shared_mark_uses_the_vehicle_module_or_the_open_equipment_gate(self):
         with mock.patch("cya.routing.modules._equipment_checks_open", return_value=False):

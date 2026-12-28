@@ -553,7 +553,10 @@ def problem_quantity_evidence(organization_id, problem_id, item_id, vehicle_id):
 
 
 def problem_evidence(organization_id):
-    """The organization's problem evidence rows, unevaluated."""
+    """The organization's vehicle-problem evidence rows, unevaluated."""
     from cya.deficiencies.models import DeficiencyEvidence
 
-    return DeficiencyEvidence.objects.filter(organization_id=organization_id)
+    return DeficiencyEvidence.objects.filter(
+        organization_id=organization_id,
+        deficiency__vehicle_id__isnull=False,
+    )

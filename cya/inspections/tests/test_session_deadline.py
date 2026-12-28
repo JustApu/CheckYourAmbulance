@@ -28,6 +28,7 @@ from cya.inspections.models import InspectionSession, SessionEvent, SessionResum
 from cya.inspections.projections import resume_deadline
 from cya.inspections.tests.test_activity import HOUR, ActivityCase
 from cya.inspections.tests.test_crew_ui import CrewUiCase
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, test_agency_modules
 
 TOKEN = re.compile(r'name="csrfmiddlewaretoken" value="([^"]+)"')
 
@@ -494,6 +495,10 @@ class ResumeLimitSettingTests(DeadlineCase):
 
 
 class ResumeLimitPageTests(CrewUiCase):
+    def test_session_settings_page_is_hidden_for_equipment_only_until_gate_opens(self):
+        with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)):
+            self.assertEqual(self.client.get(reverse("inspection-session-settings")).status_code, 404)
+
     def test_only_administrators_set_the_limit(self):
         url = reverse("inspection-session-settings")
         self.assertEqual(self.client.get(url).status_code, 403)  # a crew member
