@@ -6,6 +6,7 @@ from unittest import mock
 from uuid import uuid4
 
 from django.test import override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from cya.checks.models import CheckRecord
@@ -19,6 +20,7 @@ from cya.deficiencies.models import (
     DeficiencySeverity,
 )
 from cya.deficiencies.tests.support import DeficiencyCase
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, test_agency_modules
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 URL = "/api/v1/deficiencies"
@@ -58,6 +60,10 @@ class DeficiencyApiTests(DeficiencyCase):
         return (client or self.client).post(
             url, data=data, content_type=extra.pop("content_type", "application/json"), **headers
         )
+
+    def test_age_rule_api_is_hidden_for_equipment_only_until_gate_opens(self):
+        with test_agency_modules({EQUIPMENT_MAINTENANCE}):
+            self.assertEqual(self.client.get(reverse("api-deficiency-age-rule")).status_code, 404)
 
     def rejected(self, response, status, code, paths=()):
         self.assertEqual((response.status_code, response.json()["code"]), (status, code))

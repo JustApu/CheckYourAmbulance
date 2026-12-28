@@ -33,6 +33,11 @@ from cya.stored_files.models import (  # noqa: F401  re-exported permanently
     StoredFile,
     StoredFileEvent,
 )
+from cya.vehicle_checks.subjects import (
+    AllSubjectsManager,
+    DeficiencyProjectionVehicleOnlyManager,
+    VehicleOnlyManager,
+)
 
 # REPORTED opens a deficiency. A Failed to Passed Correct-entry appends REPORTED_IN_ERROR when the
 # COR-4 conditions hold and otherwise CORRECTION_NOTICE (the supervisor-notification intent);
@@ -328,6 +333,9 @@ class Deficiency(Evidence):
         related_name="+",
         db_constraint=False,
     )
+
+    objects = VehicleOnlyManager()
+    all_subjects = AllSubjectsManager()
 
     class Meta:
         db_table = "deficiency"
@@ -1459,6 +1467,9 @@ class DeficiencyProjection(models.Model):
     last_applied_event = models.ForeignKey(
         DeficiencyEvent, on_delete=models.PROTECT, related_name="+"
     )
+
+    objects = DeficiencyProjectionVehicleOnlyManager()
+    all_subjects = AllSubjectsManager()
 
     class Meta:
         db_table = "deficiency_projection"

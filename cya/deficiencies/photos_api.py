@@ -66,7 +66,11 @@ def _parent(user, deficiency_id):
         deficiency_id = canonical(deficiency_id, "deficiency_id")
     except DeficiencyError:
         return None
-    return Deficiency.objects.filter(organization_id=user.organization_id, pk=deficiency_id).first()
+    return Deficiency.objects.filter(
+        organization_id=user.organization_id,
+        pk=deficiency_id,
+        vehicle_id__isnull=False,
+    ).first()
 
 
 def _failure(error, correlation_id):

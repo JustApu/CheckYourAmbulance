@@ -89,6 +89,13 @@ class FacadeQuerysetTests(DeficiencyCase):
                     self.assertIn("organization_id", sql)
                     self.assertEqual([str(p) for p in params].count(str(org.pk)), 1)
 
+    def test_problem_evidence_query_excludes_non_vehicle_subjects(self):
+        # The current schema has no asset-owned deficiencies yet. Keep the public Vehicle checks
+        # reader fail-closed in SQL, then add a real asset-evidence row assertion with issue #836.
+        sql, _params = facade.problem_evidence(self.org.pk).query.sql_with_params()
+        self.assertIn("vehicle_id", sql)
+        self.assertIn("IS NOT NULL", sql.upper())
+
     def test_an_unknown_organization_gets_nothing(self):
         for name, (function, _model) in self.functions().items():
             with self.subTest(name=name):

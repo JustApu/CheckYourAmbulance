@@ -15,7 +15,9 @@ MANIFEST = {
         "browser_css": (),
     },
     "migration_test_inputs": (),
-    "uses": {},
+    # Shared subject checks are exposed through the Vehicle checks facade. This integration test
+    # exercises that public face for an agency subscribed only to Equipment maintenance.
+    "uses": {"vehicle_checks": ("cya.equipment_maintenance.tests.test_check_subject_facade",)},
     "integration_tests": (),
     "host_checks": {"serial": ("cya.equipment_maintenance",)},
     "notes": (

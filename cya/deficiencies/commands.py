@@ -883,7 +883,7 @@ def record_correction(*, deficiency_id, expected_event_id, **context):
                     )
                 )
             VerificationScopeRow.objects.bulk_create(rows)
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(status=PENDING_VERIFICATION, last_applied_event=event)
             publish_changed(organization_id, deficiency_id, event_id)

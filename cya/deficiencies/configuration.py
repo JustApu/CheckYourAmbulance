@@ -14,6 +14,7 @@ from cya.core.models import AuditEvent, CommandReceipt
 from cya.deficiencies.commands import _authorizer, _operation_id
 from cya.deficiencies.models import MAX_DESCRIPTION, DeficiencyCategory, DeficiencySeverity
 from cya.deficiencies.service import DeficiencyError
+from cya.routing.modules import CHECK_SETTINGS
 
 ACTION = "configure_deficiency_categories_severities"
 CATEGORY_COMMAND = "DEFICIENCY_CATEGORY_CONFIGURED"
@@ -166,6 +167,7 @@ def configure_category(
             new_snapshot={"schema_version": 1, "values": audit_values},
         )
 
+    build.cya_module = CHECK_SETTINGS
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -255,6 +257,7 @@ def configure_severity(
             new_snapshot={"schema_version": 1, "values": audit_values},
         )
 
+    build.cya_module = CHECK_SETTINGS
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -356,6 +359,7 @@ def reorder_severities(
             new_snapshot={"schema_version": 1, "values": {"severities": result}},
         )
 
+    build.cya_module = CHECK_SETTINGS
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
