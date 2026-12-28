@@ -28,7 +28,6 @@ from cya.maintenance import assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, test_agency_modules
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup, other_agency
-from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.installed import requires_full_install
 
 
@@ -40,7 +39,7 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
         self.enterContext(test_agency_modules(self.modules, agency_id=str(self.org.pk)))
         self.enterContext(test_agency_modules(self.modules))
-        self.enterContext(open_equipment_checks())
+        self.enterContext(patch("cya.maintenance.check_gate._OPEN", True))
         self.asset_id = assets.create_equipment_asset(
             values={"asset_tag": "CHECK-1", "name": "Portable oxygen monitor"},
             **admin_pages.context_ids(self.admin),
@@ -323,6 +322,7 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         ).latest("recorded_at")
         other_org, other_user = other_agency()
         with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(other_org.pk)):
+            bootstrap_maintenance_access(str(other_org.pk), EQUIPMENT_MAINTENANCE)
             other_asset_id = assets.create_equipment_asset(
                 values={"asset_tag": "CHECK-OTHER", "name": "Other agency asset"},
                 **admin_pages.context_ids(other_user),
