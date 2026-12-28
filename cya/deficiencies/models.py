@@ -292,6 +292,33 @@ class DeficiencyAgeRule(Evidence):
         return f"DeficiencyAgeRule r{self.revision}"
 
 
+# What a vehicle's row may name and an asset's row never does (issue #836).
+def _all_null(*fields):
+    return models.Q(**{f"{field}__isnull": True for field in fields})
+
+
+def _none_null(*fields):
+    return models.Q(**{f"{field}__isnull": False for field in fields})
+
+
+NO_INSTANCE = "00000000-0000-0000-0000-000000000000"
+_CONTENT = ("definition", "kit_definition_item", "kit_requirement", "item_requirement_version")
+_ASSET_ITEM = ("asset_id", "asset_item_id", "asset_item_version_id")
+
+
+def _row_subject(name, *vehicle_only, extra=(), instance=False):
+    """A child row names a vehicle's item, or an asset's item with the version that held it.
+
+    Every column is named with IS NULL or IS NOT NULL: a CHECK passes when a comparison is NULL.
+    """
+    asset = _none_null(*_ASSET_ITEM) & _all_null("item", *_CONTENT, *vehicle_only, *extra)
+    if instance:
+        asset &= models.Q(instance_key=NO_INSTANCE)
+    return models.CheckConstraint(
+        condition=(_none_null("item", *extra) & _all_null(*_ASSET_ITEM)) | asset, name=name
+    )
+
+
 class Deficiency(Evidence):
     """Immutable creation header; current status, assignee and deadline are in the projection."""
 
@@ -311,8 +338,13 @@ class Deficiency(Evidence):
     summary = models.CharField(max_length=MAX_SUMMARY)
     description = models.CharField(max_length=MAX_TEXT)
     vehicle = models.ForeignKey(
-        "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
     )
+    # An asset instead of a vehicle, and optionally one item of its checklist. Migration keys tie them to the agency, the asset and the
+    # published checklist version (issue #836); cya_module_links holds those to other modules.
+    asset_id = IdentityIDField(null=True)
+    asset_item_id = IdentityIDField(null=True)
+    asset_item_version_id = IdentityIDField(null=True)
     item = models.ForeignKey(
         "cya_checklists.Item", null=True, on_delete=models.PROTECT, related_name="+"
     )
@@ -355,6 +387,22 @@ class Deficiency(Evidence):
                 | (models.Q(item__isnull=True) & models.Q(kit__isnull=True)),
                 name="deficiency_one_target",
             ),
+            models.UniqueConstraint(
+                fields=["organization", "id", "asset_id"], name="deficiency_org_id_asset"
+            ),
+            # Exactly one subject. The item of an asset and its version are both named or neither.
+            models.CheckConstraint(
+                condition=(_none_null("vehicle") & _all_null(*_ASSET_ITEM))
+                | (
+                    _none_null("asset_id")
+                    & _all_null("vehicle", "item", "kit", "compartment", "item_requirement_version")
+                    & (
+                        _all_null("asset_item_id", "asset_item_version_id")
+                        | _none_null("asset_item_id", "asset_item_version_id")
+                    )
+                ),
+                name="deficiency_one_subject",
+            ),
         ]
 
     def __str__(self):
@@ -384,7 +432,14 @@ class DeficiencyAffectedItem(Evidence):
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     deficiency = models.ForeignKey(Deficiency, on_delete=models.PROTECT, related_name="+")
-    item = models.ForeignKey("cya_checklists.Item", on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(
+        "cya_checklists.Item", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # An asset's checklist item instead of a vehicle's item. Migration keys tie them to the agency, the asset and the
+    # published checklist version (issue #836); cya_module_links holds those to other modules.
+    asset_id = IdentityIDField(null=True)
+    asset_item_id = IdentityIDField(null=True)
+    asset_item_version_id = IdentityIDField(null=True)
     # Exactly one content source: a checklist item definition, or a placed kit definition's
     # content entry (SPEC 4.6 KDEF-7, issue #129).
     definition = models.ForeignKey(
@@ -438,8 +493,13 @@ class DeficiencyAffectedItem(Evidence):
                         kit_definition_item__isnull=True,
                         kit_requirement__isnull=False,
                     )
+                    | _none_null("asset_id")  # An asset's item has no such source.
                 ),
                 name="defaffect_content_source",
+            ),
+            _row_subject("defaffect_subject"),
+            models.UniqueConstraint(
+                fields=["deficiency", "asset_item_id"], name="defaffect_asset_item"
             ),
             models.UniqueConstraint(
                 fields=["deficiency", "item", "kit_definition_item"], name="defaffect_kit_scope"
@@ -463,7 +523,14 @@ class VerificationScopeRow(Evidence):
     correction_event = models.ForeignKey(
         "DeficiencyEvent", on_delete=models.PROTECT, related_name="+"
     )
-    item = models.ForeignKey("cya_checklists.Item", on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(
+        "cya_checklists.Item", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # An asset's checklist item instead of a vehicle's item. Migration keys tie them to the agency, the asset and the
+    # published checklist version (issue #836); cya_module_links holds those to other modules.
+    asset_id = IdentityIDField(null=True)
+    asset_item_id = IdentityIDField(null=True)
+    asset_item_version_id = IdentityIDField(null=True)
     # Exactly one content source: a checklist item definition, or a placed kit definition's
     # content entry (SPEC 4.6 KDEF-7, issue #129).
     definition = models.ForeignKey(
@@ -531,8 +598,14 @@ class VerificationScopeRow(Evidence):
                         kit_requirement__isnull=True,
                         kit_instance__isnull=False,
                     )
+                    | _none_null("asset_id")  # An asset's item has no such source.
                 ),
                 name="verscope_content_source",
+            ),
+            _row_subject("verscope_subject", "kit_instance", instance=True),
+            models.UniqueConstraint(
+                fields=["deficiency", "scope_revision", "asset_item_id"],
+                name="verscope_revision_asset_item",
             ),
             models.UniqueConstraint(fields=["organization", "id"], name="verscope_org_id"),
             models.UniqueConstraint(
@@ -566,7 +639,14 @@ class DeficiencyScopeExpansion(Evidence):
     organization = organization_fk()
     deficiency = models.ForeignKey(Deficiency, on_delete=models.PROTECT, related_name="+")
     event = models.ForeignKey("DeficiencyEvent", on_delete=models.PROTECT, related_name="+")
-    item = models.ForeignKey("cya_checklists.Item", on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(
+        "cya_checklists.Item", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # An asset's checklist item instead of a vehicle's item. Migration keys tie them to the agency, the asset and the
+    # published checklist version (issue #836); cya_module_links holds those to other modules.
+    asset_id = IdentityIDField(null=True)
+    asset_item_id = IdentityIDField(null=True)
+    asset_item_version_id = IdentityIDField(null=True)
     # Exactly one content source: a checklist item definition, or a placed kit definition's
     # content entry (SPEC 4.6 KDEF-7, issue #129).
     definition = models.ForeignKey(
@@ -630,8 +710,13 @@ class DeficiencyScopeExpansion(Evidence):
                         kit_requirement__isnull=True,
                         kit_instance__isnull=False,
                     )
+                    | _none_null("asset_id")  # An asset's item has no such source.
                 ),
                 name="defexp_content_source",
+            ),
+            _row_subject("defexpansion_subject", "kit_instance", instance=True),
+            models.UniqueConstraint(
+                fields=["event", "asset_item_id"], name="defexpansion_event_asset_item"
             ),
             models.UniqueConstraint(fields=["organization", "id"], name="defexpansion_org_id"),
             models.UniqueConstraint(
@@ -665,9 +750,16 @@ class CheckSuspension(Evidence):
     organization = organization_fk()
     deficiency = models.ForeignKey(Deficiency, on_delete=models.PROTECT, related_name="+")
     vehicle = models.ForeignKey(
-        "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
     )
-    item = models.ForeignKey("cya_checklists.Item", on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(
+        "cya_checklists.Item", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # An asset's checklist item instead of a vehicle's item. Migration keys tie them to the agency, the asset and the
+    # published checklist version (issue #836); cya_module_links holds those to other modules.
+    asset_id = IdentityIDField(null=True)
+    asset_item_id = IdentityIDField(null=True)
+    asset_item_version_id = IdentityIDField(null=True)
     # Exactly one content source: a checklist item definition, or a placed kit definition's
     # content entry (SPEC 4.6 KDEF-7, issue #129).
     definition = models.ForeignKey(
@@ -740,8 +832,13 @@ class CheckSuspension(Evidence):
                         kit_requirement__isnull=True,
                         kit_instance__isnull=False,
                     )
+                    | _none_null("asset_id")  # An asset's item has no such source.
                 ),
                 name="checksusp_content_source",
+            ),
+            _row_subject("checksusp_subject", "kit_instance", extra=("vehicle",), instance=True),
+            models.UniqueConstraint(
+                fields=["deficiency_event", "asset_item_id"], name="checksusp_event_asset_item"
             ),
             models.UniqueConstraint(fields=["organization", "id"], name="checksusp_org_id"),
             models.UniqueConstraint(
