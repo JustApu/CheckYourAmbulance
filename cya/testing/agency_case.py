@@ -121,6 +121,8 @@ class InventoryAuditCleanup:
                     # The inventory module lists its own tables (issue #692).
                     *TEST_TRUNCATE_TABLES,
                     "maintenance_grant",
+                    "maintenance_file_event",
+                    "maintenance_file",
                     "maintenance_work_draft",
                     "maintenance_problem_link",
                     "maintenance_completion",

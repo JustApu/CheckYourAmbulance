@@ -1386,7 +1386,7 @@ class RoutingPhotoPurge(models.Model):
     kind, which names its archive object.
     """
 
-    OWNER_KINDS = ("DEFICIENCY_PHOTO", "PROPERTY_INCIDENT_FILE")
+    OWNER_KINDS = ("DEFICIENCY_PHOTO", "PROPERTY_INCIDENT_FILE", "MAINTENANCE_FILE")
     FILE_KINDS = ("JPEG", "PDF")
 
     id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
@@ -1421,10 +1421,13 @@ class RoutingPhotoPurge(models.Model):
             models.CheckConstraint(
                 condition=models.Q(reason__regex=r"\S"), name="routing_photopurge_reason"
             ),
-            # A photo is a JPEG; an incident file is a JPEG photo or a PDF document.
+            # A photo is a JPEG; another record's file is a JPEG photo or a PDF document.
             models.CheckConstraint(
                 condition=models.Q(owner_kind="DEFICIENCY_PHOTO", file_kind="JPEG")
-                | models.Q(owner_kind="PROPERTY_INCIDENT_FILE", file_kind__in=("JPEG", "PDF")),
+                | models.Q(
+                    owner_kind__in=("PROPERTY_INCIDENT_FILE", "MAINTENANCE_FILE"),
+                    file_kind__in=("JPEG", "PDF"),
+                ),
                 name="routing_photopurge_owner_kind",
             ),
         ]

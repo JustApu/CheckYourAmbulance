@@ -72,7 +72,7 @@ class PhotoRetentionCommandTests(SimpleTestCase):
             for job, report in zip(
                 (
                     remove_expired_incident_copies,
-                    *(j for j in registered if j is not remove_expired_incident_copies),
+                    *(j for j in registered if j != remove_expired_incident_copies),
                 ),
                 reports,
                 strict=True,

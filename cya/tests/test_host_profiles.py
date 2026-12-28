@@ -50,7 +50,7 @@ class UbuntuNginxProfileTests(SimpleTestCase):
 
 
 class PhotoUploadNginxBodyLimitTests(SimpleTestCase):
-    def test_larger_body_limit_is_scoped_to_the_photo_upload_route(self):
+    def test_larger_body_limit_is_scoped_to_the_file_upload_routes(self):
         config = (DEPLOY / "rocky9" / "nginx-cya.conf").read_text()
         location = (
             'location ~ "^/api/v1/deficiencies/'
@@ -59,8 +59,15 @@ class PhotoUploadNginxBodyLimitTests(SimpleTestCase):
             "        client_max_body_size 20m;"
         )
         self.assertIn(location, config)
+        files = (
+            'location ~ "^/(inventory/incidents|vehicle-maintenance/(work|drafts))/'
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+            '[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/files/$" {\n'
+            "        client_max_body_size 20m;"
+        )
+        self.assertIn(files, config)
         self.assertIn("    client_max_body_size 1m;", config)
-        self.assertEqual(config.count("client_max_body_size 20m;"), 1)
+        self.assertEqual(config.count("client_max_body_size 20m;"), 2)
 
 
 def unit_settings(path):

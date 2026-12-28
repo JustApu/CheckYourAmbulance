@@ -12,6 +12,8 @@ SHARED_PATHS = (
     "cya/deficiencies/photo_scan.py",
     "cya/deficiencies/photo_codec_worker.py",
     "cya/deficiencies/stored_file_owners.py",
+    "cya/deficiencies/record_files.py",
+    "cya/deficiencies/record_uploads.py",
 )
 TOOLING_PATHS = ("tools/", "tests/", "manage.py")
 NEUTRAL_PATHS = (
@@ -96,7 +98,7 @@ MODULE_FULL_USES = {
 }
 
 # The shared stored-file code names no module's tables (issue #720): cya_module_links holds the
-# links to the photo and incident-file owner rows. Its imports use the module facades.
+# links to the owner rows of photos and of other records' files. Its imports use the module facades.
 SHARED_CONSUMES = ()
 
 # Operator tools that build synthetic histories through the Ambulance checks commands. Their own

@@ -2,10 +2,13 @@
 
 `StoredFile`, `StoredFileEvent` and `PhotoPurgeOutbox` have an app of their own because the shared
 stored-file code and both owning modules use them. This app is installed with either module and
-names neither: the purge outbox holds its owner's id as a plain field, and the foreign keys to
-the deficiency photo and the property incident file belong to cya.module_links. Do not import a
+names neither: the purge outbox holds its owner's id as a plain field, and the foreign key to
+each owner belongs to cya.module_links. Do not import a
 module's models or facade here. cya.deficiencies.models re-exports every name.
 """
+
+from functools import reduce
+from operator import or_
 
 from django.db import models
 
@@ -115,10 +118,22 @@ class StoredFileEvent(models.Model):
         return f"StoredFileEvent {self.event_type} {self.pk}"
 
 
+def _one_owner(*columns):
+    """Exactly one of ``columns`` is set."""
+    return reduce(
+        or_,
+        (
+            models.Q(**{f"{column}__isnull": column != owner for column in columns})
+            for owner in columns
+        ),
+    )
+
+
 class PhotoPurgeOutbox(Evidence):
     """Agency-only purge intent; the routing marker is delivered from a durable server spool.
 
-    Its owner is exactly one of a deficiency photo and a property incident file (PHO-7, PHO-10).
+    Its owner is exactly one of a deficiency photo, a property incident file and a maintenance
+    file (PHO-7, PHO-10, PHO-11).
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
@@ -126,6 +141,7 @@ class PhotoPurgeOutbox(Evidence):
     # cya.module_links adds the foreign key of each owner.
     photo_id = IdentityIDField(null=True, unique=True)
     incident_file_id = IdentityIDField(null=True, unique=True)
+    maintenance_file_id = IdentityIDField(null=True, unique=True)
     stored_file = models.OneToOneField(StoredFile, on_delete=models.PROTECT, related_name="+")
     operation_id = IdentityIDField()
     # Original human requester survives replay into a snapshot that predates the purge.
@@ -152,8 +168,7 @@ class PhotoPurgeOutbox(Evidence):
             ),
             models.CheckConstraint(condition=non_blank("reason"), name="photopurgeout_reason"),
             models.CheckConstraint(
-                condition=models.Q(photo_id__isnull=False, incident_file_id__isnull=True)
-                | models.Q(photo_id__isnull=True, incident_file_id__isnull=False),
+                condition=_one_owner("photo_id", "incident_file_id", "maintenance_file_id"),
                 name="photopurgeout_one_owner",
             ),
         ]

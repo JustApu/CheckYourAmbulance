@@ -65,6 +65,12 @@ else:  # Ambulance checks installed alone: there are no Inventory objects or rou
 
 
 MAINTENANCE_MODULES = frozenset({"vehicle_maintenance", "equipment_maintenance"})
+READ_ONLY_MAINTENANCE = {"vehicle-maintenance-vehicle", "vehicle-maintenance-file"}
+WRITE_ONLY_MAINTENANCE = {
+    "vehicle-maintenance-work-files",
+    "vehicle-maintenance-draft-files",
+    "vehicle-maintenance-file-change",
+}
 
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
 LITERAL_PARAMETERS = {"fmt", "kind", "meter", "name", "action"}
@@ -418,11 +424,11 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         return {**self.inventory_route_objects_of_a(), **self.maintenance_templates}
 
     def maintenance_objects_of_a(self):
-        """One rule, one work record, one draft, and one template of each maintenance module."""
+        """One rule, work record, file and draft, and one template of each maintenance module."""
         self.maintenance_templates = {}
         if not installed("vehicle_maintenance"):
             return {}
-        from cya.maintenance import rules, work
+        from cya.maintenance import files, rules, work
         from cya.maintenance.bootstrap import bootstrap_maintenance_access
 
         text = rules.RuleText(name="Isolation service", time_amount=1, time_unit="years")
@@ -452,6 +458,20 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
             values = {"vehicle_id": str(self.vehicle.pk), "text": done}
             posted = work.post_work(**values, **self.context(self.admin))
             draft = work.save_draft(**values, **self.context(self.admin))
+            added = files.add_file(
+                work_id=posted.body["work_id"],
+                stored_file_id=str(uuid4()),  # never read: the agency check comes first
+                kind="PDF",
+                original_sha256="a" * 64,
+                content_hash="b" * 64,
+                size_bytes=100,
+                invoice=False,
+                **self.context(self.admin),
+            )
+            for name in ("file", "file-change"):
+                self.maintenance_templates[f"vehicle-maintenance-{name}"] = {
+                    "file_id": added.body["file_id"]
+                }
         return {
             "rule_id": rule.body["rules"][0]["rule_id"],
             "work_id": posted.body["work_id"],
@@ -640,11 +660,12 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                 visited += 1
                 path = self.path(route, parameters, name=name)
                 with self.subTest(route=name):
-                    self.assertEqual(self.foreign.get(path).status_code, 404)
-                    if name != "vehicle-maintenance-vehicle":  # read only
+                    if name not in WRITE_ONLY_MAINTENANCE:
+                        self.assertEqual(self.foreign.get(path).status_code, 404)
+                    if name not in READ_ONLY_MAINTENANCE:
                         data = {"csrfmiddlewaretoken": self.foreign_token}
                         self.assertEqual(self.foreign.post(path, data).status_code, 404)
-            self.assertEqual(visited, 13)
+            self.assertEqual(visited, 17)
             page = self.foreign.get("/vehicle-maintenance/")
             self.assertNotContains(page, "Isolation service")
             page = self.foreign.get("/vehicle-maintenance/work/")

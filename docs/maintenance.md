@@ -5,12 +5,12 @@ warning margins and the due list of the Vehicle maintenance module, and template
 Equipment maintenance (SPEC 19.0.0 §11.3, §11.4). Equipment gets rules with its shared assets (issues
 #811 and #812). [Issue #808](https://github.com/JustApu/CheckYourAmbulance/issues/808) adds readings
 and work records (§11.5). [Issue #809](https://github.com/JustApu/CheckYourAmbulance/issues/809) adds
-service vendors and costs (§11.6).
+service vendors and costs (§11.6), and photos and documents (PHO-11).
 
 Code, all in `cya/maintenance/`: `rules.py` (commands), `due_state.py` (the calculation),
 `due_list.py` (reading what is due), `readings.py`, `work.py` and `problems.py` (commands of issue
-#808), `costs.py` and `vendors.py` (issue #809), and the pages: `rule_pages.py`, `rule_forms.py`,
-`work_pages.py`, `work_forms.py` and `vendor_pages.py`. The two module
+#808), `costs.py`, `vendors.py` and `files.py` (issue #809), and the pages: `rule_pages.py`,
+`rule_forms.py`, `work_pages.py`, `work_forms.py`, `file_pages.py` and `vendor_pages.py`. The two module
 packages hold their routes and first page. Vehicles and readings come from Ambulance checks through the
 `VEHICLE_RECORDS` hooks (`vehicles.py`), and `cya_module_links` holds a rule's key to its vehicle
 ([modules](modules.md)). Tables: [data model contracts](data-model-contracts.md).
@@ -100,6 +100,32 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
 - Everyone with a permission of either module sees the **Vendors** page with contact details. The
   account number and the notes need catalog management (MAZ-5).
 
+## Photos and documents
+
+| Command | What it does | Who |
+|---|---|---|
+| `MAINTENANCE_FILE_ADD` | Add a photo or a PDF to an open draft or to posted work | record work |
+| `MAINTENANCE_FILE_MARK` | Say that a file is an invoice, or is not | record work; for an invoice, costs too |
+| `MAINTENANCE_FILE_REMOVE` | Take a file off the record, with a reason | who added it, with record work; or manage rules |
+| `MAINTENANCE_FILE_PURGE` | Delete a removed file for good, with a reason (PHO-7) | an Administrator |
+
+- A file belongs to a draft or to posted work. Posted work also shows the files of its draft, and
+  the limit of ten that are not removed counts both. A closed draft and voided work take no new file.
+- Only the **costs** group sees an invoice (MCS-2, PHO-11). Others read a fixed note that invoices are
+  not shown, whether or not there are any. An invoice that someone without costs added stays theirs to
+  remove, and an Administrator's to purge; it is listed without that name and cannot be opened. Whoever adds a file must say whether
+  it is an invoice; nothing is assumed, because "no" shows it to everyone with view.
+- PHO-11 lets *manage rules* remove a file and an Administrator purge one; MAZ-4 says that what a user
+  may not see is absent. Together: both also need costs for an invoice someone else added, because a
+  listed file that cannot be opened could only be an invoice.
+- Receiving, scanning and serving a file, its copies, the restore and the purge are shared with
+  property incidents: `cya/deficiencies/record_uploads.py` and `record_files.py`. A record with files
+  describes them once, as a `RecordFiles`, and registers it (`stored_file_owners.register_files`).
+- The server keeps its copy while the draft is open and for 30 days after it was posted, or after it
+  was cancelled. SPEC PHO-11 does not name a cancelled draft; the same 30 days are used. After that
+  the file is read from the archive, which has a copy from upload.
+- No file is served while an Administrator views as someone else.
+
 ## Reading what is due
 
 Nothing about being due is stored (MDUE-1). `due_items(organization)` reads the current rule
@@ -119,7 +145,7 @@ A usage part that cannot be computed is **Unknown**, and the page says what to e
 |---|---|
 | What is due, with filters by state, vehicle and rule; Vehicles; one vehicle's rules; one rule with its history | view |
 | Work: open drafts and posted work; one work record; a vehicle's readings and one reading | view |
-| Record, draft, correct or void work; link a problem; add, correct or replace a reading | record work |
+| Record, draft, correct or void work; link a problem; add a file; add, correct or replace a reading | record work |
 | Invalidate another person's reading | view, and the Administrator role |
 | Add, change, end or restart a rule | manage rules |
 | Templates and warnings; apply a template | manage rules |

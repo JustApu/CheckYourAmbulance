@@ -6,20 +6,9 @@ class InventoryConfig(AppConfig):
     label = "cya_inventory"
 
     def ready(self):
-        # Property incidents own stored files (SPEC PHO-10): the archive job locks the incident
-        # while it archives one of its files, the retention command also removes expired
-        # server copies of incident files, and the restore command fetches theirs again (FS-8).
-        from cya.deficiencies.stored_file_owners import (
-            register,
-            register_restore,
-            register_retention,
-        )
-        from cya.inventory.incident_file_lifecycle import (
-            remove_expired_incident_copies,
-            restore_incident_copies,
-        )
-        from cya.inventory.incident_files import lock_file_owner
+        # Property incidents own stored files (SPEC PHO-10): the shared archive, retention, restore
+        # and purge jobs find them through this registration (FS-4, FS-6, FS-8).
+        from cya.deficiencies.stored_file_owners import register_files
+        from cya.inventory.incident_file_lifecycle import FILES
 
-        register(lock_file_owner)
-        register_retention(remove_expired_incident_copies)
-        register_restore(restore_incident_copies)
+        register_files(FILES)

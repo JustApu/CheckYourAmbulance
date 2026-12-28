@@ -480,7 +480,7 @@ class IncidentFileRestoreTests(IncidentFilePurgeCase):
 
     def restore(self, **kwargs):
         with mock.patch(
-            "cya.inventory.incident_file_lifecycle.fetch_archive_file", return_value=PDF
+            "cya.deficiencies.record_files.fetch_archive_file", return_value=PDF
         ) as fetched:
             report = restore_incident_copies(self.org_id, **kwargs)
         return report, fetched
@@ -536,7 +536,7 @@ class IncidentFileRestoreTests(IncidentFilePurgeCase):
         with mock.patch("cya.deficiencies.photo_lifecycle.archive_file"):
             archive_pending_photos(self.org_id)
         self.lose_server_copies()
-        with mock.patch("cya.inventory.incident_file_lifecycle.RESTORE_SCAN", 2):
+        with mock.patch("cya.deficiencies.record_files.RESTORE_SCAN", 2):
             first, _fetched = self.restore()
             second, _fetched = self.restore()
             third, fetched = self.restore()
@@ -587,9 +587,7 @@ class IncidentFileRestoreTests(IncidentFilePurgeCase):
     def test_a_photo_is_restored_as_a_jpeg(self):
         self.archived_file(kind="JPEG")
         self.lose_server_copies()
-        with mock.patch(
-            "cya.inventory.incident_file_lifecycle.fetch_archive_file", return_value=JPEG
-        ):
+        with mock.patch("cya.deficiencies.record_files.fetch_archive_file", return_value=JPEG):
             report = restore_incident_copies(self.org_id)
         self.assertEqual(report.restored, 1)
         self.assertTrue(self.stored_names()[0].endswith(".jpg"))

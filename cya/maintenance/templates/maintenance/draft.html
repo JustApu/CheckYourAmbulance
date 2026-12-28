@@ -17,4 +17,5 @@
 {% if not may_see_costs %}<p>Costs are not shown to you.</p>
 {% elif costs %}{% include "maintenance/_costs.html" with label="Costs" %}
 {% else %}<p>No costs were entered.</p>{% endif %}
+{% if files %}{% include "maintenance/_files.html" %}{% endif %}
 {% endblock %}

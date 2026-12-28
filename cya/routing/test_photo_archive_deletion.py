@@ -324,6 +324,20 @@ class PhotoArchiveDeletionTests(SimpleTestCase):
         )
         self.assertEqual(audit.call_args.kwargs["prior"], {"archive_deletion_receipt": "receipt"})
 
+    def test_a_maintenance_files_deletion_is_audited_as_the_maintenance_files(self):
+        purge = self.incident_purge()
+        purge.owner_kind = "MAINTENANCE_FILE"
+        for receipt, suffix in ((None, ""), (SimpleNamespace(pk="receipt"), "_RETRY")):
+            _delete, audit = self.run_operator_delete(purge, receipt)
+            self.assertEqual(
+                audit.call_args.kwargs["action"], f"MAINTENANCE_FILE_ARCHIVE_DELETE{suffix}"
+            )
+            new = audit.call_args.kwargs["new"]
+            self.assertEqual(
+                (new["owner_kind"], new["maintenance_file_id"], new["file_kind"]),
+                ("MAINTENANCE_FILE", purge.photo_id, "PDF"),
+            )
+
     def test_a_deficiency_photos_deletion_keeps_its_action_and_snapshot(self):
         purge = SimpleNamespace(
             pk="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",

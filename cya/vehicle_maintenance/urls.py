@@ -2,8 +2,8 @@
 
 from django.urls import path
 
+from cya.maintenance import file_pages, vendor_pages, work_pages
 from cya.maintenance import rule_pages as pages
-from cya.maintenance import vendor_pages, work_pages
 from cya.routing.modules import VEHICLE_MAINTENANCE
 from cya.vehicle_maintenance import views
 
@@ -44,6 +44,26 @@ urlpatterns = [
         "vehicle-maintenance/drafts/<uuid:draft_id>/",
         work_pages.draft,
         name="vehicle-maintenance-draft",
+    ),
+    path(
+        "vehicle-maintenance/work/<uuid:work_id>/files/",
+        file_pages.add_to_work,
+        name="vehicle-maintenance-work-files",
+    ),
+    path(
+        "vehicle-maintenance/drafts/<uuid:draft_id>/files/",
+        file_pages.add_to_draft,
+        name="vehicle-maintenance-draft-files",
+    ),
+    path(
+        "vehicle-maintenance/files/<uuid:file_id>/",
+        file_pages.file,
+        name="vehicle-maintenance-file",
+    ),
+    path(
+        "vehicle-maintenance/files/<uuid:file_id>/change/",
+        file_pages.change_file,
+        name="vehicle-maintenance-file-change",
     ),
     path(
         "vehicle-maintenance/vehicles/<uuid:vehicle_id>/work/new/",
