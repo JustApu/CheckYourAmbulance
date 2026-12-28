@@ -21,15 +21,19 @@
 {% endfor %}
 {% for attention in home.maintenance_attention %}
 {% if attention.unavailable %}<p class="notice" role="status">{{ attention.title }} due information is unavailable right now.</p>
-{% elif attention.rows %}
+{% elif attention.rows or attention.contract_rows %}
 <section class="home-section panel" aria-labelledby="home-{{ attention.key }}-attention">
   <h2 id="home-{{ attention.key }}-attention">{{ attention.title }} needs attention</h2>
   <ul class="home-list">
   {% for row in attention.rows %}
     <li><a href="{{ row.url }}">{{ row.rule }}</a> <span class="muted">{{ row.subject }} · {{ row.state }}{% if row.due_on %} · due <time>{{ row.due_on }}</time>{% endif %}</span></li>
   {% endfor %}
+  {% for row in attention.contract_rows %}
+    <li><a href="{{ row.url }}">{{ row.name }}</a> <span class="muted">{{ row.provider }} · {{ row.state }}{% if row.until %} · last day <time>{{ row.until }}</time>{% endif %}</span></li>
+  {% endfor %}
   </ul>
-  {% if attention.total > attention.rows|length %}<p class="muted">The first {{ attention.rows|length }} of {{ attention.total }} are shown. <a href="{% url attention.url_name %}">See all {{ attention.title }} rules</a></p>{% endif %}
+  {% if attention.total > attention.rows|length %}<p class="muted">The first {{ attention.rows|length }} of {{ attention.total }} {{ attention.title|lower }} rules are shown. <a href="{% url attention.url_name %}">See all {{ attention.title }} rules</a></p>{% endif %}
+  {% if attention.contract_total > attention.contract_rows|length %}<p class="muted">The first {{ attention.contract_rows|length }} of {{ attention.contract_total }} contracts are shown. <a href="{% url attention.contracts_url_name %}">See all contracts</a></p>{% endif %}
 </section>
 {% endif %}
 {% endfor %}

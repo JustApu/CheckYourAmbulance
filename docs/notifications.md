@@ -154,7 +154,7 @@ is logged and counted and never blocks the others.
 
 SPEC 18.0.0 AEX-1 to AEX-4 and EXW-4 ([issue #609](https://github.com/JustApu/CheckYourAmbulance/issues/609)).
 
-**Intervals.** An Administrator sets them on *Administration → Expiration warnings*. Three scopes
+**Intervals.** An Administrator sets them on *Administration → Expiration warnings*. Five scopes
 are stored as revisions in `expiry_warning_setting`:
 - the agency default (core, permission `configure_notifications`);
 - the Ambulance checks override (permission `configure_schedules_thresholds_notifications`). It
@@ -162,6 +162,9 @@ are stored as revisions in `expiry_warning_setting`:
 - the Inventory override (permission `configure_inventory_expiry_warnings`, issue #601). Its
   cells are the Administrator-only cells of the schedules and notifications row, and the
   Inventory module must be subscribed. It can also be set to use the default.
+- the override of each maintenance module, for its warranties and service contracts (permissions
+  `configure_vehicle_maintenance_expiry_warnings` and
+  `configure_equipment_maintenance_expiry_warnings`, issue #813), under the same rules.
 
 An override replaces the default set for its module. Each scope holds up to five whole days from
 1 to 365. With no default set, nothing is warned.

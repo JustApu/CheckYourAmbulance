@@ -31,7 +31,7 @@ from cya.shell.templatetags.station_time import station_strftime
 MAX_SOURCE_ROWS = 20_000
 MAX_REPORT_ROWS = 5_000
 
-REPORTS = ("due", "rules", "work", "costs")
+REPORTS = ("due", "rules", "work", "costs", "contracts")
 ASSET_REPORT = "assets"
 DATE_RANGE_REVERSED = "DATE_RANGE_REVERSED"
 SUMMARY_GROUP_LABELS = {"subject": "Vehicle", "performer": "Done by", "period": "Period"}
@@ -40,6 +40,7 @@ LABELS = {
     "rules": "Rules",
     "work": "Work history",
     "costs": "Costs by subject, vendor and period",
+    "contracts": "Contracts",
     "assets": "Assets with their places",
 }
 FILTERS = {
@@ -63,6 +64,8 @@ def filter_names(scope, kind):
         raise TypeError("reports require a supported maintenance scope")
     if kind == ASSET_REPORT:
         return ("place",) if scope == ASSET_SCOPE else ()
+    if kind == "contracts":
+        return ("search", "state", scope.kind, "vendor", "ended")
     keys = FILTERS[kind]
     if scope == VEHICLE_SCOPE:
         return keys
@@ -83,6 +86,8 @@ def subject_label(scope):
 def label_for(scope, kind):
     if kind == "costs":
         return f"Costs by {subject_label(scope).lower()}, vendor and period"
+    if kind == "contracts":
+        return "Contracts"
     return LABELS[kind]
 
 
@@ -99,6 +104,19 @@ def columns_for(scope, kind):
             ("model", "Model"),
             ("place", "Place"),
             ("status", "Status"),
+        )
+    if kind == "contracts":
+        return (
+            ("kind", "Kind"),
+            ("name", "Contract"),
+            ("vendor", "Provider"),
+            ("number", "Number"),
+            ("subjects", subject_label(scope)),
+            ("term", "Term"),
+            ("start_on", "Starts"),
+            ("end_on", "Ends"),
+            ("state", "State"),
+            ("withheld", "Details"),
         )
     label = subject_label(scope)
     field = scope.kind
@@ -198,7 +216,15 @@ def _filters(kind, values, scope=VEHICLE_SCOPE):
             states = {"overdue", "due_soon", "unknown", "not_due"}
             if kind == "rules":
                 states.add("ended")
+            elif kind == "contracts":
+                states = {"not_started", "active", "expiring", "expired", "ended"}
             if value not in states:
+                raise ReportError("INVALID_FILTER")
+        elif key == "ended":
+            if value != "1":
+                raise ReportError("INVALID_FILTER")
+        elif key == "search":
+            if len(value) > 100:
                 raise ReportError("INVALID_FILTER")
         elif key in {"from", "to"}:
             try:
@@ -218,7 +244,11 @@ def available_reports(user, scope):
         raise TypeError("reports require an explicit maintenance subject scope")
     if not module_is_subscribed(scope.module) or not has_group(user, scope.module, "view"):
         return ()
-    reports_for_scope = REPORTS if has_group(user, scope.module, COSTS_GROUP) else REPORTS[:-1]
+    reports_for_scope = ("due", "rules", "work")
+    if has_group(user, scope.module, COSTS_GROUP):
+        reports_for_scope += ("costs",)
+    if has_group(user, scope.module, "contracts"):
+        reports_for_scope += ("contracts",)
     if scope == ASSET_SCOPE:
         return (*reports_for_scope, ASSET_REPORT)
     return reports_for_scope
@@ -394,6 +424,16 @@ def run_report(user, scope, kind, filters=None):
     if kind not in available_reports(user, scope):
         raise ReportAccessDenied("REPORT_NOT_AVAILABLE")
     filters = _filters(kind, {} if filters is None else filters, scope)
+    if kind == "contracts":
+        rows = _contract_rows(user, scope, filters)
+        return ReportResult(
+            scope,
+            kind,
+            filters,
+            columns_for(scope, kind),
+            tuple(rows),
+            len(rows),
+        )
     if kind == ASSET_REPORT:
         rows = _asset_rows(user, filters)
     elif kind == "due":
@@ -489,6 +529,50 @@ def run_report(user, scope, kind, filters=None):
     if len(rows) > MAX_REPORT_ROWS:
         raise ReportTooLarge("Narrow the filters and try again.")
     return ReportResult(scope, kind, filters, columns_for(scope, kind), tuple(rows), len(rows))
+
+
+def _contract_rows(user, scope, filters):
+    """The MRP-1 view of contracts, using the module-owned MCO-6 projection."""
+    from cya.maintenance.contracts import contract_list
+
+    views = contract_list(
+        user,
+        scope,
+        search=filters.get("search", ""),
+        state=filters.get("state", ""),
+        subject_id=filters.get(scope.kind, ""),
+        vendor_id=filters.get("vendor", ""),
+        ended=filters.get("ended") == "1" or filters.get("state") == "ended",
+    )
+    rows = []
+    for view in views:
+        section = view.sections.get(scope.kind)
+        subjects = tuple(
+            subject
+            for subject in (section.subjects if section else ())
+            if subject.removed_on is None
+        )
+        subject_names = ", ".join(subject.name for subject in subjects)
+        for term in view.terms:
+            rows.append(
+                {
+                    "kind": {"WARRANTY": "Warranty", "SERVICE": "Service contract"}.get(
+                        view.kind, "Contract"
+                    ),
+                    "name": view.name,
+                    "vendor": view.vendor_name,
+                    "number": view.number,
+                    "subjects": subject_names,
+                    "term": term.number,
+                    "start_on": _date_label(term.start_on),
+                    "end_on": _date_label(term.end_on) if term.end_on else "No end date",
+                    "state": view.state.name.replace("_", " ").capitalize(),
+                    "withheld": "Some details are not shown." if view.withheld else "",
+                }
+            )
+            if len(rows) > MAX_REPORT_ROWS:
+                raise ReportTooLarge("Narrow the filters and try again.")
+    return rows
 
 
 def render_csv(result):

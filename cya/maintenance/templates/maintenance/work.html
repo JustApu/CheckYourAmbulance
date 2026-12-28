@@ -17,6 +17,20 @@
 {% elif costs %}{% if voided %}<p>This record is voided, so its costs do not count.</p>{% endif %}{% include "maintenance/_costs.html" with label="Costs" %}
 {% else %}<p>No costs were entered.</p>{% endif %}
 {% include "maintenance/_files.html" %}
+{% if can_manage_contracts %}
+<section aria-labelledby="linked-contracts-heading">
+  <h2 id="linked-contracts-heading">Contracts</h2>
+  <p>A link records coverage for reference. It does not change the contract, this work or its costs.</p>
+  {% if contracts %}<ul class="home-list" aria-label="Contracts linked to this work">{% for contract in contracts %}<li><a href="{{ contract.url }}">{{ contract.name }}</a> · {{ contract.kind }}{% if contract.number %} · {{ contract.number }}{% endif %}{% if can_record_work %}
+    <form method="post">{% csrf_token %}<input type="hidden" name="do" value="unlink-contract"><input type="hidden" name="operation_id" value="{{ contract.operation_id }}"><input type="hidden" name="contract" value="{{ contract.id }}"><button type="submit" class="button" aria-label="Remove the link to {{ contract.name }}">Remove the link</button></form>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p>No contract is linked to this work.</p>{% endif %}
+  {% if available_contracts %}<form method="post" class="admin-form">
+    {% csrf_token %}<input type="hidden" name="do" value="link-contract"><input type="hidden" name="operation_id" value="{{ contract_operation_id }}">
+    <p><label for="work-contract">Contract in force on {{ version.performed_at|station_time }}</label><br><select id="work-contract" name="contract" required>{% for contract in available_contracts %}<option value="{{ contract.id }}">{{ contract.name }} · {{ contract.kind }}{% if contract.number %} · {{ contract.number }}{% endif %}</option>{% endfor %}</select></p>
+    <p><button type="submit" class="button">Link contract</button></p>
+  </form>{% endif %}
+</section>
+{% endif %}
 {% if can_record_work and not voided %}<p><a class="button" href="{% maintenance_url 'work-correct' version.work_id %}">Correct</a></p>{% endif %}
 {% if problems or open_problems and can_record_work and not voided %}
 <h2>Problems</h2>

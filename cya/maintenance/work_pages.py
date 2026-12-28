@@ -5,6 +5,8 @@ Views of work take the module from their route; an asset's work has no readings 
 The commands decide again what may be done: a page only leaves out what would be refused.
 """
 
+from zoneinfo import ZoneInfo
+
 from django.core.paginator import Paginator
 from django.http import Http404, HttpResponseRedirect
 from django.utils import timezone
@@ -15,7 +17,7 @@ from cya.authorization.policy import Role
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.deficiencies.record_uploads import FILE_WARNING
-from cya.maintenance import files, problems, rule_forms
+from cya.maintenance import contract_links, contracts, files, problems, rule_forms
 from cya.maintenance import readings as reading_commands
 from cya.maintenance import work as commands
 from cya.maintenance import work_forms as forms
@@ -153,6 +155,7 @@ def _work_form(
         )
         if error == NEEDS_READING
         else (),
+        **_contract_form_context(user, groups, scope, subject, form, context),
         "error": error,
         "error_field": getattr(refused, "field", None),
         "operation_id": admin_pages.new_operation_id(),
@@ -161,6 +164,44 @@ def _work_form(
     return _page(
         request, "work_form", scope.module, groups, context, status=status, current="work-list"
     )
+
+
+def _contract_form_context(user, groups, scope, subject, form, page_context):
+    """Show only projected contracts in force on the work date, in this module."""
+    if page_context.get("title") != "Record work" or "contracts" not in groups:
+        return {
+            "can_manage_contracts": False,
+            "contract_rows": (),
+            "contract_date_invalid": False,
+        }
+    try:
+        performed_at = forms.instant(form, "performed_at")
+    except CommandRefused:
+        return {
+            "can_manage_contracts": True,
+            "contract_rows": (),
+            "contract_date_invalid": True,
+        }
+    if performed_at is None:
+        return {
+            "can_manage_contracts": True,
+            "contract_rows": (),
+            "contract_date_invalid": True,
+        }
+    day = performed_at.astimezone(ZoneInfo(user.organization.station_zone)).date()
+    return {
+        "can_manage_contracts": True,
+        "contract_rows": [
+            {
+                "name": view.name,
+                "kind": "Warranty" if view.kind == "WARRANTY" else "Service contract",
+                "number": view.number,
+                "url": _url(scope.module, "contract", view.id),
+            }
+            for view in contracts.contracts_in_force(user, scope, str(subject.pk), day)
+        ],
+        "contract_date_invalid": False,
+    }
 
 
 def _without_reading(request, user, scope, subject, text, kept=()):
@@ -402,8 +443,35 @@ def work_page(request, user, groups, scope, work_id, failed=None, *, file_failed
     linked = problems.problems_of(organization_id, str(work_id)) if of_vehicle else []
     taken = {row.pk for row in linked}
     history = _work_history(organization_id, str(work_id), costs=COSTS in groups)
+    contract_rows, available_contracts = [], []
+    if "contracts" in groups:
+        linked_contracts = contract_links.contracts_of_work(user, scope, str(work_id))
+        linked_ids = {view.id for view in linked_contracts}
+        contract_rows = [
+            {
+                "id": view.id,
+                "kind": "Warranty" if view.kind == "WARRANTY" else "Service contract",
+                "name": view.name,
+                "number": view.number,
+                "url": _url(scope.module, "contract", view.id),
+                "operation_id": admin_pages.new_operation_id(),
+            }
+            for view in linked_contracts
+        ]
+        if RECORD in groups and version.event != "VOIDED":
+            available_contracts = [
+                {
+                    "id": view.id,
+                    "kind": "Warranty" if view.kind == "WARRANTY" else "Service contract",
+                    "name": view.name,
+                    "number": view.number,
+                }
+                for view in contract_links.contracts_for_work(user, scope, version)
+                if view.id not in linked_ids
+            ]
     context = {
         "title": "Work record",
+        "can_manage_contracts": "contracts" in groups,
         "subject": subject,
         "has_readings": scope.has_readings,
         "version": version,
@@ -412,6 +480,10 @@ def work_page(request, user, groups, scope, work_id, failed=None, *, file_failed
         "readings": _work_readings(user, version),
         "history": history,
         "performer": history[0]["performer"],
+        "contracts": contract_rows,
+        "can_record_contract_link": RECORD in groups,
+        "available_contracts": available_contracts,
+        "contract_operation_id": admin_pages.new_operation_id(),
         "may_see_costs": COSTS in groups,
         "costs": history[0]["costs"],
         "rules": version_names(organization_id, commands.rules_of(version)),
@@ -500,6 +572,7 @@ def _files(request, user, groups, scope, *, open_record, **owner):
 
 def _change_work(request, user, scope, work_id, action):
     problem_id = request.POST.get("problem", "")
+    contract_id = request.POST.get("contract", "")
     if action == "void":
         command = commands.void_work
         values = {
@@ -514,6 +587,17 @@ def _change_work(request, user, scope, work_id, action):
             commands.canonical_id(problem_id)
         except ValueError:
             return None, forms.refusal(commands.WorkRefused("PROBLEM_NOT_FOUND", "problem"))
+    elif action in ("link-contract", "unlink-contract"):
+        command = (
+            contract_links.link_contract
+            if action == "link-contract"
+            else contract_links.unlink_contract
+        )
+        values = {"scope": scope, "contract_id": contract_id}
+        try:
+            commands.canonical_id(contract_id)
+        except ValueError:
+            return None, forms.refusal(contracts.ContractRefused("CONTRACT_NOT_FOUND", "contract"))
     else:
         return None, forms.refusal(commands.WorkRefused("INVALID_REQUEST"))
     return _save(request, user, command, refused=forms.refusal, work_id=work_id, **values)
