@@ -6,7 +6,6 @@ from uuid import uuid4
 from django.test import override_settings
 from django.urls import reverse
 
-from cya.equipment_maintenance.registry import PAGES
 from cya.maintenance import assets, work
 from cya.maintenance.models import (
     MaintenanceFile,
@@ -312,10 +311,8 @@ class ModuleBoundaryTests(AssetPageCase):
         for page, record in records.items():
             with self.subTest(page=page):
                 self.assertEqual(self.client.get(self.url(page, record)).status_code, 404)
-        plain = [name for name in PAGES if name.endswith(("-work-list", "-setup", "maintenance"))]
-        self.assertEqual(len(plain), 3)
-        for name in plain:
-            self.assertEqual(self.client.get(reverse(name)).status_code, 404)
+        for url in (HOME, self.url("work-list"), self.url("setup")):
+            self.assertEqual(self.client.get(url).status_code, 404)
 
     def test_a_reader_reads_and_changes_nothing(self):
         """MAZ-4: the Supervisor starts with view only."""
