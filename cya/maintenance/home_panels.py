@@ -71,9 +71,9 @@ def _attention(user, now, scope: SubjectScope):
         "key": key,
         "title": title,
         "url_name": url_name,
-        "rows": rows,
+        "rows": tuple(rows),
         "total": len(due),
-        "contract_rows": contract_rows,
+        "contract_rows": tuple(contract_rows),
         "contract_total": len(contracts),
         "contracts_url_name": (
             "vehicle-maintenance-contracts" if is_vehicle else "equipment-maintenance-contracts"

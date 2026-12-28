@@ -687,15 +687,15 @@ def _change_refusal(refused):
         },
         "VENDOR_NOT_FOUND": {"vendor": "Choose a service vendor from this agency."},
         "VENDOR_INACTIVE": {"vendor": "Choose an active service vendor."},
-        "NO_CHANGE": {"form": "Nothing changed. Review the form and try again."},
     }
     fields = messages.get(refused.reason_code, {})
     fallback = {
         "INVALID_CONTRACT": "Check the contract form and try again.",
         "STALE_CONTRACT": "Someone changed this contract. Reload it before trying again.",
         "CONTRACT_ENDED": "This contract has ended and cannot be changed.",
+        "NO_CHANGE": "Nothing changed. Review the form and try again.",
     }.get(refused.reason_code, "Check the form and try again.")
-    message = fields.get(refused.field) or fields.get("form") or fallback
+    message = fields.get(refused.field) or fallback
     status = (
         409 if refused.reason_code in {"STALE_CONTRACT", "TERMS_OVERLAP", "CONTRACT_ENDED"} else 400
     )

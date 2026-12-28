@@ -87,7 +87,7 @@ class ContractReportProjectionTests(SimpleTestCase):
     def test_work_form_contract_context_is_module_and_date_scoped(self):
         user = SimpleNamespace(organization=SimpleNamespace(station_zone="UTC"))
         view = SimpleNamespace(
-            id="visible-contract",
+            id="6f1f0a52-6a0c-4a53-9a55-3f0c8f0f0a02",
             name="Visible warranty",
             kind="WARRANTY",
             number="W-1",
@@ -283,7 +283,7 @@ class ContractReportProjectionTests(SimpleTestCase):
         current = SimpleNamespace(name="Current asset", removed_on=None)
         removed = SimpleNamespace(name="Removed asset", removed_on=date(2026, 2, 1))
         view = SimpleNamespace(
-            id="contract-id",
+            id="6f1f0a52-6a0c-4a53-9a55-3f0c8f0f0a01",
             kind="SERVICE",
             name="Synthetic contract",
             vendor_name="Synthetic provider",
@@ -329,7 +329,7 @@ class ContractReportProjectionTests(SimpleTestCase):
 
     def test_contract_attention_is_visible_to_contracts_users_without_view(self):
         contract = SimpleNamespace(
-            id="contract-id",
+            id="6f1f0a52-6a0c-4a53-9a55-3f0c8f0f0a01",
             name="Synthetic warranty",
             vendor_name="Synthetic provider",
             state=SimpleNamespace(name="expiring", until=date(2026, 12, 31)),
@@ -400,7 +400,7 @@ class ContractReportProjectionTests(SimpleTestCase):
     def test_contract_file_page_hides_invoice_mark_when_content_is_withheld(self):
         request = SimpleNamespace(method="GET", POST={}, cya_view_as_context=None)
         user = SimpleNamespace()
-        view = SimpleNamespace(id="contract-id")
+        view = SimpleNamespace(id="6f1f0a52-6a0c-4a53-9a55-3f0c8f0f0a01")
         row = SimpleNamespace(
             id="file-id",
             kind="PDF",
@@ -431,7 +431,7 @@ class ContractReportProjectionTests(SimpleTestCase):
     def test_contract_file_page_shows_invoice_mark_when_content_is_visible(self):
         request = SimpleNamespace(method="GET", POST={}, cya_view_as_context=None)
         user = SimpleNamespace()
-        view = SimpleNamespace(id="contract-id")
+        view = SimpleNamespace(id="6f1f0a52-6a0c-4a53-9a55-3f0c8f0f0a01")
         row = SimpleNamespace(
             id="file-id",
             kind="PDF",
