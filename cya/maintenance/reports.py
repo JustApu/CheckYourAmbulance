@@ -18,8 +18,8 @@ from django.db.models import Exists, OuterRef
 
 from cya.authorization.backend import canonical_id
 from cya.core.csv_safety import neutralize
-from cya.maintenance import assets, costs as work_costs
-from cya.maintenance import rule_forms, work_forms
+from cya.maintenance import assets, rule_forms, work_forms
+from cya.maintenance import costs as work_costs
 from cya.maintenance.access import has_group
 from cya.maintenance.costs import GROUP as COSTS_GROUP
 from cya.maintenance.due_list import current_versions, due_items, rule_items

@@ -25,6 +25,7 @@ from cya.core.audit_commands import (
 )
 from cya.maintenance import reports, work_forms
 from cya.maintenance import rules as rule_commands
+from cya.maintenance.assets import asset_contexts
 from cya.maintenance.models import MaintenanceWorkVersion
 from cya.maintenance.rule_pages import MODULE_LABELS, _open, _page
 from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE, scope_for_module
@@ -99,6 +100,12 @@ def _context(user, scope, kind, values, *, result=None, error="", invalid_fields
         {"id": vendor_id, "name": name, "selected": vendor_id == values.get("vendor")}
         for vendor_id, name in sorted(vendor_map.items(), key=lambda item: item[1].casefold())
     ]
+    place_choices = []
+    if "place" in reports.filter_names(scope, kind):
+        # The due list's menu: a place the user may not see is named as in the asset pages.
+        found = asset_contexts(user, [row["id"] for row in subject_choices])
+        names = {record.place_label for record in found.values()} | {values.get("place", "")}
+        place_choices = sorted(names - {""}, key=str.casefold)
     display_rows = []
     if result is not None:
         for row in result.rows:
@@ -137,11 +144,11 @@ def _context(user, scope, kind, values, *, result=None, error="", invalid_fields
         "filters": _filter_rows(kind, values, scope),
         "subject_filter": scope.kind,
         "subject_label": subject_label,
-        "date_filter_keys": DATE_FILTERS,
         "subject_plural": "vehicles" if scope == VEHICLE_SCOPE else "assets",
         "subject_choices": subject_choices,
         "vehicle_choices": subject_choices if scope == VEHICLE_SCOPE else (),
         "vendor_choices": vendor_choices,
+        "place_choices": place_choices,
         "result": result,
         "display_rows": display_rows,
         "summaries": summaries,

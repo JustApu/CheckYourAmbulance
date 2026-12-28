@@ -83,7 +83,8 @@ class EquipmentReportPageTests(WorkPageCase):
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Equipment maintenance reports")
         self.assertContains(page, "Assets with their places")
-        self.assertContains(page, 'name="place"')
+        # The places are chosen from a menu, as in the due list.
+        self.assertContains(page, '<option value="Not recorded">Not recorded</option>', html=True)
         self.assertContains(page, "Synthetic report asset")
         self.assertContains(page, "Not recorded")
 
