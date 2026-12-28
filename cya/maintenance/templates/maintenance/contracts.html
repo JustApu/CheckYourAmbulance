@@ -1,0 +1,28 @@
+{% extends "shell/base.html" %}
+{% block main_class %} class="main-wide"{% endblock %}
+{% block content %}
+<p>Contracts are managed here, separately from day-to-day maintenance work. This list shows only contracts you may see in this module.</p>
+<p><a class="button primary" href="{{ new_contract_url }}">Add a contract</a></p>
+<form method="get" action="{{ contracts_url }}" class="admin-form stock-filters" role="search" aria-label="Filter contracts">
+  <p><label for="contract-search">Search visible contract details</label><br><input id="contract-search" type="search" name="search" value="{{ search }}" maxlength="100"></p>
+  <p><label for="contract-state">State</label><br><select id="contract-state" name="state"><option value="">Any current state</option>{% for key, label in states %}<option value="{{ key }}"{% if state == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+  <p><label for="contract-subject">{{ subject_label }}</label><br><select id="contract-subject" name="subject"><option value="">All {{ subject_plural }}</option>{% for row in subjects %}<option value="{{ row.id }}"{% if subject_id == row.id %} selected{% endif %}>{{ row.name }}</option>{% endfor %}</select></p>
+  <p><label for="contract-vendor">Service vendor</label><br><select id="contract-vendor" name="vendor"><option value="">All service vendors</option>{% for row in vendors %}<option value="{{ row.id }}"{% if vendor_id == row.id %} selected{% endif %}>{{ row.name }}</option>{% endfor %}</select></p>
+  <p><label><input type="checkbox" name="ended" value="1"{% if ended %} checked{% endif %}> Include ended contracts</label></p>
+  <p><button class="button primary" type="submit">Filter contracts</button></p>
+</form>
+{% if rows %}
+<p role="status">{{ rows|length }} visible contract{{ rows|length|pluralize }}.</p>
+<ul class="home-list" aria-label="Visible contracts">
+{% for row in rows %}
+  <li>
+    <a href="{{ row.url }}"><strong>{{ row.name }}</strong></a>
+    <span class="pill">{{ row.state }}</span>
+    <br>{{ row.kind }}{% if row.vendor %} · {{ row.vendor }}{% endif %}{% if row.number %} · {{ row.number }}{% endif %}
+    {% if row.subjects %}<br>{{ subject_label }}{% if row.subjects|length != 1 %}s{% endif %}: {% for subject in row.subjects %}{% if not forloop.first %}, {% endif %}{{ subject.name }}{% endfor %}{% endif %}
+    {% if row.withheld %}<p>Also covers others. Some details are not shown.</p>{% endif %}
+  </li>
+{% endfor %}
+</ul>
+{% else %}<p>No visible contracts match these filters.</p>{% endif %}
+{% endblock %}

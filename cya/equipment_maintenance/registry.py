@@ -6,11 +6,14 @@ registers nothing.
 """
 
 # A file's content is never served while viewing as someone else (PHO-6).
-FILE = frozenset({"equipment-maintenance-file"})
+FILE = frozenset({"equipment-maintenance-file", "equipment-maintenance-contract-file"})
 # Forms with no page of their own.
 POSTED = frozenset(
     {
         "equipment-maintenance-draft-files",
+        "equipment-maintenance-contract-change",
+        "equipment-maintenance-contract-file-add",
+        "equipment-maintenance-contract-file-change",
         "equipment-maintenance-file-change",
         "equipment-maintenance-work-files",
     }
@@ -23,6 +26,10 @@ PAGES = frozenset(
         "equipment-maintenance",
         "equipment-maintenance-apply",
         "equipment-maintenance-asset",
+        "equipment-maintenance-contract-history",
+        "equipment-maintenance-contract-new",
+        "equipment-maintenance-contract",
+        "equipment-maintenance-contracts",
         "equipment-maintenance-draft",
         "equipment-maintenance-report-export",
         "equipment-maintenance-reports",
@@ -46,7 +53,9 @@ URL_NAMES = ROUTES
 _READ_ONLY_PAGES = PAGES - {"equipment-maintenance-report-export"}
 VIEW_AS_READABLE = _READ_ONLY_PAGES
 READABLE_WHILE_OFFBOARDING = _READ_ONLY_PAGES | FILE
-NOTIFICATION_EVENTS = frozenset({"maintenance.equipment_rule_due"})
+NOTIFICATION_EVENTS = frozenset(
+    {"maintenance.equipment_rule_due", "maintenance.equipment_contract_expiry"}
+)
 NOTIFICATION_VISIBILITY = {
     "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible"
 }
