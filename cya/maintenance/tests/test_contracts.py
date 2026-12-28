@@ -529,6 +529,7 @@ class ChangeTests(ContractCase):
             with self.subTest(code=code, changed=changed):
                 values = {"text": good, "terms": (YEAR,), "cover": cover, **changed}
                 self.refused(code, contracts.create_contract, **base, **values)
+        self.assertFalse(MaintenanceContract.objects.exists())
         contract_id = self.create()
         for change in (
             CoverChange("vehicle", ("not-an-id",)),
@@ -542,7 +543,6 @@ class ChangeTests(ContractCase):
                     cover=(change,),
                     **base,
                 )
-        self.assertFalse(MaintenanceContract.objects.exists())
 
     def test_another_agencys_contract_is_not_found(self):
         contract_id = self.create()
