@@ -165,7 +165,8 @@ def lock_deficiencies(organization_id, deficiency_ids):
 
     A deficiency of another organization looks the same as one that does not exist (404). A
     deficiency without its lock row or projection is a configuration failure, never created
-    lazily.
+    lazily. Current Vehicle checks callers reach this through vehicle-scoped parent lookups; the
+    default projection manager is retained here until a subject-aware command passes asset policy.
     """
     ids = sorted(set(deficiency_ids))
     locked = {
@@ -923,7 +924,8 @@ def suggest_related(organization_id, vehicle_id, item_id=None):
     """Possible matches for a new deficiency: read-only, the crew member decides (DEF-1).
 
     Active deficiencies of the vehicle, newest first, narrowed to those whose scope covers the
-    item when one is named. Nothing here links, attaches or selects anything.
+    item when one is named. The explicit vehicle id is the subject boundary. Nothing here links,
+    attaches or selects anything.
     """
     rows = DeficiencyProjection.objects.filter(
         organization_id=organization_id,

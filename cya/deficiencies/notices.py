@@ -38,7 +38,11 @@ def deficiency_link(deficiency_id):
 
 
 def people(organization_id, deficiency_id):
-    """(assignee id or None, reporter id, vehicle id) as stored now, under the deficiency lock."""
+    """Vehicle notification recipients and vehicle id, under the deficiency lock.
+
+    This is the existing Vehicle checks notification path. The default managers keep it vehicle-
+    only; asset notifications must be dispatched by their owning module.
+    """
     deficiency = Deficiency.objects.only("reporter_id", "vehicle_id").get(
         organization_id=organization_id, pk=deficiency_id
     )

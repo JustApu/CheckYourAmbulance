@@ -760,7 +760,7 @@ def _remove_expired_one(organization_id, stored_file_id, *, now=None):
     if photo is None:
         return "skipped"
     projection = (
-        DeficiencyProjection.objects.filter(
+        DeficiencyProjection.all_subjects.filter(
             organization_id=organization_id,
             deficiency_id=photo.deficiency_id,
             status__in=(CLOSED_VERIFIED, CLOSED_ADMINISTRATOR, CLOSED_UNVERIFIABLE),
@@ -802,7 +802,7 @@ def remove_expired_server_copies(organization_id, *, now=None, limit=RETENTION_P
     if not 1 <= limit <= 1000:
         raise ValueError("photo retention page limit must be from 1 through 1000")
     now = now or timezone.now()
-    closed = DeficiencyProjection.objects.filter(
+    closed = DeficiencyProjection.all_subjects.filter(
         organization_id=organization_id,
         status__in=(CLOSED_VERIFIED, CLOSED_ADMINISTRATOR, CLOSED_UNVERIFIABLE),
         last_applied_event__recorded_at__lte=now - SERVER_RETENTION,
@@ -1221,7 +1221,7 @@ def _restore_one(organization_id, stored_file_id):
     )
     if photo is None:
         return "skipped"
-    projection = DeficiencyProjection.objects.filter(
+    projection = DeficiencyProjection.all_subjects.filter(
         organization_id=organization_id,
         deficiency_id=photo.deficiency_id,
         status__in=ACTIVE_STATUSES,
@@ -1334,7 +1334,7 @@ def restore_open_server_copies(organization_id, *, limit=RESTORE_PAGE):
     """Restore a rotating bounded page of archived files for active deficiencies."""
     if not 1 <= limit <= 1000:
         raise ValueError("photo restore page limit must be from 1 through 1000")
-    active = DeficiencyProjection.objects.filter(
+    active = DeficiencyProjection.all_subjects.filter(
         organization_id=organization_id,
         status__in=ACTIVE_STATUSES,
     ).values("deficiency_id")

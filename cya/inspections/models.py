@@ -4,7 +4,11 @@ from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
 from cya.checklists.models import organization_fk
-from cya.vehicle_checks.subjects import SessionProjectionVehicleOnlyManager, VehicleOnlyManager
+from cya.vehicle_checks.subjects import (
+    AllSubjectsManager,
+    SessionProjectionVehicleOnlyManager,
+    VehicleOnlyManager,
+)
 
 STATES = ("OPEN", "INCOMPLETE", "CLOSED")
 EVENT_TYPES = (
@@ -55,7 +59,7 @@ class InspectionSession(Evidence):
     resume_limit_hours = models.PositiveSmallIntegerField()
 
     objects = VehicleOnlyManager()
-    all_subjects = models.Manager()
+    all_subjects = AllSubjectsManager()
 
     class Meta:
         db_table = "inspection_session"
@@ -183,7 +187,7 @@ class SessionProjection(models.Model):
     ends_at = models.DateTimeField()
 
     objects = SessionProjectionVehicleOnlyManager()
-    all_subjects = models.Manager()
+    all_subjects = AllSubjectsManager()
 
     class Meta:
         db_table = "session_projection"

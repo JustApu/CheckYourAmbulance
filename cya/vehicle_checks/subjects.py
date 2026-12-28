@@ -57,6 +57,10 @@ class VehicleOnlyManager(models.Manager):
         return super().get_queryset().filter(**{f"{self.vehicle_path}__isnull": False})
 
 
+class AllSubjectsManager(models.Manager):
+    """Explicit query path for commands that already authorized a trusted subject."""
+
+
 class SessionProjectionVehicleOnlyManager(VehicleOnlyManager):
     vehicle_path = "session__vehicle_id"
 

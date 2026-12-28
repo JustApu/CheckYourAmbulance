@@ -22,7 +22,7 @@ from cya.checklists.models import (
     organization_fk,
 )
 from cya.operations.models import MAX_TEXT, Evidence
-from cya.vehicle_checks.subjects import VehicleOnlyManager
+from cya.vehicle_checks.subjects import AllSubjectsManager, VehicleOnlyManager
 
 OUTCOMES = ("PASSED", "FAILED", "UNABLE_TO_INSPECT", "NOT_APPLICABLE")
 PURPOSES = ("ROUTINE", "VERIFICATION")
@@ -125,7 +125,7 @@ class CheckRecord(Evidence):
     performed_at = models.DateTimeField(null=True)
 
     objects = VehicleOnlyManager()
-    all_subjects = models.Manager()
+    all_subjects = AllSubjectsManager()
 
     class Meta:
         db_table = "check_record"

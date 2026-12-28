@@ -109,8 +109,24 @@ class CheckSubjectTests(SimpleTestCase):
                     "lock by projection id without re-locking deficiency through a join",
                 ),
                 (
+                    "DeficiencyProjection.filter",
+                    "organization-wide retention job must include photos for every check subject",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "organization-wide retention job must include photos for every check subject",
+                ),
+                (
                     "DeficiencyProjection.select_for_update",
                     "lock by projection id without re-locking deficiency through a join",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "organization-wide restore job must include photos for every check subject",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "organization-wide restore job must include photos for every check subject",
                 ),
             ),
             "cya/deficiencies/service.py": (
