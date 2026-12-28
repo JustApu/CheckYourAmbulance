@@ -10,6 +10,10 @@ FILE = frozenset({"equipment-maintenance-file", "equipment-maintenance-contract-
 # Forms with no page of their own.
 POSTED = frozenset(
     {
+        "equipment-checklist-draft-discard",
+        "equipment-checklist-draft-publish",
+        "equipment-checklist-draft-save",
+        "equipment-checklist-end",
         "equipment-maintenance-draft-files",
         "equipment-maintenance-contract-change",
         "equipment-maintenance-contract-file-add",
@@ -23,6 +27,7 @@ PAGES = frozenset(
         "equipment-asset",
         "equipment-asset-new",
         "equipment-assets",
+        "equipment-checklist",
         "equipment-maintenance",
         "equipment-maintenance-apply",
         "equipment-maintenance-asset",
@@ -62,6 +67,39 @@ NOTIFICATION_VISIBILITY = {
 NOTIFICATION_VISIBILITY_BATCH = {
     "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible_many"
 }
+SCHEMA_LINKS = (
+    {
+        "from": "full",
+        "target": "cya_equipment_maintenance",
+        "spec": "SPEC §11.12 asset-owned checklists",
+    },
+)
+# Checklist identities and immutable history are retained. Drafts and the open pointer are the
+# only mutable records in this slice.
+APPEND_ONLY_TABLES = frozenset(
+    {
+        "equipment_checklist",
+        "equipment_checklist_end",
+        "equipment_checklist_item",
+        "equipment_checklist_version_publication",
+    }
+)
+MUTABLE_TABLES = frozenset({"equipment_checklist_draft", "equipment_checklist_open"})
+VERSIONED_TABLES = frozenset(
+    {"equipment_checklist_version", "equipment_checklist_version_item"}
+)
+# Test transactions commit these records before the agency fixture is flushed. Empty child rows
+# first so retained-history triggers and their tenant-pinned keys do not block cleanup.
+TEST_TRUNCATE_TABLES = (
+    "equipment_checklist_version_item",
+    "equipment_checklist_version_publication",
+    "equipment_checklist_version",
+    "equipment_checklist_draft",
+    "equipment_checklist_end",
+    "equipment_checklist_open",
+    "equipment_checklist_item",
+    "equipment_checklist",
+)
 HOME_PANELS = {"equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention"}
 ACTIONS = frozenset({"configure_equipment_maintenance_expiry_warnings"})
 APPS = frozenset({"cya.equipment_maintenance"})
