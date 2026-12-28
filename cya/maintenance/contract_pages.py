@@ -74,9 +74,7 @@ def _renewal_values(request, failed_action, renewal_start):
 def _contract_row(view, scope):
     section = view.sections.get(scope.kind)
     subjects = tuple(
-        subject
-        for subject in (section.subjects if section else ())
-        if subject.removed_on is None
+        subject for subject in (section.subjects if section else ()) if subject.removed_on is None
     )
     return {
         "id": view.id,
@@ -348,9 +346,7 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
         one_scope = SCOPES[kind]
         if kind not in view.can or not module_is_subscribed(one_scope.module):
             continue
-        current_ids = {
-            subject.id for subject in section.subjects if subject.removed_on is None
-        }
+        current_ids = {subject.id for subject in section.subjects if subject.removed_on is None}
         subject_rows = {
             str(row.pk): row
             for row in one_scope.subjects(str(user.organization_id), active_only=True)
@@ -364,7 +360,7 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
         )
         posted_for_section = failed_coverage_kind == kind
         posted_subjects = set(request.POST.getlist("subjects")) if posted_for_section else set()
-        field_error = getattr(failed[2], "field", None) if posted_for_section else None
+        wrong = field_error if posted_for_section else None
         coverage_editors.append(
             {
                 "kind": kind,
@@ -386,9 +382,7 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
                     )
                 ],
                 "coverage": (
-                    request.POST.get("coverage", "")
-                    if posted_for_section
-                    else section.coverage
+                    request.POST.get("coverage", "") if posted_for_section else section.coverage
                 ),
                 "revision": (
                     request.POST.get("text_revision", "")
@@ -401,15 +395,12 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
                     else sorted(current_ids)
                 ),
                 "operation_id": django_admin_pages.new_operation_id(),
-                "field_error": field_error,
+                "field_error": wrong,
                 "error": bool(
-                    posted_for_section
-                    and field_error in {None, "subjects", kind, f"{kind}_coverage"}
+                    posted_for_section and wrong in {None, "subjects", kind, f"{kind}_coverage"}
                 ),
-                "subject_error": posted_for_section
-                and field_error in {None, "subjects", kind},
-                "coverage_error": posted_for_section
-                and field_error in {None, f"{kind}_coverage"},
+                "subject_error": posted_for_section and wrong in {None, "subjects", kind},
+                "coverage_error": posted_for_section and wrong in {None, f"{kind}_coverage"},
             }
         )
     vendor_rows = service_vendors(str(user.organization_id))
@@ -510,6 +501,7 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
             "historical": at is not None,
             "at": at,
             "coverage_editors": coverage_editors,
+            "failed_coverage_kind": failed_coverage_kind,
             "form_revision": form_revision,
             "vendors": vendor_rows,
             "renewal_start": renewal_start,
