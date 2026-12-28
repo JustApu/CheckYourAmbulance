@@ -181,7 +181,10 @@ def _candidates(user, zone, values, chosen):
     sessions = batches = None
     if status != "paper":
         sessions = InspectionSession.objects.filter(
-            organization_id=org, opened_at__gte=start, opened_at__lt=end
+            organization_id=org,
+            vehicle_id__isnull=False,
+            opened_at__gte=start,
+            opened_at__lt=end,
         )
         if values["who"] == "mine":
             sessions = sessions.filter(
@@ -221,7 +224,9 @@ def _candidates(user, zone, values, chosen):
         )
         rows += [
             ("session", s.opened_at, str(s.pk), s)
-            for s in InspectionSession.objects.filter(organization_id=org, pk__in=wanted)
+            for s in InspectionSession.objects.filter(
+                organization_id=org, vehicle_id__isnull=False, pk__in=wanted
+            )
             .select_related("vehicle", "checklist_version__template")
             .annotate(
                 last_check_at=Subquery(last_check.values("recorded_at")[:1]),

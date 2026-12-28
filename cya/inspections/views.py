@@ -591,7 +591,11 @@ def session(request, session_id):
         raise Http404 from None
     found = (
         InspectionSession.objects.select_related("vehicle", "checklist_version")
-        .filter(organization_id=user.organization_id, pk=session_id)
+        .filter(
+            organization_id=user.organization_id,
+            pk=session_id,
+            vehicle_id__isnull=False,
+        )
         .first()
     )
     if found is None or not SessionParticipant.objects.filter(session=found, user=user).exists():

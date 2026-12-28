@@ -33,6 +33,7 @@ def equipment_check_subject(asset_id):
 
     return CheckSubject.asset(asset_id)
 
+
 # Re-exported for the shared stored-file code (issue #737), which reaches Ambulance checks only here.
 if INSTALLED:
     from cya.deficiencies.models import (

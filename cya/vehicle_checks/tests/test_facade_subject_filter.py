@@ -14,9 +14,7 @@ class VehicleProblemSubjectFilterTests(SimpleTestCase):
         rows.select_related.return_value.order_by.return_value = []
         objects.filter.return_value = rows
 
-        self.assertEqual(
-            facade.vehicle_problems("agency-id", problem_ids=["problem-id"]), []
-        )
+        self.assertEqual(facade.vehicle_problems("agency-id", problem_ids=["problem-id"]), [])
 
         objects.filter.assert_called_once_with(
             organization_id="agency-id", deficiency__vehicle_id__isnull=False

@@ -1,10 +1,11 @@
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.http import Http404
 from django.test import SimpleTestCase
 
-from cya.inspections import workflow_views
+from cya.inspections import search_views, views, workflow_views
 
 
 def undecorated(view):
@@ -14,6 +15,48 @@ def undecorated(view):
 
 
 class VehicleSubjectFilterTests(SimpleTestCase):
+    @patch("cya.inspections.search_views._start_of", return_value="bound")
+    @patch("cya.inspections.models.InspectionSession.objects")
+    def test_session_search_only_keys_vehicle_sessions(self, sessions, _start_of):
+        keys = MagicMock()
+        keys.order_by.return_value.__getitem__.return_value = []
+        sessions.filter.return_value.order_by.return_value.values_list.return_value = keys
+        user = SimpleNamespace(organization_id="agency-id")
+        values = {"status": "completed", "who": ""}
+        chosen = {
+            "first": date(2026, 6, 10),
+            "last": date(2026, 6, 11),
+            "vehicle": None,
+            "checklist": None,
+        }
+
+        rows, bounded = search_views._candidates(user, "UTC", values, chosen)
+
+        self.assertEqual(rows, [])
+        self.assertFalse(bounded)
+        sessions.filter.assert_called_once_with(
+            organization_id="agency-id",
+            vehicle_id__isnull=False,
+            opened_at__gte="bound",
+            opened_at__lt="bound",
+        )
+
+    @patch("cya.inspections.models.InspectionSession.objects")
+    @patch("cya.inspections.views._authorized", return_value=(SimpleNamespace(), None))
+    def test_session_page_only_resolves_vehicle_sessions(self, _authorized, sessions):
+        sessions.select_related.return_value.filter.return_value.first.return_value = None
+        request = SimpleNamespace()
+        user = SimpleNamespace(organization_id="agency-id")
+        session_id = "07a1fcad-2710-4dc2-9a2a-45a3579e8301"
+        _authorized.return_value = (user, None)
+
+        with self.assertRaises(Http404):
+            undecorated(views.session)(request, session_id)
+
+        sessions.select_related.return_value.filter.assert_called_once_with(
+            organization_id="agency-id", pk=session_id, vehicle_id__isnull=False
+        )
+
     @patch("cya.inspections.workflow_views.reverse", return_value="/problems")
     @patch("cya.inspections.workflow_views.render", return_value="response")
     @patch("cya.inspections.workflow_views._paginated_page")
