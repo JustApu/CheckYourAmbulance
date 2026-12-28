@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "AC-71",
+  "criterion": "AC-71",
+  "requirements": [
+    "PRN-5",
+    "VEH-1",
+    "VEH-2",
+    "IMP-6",
+    "IMP-7",
+    "CFG-1",
+    "CFG-4",
+    "ODO-1",
+    "ODO-3",
+    "ODO-7",
+    "MOV-4",
+    "MNT-9",
+    "MRL-2",
+    "EQA-1",
+    "EQA-2",
+    "EQA-8"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "one agency with Vehicle checks and both maintenance modules, with Ambulance 2 and Pumper 3, each with a 17-character VIN and its own compartments, checklist and kits",
+    "a Measurement item with the unit hours on Pumper 3's checklist, named Pump hours",
+    "a vehicle recorded earlier without a VIN",
+    "a boat with a 12-character hull identification number and a trailer that has a VIN and no odometer",
+    "an agency with only Vehicle maintenance, one with only Equipment maintenance, and one with Inventory and Vehicle checks"
+  ],
+  "when": [
+    "each vehicle is inspected, given an operational status and given a maintenance reading",
+    "Pump hours are recorded as 412.5 and later as 400.0",
+    "a Failed check of critical severity and, once SPEC section 12 is built, an overdue regulatory item are recorded for each vehicle",
+    "a vehicle is added, duplicated and imported with no VIN, with an 11-character VIN and with the boat's 12-character number",
+    "the vehicle without a VIN is inspected and maintained, exported, given its VIN by an Administrator, exported again and given another VIN",
+    "the boat and the trailer are added as assets",
+    "each single-module agency adds Pumper 3 and uses it",
+    "stock is withdrawn to Pumper 3"
+  ],
+  "then": [
+    "a change to one vehicle changes nothing on the other, and each routine inspection has one odometer obligation",
+    "neither value needs confirmation, joins the meter readings or changes a maintenance rule's due state",
+    "neither vehicle's operational status changes",
+    "each is refused, nothing is saved, and the message asks for the full 17-character VIN and does not mention equipment",
+    "it is inspected and maintained as before; the first export and the second VIN are refused, and the export after the first VIN succeeds",
+    "their serial numbers hold the hull identification number and the trailer's VIN, and no checklist or inspection is offered",
+    "Vehicle maintenance records readings and work, and Equipment maintenance uses it as a place, with no checklist, inspection or operational status shown",
+    "Pumper 3 is chosen from the agency's vehicles"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 21.0.0 (issue #824). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}
