@@ -3,14 +3,15 @@
 {% block content %}
 <p>Reports are filtered views of maintenance records. Costs appear only to users with costs access.</p>
 {% if kinds %}
-<form method="get" action="{{ reports_url }}" class="admin-form stock-filters" role="search" aria-label="Filter {{ subject_label|lower }} maintenance reports">
+<form method="get" action="{{ reports_url }}" class="admin-form stock-filters" role="search" aria-label="Filter {{ title|lower }}">
   <p><label for="report-kind">Report</label><select id="report-kind" name="report">{% for key, label in kinds %}<option value="{{ key }}"{% if key == kind %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
   {% for filter in filters %}
   <p><label for="filter-{{ filter.key }}">{{ filter.label }}</label>
     {% if filter.key == subject_filter %}<select id="filter-{{ subject_filter }}" name="{{ subject_filter }}"><option value="">All {{ subject_plural }}</option>{% for row in subject_choices %}<option value="{{ row.id }}"{% if row.selected %} selected{% endif %}>{{ row.name }}</option>{% endfor %}</select>
     {% elif filter.key == "vendor" %}<select id="filter-vendor" name="vendor"><option value="">All service vendors</option>{% for row in vendor_choices %}<option value="{{ row.id }}"{% if row.selected %} selected{% endif %}>{{ row.name }}</option>{% endfor %}</select>
     {% elif filter.key == "state" %}<select id="filter-state" name="state"><option value="">Any state</option><option value="overdue"{% if filter.value == "overdue" %} selected{% endif %}>Overdue</option><option value="due_soon"{% if filter.value == "due_soon" %} selected{% endif %}>Due soon</option><option value="unknown"{% if filter.value == "unknown" %} selected{% endif %}>Unknown</option><option value="not_due"{% if filter.value == "not_due" %} selected{% endif %}>Not due</option>{% if kind == "rules" %}<option value="ended"{% if filter.value == "ended" %} selected{% endif %}>Ended</option>{% endif %}</select>
-    {% else %}<input id="filter-{{ filter.key }}" name="{{ filter.key }}" type="date" value="{{ filter.value }}"{% if filter.key in invalid_fields %} aria-invalid="true" aria-describedby="report-date-range-error"{% endif %}>{% endif %}
+    {% elif filter.key in date_filter_keys %}<input id="filter-{{ filter.key }}" name="{{ filter.key }}" type="date" value="{{ filter.value }}"{% if filter.key in invalid_fields %} aria-invalid="true" aria-describedby="report-date-range-error"{% endif %}>
+    {% else %}<input id="filter-{{ filter.key }}" name="{{ filter.key }}" type="text" value="{{ filter.value }}" maxlength="200">{% endif %}
   </p>
   {% endfor %}
   {% if invalid_fields %}<p class="field-error banner banner-error" id="report-date-range-error" role="alert">{{ error }}</p>{% elif error %}<p class="banner banner-error" role="alert">{{ error }}</p>{% endif %}

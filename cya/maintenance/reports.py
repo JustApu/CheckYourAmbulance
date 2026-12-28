@@ -18,7 +18,7 @@ from django.db.models import Exists, OuterRef
 
 from cya.authorization.backend import canonical_id
 from cya.core.csv_safety import neutralize
-from cya.maintenance import costs as work_costs
+from cya.maintenance import assets, costs as work_costs
 from cya.maintenance import rule_forms, work_forms
 from cya.maintenance.access import has_group
 from cya.maintenance.costs import GROUP as COSTS_GROUP
@@ -33,6 +33,7 @@ MAX_SOURCE_ROWS = 20_000
 MAX_REPORT_ROWS = 5_000
 
 REPORTS = ("due", "rules", "work", "costs")
+ASSET_REPORT = "assets"
 DATE_RANGE_REVERSED = "DATE_RANGE_REVERSED"
 SUMMARY_GROUP_LABELS = {"subject": "Vehicle", "performer": "Done by", "period": "Period"}
 LABELS = {
@@ -40,6 +41,7 @@ LABELS = {
     "rules": "Rules",
     "work": "Work history",
     "costs": "Costs by subject, vendor and period",
+    "assets": "Assets with their places",
 }
 FILTERS = {
     "due": ("vehicle", "state"),
@@ -47,16 +49,28 @@ FILTERS = {
     "work": ("vehicle", "vendor", "from", "to"),
     "costs": ("vehicle", "vendor", "from", "to"),
 }
+STATUS_LABELS = {
+    "IN_SERVICE": "In service",
+    "OUT_OF_SERVICE": "Out of service",
+    "PERMANENTLY_ISSUED": "Permanently issued",
+    "RETIRED": "Retired",
+    "WRITTEN_OFF": "Written off",
+}
 
 
 def filter_names(scope, kind):
     """Filter names for one trusted subject scope, preserving the vehicle-facing API."""
     if scope not in {VEHICLE_SCOPE, ASSET_SCOPE}:
         raise TypeError("reports require a supported maintenance scope")
+    if kind == ASSET_REPORT:
+        return ("place",) if scope == ASSET_SCOPE else ()
     keys = FILTERS[kind]
     if scope == VEHICLE_SCOPE:
         return keys
-    return tuple(scope.kind if key == "vehicle" else key for key in keys)
+    scoped = tuple(scope.kind if key == "vehicle" else key for key in keys)
+    if kind == "due":
+        return (*scoped, "place")
+    return scoped
 
 
 def subject_label(scope):
@@ -74,9 +88,28 @@ def label_for(scope, kind):
 
 
 def columns_for(scope, kind):
+    if kind == ASSET_REPORT:
+        if scope != ASSET_SCOPE:
+            raise TypeError("asset reports require the equipment maintenance scope")
+        return (
+            ("asset_id", "Asset ID"),
+            ("name", "Name"),
+            ("category", "Category"),
+            ("serial_number", "Serial number"),
+            ("make", "Make"),
+            ("model", "Model"),
+            ("place", "Place"),
+            ("status", "Status"),
+        )
     label = subject_label(scope)
     field = scope.kind
-    return tuple((field, label) if key == "vehicle" else (key, heading) for key, heading in _COLUMNS[kind])
+    columns = tuple(
+        (field, label) if key == "vehicle" else (key, heading)
+        for key, heading in _COLUMNS[kind]
+    )
+    if scope == ASSET_SCOPE and kind == "due":
+        columns += (("place", "Place"),)
+    return columns
 
 
 class ReportError(ValueError):
@@ -150,7 +183,8 @@ def _filters(kind, values, scope=VEHICLE_SCOPE):
     for key, value in values.items():
         if value in (None, ""):
             continue
-        if not isinstance(value, str) or len(value) > 100:
+        max_length = 200 if key == "place" else 100
+        if not isinstance(value, str) or len(value) > max_length:
             raise ReportError("INVALID_FILTER")
         if key in {"vehicle", "asset"}:
             try:
@@ -186,7 +220,10 @@ def available_reports(user, scope):
         raise TypeError("reports require an explicit maintenance subject scope")
     if not module_is_subscribed(scope.module) or not has_group(user, scope.module, "view"):
         return ()
-    return REPORTS if has_group(user, scope.module, COSTS_GROUP) else REPORTS[:-1]
+    reports_for_scope = REPORTS if has_group(user, scope.module, COSTS_GROUP) else REPORTS[:-1]
+    if scope == ASSET_SCOPE:
+        return (*reports_for_scope, ASSET_REPORT)
+    return reports_for_scope
 
 
 def _current_work(organization_id):
@@ -211,11 +248,10 @@ def _subject_names(scope, organization_id, wanted=None):
     }
 
 
-def _due_rows(organization, scope, filters):
+def _due_rows(user, scope, filters):
+    organization = user.organization
     subject_filter = filters.get(scope.kind)
-    if subject_filter and not scope.subjects(
-        str(organization.pk), {subject_filter}, active_only=True
-    ):
+    if subject_filter and not scope.subjects(str(organization.pk), {subject_filter}):
         raise ReportError("INVALID_FILTER")
     versions = scope.only(current_versions(str(organization.pk)), path="rule__").filter(active=True)
     if subject_filter:
@@ -225,16 +261,64 @@ def _due_rows(organization, scope, filters):
     rows = due_items(organization, scope=scope, subject_id=subject_filter)
     if filters.get("state"):
         rows = [row for row in rows if row.state == filters["state"]]
-    return [
+    place_labels = {}
+    if scope == ASSET_SCOPE:
+        place_labels = assets.asset_contexts(user, {str(row.subject.pk) for row in rows})
+    output = [
         {
             scope.kind: row.subject.display_name,
             "rule": row.version.name,
             "state": _state_label(row.state),
             "due_on": _date_label(row.due_on),
             "due_basis": _due_basis(row),
+            **(
+                {"place": place_labels[str(row.subject.pk)].place_label}
+                if scope == ASSET_SCOPE and str(row.subject.pk) in place_labels
+                else {"place": "Place not visible"}
+                if scope == ASSET_SCOPE
+                else {}
+            ),
         }
         for row in rows
     ]
+    if scope == ASSET_SCOPE and filters.get("place"):
+        output = [row for row in output if row["place"] == filters["place"]]
+    return output
+
+
+def _asset_rows(user, filters):
+    rows = []
+    offset = 0
+    scanned = 0
+    while True:
+        batch = assets.asset_options(user, active_only=False, limit=500, offset=offset)
+        if not batch:
+            break
+        contexts = assets.asset_contexts(user, {asset.id for asset in batch})
+        scanned += len(batch)
+        if scanned > MAX_SOURCE_ROWS:
+            raise ReportTooLarge("Narrow the filters and try again.")
+        for asset in batch:
+            context = contexts.get(asset.id)
+            place = context.place_label if context else "Place not visible"
+            if filters.get("place") and place != filters["place"]:
+                continue
+            rows.append(
+                {
+                    "asset_id": asset.asset_tag,
+                    "name": asset.name,
+                    "category": asset.category,
+                    "serial_number": asset.serial_number,
+                    "make": asset.make,
+                    "model": asset.model_name,
+                    "place": place,
+                    "status": STATUS_LABELS.get(asset.status, asset.status),
+                }
+            )
+        if len(batch) < 500:
+            break
+        offset += len(batch)
+    return rows
 
 
 def _rule_rows(organization, scope, filters):
@@ -310,13 +394,15 @@ def _work_records(user, scope, filters, *, current_only):
 def run_report(user, scope, kind, filters=None):
     if scope not in {VEHICLE_SCOPE, ASSET_SCOPE}:
         raise TypeError("reports require a supported maintenance scope")
-    if kind not in REPORTS:
+    if kind not in {*REPORTS, ASSET_REPORT}:
         raise ReportError("UNKNOWN_REPORT")
     if kind not in available_reports(user, scope):
         raise ReportAccessDenied("REPORT_NOT_AVAILABLE")
     filters = _filters(kind, {} if filters is None else filters, scope)
-    if kind == "due":
-        rows = _due_rows(user.organization, scope, filters)
+    if kind == ASSET_REPORT:
+        rows = _asset_rows(user, filters)
+    elif kind == "due":
+        rows = _due_rows(user, scope, filters)
     elif kind == "rules":
         rows = _rule_rows(user.organization, scope, filters)
     else:

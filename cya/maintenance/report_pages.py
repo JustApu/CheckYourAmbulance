@@ -26,7 +26,7 @@ from cya.core.audit_commands import (
 from cya.maintenance import reports, work_forms
 from cya.maintenance import rules as rule_commands
 from cya.maintenance.models import MaintenanceWorkVersion
-from cya.maintenance.rule_pages import _open, _page
+from cya.maintenance.rule_pages import MODULE_LABELS, _open, _page
 from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE, scope_for_module
 from cya.maintenance.vendors import service_vendors
 from cya.routing.modules import VEHICLE_MAINTENANCE
@@ -39,6 +39,7 @@ FILTER_LABELS = {
     "vendor": "Service vendor",
     "from": "Performed on or after",
     "to": "Performed on or before",
+    "place": "Place",
 }
 REPORT_ROUTES = {
     VEHICLE_SCOPE: ("vehicle-maintenance-reports", "vehicle-maintenance-report-export"),
@@ -127,7 +128,7 @@ def _context(user, scope, kind, values, *, result=None, error="", invalid_fields
     reports_url, export_url = REPORT_ROUTES[scope]
     subject_label = reports.subject_label(scope)
     return {
-        "title": f"{subject_label} maintenance reports",
+        "title": f"{MODULE_LABELS[scope.module]} reports",
         "kinds": [
             (key, reports.label_for(scope, key)) for key in reports.available_reports(user, scope)
         ],
@@ -136,6 +137,7 @@ def _context(user, scope, kind, values, *, result=None, error="", invalid_fields
         "filters": _filter_rows(kind, values, scope),
         "subject_filter": scope.kind,
         "subject_label": subject_label,
+        "date_filter_keys": DATE_FILTERS,
         "subject_plural": "vehicles" if scope == VEHICLE_SCOPE else "assets",
         "subject_choices": subject_choices,
         "vehicle_choices": subject_choices if scope == VEHICLE_SCOPE else (),
@@ -167,7 +169,7 @@ def report_page(request, module=MODULE):
             module,
             groups,
             {
-                "title": f"{reports.subject_label(scope)} maintenance reports",
+                "title": f"{MODULE_LABELS[scope.module]} reports",
                 "kinds": (),
                 "kind": "",
                 "error": "Reports are not available.",

@@ -187,6 +187,34 @@ class EquipmentDueReportTests(WorkCase):
         with self.assertRaises(reports.ReportError):
             reports.run_report(self.admin, ASSET_SCOPE, "rules", {"vehicle": self.asset_id})
 
+    def test_assets_report_and_due_report_filter_by_visible_place(self):
+        assets.move_equipment_asset(
+            asset_id=self.asset_id,
+            revision=1,
+            place_kind="NAMED",
+            place_name="Training room",
+            **self.context(self.admin),
+        )
+        asset_report = reports.run_report(self.admin, ASSET_SCOPE, "assets")
+        due_report = reports.run_report(self.admin, ASSET_SCOPE, "due", {"place": "Training room"})
+
+        self.assertEqual(
+            [column[0] for column in asset_report.columns],
+            ["asset_id", "name", "category", "serial_number", "make", "model", "place", "status"],
+        )
+        self.assertEqual(asset_report.rows[0]["asset_id"], "SYN-REPORT-1")
+        self.assertEqual(asset_report.rows[0]["place"], "Training room")
+        self.assertEqual(asset_report.rows[0]["status"], "In service")
+        self.assertEqual(due_report.total, 1)
+        self.assertEqual(due_report.rows[0]["place"], "Training room")
+        self.assertEqual(
+            reports.run_report(self.admin, ASSET_SCOPE, "due", {"place": "Other room"}).total,
+            0,
+        )
+        self.assertNotIn(reports.ASSET_REPORT, reports.available_reports(self.admin, VEHICLE_SCOPE))
+        with self.assertRaises(reports.ReportAccessDenied):
+            reports.run_report(self.admin, VEHICLE_SCOPE, reports.ASSET_REPORT)
+
     def test_retired_assets_are_not_reported_as_due(self):
         assets.retire_equipment_asset(
             asset_id=self.asset_id,
@@ -196,6 +224,10 @@ class EquipmentDueReportTests(WorkCase):
         )
         self.assertEqual(due_items(self.org, scope=ASSET_SCOPE), [])
         self.assertEqual(reports.run_report(self.admin, ASSET_SCOPE, "due").total, 0)
+        self.assertEqual(
+            reports.run_report(self.admin, ASSET_SCOPE, "due", {"asset": self.asset_id}).total,
+            0,
+        )
 
     def test_equipment_home_panel_uses_asset_rows_and_rule_links(self):
         modules = {INVENTORY, EQUIPMENT_MAINTENANCE}
@@ -207,7 +239,7 @@ class EquipmentDueReportTests(WorkCase):
             panel = hook(self.admin, datetime(2026, 12, 15, 12, tzinfo=UTC))
         self.assertEqual(panel["key"], EQUIPMENT_MAINTENANCE)
         self.assertEqual(panel["title"], "Equipment maintenance")
-        self.assertEqual(panel["rows"][0]["asset"], "SYN-REPORT-1 — Synthetic monitor")
+        self.assertEqual(panel["rows"][0]["subject"], "SYN-REPORT-1 — Synthetic monitor")
         self.assertIn(str(self.rule_id), panel["rows"][0]["url"])
 
     def test_equipment_reports_work_without_vehicle_subscription(self):

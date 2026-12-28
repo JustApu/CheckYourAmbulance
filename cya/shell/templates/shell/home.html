@@ -26,7 +26,7 @@
   <h2 id="home-{{ attention.key }}-attention">{{ attention.title }} needs attention</h2>
   <ul class="home-list">
   {% for row in attention.rows %}
-    <li><a href="{{ row.url }}">{{ row.rule }}</a> <span class="muted">{{ row.vehicle }} · {{ row.state }}{% if row.due_on %} · due <time>{{ row.due_on }}</time>{% endif %}</span></li>
+    <li><a href="{{ row.url }}">{{ row.rule }}</a> <span class="muted">{{ row.subject }} · {{ row.state }}{% if row.due_on %} · due <time>{{ row.due_on }}</time>{% endif %}</span></li>
   {% endfor %}
   </ul>
   {% if attention.total > attention.rows|length %}<p class="muted">The first {{ attention.rows|length }} of {{ attention.total }} are shown. <a href="{% url attention.url_name %}">See all {{ attention.title }} rules</a></p>{% endif %}

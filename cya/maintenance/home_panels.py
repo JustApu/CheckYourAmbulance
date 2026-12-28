@@ -27,7 +27,6 @@ def _attention(user, now, scope: SubjectScope):
     key = VEHICLE_MAINTENANCE if is_vehicle else EQUIPMENT_MAINTENANCE
     title = "Vehicle maintenance" if is_vehicle else "Equipment maintenance"
     url_name = "vehicle-maintenance" if is_vehicle else "equipment-maintenance"
-    subject_key = "vehicle" if is_vehicle else "asset"
     if not module_is_subscribed(module) or not has_group(user, module, "view"):
         return {
             "key": key,
@@ -46,7 +45,7 @@ def _attention(user, now, scope: SubjectScope):
     rows = [
         {
             "rule": item.version.name,
-            subject_key: item.subject.display_name,
+            "subject": item.subject.display_name,
             "state": ATTENTION_STATES[item.state],
             "due_on": item.due_on.isoformat() if item.due_on else "",
             "url": reverse(

@@ -71,6 +71,32 @@ class EquipmentReportPageTests(WorkPageCase):
         self.assertIn("Synthetic equipment repair", contents)
         self.assertTrue(AuditEvent.objects.filter(action="MAINTENANCE_REPORT_EXPORT").exists())
 
+    def test_equipment_asset_and_place_report_is_available_in_page_and_export(self):
+        page = self.admin_client.get(
+            reverse("equipment-maintenance-reports"),
+            {"report": "assets", "run": "1"},
+        )
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Equipment maintenance reports")
+        self.assertContains(page, "Assets with their places")
+        self.assertContains(page, 'name="place"')
+        self.assertContains(page, "Synthetic report asset")
+        self.assertContains(page, "Not recorded")
+
+        exported = self.admin_client.get(
+            reverse("equipment-maintenance-report-export"),
+            {
+                "report": "assets",
+                "format": "csv",
+                "operation_id": str(uuid4()),
+                "place": "Not recorded",
+            },
+        )
+        self.assertEqual(exported.status_code, 200)
+        contents = exported.content.decode("utf-8")
+        self.assertIn("Asset ID,Name,Category,Serial number,Make,Model,Place,Status", contents)
+        self.assertIn("SYN-REPORT-PAGE", contents)
+
     def test_equipment_report_routes_are_unavailable_when_the_module_is_off(self):
         modules = {INVENTORY, VEHICLE_MAINTENANCE}
         with (
