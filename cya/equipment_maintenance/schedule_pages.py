@@ -153,7 +153,7 @@ def _described(row, now):
         values.update(
             repetition=repetition_text(row),
             first_date=row.first_date.isoformat(),
-            due_time=row.due_time.strftime("%H:%M"),
+            due_time=row.due_time.isoformat("minutes"),
             window=duration_text(row.window_seconds),
             grace=duration_text(row.grace_seconds),
         )
@@ -182,7 +182,7 @@ def _form_of(row):
         "weekdays": tuple(map(str, schedules.schedule_of(row).repetition.weekdays)),
         "every": "" if row.every is None else str(row.every),
         "first_date": row.first_date.isoformat(),
-        "due_time": row.due_time.strftime("%H:%M"),
+        "due_time": row.due_time.isoformat("minutes"),
         "window_amount": window[0],
         "window_unit": window[1],
         "grace_amount": grace[0],

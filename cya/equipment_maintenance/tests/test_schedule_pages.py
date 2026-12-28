@@ -2,12 +2,14 @@
 
 from datetime import time, timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.http import Http404
 from django.test import RequestFactory, SimpleTestCase
 from django.utils import timezone
 
+from cya.core.models import AuditEvent
 from cya.equipment_maintenance import asset_pages, checklist_commands, checklist_pages, schedules
 from cya.equipment_maintenance import schedule_pages as pages
 from cya.equipment_maintenance.tests.test_schedules import KINDS, ScheduleCase
@@ -103,6 +105,16 @@ class SchedulePageTests(ScheduleCase):
         for asset_id in (str(uuid4()), "monitor"):
             with self.subTest(asset_id), self.assertRaises(Http404):
                 self.page(asset_id=asset_id)
+
+    def test_without_any_group_the_page_is_refused_and_audited(self):
+        with patch("cya.maintenance.check_policy.user_groups", return_value=frozenset()):
+            self.assertEqual(self.page(self.crew).status_code, 403)
+            self.assertEqual(self.post_set(self.crew).status_code, 403)
+        denied = AuditEvent.objects.filter(organization=self.org, outcome="DENIED")
+        self.assertEqual(denied.count(), 2)
+        request = RequestFactory().get("/")
+        request.cya_user = None
+        self.assertEqual(pages.schedule(request, self.asset_id).status_code, 302)
 
     def test_someone_who_may_only_check_reads_it(self):
         self.set()
