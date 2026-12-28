@@ -45,7 +45,7 @@
     "nothing is owed for earlier times, and the local due time stays the same",
     "nothing is asked for again before the May window",
     "the second session shows 3 items as done and asks for 2; the third asks for all 5 and satisfies nothing",
-    "the added item and the new limit count from the next day's check, and the removed item is not owed from 06:30"
+    "the added item is owed from the next day, the removed item is not owed from 06:30, and the new limit applies in a session started after 06:30 and not in one already open"
   ],
   "status": "contract",
   "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). The scenario is not yet bound to application commands.",

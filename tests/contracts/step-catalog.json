@@ -2177,8 +2177,9 @@
         "local_due_time_kept",
         "early_check_counts_after_schedule_change",
         "satisfied_items_done_in_next_session",
-        "open_window_keeps_its_version",
-        "removed_item_not_owed"
+        "open_window_keeps_its_items",
+        "removed_item_not_owed",
+        "result_judged_by_session_version"
       ],
       "requirements": [
         "EQC-7",
