@@ -418,7 +418,7 @@ def _run(
                 changes = {"last_applied_event": event}
             else:
                 changes = {"status": OPEN, "deadline": deadline, "last_applied_event": event}
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(**changes)
             notices.notify_event(receipt, event)  # VERIFICATION_ADDED: current assignee (AC-17)

@@ -181,7 +181,7 @@ def suspend_checks(
                 ids=suspension_ids,
                 stamp=stamp,
             )
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(last_applied_event=event)
             publish_changed(organization_id, deficiency_id, event_id)
@@ -308,7 +308,7 @@ def end_suspension(
                 **service.stamp(receipt, current),
             )
             service.end_suspensions(receipt, current, organization_id=organization_id, event=event)
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(last_applied_event=event)
             publish_changed(organization_id, deficiency_id, event_id)

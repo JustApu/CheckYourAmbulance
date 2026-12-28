@@ -200,7 +200,7 @@ def acknowledge_escalation(
                 acknowledgement_until=until,
                 **service.stamp(receipt, current),
             )
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(last_applied_event=event)
             publish_changed(organization_id, deficiency_id, event_id)

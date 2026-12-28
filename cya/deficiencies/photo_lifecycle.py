@@ -632,7 +632,7 @@ def _record_server_copy_removed(
         if lock is None:
             raise PhotoStoreError("deficiency lock is missing")
         projection = (
-            DeficiencyProjection.objects.select_for_update()
+            DeficiencyProjection.all_subjects.select_for_update()
             .filter(
                 organization_id=organization_id,
                 deficiency_id=deficiency_id,
@@ -1085,7 +1085,7 @@ def _record_server_copy_restored(
         if lock is None:
             raise PhotoStoreError("deficiency lock is missing")
         projection = (
-            DeficiencyProjection.objects.select_for_update()
+            DeficiencyProjection.all_subjects.select_for_update()
             .filter(
                 organization_id=organization_id,
                 deficiency_id=deficiency_id,

@@ -309,8 +309,6 @@ class Deficiency(Evidence):
     vehicle = models.ForeignKey(
         "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
     )
-    objects = VehicleOnlyManager()
-    all_subjects = models.Manager()
     item = models.ForeignKey(
         "cya_checklists.Item", null=True, on_delete=models.PROTECT, related_name="+"
     )
@@ -331,6 +329,9 @@ class Deficiency(Evidence):
         related_name="+",
         db_constraint=False,
     )
+
+    objects = VehicleOnlyManager()
+    all_subjects = models.Manager()
 
     class Meta:
         db_table = "deficiency"
@@ -1450,8 +1451,6 @@ class DeficiencyProjection(models.Model):
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     deficiency = models.OneToOneField(Deficiency, on_delete=models.PROTECT, related_name="+")
-    objects = DeficiencyProjectionVehicleOnlyManager()
-    all_subjects = models.Manager()
     status = models.CharField(max_length=30)
     assignee = models.ForeignKey(
         "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
@@ -1464,6 +1463,9 @@ class DeficiencyProjection(models.Model):
     last_applied_event = models.ForeignKey(
         DeficiencyEvent, on_delete=models.PROTECT, related_name="+"
     )
+
+    objects = DeficiencyProjectionVehicleOnlyManager()
+    all_subjects = models.Manager()
 
     class Meta:
         db_table = "deficiency_projection"

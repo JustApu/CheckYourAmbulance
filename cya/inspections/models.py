@@ -46,8 +46,6 @@ class InspectionSession(Evidence):
     vehicle = models.ForeignKey(
         "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
     )
-    objects = VehicleOnlyManager()
-    all_subjects = models.Manager()
     checklist_version = models.ForeignKey(
         "cya_checklists.ChecklistVersion", on_delete=models.PROTECT, related_name="+"
     )
@@ -55,6 +53,9 @@ class InspectionSession(Evidence):
     # The organization's resume limit when the session opened (SES-8). The resume deadline is
     # opened_at plus these hours; a later change of the limit never moves it.
     resume_limit_hours = models.PositiveSmallIntegerField()
+
+    objects = VehicleOnlyManager()
+    all_subjects = models.Manager()
 
     class Meta:
         db_table = "inspection_session"
@@ -180,6 +181,7 @@ class SessionProjection(models.Model):
     last_applied_event = models.ForeignKey(SessionEvent, on_delete=models.PROTECT, related_name="+")
     # The session's end instant (SPEC 6.3 SES-9), so the job finds what is due in one query.
     ends_at = models.DateTimeField()
+
     objects = SessionProjectionVehicleOnlyManager()
     all_subjects = models.Manager()
 

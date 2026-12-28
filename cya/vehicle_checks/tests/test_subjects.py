@@ -66,13 +66,60 @@ class CheckSubjectTests(SimpleTestCase):
 
     def test_all_subjects_reads_are_explicitly_allowlisted(self):
         root = Path(__file__).resolve().parents[3]
-        allowlisted = {}
+        allowlisted = {
+            "cya/checks/commands.py": ("DeficiencyProjection.filter",),
+            "cya/deficiencies/acknowledgement.py": ("DeficiencyProjection.filter",),
+            "cya/deficiencies/closure.py": ("DeficiencyProjection.filter",),
+            "cya/deficiencies/commands.py": ("DeficiencyProjection.filter",),
+            "cya/deficiencies/effects.py": ("DeficiencyProjection.filter",),
+            "cya/deficiencies/expansion.py": ("DeficiencyProjection.filter",),
+            "cya/deficiencies/photo_lifecycle.py": (
+                "DeficiencyProjection.select_for_update",
+                "DeficiencyProjection.select_for_update",
+            ),
+            "cya/deficiencies/service.py": (
+                "DeficiencyProjection.create",
+                "DeficiencyProjection.filter",
+                "DeficiencyProjection.filter",
+                "DeficiencyProjection.filter",
+                "DeficiencyProjection.filter",
+            ),
+            "cya/deficiencies/suspension.py": (
+                "DeficiencyProjection.filter",
+                "DeficiencyProjection.filter",
+            ),
+            "cya/inspections/projections.py": ("SessionProjection.update_or_create",),
+        }
         found = {}
-        pattern = re.compile(r"\b[A-Z][A-Za-z0-9_]*\.all_subjects\b")
+        pattern = re.compile(r"\b([A-Z][A-Za-z0-9_]*)\.all_subjects\.(\w+)\b")
         for path in (root / "cya").rglob("*.py"):
             if "tests" in path.parts:
                 continue
-            matches = tuple(pattern.findall(path.read_text(encoding="utf-8")))
+            matches = tuple(
+                f"{model}.{method}"
+                for model, method in pattern.findall(path.read_text(encoding="utf-8"))
+            )
             if matches:
                 found[path.relative_to(root).as_posix()] = matches
         self.assertEqual(found, allowlisted)
+
+    def test_shared_models_do_not_bypass_the_default_manager(self):
+        root = Path(__file__).resolve().parents[3]
+        shared_models = (
+            "CheckRecord",
+            "Deficiency",
+            "DeficiencyProjection",
+            "InspectionSession",
+            "SessionProjection",
+            "Obligation",
+            "ObligationProjection",
+        )
+        model_names = "|".join(shared_models)
+        pattern = re.compile(rf"\b(?:{model_names})\s*\.\s*_(?:base|default)_manager\b")
+        bypasses = []
+        for path in (root / "cya").rglob("*.py"):
+            if "tests" in path.parts:
+                continue
+            if pattern.search(path.read_text(encoding="utf-8")):
+                bypasses.append(path.relative_to(root).as_posix())
+        self.assertEqual(bypasses, [])

@@ -435,8 +435,6 @@ class Obligation(Evidence):
     vehicle = models.ForeignKey(
         "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
     )
-    objects = VehicleOnlyManager()
-    all_subjects = models.Manager()
     item = models.ForeignKey("cya_checklists.Item", on_delete=models.PROTECT, related_name="+")
     kit_instance = models.ForeignKey(
         "cya_checklists.KitInstance", null=True, on_delete=models.PROTECT, related_name="+"
@@ -456,6 +454,9 @@ class Obligation(Evidence):
     # with early_at it fixes the instant after which changes can no longer reach this anchor.
     basis_at = models.DateTimeField()
     late_seconds, late_limit_at = late_window_fields()
+
+    objects = VehicleOnlyManager()
+    all_subjects = models.Manager()
 
     class Meta:
         db_table = "obligation"
@@ -688,6 +689,7 @@ class ObligationProjection(models.Model):
         db_persist=True,
     )
     refreshed_at = models.DateTimeField()
+
     objects = VehicleOnlyManager()
     all_subjects = models.Manager()
 

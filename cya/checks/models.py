@@ -33,8 +33,6 @@ class CheckRecord(Evidence):
     organization = organization_fk()
     operation_id = IdentityIDField()
     vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="+")
-    objects = VehicleOnlyManager()
-    all_subjects = models.Manager()
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="+")
     # Exactly one content source: a checklist item definition, or the content entry of a kit
     # definition placed by the checklist (SPEC 4.6 KDEF-4, KDEF-7; issue #129).
@@ -125,6 +123,9 @@ class CheckRecord(Evidence):
         db_constraint=False,
     )
     performed_at = models.DateTimeField(null=True)
+
+    objects = VehicleOnlyManager()
+    all_subjects = models.Manager()
 
     class Meta:
         db_table = "check_record"
