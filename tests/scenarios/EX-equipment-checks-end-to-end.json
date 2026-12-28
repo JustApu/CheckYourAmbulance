@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "id": "EX-equipment-checks-end-to-end",
+  "criterion": "AC-77",
+  "requirements": [
+    "EQC-1",
+    "EQC-2",
+    "EQC-6",
+    "EQC-7",
+    "EQC-9",
+    "EQC-10",
+    "EQC-11",
+    "EQC-12",
+    "EQC-14",
+    "MAZ-6",
+    "PRN-1",
+    "PRN-6",
+    "OPS-7",
+    "MNT-8"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "one agency with Vehicle checks, Equipment maintenance and Inventory, with the starting grants, and Ambulance 2 and Ambulance 4 in service",
+    "Cardiac monitor 3, an asset in Inventory, on Ambulance 2, and Rescue boat 1, an asset that is not in Inventory, at the place Dock",
+    "a template Cardiac monitor with a condition, a count of 4 cables, a measurement and the pads' expiration date, due every day at 07:00 with 1 hour each side"
+  ],
+  "when": [
+    "a Supervisor applies the template to the monitor and writes a checklist without a schedule for the boat",
+    "at 06:40 one Crew member passes the condition and another records 3 cables; both then inspect Ambulance 2, whose checklist has the item Monitor present",
+    "the monitor is moved to Ambulance 4 by an Inventory command, a cable is added, the repair is recorded, and a Crew member records a verification with 4 cables",
+    "nobody records the measurement or the pads' date before 06:00 the next day",
+    "a Crew member checks the boat, finds its hull Failed, and asks the Supervisor to take it out of service",
+    "the Supervisor marks the boat out of service here and tries to do the same with the monitor"
+  ],
+  "then": [
+    "each asset has its own checklist; the boat is never due",
+    "two items are satisfied for that day, each with its own person; the count opens a problem on the monitor and none on Ambulance 2, whose own inspection is complete without it",
+    "the problem moved with the monitor and is closed by the verification alone; the first checks keep Ambulance 2 as their place and the verification has Ambulance 4",
+    "those two items are Overdue after 08:00 and Missed from 06:00 the next day, and the monitor is not shown as checked for that day",
+    "the problem is on the boat, and nothing has changed its status",
+    "the boat is out of service from then on, and the monitor's change is refused here because Inventory keeps its status"
+  ],
+  "status": "contract",
+  "spec_refs": [
+    "§11.2",
+    "§11.7",
+    "§11.12"
+  ],
+  "notes": "Synthetic end-to-end example for SPEC amendment 22.0.0 (issue #827). Not yet bound: it lists no steps until the feature is built."
+}

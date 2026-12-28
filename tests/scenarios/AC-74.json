@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "AC-74",
+  "criterion": "AC-74",
+  "requirements": [
+    "EQC-1",
+    "EQC-2",
+    "EQC-3",
+    "EQC-4",
+    "EQC-5",
+    "EQC-6",
+    "VEH-1",
+    "PROP-3"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "one agency with Equipment maintenance, a boat, a cardiac monitor and four portable suction units, all without a checklist",
+    "a checklist for the boat with the sections Hull and Engine: a condition, a count of 6 life jackets, a fuel measurement with a lowest value of 20 litres, the flares' expiration date, and the measurement Engine hours",
+    "a template for portable suction units"
+  ],
+  "when": [
+    "life jackets are recorded as 5, 6 and 7, fuel as 20.0 and 19.9, and the flares' date as today, as yesterday and as unreadable",
+    "Engine hours are recorded as 212.4 and later as 180.0",
+    "the template is applied to the four suction units, once after one of them got a checklist since the preview and once after a fresh preview; then the template and one unit's checklist are changed",
+    "the monitor's checklist is started as a copy of another asset's",
+    "a version of the boat's checklist renames one item and leaves out another",
+    "a kit, a seal, an odometer entry and Not Applicable are looked for, and a checklist is requested for a returnable quantity"
+  ],
+  "then": [
+    "6 life jackets, 20.0 litres and today's date pass; every other value fails, and the unreadable date is Failed without a date",
+    "neither value needs confirmation, joins a vehicle's readings or counts for a maintenance rule",
+    "the first application is refused and changes nothing; the second gives each unit its own checklist; a later change to the template or to one unit changes no other checklist",
+    "the copy has the sections and items and no check, date or problem",
+    "earlier checks are unchanged, the renamed item keeps its history, and the removed item is no longer asked for",
+    "none is offered, and the quantity is refused a checklist"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

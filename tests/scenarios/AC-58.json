@@ -22,7 +22,7 @@
     "a change would leave a module with no active user holding every group"
   ],
   "then": [
-    "the Vehicle Officer records work and changes rules for vehicles and sees no cost, contract or equipment page; the Supervisor sees both due lists and cannot record work",
+    "the Vehicle Officer records work and changes rules for vehicles and sees no cost or contract page and, of equipment, only what check equipment shows; the Supervisor sees both due lists and cannot record work",
     "no amount and no invoice is shown",
     "the vehicle action is refused and audited, and the asset work is recorded",
     "the change is refused"
