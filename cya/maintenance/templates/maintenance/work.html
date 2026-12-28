@@ -1,7 +1,7 @@
 {% extends "shell/base.html" %}
-{% load station_time %}
+{% load maintenance_links station_time %}
 {% block content %}
-<p><a href="{% url 'vehicle-maintenance-vehicle' vehicle.pk %}">{{ vehicle.display_name }}</a></p>
+<p><a href="{% maintenance_url subject_kind subject.pk %}">{{ subject.display_name }}</a></p>
 {% include "maintenance/_messages.html" %}
 {% if voided %}<p><span class="pill pill-neutral">Voided</span> It completes no rule.{% if readings %} A reading recorded with it stays in use until it is changed itself.{% endif %}</p>{% endif %}
 <dl>
@@ -9,15 +9,15 @@
   <dt>When it was done</dt><dd>{{ version.performed_at|station_time }}</dd>
   <dt>What was done</dt><dd>{{ version.description|linebreaksbr }}</dd>
   <dt>Who did it</dt><dd>{{ performer }}</dd>
-  {% for row in readings %}<dt>{{ row.label }}</dt><dd>{% if row.text %}{{ row.text }}{% if row.other_time %}, taken {{ row.taken_at|station_time }}{% endif %}. {% else %}The reading was invalidated. {% endif %}<a href="{% url 'vehicle-maintenance-reading' vehicle.pk row.kind row.id %}">{{ row.label }} reading</a></dd>{% empty %}<dt>Readings</dt><dd>None recorded with it</dd>{% endfor %}
-  <dt>Rules it completes</dt><dd>{% if voided %}None{% else %}{% for rule in rules %}<a href="{% url 'vehicle-maintenance-rule' rule.id %}">{{ rule.name }}</a>{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}{% endif %}</dd>
+  {% if has_readings %}{% for row in readings %}<dt>{{ row.label }}</dt><dd>{% if row.text %}{{ row.text }}{% if row.other_time %}, taken {{ row.taken_at|station_time }}{% endif %}. {% else %}The reading was invalidated. {% endif %}<a href="{% url 'vehicle-maintenance-reading' subject.pk row.kind row.id %}">{{ row.label }} reading</a></dd>{% empty %}<dt>Readings</dt><dd>None recorded with it</dd>{% endfor %}{% endif %}
+  <dt>Rules it completes</dt><dd>{% if voided %}None{% else %}{% for rule in rules %}<a href="{% maintenance_url 'rule' rule.id %}">{{ rule.name }}</a>{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}{% endif %}</dd>
 </dl>
 <h2>Costs</h2>
 {% if not may_see_costs %}<p>Costs are not shown to you.</p>
 {% elif costs %}{% if voided %}<p>This record is voided, so its costs do not count.</p>{% endif %}{% include "maintenance/_costs.html" with label="Costs" %}
 {% else %}<p>No costs were entered.</p>{% endif %}
 {% include "maintenance/_files.html" %}
-{% if can_record_work and not voided %}<p><a class="button" href="{% url 'vehicle-maintenance-work-correct' version.work_id %}">Correct</a></p>{% endif %}
+{% if can_record_work and not voided %}<p><a class="button" href="{% maintenance_url 'work-correct' version.work_id %}">Correct</a></p>{% endif %}
 {% if problems or open_problems and can_record_work and not voided %}
 <h2>Problems</h2>
 <p>A link changes nothing about the problem. It is still corrected and verified on its own page.</p>

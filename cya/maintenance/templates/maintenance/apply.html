@@ -1,17 +1,17 @@
 {% extends "shell/base.html" %}
 {% load station_time %}
 {% block content %}
-<p><a href="{{ form_url }}">Choose other vehicles</a> · {{ interval }}</p>
+<p><a href="{{ form_url }}">Choose other {{ subject_kind }}s</a> · {{ interval }}</p>
 {% include "maintenance/_messages.html" %}
-<p>For each vehicle, enter when the work was last done. If that is not known, choose a date to count from.</p>
+<p>For each {{ subject_kind }}, enter when the work was last done. If that is not known, choose a date to count from.</p>
 <form method="post" action="{{ form_url }}" class="admin-form">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="revision" value="{{ revision }}">
-  {% for row in rows %}{% with id=row.vehicle.pk %}
+  {% for row in rows %}{% with id=row.subject.pk %}
   <fieldset>
-    <legend>{{ row.vehicle.display_name }}</legend>
-    <input type="hidden" name="vehicle" value="{{ id }}">
+    <legend>{{ row.subject.display_name }}</legend>
+    <input type="hidden" name="{{ subject_kind }}" value="{{ id }}">
     {% if row.error %}<p class="field-error" id="error-{{ id }}">{{ row.error }}</p>{% endif %}
     <p><label for="start_on-{{ id }}">Date</label><br><input id="start_on-{{ id }}" type="date" name="start_on-{{ id }}" value="{{ row.form.start_on }}" min="1900-01-01" max="2199-12-31" required{% if row.error %} aria-describedby="error-{{ id }}"{% endif %}></p>
     {% if row.other_unit %}

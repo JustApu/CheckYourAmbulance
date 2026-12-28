@@ -84,6 +84,7 @@ REFUSALS = {
     "FILE_PURGED": "That file was already purged.",
     "INVALID_FILE": "Choose the file again.",
     "VEHICLE_NOT_FOUND": "This vehicle is no longer available.",
+    "ASSET_NOT_FOUND": "This asset is no longer available.",
     "INVALID_REQUEST": "Check the form and try again.",
 }
 FILE_LABELS = {"JPEG": "Photo", "PDF": "Document"}

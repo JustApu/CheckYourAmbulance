@@ -5,22 +5,47 @@ no settings. Core collects the names listed in cya.routing.registries; a name th
 registers nothing.
 """
 
-ROUTES = frozenset(
+# A file's content is never served while viewing as someone else (PHO-6).
+FILE = frozenset({"equipment-maintenance-file"})
+# Forms with no page of their own.
+POSTED = frozenset(
     {
+        "equipment-maintenance-draft-files",
+        "equipment-maintenance-file-change",
+        "equipment-maintenance-work-files",
+    }
+)
+PAGES = frozenset(
+    {
+        "equipment-asset",
+        "equipment-asset-new",
+        "equipment-assets",
         "equipment-maintenance",
+        "equipment-maintenance-apply",
+        "equipment-maintenance-asset",
+        "equipment-maintenance-draft",
+        "equipment-maintenance-report-export",
+        "equipment-maintenance-reports",
+        "equipment-maintenance-rule",
+        "equipment-maintenance-rule-change",
+        "equipment-maintenance-rule-new",
         "equipment-maintenance-setup",
         "equipment-maintenance-template",
         "equipment-maintenance-template-new",
-        "equipment-assets",
-        "equipment-asset-new",
-        "equipment-asset",
         "equipment-maintenance-vendors",
+        "equipment-maintenance-work",
+        "equipment-maintenance-work-correct",
+        "equipment-maintenance-work-list",
+        "equipment-maintenance-work-new",
     }
 )
+ROUTES = PAGES | FILE | POSTED
 URL_NAMES = ROUTES
-# Asset pages are readable in both read-only modes. POST mutations use the normal module grants.
-VIEW_AS_READABLE = ROUTES
-READABLE_WHILE_OFFBOARDING = ROUTES
+# Every page is read with GET; a change is refused in both read-only modes by its method. The
+# export runs an audited command although it answers with a file, so neither mode has it.
+_READ_ONLY_PAGES = PAGES - {"equipment-maintenance-report-export"}
+VIEW_AS_READABLE = _READ_ONLY_PAGES
+READABLE_WHILE_OFFBOARDING = _READ_ONLY_PAGES | FILE
 NOTIFICATION_EVENTS = frozenset({"maintenance.equipment_rule_due"})
 NOTIFICATION_VISIBILITY = {
     "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible"

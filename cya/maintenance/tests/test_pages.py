@@ -140,7 +140,9 @@ class MaintenancePageTests(GrantCase):
         for client in (admin, reader):
             page = client.get("/equipment-maintenance/")
             self.assertContains(page, f'<li><a href="{listed}">Assets</a></li>', html=True)
-            self.assertContains(page, "Open equipment assets")
+            self.assertContains(
+                page, "Set up templates" if client is admin else "No maintenance rules yet."
+            )
             page = client.get(listed)
             self.assertContains(page, f'<a href="{listed}" aria-current="page">Assets</a>')
             self.assertContains(page, "Synthetic stretcher")

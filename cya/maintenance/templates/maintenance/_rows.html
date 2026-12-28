@@ -1,10 +1,11 @@
-{# One entry per rule, readable at any width: state, rule, vehicle, then what it is due for. #}
+{% load maintenance_links %}
+{# One entry per rule, readable at any width: state, rule, vehicle or asset, then what it is due for. #}
 <ul class="home-list" aria-label="{{ label }}">
 {% for row in rows %}
   <li>
     <span class="pill pill-{{ row.tone }}">{{ row.label }}</span>
-    <a href="{% url 'vehicle-maintenance-rule' row.rule_id %}"><strong>{{ row.name }}</strong></a>
-    {% if show_vehicle %}· <a href="{% url 'vehicle-maintenance-vehicle' row.vehicle.pk %}">{{ row.vehicle.display_name }}</a>{% else %}<br>{{ row.interval }}{% endif %}
+    <a href="{% maintenance_url 'rule' row.rule_id %}"><strong>{{ row.name }}</strong></a>
+    {% if show_subject %}· <a href="{% maintenance_url subject_kind row.subject.pk %}">{{ row.subject.display_name }}</a>{% else %}<br>{{ row.interval }}{% endif %}
     {% include "maintenance/_due.html" %}
   </li>
 {% endfor %}

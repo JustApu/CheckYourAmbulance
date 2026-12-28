@@ -5,13 +5,12 @@ from django.urls import path
 from cya.maintenance import file_pages, report_pages, vendor_pages, work_pages
 from cya.maintenance import rule_pages as pages
 from cya.routing.modules import VEHICLE_MAINTENANCE
-from cya.vehicle_maintenance import views
 
 MODULE = {"module": VEHICLE_MAINTENANCE}
 SETUP = "vehicle-maintenance/setup/"
 
 urlpatterns = [
-    path("vehicle-maintenance/", views.home, name="vehicle-maintenance"),
+    path("vehicle-maintenance/", pages.due_list, MODULE, name="vehicle-maintenance"),
     path(
         "vehicle-maintenance/reports/",
         report_pages.report_page,
@@ -26,60 +25,81 @@ urlpatterns = [
     ),
     path("vehicle-maintenance/vehicles/", pages.vehicles, name="vehicle-maintenance-vehicles"),
     path(
-        "vehicle-maintenance/vehicles/<uuid:vehicle_id>/",
-        pages.vehicle,
+        "vehicle-maintenance/vehicles/<uuid:subject_id>/",
+        pages.subject,
+        MODULE,
         name="vehicle-maintenance-vehicle",
     ),
     path(
-        "vehicle-maintenance/vehicles/<uuid:vehicle_id>/rules/new/",
+        "vehicle-maintenance/vehicles/<uuid:subject_id>/rules/new/",
         pages.new_rule,
+        MODULE,
         name="vehicle-maintenance-rule-new",
     ),
-    path("vehicle-maintenance/rules/<uuid:rule_id>/", pages.rule, name="vehicle-maintenance-rule"),
+    path(
+        "vehicle-maintenance/rules/<uuid:rule_id>/",
+        pages.rule,
+        MODULE,
+        name="vehicle-maintenance-rule",
+    ),
     path(
         "vehicle-maintenance/rules/<uuid:rule_id>/change/",
         pages.change_rule,
+        MODULE,
         name="vehicle-maintenance-rule-change",
     ),
-    path("vehicle-maintenance/work/", work_pages.work_list, name="vehicle-maintenance-work-list"),
+    path(
+        "vehicle-maintenance/work/",
+        work_pages.work_list,
+        MODULE,
+        name="vehicle-maintenance-work-list",
+    ),
     path(
         "vehicle-maintenance/work/<uuid:work_id>/",
         work_pages.work,
+        MODULE,
         name="vehicle-maintenance-work",
     ),
     path(
         "vehicle-maintenance/work/<uuid:work_id>/correct/",
         work_pages.correct_work,
+        MODULE,
         name="vehicle-maintenance-work-correct",
     ),
     path(
         "vehicle-maintenance/drafts/<uuid:draft_id>/",
         work_pages.draft,
+        MODULE,
         name="vehicle-maintenance-draft",
     ),
     path(
         "vehicle-maintenance/work/<uuid:work_id>/files/",
         file_pages.add_to_work,
+        MODULE,
         name="vehicle-maintenance-work-files",
     ),
     path(
         "vehicle-maintenance/drafts/<uuid:draft_id>/files/",
         file_pages.add_to_draft,
+        MODULE,
         name="vehicle-maintenance-draft-files",
     ),
     path(
         "vehicle-maintenance/files/<uuid:file_id>/",
         file_pages.file,
+        MODULE,
         name="vehicle-maintenance-file",
     ),
     path(
         "vehicle-maintenance/files/<uuid:file_id>/change/",
         file_pages.change_file,
+        MODULE,
         name="vehicle-maintenance-file-change",
     ),
     path(
-        "vehicle-maintenance/vehicles/<uuid:vehicle_id>/work/new/",
+        "vehicle-maintenance/vehicles/<uuid:subject_id>/work/new/",
         work_pages.new_work,
+        MODULE,
         name="vehicle-maintenance-work-new",
     ),
     path(
@@ -114,6 +134,7 @@ urlpatterns = [
     path(
         f"{SETUP}templates/<uuid:template_id>/apply/",
         pages.apply_template,
+        MODULE,
         name="vehicle-maintenance-apply",
     ),
 ]

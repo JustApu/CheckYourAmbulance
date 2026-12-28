@@ -65,11 +65,16 @@ else:  # Ambulance checks installed alone: there are no Inventory objects or rou
 
 
 MAINTENANCE_MODULES = frozenset({"vehicle_maintenance", "equipment_maintenance"})
-READ_ONLY_MAINTENANCE = {"vehicle-maintenance-vehicle", "vehicle-maintenance-file"}
+READ_ONLY_MAINTENANCE = {
+    "vehicle-maintenance-vehicle",
+    "vehicle-maintenance-file",
+    "equipment-maintenance-asset",
+    "equipment-maintenance-file",
+}
 WRITE_ONLY_MAINTENANCE = {
-    "vehicle-maintenance-work-files",
-    "vehicle-maintenance-draft-files",
-    "vehicle-maintenance-file-change",
+    f"{module}-maintenance-{page}"
+    for module in ("vehicle", "equipment")
+    for page in ("work-files", "draft-files", "file-change")
 }
 
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
@@ -420,63 +425,71 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
 
     def agency_a_route_objects(self):
         """Ids for routes whose parameter name means another kind of object elsewhere, by route
-        name (cya/inventory/tests/route_fixtures.py, and the maintenance templates below)."""
-        return {**self.inventory_route_objects_of_a(), **self.maintenance_templates}
+        name (cya/inventory/tests/route_fixtures.py, and the maintenance records below)."""
+        return {**self.inventory_route_objects_of_a(), **self.maintenance_records}
 
     def maintenance_objects_of_a(self):
-        """One rule, work record, file and draft, and one template of each maintenance module."""
-        self.maintenance_templates = {}
+        """A template, rule, work record, file and draft of each maintenance module, by route."""
+        self.maintenance_records = {}
         if not installed("vehicle_maintenance"):
             return {}
-        from cya.maintenance import files, rules, work
+        from cya.equipment_maintenance.registry import ROUTES as EQUIPMENT_ROUTES
+        from cya.maintenance import assets, files, rules, work
         from cya.maintenance.bootstrap import bootstrap_maintenance_access
+        from cya.maintenance.subjects import scope_for_module
+        from cya.vehicle_maintenance.registry import ROUTES as VEHICLE_ROUTES
 
         text = rules.RuleText(name="Isolation service", time_amount=1, time_unit="years")
+        done = work.WorkText(
+            "OTHER", datetime(2026, 1, 1, tzinfo=UTC), "Isolation repair", "Isolation garage"
+        )
         with (
             test_agency_modules(MAINTENANCE_MODULES),
             test_agency_modules(MAINTENANCE_MODULES, agency_id=str(self.org.pk)),
         ):
             for module in sorted(MAINTENANCE_MODULES):
                 bootstrap_maintenance_access(str(self.org.pk), module)
-                template = rules.create_template(
-                    module=module, text=text, **self.context(self.admin)
+
+            def run(command, **values):
+                return command(**values, **self.context(self.admin)).body
+
+            asset = run(
+                assets.create_equipment_asset,
+                values={"asset_tag": "ISOLATION-1", "name": "Isolation monitor"},
+            )
+            for module, subject_id, names in (
+                ("vehicle_maintenance", str(self.vehicle.pk), VEHICLE_ROUTES),
+                ("equipment_maintenance", asset["asset_id"], EQUIPMENT_ROUTES),
+            ):
+                scope = scope_for_module(module)
+                named = {scope.column: subject_id}
+                template = run(rules.create_template, module=module, text=text)
+                rule = run(
+                    rules.create_rule, **named, text=text, start=rules.Start(date(2026, 1, 1))
                 )
-                ids_of_it = {"template_id": template.body["template_id"]}
-                prefix = module.replace("_", "-")
-                self.maintenance_templates[f"{prefix}-template"] = ids_of_it
-                if module == "vehicle_maintenance":
-                    self.maintenance_templates[f"{prefix}-apply"] = ids_of_it
-            rule = rules.create_rule(
-                vehicle_id=str(self.vehicle.pk),
-                text=text,
-                start=rules.Start(date(2026, 1, 1)),
-                **self.context(self.admin),
-            )
-            done = work.WorkText(
-                "OTHER", datetime(2026, 1, 1, tzinfo=UTC), "Isolation repair", "Isolation garage"
-            )
-            values = {"vehicle_id": str(self.vehicle.pk), "text": done}
-            posted = work.post_work(**values, **self.context(self.admin))
-            draft = work.save_draft(**values, **self.context(self.admin))
-            added = files.add_file(
-                work_id=posted.body["work_id"],
-                stored_file_id=str(uuid4()),  # never read: the agency check comes first
-                kind="PDF",
-                original_sha256="a" * 64,
-                content_hash="b" * 64,
-                size_bytes=100,
-                invoice=False,
-                **self.context(self.admin),
-            )
-            for name in ("file", "file-change"):
-                self.maintenance_templates[f"vehicle-maintenance-{name}"] = {
-                    "file_id": added.body["file_id"]
+                posted = run(work.post_work, **named, text=done)
+                added = run(
+                    files.add_file,
+                    scope=scope,
+                    work_id=posted["work_id"],
+                    stored_file_id=str(uuid4()),  # never read: the agency check comes first
+                    kind="PDF",
+                    original_sha256="a" * 64,
+                    content_hash="b" * 64,
+                    size_bytes=100,
+                    invoice=False,
+                )
+                records = {
+                    "subject_id": subject_id,
+                    "template_id": template["template_id"],
+                    "rule_id": rule["rules"][0]["rule_id"],
+                    "work_id": posted["work_id"],
+                    "draft_id": run(work.save_draft, **named, text=done)["draft_id"],
+                    "file_id": added["file_id"],
                 }
-        return {
-            "rule_id": rule.body["rules"][0]["rule_id"],
-            "work_id": posted.body["work_id"],
-            "draft_id": draft.body["draft_id"],
-        }
+                self.maintenance_records.update(dict.fromkeys(names, records))
+        records = self.maintenance_records["vehicle-maintenance"]
+        return {name: records[name] for name in ("rule_id", "work_id", "draft_id")}
 
     def agency_a_audit_selection(self):
         """One recorded kit audit selection (#608): a sealed kit and a RANDOM program."""
@@ -665,11 +678,12 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                     if name not in READ_ONLY_MAINTENANCE:
                         data = {"csrfmiddlewaretoken": self.foreign_token}
                         self.assertEqual(self.foreign.post(path, data).status_code, 404)
-            self.assertEqual(visited, 17)
-            page = self.foreign.get("/vehicle-maintenance/")
-            self.assertNotContains(page, "Isolation service")
-            page = self.foreign.get("/vehicle-maintenance/work/")
-            self.assertNotContains(page, "Isolation repair")
+            self.assertEqual(visited, 30)
+            for module in ("vehicle", "equipment"):
+                page = self.foreign.get(f"/{module}-maintenance/")
+                self.assertNotContains(page, "Isolation service")
+                page = self.foreign.get(f"/{module}-maintenance/work/")
+                self.assertNotContains(page, "Isolation repair")
         self.assert_rows_unchanged(before)
 
     def test_writes_with_real_bodies_are_not_found(self):

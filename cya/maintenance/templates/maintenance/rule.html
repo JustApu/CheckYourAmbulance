@@ -1,16 +1,16 @@
 {% extends "shell/base.html" %}
-{% load station_time %}
+{% load maintenance_links station_time %}
 {% block content %}
-<p><a href="{% url 'vehicle-maintenance-vehicle' vehicle.pk %}">{{ vehicle.display_name }}</a></p>
+<p><a href="{% maintenance_url subject_kind subject.pk %}">{{ subject.display_name }}</a></p>
 {% include "maintenance/_messages.html" %}
 <p><span class="pill pill-{{ row.tone }}">{{ row.label }}</span></p>
 {% include "maintenance/_due.html" %}
-{% if not vehicle.active %}<p>The vehicle is inactive, so this rule is not listed as due.</p>{% endif %}
+{% if not subject.active %}<p>The {{ subject_kind }} is {% if subject_kind == "asset" %}retired{% else %}inactive{% endif %}, so this rule is not listed as due.</p>{% endif %}
 <dl>
   <dt>Interval</dt><dd>{{ row.interval }}{% if details %}. {{ details }}{% endif %}</dd>
   {% if version.instructions %}<dt>Instructions</dt><dd>{{ version.instructions|linebreaksbr }}</dd>{% endif %}
 </dl>
-<p>{% if can_record_work and version.active %}<a class="button primary" href="{% url 'vehicle-maintenance-work-new' vehicle.pk %}?rule={{ version.rule_id }}">Record this work</a> {% endif %}{% if can_manage_rules %}<a class="button" href="{% url 'vehicle-maintenance-rule-change' version.rule_id %}">{% if version.active %}Change{% else %}Restart{% endif %}</a>{% endif %}</p>
+<p>{% if can_record_work and version.active %}<a class="button primary" href="{% maintenance_url 'work-new' subject.pk %}?rule={{ version.rule_id }}">Record this work</a> {% endif %}{% if can_manage_rules %}<a class="button" href="{% maintenance_url 'rule-change' version.rule_id %}">{% if version.active %}Change{% else %}Restart{% endif %}</a>{% endif %}</p>
 <h2>History</h2>
 <div class="table-scroll" role="region" aria-label="History" tabindex="0">
 <table aria-label="History">
@@ -20,7 +20,7 @@
 </div>
 {% if can_manage_rules and version.active %}
 <h2 id="end-heading">End this rule</h2>
-<form method="post" action="{% url 'vehicle-maintenance-rule' version.rule_id %}" class="admin-form" aria-labelledby="end-heading">
+<form method="post" action="{% maintenance_url 'rule' version.rule_id %}" class="admin-form" aria-labelledby="end-heading">
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="revision" value="{{ version.revision }}">
