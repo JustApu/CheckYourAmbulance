@@ -256,8 +256,12 @@ class Migration(migrations.Migration):
                 ),
                 *TRIGGERS.values(),
             ],
-            # The tables go too, and their keys and triggers with them.
-            reverse_sql=migrations.RunSQL.noop,
+            # The tables go next, and their triggers with them. The keys go first: a unique
+            # index that a key uses could not be dropped.
+            reverse_sql=[
+                f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`"
+                for table, name, _column, _target in reversed(KEYS)
+            ],
         ),
         # The reverse guard is last, so it runs first.
         migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_rows),

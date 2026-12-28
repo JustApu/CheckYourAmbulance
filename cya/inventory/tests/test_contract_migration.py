@@ -5,12 +5,13 @@ changes.
 """
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import date, timedelta
 
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.recorder import MigrationRecorder
 from django.test import tag
+from django.utils import timezone
 
 from cya.authorization.inventory_bootstrap import bootstrap_supplier_access
 from cya.core.expiry_warnings import set_expiry_warnings
@@ -145,12 +146,10 @@ class ContractMigrationTests(InventoryAuditCleanup, AgencyCase):
         self.assertEqual(str(MaintenanceFile.objects.get(contract__isnull=False).pk), file_id)
 
     def test_a_contract_alert_is_not_dropped(self):
-        self.create(date(2026, 3, 31))
+        end = timezone.now() + timedelta(days=7)
+        self.create(end.date())
         contract_alerts.notify_contract_alerts(
-            str(self.org.pk),
-            VEHICLE_SCOPE,
-            AlertReport(),
-            now=datetime(2026, 3, 31, 12, tzinfo=UTC),
+            str(self.org.pk), VEHICLE_SCOPE, AlertReport(), now=end
         )
         event = MaintenanceContractAlertEvent.objects.first()
         self.assertIsNotNone(event)
