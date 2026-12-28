@@ -62,15 +62,16 @@ class EquipmentAlertMigrationTests(InventoryAuditCleanup, AgencyCase):
         self._create_due_asset_event()
         (event,) = MaintenanceAlertEvent.objects.filter(module=EQUIPMENT_MAINTENANCE)
 
-        with self.assertRaisesRegex(
-            RuntimeError, "cannot reverse equipment alert support while equipment events remain"
-        ):
-            self.migrate([("cya_maintenance", "0012_asset_subjects")])
+        try:
+            with self.assertRaisesRegex(
+                RuntimeError, "cannot reverse equipment alert support while equipment events remain"
+            ):
+                self.migrate([("cya_maintenance", "0012_asset_subjects")])
+            applied = MigrationRecorder(connection).applied_migrations()
+        finally:
+            self.migrate()  # The later migrations were undone first.
 
-        self.assertIn(
-            ("cya_maintenance", "0013_equipment_alerts"),
-            MigrationRecorder(connection).applied_migrations(),
-        )
+        self.assertIn(("cya_maintenance", "0013_equipment_alerts"), applied)
         self.assertTrue(MaintenanceAlertEvent.objects.filter(pk=event.pk).exists())
 
     def test_vehicle_alert_event_round_trips_through_vehicle_only_schema(self):

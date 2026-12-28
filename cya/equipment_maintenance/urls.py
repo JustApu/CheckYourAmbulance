@@ -3,7 +3,14 @@
 from django.urls import path
 
 from cya.equipment_maintenance import asset_pages, views
-from cya.maintenance import file_pages, report_pages, vendor_pages, work_pages
+from cya.maintenance import (
+    contract_file_pages,
+    contract_pages,
+    file_pages,
+    report_pages,
+    vendor_pages,
+    work_pages,
+)
 from cya.maintenance import rule_pages as pages
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
@@ -12,6 +19,54 @@ SETUP = "equipment-maintenance/setup/"
 
 urlpatterns = [
     path("equipment-maintenance/", views.home, name="equipment-maintenance"),
+    path(
+        "equipment-maintenance/contracts/",
+        contract_pages.contract_list,
+        MODULE,
+        name="equipment-maintenance-contracts",
+    ),
+    path(
+        "equipment-maintenance/contracts/new/",
+        contract_pages.contract_new,
+        MODULE,
+        name="equipment-maintenance-contract-new",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/",
+        contract_pages.contract_detail,
+        MODULE,
+        name="equipment-maintenance-contract",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/history/",
+        contract_pages.contract_history,
+        MODULE,
+        name="equipment-maintenance-contract-history",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/change/",
+        contract_pages.contract_change,
+        MODULE,
+        name="equipment-maintenance-contract-change",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/files/",
+        contract_file_pages.add_to_contract,
+        MODULE,
+        name="equipment-maintenance-contract-file-add",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/files/<uuid:file_id>/",
+        contract_file_pages.contract_file,
+        MODULE,
+        name="equipment-maintenance-contract-file",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/files/<uuid:file_id>/change/",
+        contract_file_pages.change_contract_file,
+        MODULE,
+        name="equipment-maintenance-contract-file-change",
+    ),
     path(
         "equipment-maintenance/reports/",
         report_pages.report_page,

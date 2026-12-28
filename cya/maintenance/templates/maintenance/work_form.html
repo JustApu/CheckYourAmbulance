@@ -41,6 +41,14 @@
     {% for row in choices %}<p><label><input type="checkbox" name="rules" value="{{ row.id }}"{% if row.checked %} checked{% endif %}> {{ row.name }} ({{ row.state }})</label></p>{% endfor %}
   </fieldset>
   {% else %}<p>This {{ subject_kind }} has no active rules.</p>{% endif %}
+  {% if can_manage_contracts and title == "Record work" %}
+  <section aria-labelledby="work-contracts-heading">
+    <h2 id="work-contracts-heading">Contracts in force on this work date</h2>
+    {% if contract_date_invalid %}<p>Enter a valid work date to see applicable contracts.</p>
+    {% elif contract_rows %}<ul>{% for contract in contract_rows %}<li><a href="{{ contract.url }}">{{ contract.name }}</a> · {{ contract.kind }}{% if contract.number %} · {{ contract.number }}{% endif %}</li>{% endfor %}</ul><p>You can link one to this work after you post it.</p>
+    {% else %}<p>No contracts are in force for this {{ subject_kind }} on this date.</p>{% endif %}
+  </section>
+  {% endif %}
   {% include "maintenance/_cost_fields.html" %}
   {% if missing %}
   <ul>{% for row in missing %}<li>{{ row.name }}: without a reading, its {{ row.parts }} part is Unknown until one is added to this work.</li>{% endfor %}</ul>

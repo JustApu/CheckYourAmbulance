@@ -70,11 +70,23 @@ READ_ONLY_MAINTENANCE = {
     "vehicle-maintenance-file",
     "equipment-maintenance-asset",
     "equipment-maintenance-file",
+    *(
+        f"{module}-maintenance-contract{page}"
+        for module in ("vehicle", "equipment")
+        for page in ("", "-history", "-file")
+    ),
 }
 WRITE_ONLY_MAINTENANCE = {
     f"{module}-maintenance-{page}"
     for module in ("vehicle", "equipment")
-    for page in ("work-files", "draft-files", "file-change")
+    for page in (
+        "work-files",
+        "draft-files",
+        "file-change",
+        "contract-change",
+        "contract-file-add",
+        "contract-file-change",
+    )
 }
 
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
@@ -413,14 +425,15 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
             reason="Synthetic request.",
             **self.context(self.crew),
         )
+        inventory = self.inventory_objects_of_a()
         return {
             "determination_id": determination.pk,
             "reading_id": reading.body["entry_id"],
             "request_id": request.body["request_id"],
             "selection_id": self.agency_a_audit_selection(),
             # The inventory module's objects (cya/inventory/tests/route_fixtures.py; issue #692).
-            **self.inventory_objects_of_a(),
-            **self.maintenance_objects_of_a(),
+            **inventory,
+            **self.maintenance_objects_of_a(inventory),
         }
 
     def agency_a_route_objects(self):
@@ -428,12 +441,13 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         name (cya/inventory/tests/route_fixtures.py, and the maintenance records below)."""
         return {**self.inventory_route_objects_of_a(), **self.maintenance_records}
 
-    def maintenance_objects_of_a(self):
-        """A template, rule, work record, file and draft of each maintenance module, by route."""
+    def maintenance_objects_of_a(self, inventory):
+        """A template, rule, work record, file, draft and contract of each maintenance module, by
+        route."""
         self.maintenance_records = {}
         if not installed("vehicle_maintenance"):
             return {}
-        from cya.maintenance import assets, files, rules, work
+        from cya.maintenance import assets, contract_files, contracts, files, rules, work
         from cya.maintenance.bootstrap import bootstrap_maintenance_access
         from cya.maintenance.subjects import scope_for_module
 
@@ -466,16 +480,36 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                     rules.create_rule, **named, text=text, start=rules.Start(date(2026, 1, 1))
                 )
                 posted = run(work.post_work, **named, text=done)
+                uploaded = {
+                    "scope": scope,
+                    "kind": "PDF",
+                    "original_sha256": "a" * 64,
+                    "content_hash": "b" * 64,
+                    "size_bytes": 100,
+                    "invoice": False,
+                }
+                # The stored files are never read: the agency check comes first.
                 added = run(
                     files.add_file,
-                    scope=scope,
+                    **uploaded,
                     work_id=posted["work_id"],
-                    stored_file_id=str(uuid4()),  # never read: the agency check comes first
-                    kind="PDF",
-                    original_sha256="a" * 64,
-                    content_hash="b" * 64,
-                    size_bytes=100,
-                    invoice=False,
+                    stored_file_id=str(uuid4()),
+                )
+                contract_id = run(
+                    contracts.create_contract,
+                    scope=scope,
+                    text=contracts.ContractText(
+                        "SERVICE", "Isolation agreement", inventory["supplier_id"]
+                    ),
+                    terms=(contracts.TermChange(date(2026, 1, 1)),),
+                    cover=(contracts.CoverChange(scope.kind, (subject_id,)),),
+                )["contract_id"]
+                contract_file = run(
+                    contract_files.add_contract_file,
+                    **uploaded,
+                    contract_id=contract_id,
+                    about=scope.kind,
+                    stored_file_id=str(uuid4()),
                 )
                 records = {
                     "subject_id": subject_id,
@@ -484,13 +518,19 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                     "work_id": posted["work_id"],
                     "draft_id": run(work.save_draft, **named, text=done)["draft_id"],
                     "file_id": added["file_id"],
+                    "contract_id": contract_id,
                 }
+                of_contract = {**records, "file_id": contract_file["file_id"]}
                 prefix = module.replace("_", "-")
                 self.maintenance_records.update(
-                    {name: records for _r, name, _p in routes() if (name or "").startswith(prefix)}
+                    {
+                        name: of_contract if name.startswith(f"{prefix}-contract") else records
+                        for _r, name, _p in routes()
+                        if (name or "").startswith(prefix)
+                    }
                 )
         records = self.maintenance_records["vehicle-maintenance"]
-        return {name: records[name] for name in ("rule_id", "work_id", "draft_id")}
+        return {name: records[name] for name in ("rule_id", "work_id", "draft_id", "contract_id")}
 
     def agency_a_audit_selection(self):
         """One recorded kit audit selection (#608): a sealed kit and a RANDOM program."""
@@ -679,12 +719,14 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                     if name not in READ_ONLY_MAINTENANCE:
                         data = {"csrfmiddlewaretoken": self.foreign_token}
                         self.assertEqual(self.foreign.post(path, data).status_code, 404)
-            self.assertEqual(visited, 30)
+            self.assertEqual(visited, 42)
             for module in ("vehicle", "equipment"):
                 page = self.foreign.get(f"/{module}-maintenance/")
                 self.assertNotContains(page, "Isolation service")
                 page = self.foreign.get(f"/{module}-maintenance/work/")
                 self.assertNotContains(page, "Isolation repair")
+                page = self.foreign.get(f"/{module}-maintenance/contracts/")
+                self.assertNotContains(page, "Isolation agreement")
         self.assert_rows_unchanged(before)
 
     def test_writes_with_real_bodies_are_not_found(self):
