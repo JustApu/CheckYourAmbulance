@@ -1,0 +1,88 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'equipment-asset' asset_id %}">Back to {{ record.name }}</a></p>
+<p>This page is for setting up when the asset is checked. Checks are recorded on the separate equipment-checking page.</p>
+{% if error %}<div class="banner banner-error" role="alert" id="form-error"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><p>{{ error }}</p>{% if reload_required %}<p><a href="{% url 'equipment-check-schedule' asset_id %}">Load the latest schedule</a></p>{% endif %}</div></div>{% endif %}
+{% if notice %}{% include "shell/save_state.html" with state="saved" text=notice %}{% endif %}
+{% if not record.active %}<div class="banner" role="note"><div><p>This asset is retired or written off. No check of it is due, and its schedule cannot be changed.</p></div></div>{% endif %}
+{% if checklist_ended %}<div class="banner" role="note"><div><p>The checklist ended {{ checklist_ended.recorded_at|station_time }}, so no check is due. A new checklist needs a schedule of its own.</p></div></div>
+{% elif not checklist_in_use %}<div class="banner" role="note"><div><p>This asset has no published checklist. A schedule can be set once it has one.</p></div></div>{% endif %}
+
+<section aria-labelledby="current-heading">
+<h2 id="current-heading">Schedule</h2>
+{% if current and not current.ended %}
+<dl>
+<dt>Repeats</dt><dd>{{ current.repetition }}</dd>
+<dt>First date</dt><dd>{{ current.first_date }}</dd>
+<dt>Due at</dt><dd>{{ current.due_time }}</dd>
+<dt>On time</dt><dd>From {{ current.window }} before to {{ current.grace }} after</dd>
+<dt>Applies since</dt><dd>{{ current.effective_at|station_time }}</dd>
+</dl>
+{% elif checklist_in_use %}<p>No schedule applies now. The asset can be checked at any time, and no check is ever due, overdue or missed.</p>
+{% else %}<p>No schedule applies now.</p>{% endif %}
+{% for change in waiting %}<div class="banner" role="note"><div><p>{% if change.ended %}The schedule ends {{ change.effective_at|station_time }}. Reason: {{ change.reason }}{% else %}From {{ change.effective_at|station_time }}: {{ change.repetition }} at {{ change.due_time }}, first date {{ change.first_date }}, on time from {{ change.window }} before to {{ change.grace }} after.{% endif %}</p><p>Any other change has to apply after that time.</p></div></div>{% endfor %}
+{% if due_times %}
+<h3 id="due-heading">Next due</h3>
+<div class="table-scroll"><table aria-labelledby="due-heading">
+<thead><tr><th scope="col">Due</th><th scope="col">On time from</th><th scope="col">On time until</th></tr></thead>
+<tbody>{% for due in due_times %}<tr><td>{{ due.due_at|station_time }}</td><td>{{ due.opens_at|station_time }}</td><td>{{ due.grace_until|station_time }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}
+</section>
+
+{% if can_change and checklist_in_use and record.active %}
+<section aria-labelledby="set-heading">
+<h2 id="set-heading">{% if is_set %}Change the schedule{% else %}Set a schedule{% endif %}</h2>
+<form method="post" action="{% url 'equipment-check-schedule-set' asset_id %}" class="admin-form" aria-labelledby="set-heading">
+{% csrf_token %}
+<input type="hidden" name="operation_id" value="{{ operation_ids.set }}">
+<input type="hidden" name="checklist_id" value="{{ references.checklist_id }}">
+<input type="hidden" name="expected_revision" value="{{ references.expected_revision }}">
+<p><label for="repeat">Repeats</label><br><select id="repeat" name="repeat"{% include "maintenance/_invalid.html" with name="repeat" %}>{% for key, label in repeats %}<option value="{{ key }}"{% if form.repeat == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+<fieldset{% include "maintenance/_invalid.html" with name="weekdays" %}>
+<legend>Days, for chosen days of the week</legend>
+{% for number, name in day_names %}<label><input type="checkbox" name="weekdays" value="{{ number }}"{% if number in form.weekdays %} checked{% endif %}> {{ name }}</label> {% endfor %}
+</fieldset>
+<p><label for="every">Number of days or months, for a set number</label><br><input id="every" name="every" value="{{ form.every }}" inputmode="numeric" size="8"{% include "maintenance/_invalid.html" with name="every" %}></p>
+<p><label for="first_date">First date</label><br><input id="first_date" type="date" name="first_date" value="{{ form.first_date }}" min="{{ first_dates.0 }}" max="{{ first_dates.1 }}" required{% include "maintenance/_invalid.html" with name="first_date" help="first-help" %}><br><span id="first-help">Days and months are counted from this date. Nothing is due before it.</span></p>
+<p><label for="due_time">Due at</label><br><input id="due_time" type="time" name="due_time" value="{{ form.due_time }}" step="60" required{% include "maintenance/_invalid.html" with name="due_time" %}></p>
+<fieldset{% include "maintenance/_invalid.html" with name="window_seconds" help="usual-help" %}>
+<legend>On time from, before it is due</legend>
+<p><label for="window_amount">Time before</label><br><input id="window_amount" name="window_amount" value="{{ form.window_amount }}" inputmode="numeric" size="8"></p>
+<p><label for="window_unit">Unit of the time before</label><br><select id="window_unit" name="window_unit">{% for key, label, seconds in units %}<option value="{{ key }}"{% if form.window_unit == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+</fieldset>
+<fieldset{% include "maintenance/_invalid.html" with name="grace_seconds" help="usual-help" %}>
+<legend>On time until, after it is due</legend>
+<p><label for="grace_amount">Time after</label><br><input id="grace_amount" name="grace_amount" value="{{ form.grace_amount }}" inputmode="numeric" size="8"></p>
+<p><label for="grace_unit">Unit of the time after</label><br><select id="grace_unit" name="grace_unit">{% for key, label, seconds in units %}<option value="{{ key }}"{% if form.grace_unit == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+</fieldset>
+<p id="usual-help">Leave a time empty for the usual one: 1 hour when two due dates can be 1 or 2 days apart, 1 day when the fewest is 3 to 13 days, and 3 days when it is more.</p>
+<p><label for="effective_at">Applies from (optional)</label><br><input id="effective_at" type="datetime-local" name="effective_at" value="{{ form.effective_at }}"{% if not end_failed and error_field == "effective_at" %} aria-invalid="true" aria-describedby="form-error effective-help"{% else %} aria-describedby="effective-help"{% endif %}><br><span id="effective-help">Leave it empty for at once. Nothing is owed for earlier times.</span></p>
+<p><button type="submit" class="button primary">Save schedule</button></p>
+</form>
+</section>
+{% if is_set %}
+<section aria-labelledby="end-heading">
+<h2 id="end-heading">End the schedule</h2>
+<p>The checklist stays, and the asset can still be checked at any time. A schedule can be set again later.</p>
+<form method="post" action="{% url 'equipment-check-schedule-end' asset_id %}" class="admin-form" aria-labelledby="end-heading">
+{% csrf_token %}
+<input type="hidden" name="operation_id" value="{{ operation_ids.end }}">
+<input type="hidden" name="checklist_id" value="{{ references.checklist_id }}">
+<input type="hidden" name="expected_revision" value="{{ references.expected_revision }}">
+<p><label for="reason">Reason</label><br><textarea id="reason" name="reason" maxlength="2000" rows="3" required{% include "maintenance/_invalid.html" with name="reason" %}>{{ end.reason }}</textarea></p>
+<p><label for="end_effective_at">Ends (optional)</label><br><input id="end_effective_at" type="datetime-local" name="end_effective_at" value="{{ end.end_effective_at }}"{% if end_failed and error_field == "effective_at" %} aria-invalid="true" aria-describedby="form-error end-help"{% else %} aria-describedby="end-help"{% endif %}><br><span id="end-help">Leave it empty to end the schedule at once.</span></p>
+<p><button type="submit" class="button">End schedule</button></p>
+</form>
+</section>
+{% endif %}
+{% endif %}
+
+{% if history %}
+<section aria-labelledby="history-heading">
+<h2 id="history-heading">History</h2>
+<ul>{% for change in history %}<li>{% if change.waits %}From{% else %}Since{% endif %} {{ change.effective_at|station_time }}: {% if change.ended %}no schedule. Reason: {{ change.reason }}{% else %}{{ change.repetition }} at {{ change.due_time }}, first date {{ change.first_date }}, on time from {{ change.window }} before to {{ change.grace }} after.{% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

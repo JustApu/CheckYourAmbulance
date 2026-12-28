@@ -4,6 +4,7 @@
 <p><a href="{% url 'equipment-assets' %}">Back to equipment assets</a></p>
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}{% endif %}
 {% if show_checklist_setup %}<p><a class="button" href="{% url 'equipment-checklist' record.id %}">Manage equipment checklist</a></p>{% endif %}
+{% if show_check_schedule %}<p><a class="button" href="{% url 'equipment-check-schedule' record.id %}">Check schedule</a></p>{% endif %}
 {% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>{{ error }}</p></div></div>{% endif %}
 <dl>
 <dt>Asset ID</dt><dd>{{ record.asset_tag }}</dd>

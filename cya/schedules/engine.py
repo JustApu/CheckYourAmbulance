@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from cya.core.local_time import resolve_local
+
 RECURRENCES = ("DAILY", "WEEKDAY", "WEEKEND", "INTERVAL")
 
 
@@ -41,29 +43,6 @@ class Rule:
                 raise ValueError("INTERVAL requires anchor_date")
         elif self.interval_days is not None or self.anchor_date is not None:
             raise ValueError("Interval parameters are only valid for INTERVAL")
-
-
-def resolve_local(day, wall_time, zone):
-    """Resolve first fold occurrence or the exact end of a gap, returning UTC.
-
-    PEP 495 permits constructing imaginary times. Round trips detect them;
-    their two offsets bracket the forward transition. Binary search locates
-    its first valid microsecond, rather than shifting 02:30 to 03:30.
-    """
-    local = datetime.combine(day, wall_time)
-    tz = ZoneInfo(zone)
-    candidates = sorted(local.replace(tzinfo=tz, fold=f).astimezone(UTC) for f in (0, 1))
-    valid = [c for c in candidates if c.astimezone(tz).replace(tzinfo=None) == local]
-    if valid:
-        return valid[0]
-    low, high = candidates
-    while high - low > timedelta(microseconds=1):
-        middle = low + (high - low) // 2
-        if middle.astimezone(tz).replace(tzinfo=None) >= local:
-            high = middle
-        else:
-            low = middle
-    return high
 
 
 @dataclass(frozen=True)

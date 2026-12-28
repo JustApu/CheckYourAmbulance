@@ -15,6 +15,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
+from cya.core.local_time import resolve_local
 from cya.equipment_maintenance import checklist_commands
 from cya.equipment_maintenance.models import (
     EquipmentChecklist,
@@ -533,11 +534,7 @@ def _effective_at(request):
     value = datetime.fromisoformat(raw)
     if value.tzinfo is not None:
         return value.astimezone(UTC)
-    from cya.vehicle_checks.facade import resolve_equipment_local_time
-
-    return resolve_equipment_local_time(
-        value.date(), value.time(), request.cya_user.organization.station_zone
-    )
+    return resolve_local(value.date(), value.time(), request.cya_user.organization.station_zone)
 
 
 @never_cache

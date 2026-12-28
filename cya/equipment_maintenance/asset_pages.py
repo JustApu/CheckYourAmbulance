@@ -150,6 +150,7 @@ def _page(request, template, context, *, status=200):
             "operation_ids": operation_ids,
             "can_manage_equipment": "manage_equipment" in groups,
             "show_checklist_setup": equipment_checks_open() and "manage_checks" in groups,
+            "show_check_schedule": equipment_checks_open() and "view" in groups,
             "cya_module_nav": module_nav(
                 EQUIPMENT_MAINTENANCE, groups, "assets", top=template == "asset_list"
             ),
