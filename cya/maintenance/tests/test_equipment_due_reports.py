@@ -100,7 +100,8 @@ class EquipmentDueReportTests(WorkCase):
         self.assertEqual(row.payload["asset_name"], "SYN-REPORT-1 — Synthetic monitor")
         self.assertEqual(row.payload["rule_name"], "Annual equipment service")
         self.assertIn(str(self.rule_id), row.deep_link)
-        self.assertTrue(alerts.still_visible(row, self.admin))
+        with patch("django.utils.timezone.now", return_value=now):
+            self.assertTrue(alerts.still_visible(row, self.admin))
         self.assertFalse(MaintenanceAlertEvent.objects.filter(module=VEHICLE_MAINTENANCE).exists())
 
     def test_vehicle_and_equipment_alert_cycles_are_independent(self):
@@ -266,7 +267,7 @@ class EquipmentDueReportTests(WorkCase):
             asset_id=self.asset_id,
             text=WorkText(
                 kind="REPAIR",
-                performed_at=datetime(2026, 3, 1, 12, tzinfo=UTC),
+                performed_at=datetime(2026, 1, 5, 12, tzinfo=UTC),
                 description="Synthetic battery replacement",
                 performed_by="Station 1",
                 rule_ids=(self.rule_id,),
@@ -286,7 +287,7 @@ class EquipmentDueReportTests(WorkCase):
             costs=WorkCosts(tax=Decimal("7.25")),
             text=WorkText(
                 kind="REPAIR",
-                performed_at=datetime(2026, 3, 1, 12, tzinfo=UTC),
+                performed_at=datetime(2026, 1, 5, 12, tzinfo=UTC),
                 description="Synthetic equipment repair",
                 performed_by="Station 1",
             ),
