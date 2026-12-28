@@ -12,6 +12,7 @@ from cya.maintenance.access import has_group
 from cya.maintenance.models import MaintenanceProblemLink
 from cya.maintenance.readings import hold_vehicle
 from cya.maintenance.rules import _evidence, _snapshot
+from cya.maintenance.subjects import VEHICLE_SCOPE
 from cya.maintenance.vehicles import problems
 from cya.maintenance.work import (
     MaintenanceWork,
@@ -67,7 +68,8 @@ def _change(command_type, code, *, linking, work_id, problem_id, context):
     work_id, problem_id = str(canonical_id(work_id)), str(canonical_id(problem_id))
 
     def prepare(actor):
-        work = MaintenanceWork.objects.filter(organization_id=organization_id, pk=work_id).first()
+        works = MaintenanceWork.objects.filter(organization_id=organization_id, pk=work_id)
+        work = VEHICLE_SCOPE.only(works).first()  # an asset has no problems (MWK-7)
         if work is None:
             raise WorkRefused("WORK_NOT_FOUND")
         hold_vehicle(organization_id, work.vehicle_id)

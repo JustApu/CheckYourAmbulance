@@ -358,6 +358,7 @@ class SharedRecordMarkTests(SimpleTestCase):
             set(hooks),
             {
                 "contexts",
+                "subjects",
                 "options",
                 "place_history",
                 "inventory_add_options",

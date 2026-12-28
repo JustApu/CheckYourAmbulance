@@ -47,6 +47,15 @@ class AssetRecord(NamedTuple):
     revision: int
 
 
+class AssetSubject(NamedTuple):
+    """What a maintenance command needs of an asset: who it is, and whether it is in use."""
+
+    pk: str
+    asset_tag: str
+    name: str
+    active: bool
+
+
 PLACE_HIDDEN = "Place not visible"
 STORAGE_HIDDEN = "Storage location not visible"
 
@@ -78,7 +87,7 @@ def _context(row, vehicle_names=None, *, place_visible=False):
         make=row.make,
         model_name=row.model_name,
         category=row.category,
-        active=row.status not in {"RETIRED", "WRITTEN_OFF"},
+        active=row.status not in property_assets.CLOSED_STATUSES,
         status=row.status,
         in_inventory=_in_inventory(row),
         place_kind="NOT_VISIBLE" if hidden else row.place_kind,
@@ -113,6 +122,26 @@ def _place_visible(access, row, place_kind, location_id, *, inventory_enabled):
     if row is not None and _in_inventory(row):
         return access.allows("property", row.home_location_id)
     return place_kind != "STORAGE" or bool(location_id and access.allows("property", location_id))
+
+
+def asset_subjects(organization_id, asset_ids, *, lock=False):
+    """The agency's own assets among these; ``lock`` holds their rows, in the order of their ids.
+
+    For a maintenance command, which has checked its own permission: this needs none of
+    Inventory's, and tells no place. The caller already holds the agency's row in share mode, so
+    the order of locks is the one of every asset command: the agency, then the asset.
+    """
+    if not _available(organization_id):
+        return []
+    rows = PropertyAsset.objects.filter(
+        organization_id=organization_id, pk__in={str(value) for value in asset_ids}
+    ).order_by("pk")
+    if lock:
+        rows = rows.select_for_update()
+    return [
+        AssetSubject(str(pk), tag, name, status not in property_assets.CLOSED_STATUSES)
+        for pk, tag, name, status in rows.values_list("pk", "asset_tag", "name", "status")
+    ]
 
 
 def asset_record_contexts(user, asset_ids):

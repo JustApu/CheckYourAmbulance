@@ -111,6 +111,13 @@ def asset_record_contexts(user, asset_ids):
     return shared_assets.asset_record_contexts(user, asset_ids)
 
 
+def asset_subjects(organization_id, asset_ids, *, lock=False):
+    """The agency's assets a maintenance command names, with their rows held if asked."""
+    from cya.inventory import shared_assets
+
+    return shared_assets.asset_subjects(organization_id, asset_ids, lock=lock)
+
+
 def asset_record_options(user, *, active_only=True, limit=500, offset=0):
     """Bounded identity/place choices for Equipment maintenance."""
     from cya.inventory import shared_assets

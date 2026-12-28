@@ -1,7 +1,7 @@
 """Work records: drafts, posting, correction and void (SPEC 19.0.0 §11.5 MWK-1 to MWK-5, #808).
 
 A draft changes nothing. Posting writes the record, its readings and the rules it completes in one
-transaction, with the vehicle's row held. Posted work is never edited: a correction or a void is a
+transaction, with the row of the vehicle or asset held. An asset's work has no readings (MRL-2). Posted work is never edited: a correction or a void is a
 new version, and the newest one is in effect.
 
 A reading keeps its own history. Correcting when the work was done leaves its reading where it is,
@@ -14,6 +14,7 @@ changed, never what they are.
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from types import SimpleNamespace
 
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
@@ -40,13 +41,12 @@ from cya.maintenance.readings import (
     clean_confirm,
     clean_instant,
     clean_readings,
-    hold_vehicle,
     readings_text,
 )
 from cya.maintenance.rules import RuleRefused, _evidence, _run, _snapshot, _text
+from cya.maintenance.subjects import VEHICLE_SCOPE, named_subject
 from cya.maintenance.vehicles import ReadingRefused, current_readings, plan_readings
 from cya.maintenance.vendors import hold_vendor
-from cya.routing.modules import VEHICLE_MAINTENANCE
 
 MAX_RULES = 50
 
@@ -87,7 +87,7 @@ def _words(value, name, limit, *, required):
         raise WorkRefused("INVALID_WORK", name) from None
 
 
-def clean_work(text, *, draft=False):
+def clean_work(text, *, draft=False, scope=VEHICLE_SCOPE):
     """The record as it is stored, or a refusal naming the first field that is wrong."""
     if not isinstance(text, WorkText):
         raise WorkRefused("INVALID_WORK")
@@ -101,6 +101,8 @@ def clean_work(text, *, draft=False):
         performed_at = clean_instant(text.performed_at, "performed_at")
     if not isinstance(text.readings, dict):
         raise ReadingRefused("INVALID_READING")
+    if text.readings and not scope.has_readings:
+        raise ReadingRefused("TIME_ONLY", "readings")
     if not isinstance(text.rule_ids, (tuple, list)) or len(text.rule_ids) > MAX_RULES:
         raise WorkRefused("INVALID_WORK", "rules")
     try:
@@ -152,14 +154,35 @@ def _reason(value):
     return _words("" if value is None else value, "reason", MAX_TEXT, required=True)
 
 
-def _vehicle_rules(organization_id, vehicle_id, rule_ids, *, kept=()):
-    """Refuse a rule of another vehicle, or an ended one that the record did not name before."""
+def _hold_subject(scope, organization_id, subject_id):
+    """Hold the vehicle's or asset's row; one out of use may still get past records."""
+    if not scope.hold(organization_id, [subject_id]):
+        raise WorkRefused(scope.not_found, scope.kind)
+
+
+def _plan_readings(scope, organization_id, actor, subject_id, text, **options):
+    if not scope.has_readings:
+        return SimpleNamespace(apply=lambda _receipt, _actor: None, entries={}, confirmed=())
+    return plan_readings(
+        organization_id,
+        str(actor.user.pk),
+        subject_id,
+        text.readings,
+        taken_at=text.performed_at,
+        **options,
+    )
+
+
+def _subject_rules(scope, organization_id, subject_id, rule_ids, *, kept=()):
+    """Refuse a rule of another vehicle or asset, or an ended one that the record did not name before."""
     if not rule_ids:
         return
     active = {}
     rows = (
         MaintenanceRuleVersion.objects.filter(
-            organization_id=organization_id, rule__vehicle_id=vehicle_id, rule_id__in=rule_ids
+            organization_id=organization_id,
+            rule_id__in=rule_ids,
+            **{f"rule__{scope.column}": subject_id},
         )
         .order_by("revision")
         .values_list("rule_id", "active")
@@ -183,8 +206,8 @@ def _vendor(organization_id, vendor_id, *, kept=None):
         raise WorkRefused("VENDOR_INACTIVE", "vendor")
 
 
-def _may_change_costs(actor, costs):
-    if costs is not None and not has_group(actor.user, VEHICLE_MAINTENANCE, COSTS):
+def _may_change_costs(actor, costs, scope):
+    if costs is not None and not has_group(actor.user, scope.module, COSTS):
         raise CommandDenied(actor)
 
 
@@ -197,11 +220,11 @@ def _past(performed_at, now):
         raise WorkRefused("DONE_IN_FUTURE", "performed_at")
 
 
-def _command(command_type, request, prepare, context):
+def _command(command_type, request, prepare, context, scope=VEHICLE_SCOPE):
     return _run(
         command_type,
-        VEHICLE_MAINTENANCE,
-        request,
+        scope.module,
+        {"scope": scope.key, **request},
         prepare,
         agency_lock=False,
         context=context,
@@ -212,8 +235,10 @@ def _command(command_type, request, prepare, context):
 # Drafts (MWK-2)
 
 
-def current_draft(organization_id, draft_id, *, lock=False):
-    rows = MaintenanceWorkDraft.objects.filter(organization_id=organization_id, pk=draft_id)
+def current_draft(organization_id, draft_id, scope=VEHICLE_SCOPE, *, lock=False):
+    rows = scope.only(
+        MaintenanceWorkDraft.objects.filter(organization_id=organization_id, pk=draft_id)
+    )
     return (rows.select_for_update() if lock else rows).first()
 
 
@@ -235,10 +260,10 @@ def draft_text(draft):
     )
 
 
-def _open_draft(organization_id, draft_id, expected_revision, vehicle_id=None):
-    """The draft with its row held. The vehicle's row is always taken first."""
-    draft = current_draft(organization_id, draft_id, lock=True)
-    if draft is None or (vehicle_id is not None and draft.vehicle_id != vehicle_id):
+def _open_draft(scope, organization_id, draft_id, expected_revision, subject_id=None):
+    """The draft with its row held. The subject's row is always taken first."""
+    draft = current_draft(organization_id, draft_id, scope, lock=True)
+    if draft is None or (subject_id is not None and scope.of(draft) != subject_id):
         raise WorkRefused("DRAFT_NOT_FOUND")
     if draft.state != "OPEN":
         raise WorkRefused("DRAFT_CLOSED")
@@ -271,11 +296,20 @@ def _write_draft(draft_id, receipt, actor, **changes):
     draft.save()
 
 
-def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, costs=None, **context):
+def save_draft(
+    *,
+    text,
+    vehicle_id=None,
+    asset_id=None,
+    draft_id=None,
+    expected_revision=None,
+    costs=None,
+    **context,
+):
     """Save work not posted yet, new or again. It changes no rule, reading or total."""
     organization_id = context["organization_id"]
-    vehicle_id = str(canonical_id(vehicle_id))
-    text = clean_work(text, draft=True)
+    scope, subject_id = named_subject(vehicle_id, asset_id)
+    text = clean_work(text, draft=True, scope=scope)
     costs = None if costs is None else clean_costs(costs)
     if draft_id is not None:
         draft_id = str(canonical_id(draft_id))
@@ -284,12 +318,12 @@ def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, costs
         raise WorkRefused("INVALID_WORK")
 
     def prepare(actor):
-        _may_change_costs(actor, costs)
-        hold_vehicle(organization_id, vehicle_id)
-        _vehicle_rules(organization_id, vehicle_id, text.rule_ids)
+        _may_change_costs(actor, costs, scope)
+        _hold_subject(scope, organization_id, subject_id)
+        _subject_rules(scope, organization_id, subject_id, text.rule_ids)
         before, had, kept = None, NOTHING, None
         if draft_id is not None:
-            draft = _open_draft(organization_id, draft_id, expected_revision, vehicle_id)
+            draft = _open_draft(scope, organization_id, draft_id, expected_revision, subject_id)
             before = _values(clean_work(draft_text(draft), draft=True))
             had, kept = from_json(draft.costs), draft.vendor_id
         _vendor(organization_id, text.vendor_id, kept=kept)
@@ -305,7 +339,7 @@ def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, costs
             MaintenanceWorkDraft.objects.create(
                 id=saved_id,
                 organization_id=organization_id,
-                vehicle_id=vehicle_id,
+                **{scope.column: subject_id},
                 created_by=current.user,
                 created_at=receipt.recorded_at,
                 command=receipt,
@@ -322,7 +356,7 @@ def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, costs
             new_snapshot=_snapshot(
                 {
                     "draft_id": saved_id,
-                    "vehicle_id": vehicle_id,
+                    scope.column: subject_id,
                     "costs_changed": costs is not None and costs != had,
                     **_values(text),
                 }
@@ -330,22 +364,22 @@ def save_draft(*, vehicle_id, text, draft_id=None, expected_revision=None, costs
         )
 
     request = {
-        "vehicle_id": vehicle_id,
+        scope.column: subject_id,
         "draft_id": draft_id,
         "expected_revision": expected_revision,
         "text": _values(text),
         "costs": _asked(costs),
     }
-    return _command(DRAFT_SAVE, request, prepare, context)
+    return _command(DRAFT_SAVE, request, prepare, context, scope)
 
 
-def cancel_draft(*, draft_id, expected_revision, **context):
+def cancel_draft(*, draft_id, expected_revision, scope=VEHICLE_SCOPE, **context):
     """Cancel an open draft; it stays in the record (MWK-2)."""
     draft_id = str(canonical_id(draft_id))
     _revision(expected_revision)
 
     def prepare(actor):
-        _open_draft(context["organization_id"], draft_id, expected_revision)
+        _open_draft(scope, context["organization_id"], draft_id, expected_revision)
 
         def apply(receipt, current):
             _write_draft(draft_id, receipt, current, state="CANCELLED")
@@ -357,30 +391,31 @@ def cancel_draft(*, draft_id, expected_revision, **context):
         )
 
     request = {"draft_id": draft_id, "expected_revision": expected_revision}
-    return _command(DRAFT_CANCEL, request, prepare, context)
+    return _command(DRAFT_CANCEL, request, prepare, context, scope)
 
 
 # Posted work (MWK-1, MWK-3 to MWK-5)
 
 
-def current_work(organization_id, work_id):
-    """The newest version of a work record, or None."""
-    return (
-        MaintenanceWorkVersion.objects.filter(organization_id=organization_id, work_id=work_id)
-        .select_related("work")
-        .order_by("-revision")
-        .first()
+def current_work(organization_id, work_id, scope=VEHICLE_SCOPE):
+    """The newest version of a work record of this scope, or None."""
+    versions = MaintenanceWorkVersion.objects.filter(
+        organization_id=organization_id, work_id=work_id
     )
+    return scope.only(versions, "work__").select_related("work").order_by("-revision").first()
 
 
-def newest_versions(organization_id):
-    """The version of every work record that is in effect, voids included."""
+def newest_versions(organization_id, scope=VEHICLE_SCOPE):
+    """The version in effect of every work record of this scope, voids included."""
     newer = MaintenanceWorkVersion.objects.filter(
         organization_id=organization_id,
         work_id=OuterRef("work_id"),
         revision__gt=OuterRef("revision"),
     )
-    return MaintenanceWorkVersion.objects.filter(~Exists(newer), organization_id=organization_id)
+    return scope.only(
+        MaintenanceWorkVersion.objects.filter(~Exists(newer), organization_id=organization_id),
+        "work__",
+    )
 
 
 def _write_version(
@@ -409,8 +444,9 @@ def _write_version(
 
 def post_work(
     *,
-    vehicle_id,
     text,
+    vehicle_id=None,
+    asset_id=None,
     draft_id=None,
     expected_revision=None,
     costs=None,
@@ -419,8 +455,8 @@ def post_work(
 ):
     """Post work with its readings and the rules it completes: all of it, or nothing (MWK-2)."""
     organization_id = context["organization_id"]
-    vehicle_id = str(canonical_id(vehicle_id))
-    text = clean_work(text)
+    scope, subject_id = named_subject(vehicle_id, asset_id)
+    text = clean_work(text, scope=scope)
     costs = None if costs is None else clean_costs(costs)
     confirm = clean_confirm(confirm)
     if draft_id is not None:
@@ -430,23 +466,23 @@ def post_work(
         raise WorkRefused("INVALID_WORK")
 
     def prepare(actor):
-        _may_change_costs(actor, costs)
-        hold_vehicle(organization_id, vehicle_id)
+        _may_change_costs(actor, costs, scope)
+        _hold_subject(scope, organization_id, subject_id)
         posted = NOTHING if costs is None else costs
         if draft_id is not None:
-            draft = _open_draft(organization_id, draft_id, expected_revision, vehicle_id)
+            draft = _open_draft(scope, organization_id, draft_id, expected_revision, subject_id)
             if costs is None:
                 posted = from_json(draft.costs)
         now = timezone.now()
         _past(text.performed_at, now)
-        _vehicle_rules(organization_id, vehicle_id, text.rule_ids)
+        _subject_rules(scope, organization_id, subject_id, text.rule_ids)
         _vendor(organization_id, text.vendor_id)
-        readings = plan_readings(
+        readings = _plan_readings(
+            scope,
             organization_id,
-            str(actor.user.pk),
-            vehicle_id,
-            text.readings,
-            taken_at=text.performed_at,
+            actor,
+            subject_id,
+            text,
             now=now,
             confirm=confirm,
         )
@@ -457,7 +493,7 @@ def post_work(
             MaintenanceWork.objects.create(
                 id=work_id,
                 organization_id=organization_id,
-                vehicle_id=vehicle_id,
+                **{scope.column: subject_id},
                 command=receipt,
                 actor_user=current.user,
                 recorded_at=receipt.recorded_at,
@@ -495,7 +531,7 @@ def post_work(
             new_snapshot=_snapshot(
                 {
                     "work_id": work_id,
-                    "vehicle_id": vehicle_id,
+                    scope.column: subject_id,
                     "draft_id": draft_id,
                     "entries": readings.entries,
                     "confirmed": list(readings.confirmed),
@@ -507,23 +543,24 @@ def post_work(
         )
 
     request = {
-        "vehicle_id": vehicle_id,
+        scope.column: subject_id,
         "draft_id": draft_id,
         "expected_revision": expected_revision,
         "confirm": list(confirm),
         "text": _values(text),
         "costs": _asked(costs),
     }
-    return _command(WORK_POST, request, prepare, context)
+    return _command(WORK_POST, request, prepare, context, scope)
 
 
-def _hold_work(organization_id, work_id, expected_revision):
-    """The newest version, with the vehicle's row held, or a refusal."""
-    first = MaintenanceWork.objects.filter(organization_id=organization_id, pk=work_id).first()
+def _hold_work(scope, organization_id, work_id, expected_revision):
+    """The newest version, with the subject's row held, or a refusal."""
+    works = MaintenanceWork.objects.filter(organization_id=organization_id, pk=work_id)
+    first = scope.only(works).first()
     if first is None:
         raise WorkRefused("WORK_NOT_FOUND")
-    hold_vehicle(organization_id, first.vehicle_id)
-    version = current_work(organization_id, work_id)
+    _hold_subject(scope, organization_id, scope.of(first))
+    version = current_work(organization_id, work_id, scope)
     if version.event == "VOIDED":
         raise WorkRefused("WORK_VOIDED")
     if version.revision != expected_revision:
@@ -573,6 +610,7 @@ def correct_work(
     costs=None,
     replace=(),
     confirm=(),
+    scope=VEHICLE_SCOPE,
     **context,
 ):
     """Post a new version of work in effect, with a reason (MWK-4).
@@ -584,7 +622,7 @@ def correct_work(
     organization_id = context["organization_id"]
     work_id = str(canonical_id(work_id))
     _revision(expected_revision)
-    text = clean_work(text)
+    text = clean_work(text, scope=scope)
     costs = None if costs is None else clean_costs(costs)
     reason = _reason(reason)
     replace, confirm = clean_confirm(replace), clean_confirm(confirm)
@@ -592,13 +630,13 @@ def correct_work(
         raise ReadingRefused("INVALID_READING", "replace")
 
     def prepare(actor):
-        _may_change_costs(actor, costs)
-        version = _hold_work(organization_id, work_id, expected_revision)
+        _may_change_costs(actor, costs, scope)
+        version = _hold_work(scope, organization_id, work_id, expected_revision)
         had = _stored_costs(version)
         now = timezone.now()
         _past(text.performed_at, now)
-        vehicle_id, before = version.work.vehicle_id, _stored_text(version)
-        _vehicle_rules(organization_id, vehicle_id, text.rule_ids, kept=before.rule_ids)
+        subject_id, before = scope.of(version.work), _stored_text(version)
+        _subject_rules(scope, organization_id, subject_id, text.rule_ids, kept=before.rule_ids)
         _vendor(organization_id, text.vendor_id, kept=before.vendor_id)
         has = readings_of(organization_id, version)
         for kind in text.readings:
@@ -606,12 +644,12 @@ def correct_work(
                 raise ReadingRefused(
                     "WORK_HAS_READING" if kind in has else "READING_NOT_EFFECTIVE", kind
                 )
-        readings = plan_readings(
+        readings = _plan_readings(
+            scope,
             organization_id,
-            str(actor.user.pk),
-            vehicle_id,
-            text.readings,
-            taken_at=text.performed_at,
+            actor,
+            subject_id,
+            text,
             now=now,
             confirm=confirm,
             replacing={kind: has[kind].root_id for kind in replace},
@@ -649,7 +687,7 @@ def correct_work(
             new_snapshot=_snapshot(
                 {
                     "work_id": work_id,
-                    "vehicle_id": vehicle_id,
+                    scope.column: subject_id,
                     "reason": reason,
                     "entries": readings.entries,
                     "replaced": list(replace),
@@ -670,10 +708,10 @@ def correct_work(
         "text": _values(text),
         "costs": _asked(costs),
     }
-    return _command(WORK_CORRECT, request, prepare, context)
+    return _command(WORK_CORRECT, request, prepare, context, scope)
 
 
-def void_work(*, work_id, expected_revision, reason, **context):
+def void_work(*, work_id, expected_revision, reason, scope=VEHICLE_SCOPE, **context):
     """End a work record with a reason (MWK-4). Its readings stay in effect."""
     organization_id = context["organization_id"]
     work_id = str(canonical_id(work_id))
@@ -681,7 +719,7 @@ def void_work(*, work_id, expected_revision, reason, **context):
     reason = _reason(reason)
 
     def prepare(actor):
-        version = _hold_work(organization_id, work_id, expected_revision)
+        version = _hold_work(scope, organization_id, work_id, expected_revision)
         text, costs = _stored_text(version), _stored_costs(version)
 
         def apply(receipt, current):
@@ -706,4 +744,4 @@ def void_work(*, work_id, expected_revision, reason, **context):
         )
 
     request = {"work_id": work_id, "expected_revision": expected_revision, "reason": reason}
-    return _command(WORK_VOID, request, prepare, context)
+    return _command(WORK_VOID, request, prepare, context, scope)

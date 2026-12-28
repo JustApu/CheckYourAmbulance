@@ -20,6 +20,11 @@ def asset_contexts(user, asset_ids):
     return _hook("contexts")(user, asset_ids)
 
 
+def asset_subjects(organization_id, asset_ids, *, lock=False):
+    """The agency's own assets among these, for a command that checked its permission."""
+    return _hook("subjects")(organization_id, asset_ids, lock=lock)
+
+
 def asset_options(user, *, active_only=True, limit=100, offset=0):
     return _hook("options")(user, active_only=active_only, limit=limit, offset=offset)
 

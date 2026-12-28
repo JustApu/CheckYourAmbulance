@@ -2,8 +2,9 @@
 
 [Issue #807](https://github.com/JustApu/CheckYourAmbulance/issues/807) adds rule templates, rules,
 warning margins and the due list of the Vehicle maintenance module, and templates and margins of
-Equipment maintenance (SPEC 19.0.0 §11.3, §11.4). Equipment gets rules with its shared assets (issues
-#811 and #812). [Issue #808](https://github.com/JustApu/CheckYourAmbulance/issues/808) adds readings
+Equipment maintenance (SPEC 19.0.0 §11.3, §11.4).
+[Issue #812](https://github.com/JustApu/CheckYourAmbulance/issues/812) lets the same commands work on
+the shared assets of Equipment maintenance (below). [Issue #808](https://github.com/JustApu/CheckYourAmbulance/issues/808) adds readings
 and work records (§11.5). [Issue #809](https://github.com/JustApu/CheckYourAmbulance/issues/809) adds
 service vendors and costs (§11.6), and photos and documents (PHO-11). Issue #810 adds daily
 vehicle-rule alerts and filtered vehicle-maintenance reports with CSV and Excel exports (§11.9,
@@ -18,13 +19,32 @@ packages hold their routes and first page. Vehicles and readings come from Ambul
 `VEHICLE_RECORDS` hooks (`vehicles.py`), and `cya_module_links` holds a rule's key to its vehicle
 ([modules](modules.md)). Tables: [data model contracts](data-model-contracts.md).
 
+## A vehicle or an asset
+
+A rule, a work record and a draft belong to one vehicle or to one asset; the database refuses both,
+neither, and a later change of it. `subjects.py` names the two scopes: Vehicle maintenance with its
+vehicles, Equipment maintenance with its assets.
+
+- A command that names the subject takes `vehicle_id` or `asset_id`. Any other takes `scope`, which
+  the module's own route passes, never a form value.
+- The permission is checked in the scope's module first. Then only that scope's records are looked
+  for, so a record of the other module is refused as an unknown id, also for someone with every
+  permission in both. The scope is part of the request, so an operation id used in one module is not
+  answered in the other.
+- An asset's rule counts time only, and its work has no readings and no problems (MRL-2).
+- Locks are taken in one order: the agency, then the vehicle or asset (several in the order of their
+  ids), then the draft, work or rule. Assets come through the `ASSET_RECORDS` hook `subjects`,
+  which needs no permission of Inventory and works without it.
+- An asset out of use is treated as an inactive vehicle: its past work can still be recorded, and
+  its rules ended.
+
 ## Changing something
 
 | Command | What it does |
 |---|---|
 | `MAINTENANCE_TEMPLATE_SAVE`, `MAINTENANCE_TEMPLATE_SET_ACTIVE` | Add or change a template; take it out of use and back. Rules made from it never change |
-| `MAINTENANCE_TEMPLATE_APPLY` | Give 1 to 100 vehicles their own rule: all of them, or none |
-| `MAINTENANCE_RULE_CREATE`, `MAINTENANCE_RULE_CHANGE` | Write a rule for one vehicle; change what it says or counts from |
+| `MAINTENANCE_TEMPLATE_APPLY` | Give 1 to 100 vehicles, or assets, their own rule: all of them, or none |
+| `MAINTENANCE_RULE_CREATE`, `MAINTENANCE_RULE_CHANGE` | Write a rule for one vehicle or asset; change what it says or counts from |
 | `MAINTENANCE_RULE_END`, `MAINTENANCE_RULE_RESTART` | End a rule with a reason; restart an ended one from a new starting point |
 | `MAINTENANCE_MARGINS_SET` | The agency's warning margins for one module |
 
@@ -35,7 +55,7 @@ packages hold their routes and first page. Vehicles and readings come from Ambul
   whose command or actor does not match.
 - The caller sends the revision its page showed. If there is a newer one, nothing changes. A repeat
   of an operation id returns the first result.
-- Rule changes lock the vehicle. Template and margin changes lock the agency's row, which rule
+- Rule changes lock the vehicle or asset. Template and margin changes lock the agency's row, which rule
   changes read in share mode.
 - A distance is in the unit of the vehicle's readings, and is never converted (MRL-3). When a
   template is in the other unit, the user enters that vehicle's distance in its own unit; until
@@ -74,8 +94,8 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
 | `MAINTENANCE_WORK_CORRECT`, `MAINTENANCE_WORK_VOID` | A new version with a reason; the earlier ones stay |
 | `MAINTENANCE_WORK_PROBLEM_LINK`, `MAINTENANCE_WORK_PROBLEM_UNLINK` | Link the work to a problem of the same vehicle, or remove the link |
 
-- Each needs the **record work** group, checked again under lock, holds the vehicle's row, and is
-  idempotent by operation id. There is no `--dry-run`.
+- Each needs the **record work** group, checked again under lock, holds the row of the vehicle or asset, and
+  is idempotent by operation id. There is no `--dry-run`.
 - A work record names its reading by the reading's first entry, so a later correction or replacement
   is followed. Correcting when the work was done leaves its reading where it is, unless its author
   replaces it in the same step.

@@ -10,6 +10,7 @@ from uuid import uuid4
 from django.db import DatabaseError, transaction
 
 from cya.maintenance import assets, rules, work
+from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.models import (
     MaintenanceCompletion,
     MaintenanceProblemLink,
@@ -23,7 +24,12 @@ from cya.maintenance.models import (
 from cya.maintenance.tests.test_readings import day
 from cya.maintenance.tests.test_rules import YEARLY
 from cya.maintenance.tests.test_work import WorkCase
-from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE
+from cya.routing.modules import (
+    EQUIPMENT_MAINTENANCE,
+    VEHICLE_MAINTENANCE,
+    test_agency_modules,
+)
+from cya.testing.agency_case import ids, other_agency
 
 
 class AssetSubjectTests(WorkCase):
@@ -123,11 +129,38 @@ class AssetSubjectTests(WorkCase):
                 self.assertIsNone(create(asset_id=self.asset).vehicle_id)
                 self.assertIsNone(create(vehicle_id=vehicle).asset_id)
 
+    def test_a_record_names_an_asset_of_its_own_agency(self):
+        other, other_admin = other_agency()
+        modules = {EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE}
+        with test_agency_modules(modules, agency_id=str(other.pk)):
+            bootstrap_maintenance_access(str(other.pk), EQUIPMENT_MAINTENANCE)
+            foreign = assets.create_equipment_asset(
+                values={"asset_tag": "SYN-1", "name": "Synthetic other monitor"},
+                organization_id=str(other.pk),
+                actor_id=str(other_admin.pk),
+                **ids(),
+            ).body["asset_id"]
+        by = self.by
+        for name, create in (
+            (
+                "maint_rule",
+                lambda: MaintenanceRule.objects.create(asset_id=foreign, **by(rules.RULE_CREATE)),
+            ),
+            (
+                "maint_work",
+                lambda: MaintenanceWork.objects.create(asset_id=foreign, **by(work.WORK_POST)),
+            ),
+            ("maint_work_d", lambda: self.draft(asset_id=foreign)),
+        ):
+            with self.subTest(name=name):
+                self.impossible(f"{name}_asset_org_fk", create)
+
     def test_an_asset_rule_counts_time_only(self):
         self.asset_rule()
         for change in (
             {"distance_amount": Decimal(5000), "distance_unit": "MI"},
             {"hours_amount": Decimal(100)},
+            {"start_hours": Decimal(10)},
             {
                 "distance_amount": Decimal(5000),
                 "distance_unit": "MI",
