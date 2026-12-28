@@ -7,10 +7,12 @@ from uuid import uuid4
 
 from cya.core.audit_commands import Plan
 from cya.notifications import commands as notification_commands
-from cya.notifications import recipients
+from cya.notifications import recipients, views
 from cya.notifications.models import RECIPIENT_KINDS, NotificationOutbox
 from cya.notifications.rules import NotificationError
 from cya.notifications.tests.support import NotificationCase
+from cya.routing.modules import VEHICLE_MAINTENANCE, test_agency_modules
+from cya.testing.installed import requires_module
 
 
 class DefaultsTests(NotificationCase):
@@ -37,6 +39,7 @@ class DefaultsTests(NotificationCase):
             "vehicle.check_due": ["VEHICLE_CREW"],
             # SPEC 18.0.0 AEX-4 (issue #609).
             "vehicle.expiration_warning": ["VEHICLE_CREW", "SUPERVISORS"],
+            "maintenance.vehicle_rule_due": [],
             "vehicle_assignment.changed": ["PERSON"],
             "vehicle_assignment.moved_off": [],
             # SPEC 18.0.0 KAUD-9 (issue #608).
@@ -69,6 +72,18 @@ class DefaultsTests(NotificationCase):
         self.assertEqual({event: list(d) for event, (_a, d) in defaults.items()}, expected)
         for available, _default in defaults.values():
             self.assertLessEqual(set(available), set(RECIPIENT_KINDS))
+
+    @requires_module("vehicle_maintenance")
+    def test_maintenance_alert_is_email_only_and_fixed_daily(self):
+        event = "maintenance.vehicle_rule_due"
+        self.assertEqual(recipients.available_channels(event), ("EMAIL",))
+        self.assertTrue(recipients.fixed_daily(event))
+        self.assertFalse(recipients.digestible(event))
+        self.assertFalse(recipients.accepts_targets(event))
+        with test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)):
+            settings = [row for row in views._rows(self.crew) if row["event_type"] == event]
+        self.assertEqual([row["channel"] for row in settings], ["EMAIL"])
+        self.assertFalse(settings[0]["digestible"])
 
     def test_a_malformed_defaults_file_is_refused(self):
         good = json.loads(recipients.DEFAULTS_FILE.read_text(encoding="utf-8"))

@@ -1,9 +1,8 @@
-"""Send the due daily and weekly inventory email digests (SPEC IRP-1, NOT-6; issue #602).
+"""Send the due daily and weekly notification email digests (SPEC 13, IRP-1, MAL-3).
 
-Run hourly through for_agencies (cya-notify-inventory-digests). for_agencies runs it only in an
-agency with Inventory (JOB_MODULES), so a digest is sent only while the agency has the module;
-the held emails wait meanwhile (INVM-5). Each organization's email goes the way immediate delivery
-sends it (senders.sender_for).
+Run hourly through for_agencies (cya-notify-inventory-digests). The core job handles visible
+events from every subscribed module. Held emails wait while their module is unavailable. Each
+organization's email goes through the same sender as immediate delivery (senders.sender_for).
 """
 
 from django.core.management.base import BaseCommand
@@ -14,7 +13,7 @@ from cya.notifications.senders import sender_for
 
 
 class Command(BaseCommand):
-    help = "Send due inventory notification digests once; failures are retried by the next run."
+    help = "Send due notification digests once; failures are retried by the next run."
 
     def add_arguments(self, parser):
         parser.add_argument("--limit", type=int, default=50)

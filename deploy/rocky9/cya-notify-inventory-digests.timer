@@ -1,5 +1,5 @@
 [Unit]
-Description=Inventory notification digests every hour
+Description=Notification digests every hour
 
 [Timer]
 OnCalendar=hourly

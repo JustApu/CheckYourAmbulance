@@ -23,3 +23,15 @@ class VehicleMaintenanceRegistryTests(SimpleTestCase):
                 modules.MAINTENANCE,
             },
         )
+
+    def test_report_export_is_not_a_read_only_view_as_or_offboarding_route(self):
+        self.assertIn("vehicle-maintenance-reports", registry.VIEW_AS_READABLE)
+        self.assertIn("vehicle-maintenance-reports", registry.READABLE_WHILE_OFFBOARDING)
+        self.assertNotIn("vehicle-maintenance-report-export", registry.VIEW_AS_READABLE)
+        self.assertNotIn("vehicle-maintenance-report-export", registry.READABLE_WHILE_OFFBOARDING)
+
+    def test_file_route_is_offboarding_readable_and_posted_routes_are_not_readable(self):
+        self.assertNotIn("vehicle-maintenance-file", registry.VIEW_AS_READABLE)
+        self.assertIn("vehicle-maintenance-file", registry.READABLE_WHILE_OFFBOARDING)
+        self.assertFalse(registry.POSTED & registry.VIEW_AS_READABLE)
+        self.assertFalse(registry.POSTED & registry.READABLE_WHILE_OFFBOARDING)

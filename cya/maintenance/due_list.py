@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC
 from zoneinfo import ZoneInfo
 
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from cya.maintenance.due_state import (
@@ -40,6 +40,8 @@ class DueItem:
     version: MaintenanceRuleVersion
     vehicle: object
     result: RuleResult | None
+    reading_recorded_at: object = None
+    backdated_reading_units: frozenset[str] = frozenset()
 
     @property
     def state(self):
@@ -156,12 +158,13 @@ def _items(organization, versions, at, *, active_only=False):
     }
     versions = [version for version in versions if version.rule.vehicle_id in subjects]
     _revision, margins = current_margins(organization_id, VEHICLE_MAINTENANCE)
+    reading_rows = latest_readings(organization_id, list(subjects))
     readings = {
         vehicle_id: {
             row.unit: MeterReading(row.value, row.unit, row.at.astimezone(zone).date())
-            for row in latest.values()
+            for row in found.values()
         }
-        for vehicle_id, latest in latest_readings(organization_id, list(subjects)).items()
+        for vehicle_id, found in reading_rows.items()
     }
     work = completed_work(organization_id, [version.rule_id for version in versions])
     items = [
@@ -178,6 +181,19 @@ def _items(organization, versions, at, *, active_only=False):
             )
             if version.active
             else None,
+            {
+                reading.unit: reading.recorded_at
+                for reading in reading_rows.get(version.rule.vehicle_id, {}).values()
+                if reading.recorded_at is not None
+            },
+            frozenset(
+                reading.unit
+                for reading in reading_rows.get(version.rule.vehicle_id, {}).values()
+                if reading.performed_at is not None
+                and reading.recorded_at is not None
+                and reading.performed_at.astimezone(zone).date()
+                < reading.recorded_at.astimezone(zone).date()
+            ),
         )
         for version in versions
     ]
@@ -195,19 +211,49 @@ def _items(organization, versions, at, *, active_only=False):
     )
 
 
-def due_items(organization, *, at=None):
+def due_items(
+    organization,
+    *,
+    at=None,
+    vehicle_id=None,
+    rule_id=None,
+    vehicle_ids=None,
+    rule_ids=None,
+    subject_rules=None,
+):
     """Every active rule of an active vehicle (MDUE-6), the most urgent first.
 
-    A vehicle that is Out of Service is active, so it stays listed.
+    A vehicle that is Out of Service is active, so it stays listed. ``vehicle_id`` narrows the
+    query before calculating due state, for filtered reports and subject pages.
     """
     versions = current_versions(str(organization.pk)).filter(active=True)
+    if vehicle_id is not None:
+        versions = versions.filter(rule__vehicle_id=vehicle_id)
+    if vehicle_ids is not None:
+        versions = versions.filter(rule__vehicle_id__in=vehicle_ids)
+    if rule_id is not None:
+        versions = versions.filter(rule_id=rule_id)
+    if rule_ids is not None:
+        versions = versions.filter(rule_id__in=rule_ids)
+    if subject_rules is not None:
+        pairs = Q(pk__in=[])
+        for subject_id, subject_rule_ids in subject_rules.items():
+            pairs |= Q(rule__vehicle_id=subject_id, rule_id__in=subject_rule_ids)
+        versions = versions.filter(pairs)
     return _items(organization, versions, at, active_only=True)
+
+
+def rule_items(organization, *, vehicle_ids=None, at=None):
+    """Every rule of the selected vehicles, ended ones last."""
+    versions = current_versions(str(organization.pk))
+    if vehicle_ids is not None:
+        versions = versions.filter(rule__vehicle_id__in=vehicle_ids)
+    return _items(organization, versions, at)
 
 
 def vehicle_items(organization, vehicle_id, *, at=None):
     """Every rule of one vehicle, ended ones last."""
-    versions = current_versions(str(organization.pk)).filter(rule__vehicle_id=vehicle_id)
-    return _items(organization, versions, at)
+    return rule_items(organization, vehicle_ids={vehicle_id}, at=at)
 
 
 def rule_history(organization_id, rule_id):

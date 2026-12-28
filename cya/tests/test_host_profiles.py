@@ -114,6 +114,7 @@ class RecurringJobUnitTests(SimpleTestCase):
             "cya-notify-check-due",
             "cya-notify-expiration-warnings",
             "cya-notify-inventory-digests",
+            "cya-notify-maintenance-alerts",
             "cya-notify-inventory-conditions",
             "cya-property-confirmations",
         ):
@@ -182,8 +183,8 @@ class RecurringJobUnitTests(SimpleTestCase):
             )
         )
 
-    def test_the_inventory_digest_job_runs_hourly_and_only_with_its_command(self):
-        # SPEC IRP-1, NOT-6 (issue #602): daily and weekly digests, sent only with Inventory.
+    def test_the_shared_digest_job_runs_hourly_for_every_module(self):
+        # SPEC 13, IRP-1 and MAL-3: one worker delivers eligible events from every module.
         unit = unit_settings(DEPLOY / "rocky9" / "cya-notify-inventory-digests.service")
         self.assertEqual(
             unit["ConditionPathExists"],
@@ -196,6 +197,23 @@ class RecurringJobUnitTests(SimpleTestCase):
         )
         timer = unit_settings(DEPLOY / "rocky9" / "cya-notify-inventory-digests.timer")
         self.assertEqual(timer["OnCalendar"], ["hourly"])
+
+    def test_the_maintenance_alert_job_runs_daily(self):
+        unit = unit_settings(DEPLOY / "rocky9" / "cya-notify-maintenance-alerts.service")
+        self.assertEqual(
+            unit["ConditionPathExists"],
+            [
+                "/srv/cya/current/cya/maintenance/management/commands/"
+                "notify_maintenance_due_alerts.py"
+            ],
+        )
+        self.assertTrue(
+            unit["ExecStart"][0].endswith(
+                " manage.py for_agencies --all-agencies -- notify_maintenance_due_alerts"
+            )
+        )
+        timer = unit_settings(DEPLOY / "rocky9" / "cya-notify-maintenance-alerts.timer")
+        self.assertEqual(timer["OnCalendar"], ["*-*-* 07:05:00"])
 
     def test_the_inventory_condition_job_runs_hourly_and_only_with_its_command(self):
         # SPEC IRP-1 (issue #602): conditions are read only in agencies with Inventory.
