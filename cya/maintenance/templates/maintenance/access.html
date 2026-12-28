@@ -3,7 +3,7 @@
 <p><a href="{% url 'administration' %}">Administration</a> · Maintenance permissions</p>
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}<p role="status">Permissions saved.</p>{% endif %}
 {% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><p>{{ error }}</p></div></div>{% endif %}
-<p>Choose what each role may do. A person has a permission when any of their roles has it. Any other permission brings View with it.</p>
+<p>Choose what each role may do. A person has a permission when any of their roles has it.{% if equipment_checks %} Manage checks brings Check equipment with it. Any other permission, except these two, brings View with it.{% else %} Any other permission brings View with it.{% endif %}</p>
 {% for module in modules %}
 <section aria-labelledby="{{ module.key }}-heading">
 <h2 id="{{ module.key }}-heading">{{ module.label }}</h2>
