@@ -853,3 +853,242 @@ class MaintenanceFileEvent(models.Model):
 
     def __str__(self):
         return f"MaintenanceFileEvent {self.file_id}/{self.sequence}"
+
+
+CONTRACT_KINDS = ("WARRANTY", "SERVICE")
+
+
+class MaintenanceContract(models.Model):
+    """The identity of a warranty or service contract (MCO-1), shared by both modules.
+
+    Each group of details that MCO-6 shows to different people is a table of its own, with its own
+    revisions, so nothing about a withheld detail can be read from another table.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "maintenance_contract"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_con_org_id"),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceContract {self.pk}"
+
+
+class MaintenanceContractVersion(_Revision):
+    """What everyone with *contracts* in either module sees; an ended contract is final (MCO-3)."""
+
+    EVENTS = ("CREATED", "CHANGED", "ENDED")
+
+    contract = models.ForeignKey(
+        MaintenanceContract, on_delete=models.PROTECT, related_name="versions"
+    )
+    event = models.CharField(max_length=7)
+    kind = models.CharField(max_length=8)
+    name = models.CharField(max_length=MAX_PERFORMER)
+    number = models.CharField(max_length=MAX_PERFORMER, default="")
+    # A row of the supplier directory (MVN-1): cya_module_links holds the key.
+    vendor_id = IdentityIDField()
+    ended_on = models.DateField(null=True)
+
+    class Meta:
+        db_table = "maintenance_contract_version"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_con_v_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "contract", "revision"], name="maint_con_v_revision"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event="CREATED", revision=1, ended_on__isnull=True)
+                | models.Q(event="CHANGED", revision__gt=1, ended_on__isnull=True)
+                | models.Q(event="ENDED", revision__gt=1, ended_on__isnull=False),
+                name="maint_con_v_event",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=CONTRACT_KINDS), name="maint_con_v_kind"
+            ),
+            models.CheckConstraint(condition=non_blank("name"), name="maint_con_v_name"),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceContractVersion {self.contract_id}/{self.revision}"
+
+
+class MaintenanceContractReason(models.Model):
+    """Why a contract ended early: text about both modules, so apart from the version (MCO-6)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    version = models.OneToOneField(
+        MaintenanceContractVersion, on_delete=models.PROTECT, related_name="ending"
+    )
+    reason = models.CharField(max_length=MAX_TEXT)
+
+    class Meta:
+        db_table = "maintenance_contract_reason"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_con_r_org_id"),
+            models.CheckConstraint(condition=non_blank("reason"), name="maint_con_r_text"),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceContractReason {self.version_id}"
+
+
+class MaintenanceContractTerm(_Revision):
+    """The dates of one numbered term; a renewal is the next number (MCO-2)."""
+
+    contract = models.ForeignKey(
+        MaintenanceContract, on_delete=models.PROTECT, related_name="terms"
+    )
+    number = models.PositiveSmallIntegerField()
+    start_on = models.DateField()
+    end_on = models.DateField(null=True)
+    removed = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "maintenance_contract_term"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_con_t_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "contract", "number", "revision"],
+                name="maint_con_t_revision",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(number__gte=1)
+                & (models.Q(end_on__isnull=True) | models.Q(end_on__gte=models.F("start_on"))),
+                name="maint_con_t_dates",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(removed=False) | models.Q(revision__gt=1),
+                name="maint_con_t_removed",
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceContractTerm {self.contract_id}/{self.number}/{self.revision}"
+
+
+class MaintenanceContractCost(_Revision):
+    """What one term costs. No row, or no amount, is unknown and never zero (MCS-1)."""
+
+    contract = models.ForeignKey(
+        MaintenanceContract, on_delete=models.PROTECT, related_name="costs"
+    )
+    number = models.PositiveSmallIntegerField()
+    amount = models.DecimalField(max_digits=COST_DIGITS, decimal_places=COST_PLACES, null=True)
+
+    class Meta:
+        db_table = "maintenance_contract_cost"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_con_c_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "contract", "number", "revision"],
+                name="maint_con_c_revision",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount__isnull=True) | models.Q(amount__gte=0),
+                name="maint_con_c_amount",
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceContractCost {self.contract_id}/{self.number}/{self.revision}"
+
+
+class MaintenanceContractCoverage(_Revision):
+    """What the contract covers, in text, written apart for vehicles and for equipment (MCO-1)."""
+
+    contract = models.ForeignKey(
+        MaintenanceContract, on_delete=models.PROTECT, related_name="coverage"
+    )
+    subject_kind = models.CharField(max_length=7)
+    text = models.CharField(max_length=MAX_TEXT, default="")
+
+    class Meta:
+        db_table = "maintenance_contract_coverage"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_con_x_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "contract", "subject_kind", "revision"],
+                name="maint_con_x_revision",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(subject_kind__in=("vehicle", "asset")), name="maint_con_x_kind"
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceContractCoverage {self.contract_id}/{self.subject_kind}"
+
+
+class MaintenanceContractSubject(_Revision):
+    """A vehicle or asset added to a contract or removed from it; the rows date its cover (MCO-4)."""
+
+    EVENTS = ("ADDED", "REMOVED")
+
+    contract = models.ForeignKey(
+        MaintenanceContract, on_delete=models.PROTECT, related_name="subjects"
+    )
+    vehicle_id = IdentityIDField(null=True)
+    asset_id = IdentityIDField(null=True)
+    event = models.CharField(max_length=7)
+
+    class Meta:
+        db_table = "maintenance_contract_subject"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_con_s_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "contract", "vehicle_id", "revision"],
+                name="maint_con_s_vehicle",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "contract", "asset_id", "revision"],
+                name="maint_con_s_asset",
+            ),
+            models.CheckConstraint(condition=ONE_SUBJECT, name="maint_con_s_subject"),
+            models.CheckConstraint(
+                condition=models.Q(event__in=("ADDED", "REMOVED")), name="maint_con_s_event"
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceContractSubject {self.contract_id}/{self.event}"
+
+
+class MaintenanceContractLink(_Revision):
+    """Linking a contract to work, or undoing it (MCO-5). It claims nothing and changes no cost."""
+
+    EVENTS = ("LINKED", "UNLINKED")
+
+    work = models.ForeignKey(MaintenanceWork, on_delete=models.PROTECT, related_name="+")
+    contract = models.ForeignKey(MaintenanceContract, on_delete=models.PROTECT, related_name="+")
+    event = models.CharField(max_length=8)
+
+    class Meta:
+        db_table = "maintenance_contract_link"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_con_l_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "work", "contract", "revision"],
+                name="maint_con_l_revision",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(event__in=("LINKED", "UNLINKED")), name="maint_con_l_event"
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceContractLink {self.work_id}/{self.contract_id}/{self.revision}"
