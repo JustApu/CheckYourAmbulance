@@ -130,6 +130,9 @@ class HistoryEntry:
     actor_name: str
     what: str
     detail: str = ""
+    # The contract's name and kind as they were recorded by then.
+    name: str = ""
+    kind: str = ""
 
 
 # Reading
@@ -454,7 +457,11 @@ def contract_history(user, scope, contract_id):
     entries = []
 
     def add(row, what, detail=""):
-        entries.append(HistoryEntry(row.recorded_at, row.actor_user.display_name, what, detail))
+        at = row.recorded_at
+        then = [one for one in records.versions[contract_id] if one.recorded_at <= at][-1]
+        entries.append(
+            HistoryEntry(at, row.actor_user.display_name, what, detail, then.name, then.kind)
+        )
 
     vendors = vendor_names(
         organization_id, {row.vendor_id for row in records.versions[contract_id]}

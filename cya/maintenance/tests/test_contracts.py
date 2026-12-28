@@ -368,6 +368,30 @@ class ChangeTests(ContractCase):
         self.assertEqual([term.end_on for term in view.terms], [date(2026, 12, 31), None])
         self.assertEqual(view.state.name, "active")
 
+    def test_each_history_entry_has_the_name_and_kind_of_that_time(self):
+        """MCO-4."""
+        contract_id = self.create()
+        self.share(contract_id)
+        self.do(
+            contracts.change_contract,
+            actor=self.both,
+            scope=VEHICLE_SCOPE,
+            contract_id=contract_id,
+            expected_revision=1,
+            text=ContractText("WARRANTY", "Renamed plan", self.vendor_id),
+        )
+        self.terms(contract_id, TermChange(date(2027, 1, 1)))
+        for user in (self.both, self.vehicles_only):
+            history = contract_history(user, VEHICLE_SCOPE, contract_id)
+            self.assertEqual(len({entry.at for entry in history}), 4 if user == self.both else 3)
+            for entry in history:
+                then = contract_view(user, VEHICLE_SCOPE, contract_id, at=entry.at)
+                self.assertEqual((entry.name, entry.kind), (then.name, then.kind))
+            self.assertEqual(
+                {(entry.name, entry.kind) for entry in history},
+                {("Synthetic plan", "SERVICE"), ("Renamed plan", "WARRANTY")},
+            )
+
     def test_a_renewal_keeps_the_earlier_term_and_says_nothing_about_its_cost(self):
         """AC-62(2)."""
         contract_id = self.create(
