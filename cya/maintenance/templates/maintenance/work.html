@@ -16,6 +16,7 @@
 {% if not may_see_costs %}<p>Costs are not shown to you.</p>
 {% elif costs %}{% if voided %}<p>This record is voided, so its costs do not count.</p>{% endif %}{% include "maintenance/_costs.html" with label="Costs" %}
 {% else %}<p>No costs were entered.</p>{% endif %}
+{% include "maintenance/_files.html" %}
 {% if can_record_work and not voided %}<p><a class="button" href="{% url 'vehicle-maintenance-work-correct' version.work_id %}">Correct</a></p>{% endif %}
 {% if problems or open_problems and can_record_work and not voided %}
 <h2>Problems</h2>
@@ -36,7 +37,7 @@
 <div class="table-scroll" role="region" aria-label="History" tabindex="0">
 <table aria-label="History">
   <thead><tr><th scope="col">Entered</th><th scope="col">What</th><th scope="col">By</th><th scope="col">Details</th><th scope="col">Rules</th></tr></thead>
-  <tbody>{% for entry in history %}<tr><td>{{ entry.version.recorded_at|station_time }}</td><td>{{ entry.event }}{% if entry.version.reason %}: {{ entry.version.reason }}{% endif %}</td><td>{{ entry.who }}</td><td>{{ entry.kind }}, done {{ entry.version.performed_at|station_time }} by {{ entry.performer }}.<br>{{ entry.version.description|linebreaksbr }}{% if entry.costs %}<details><summary>Costs in this version</summary>{% include "maintenance/_costs.html" with costs=entry.costs label="Costs in this version" %}</details>{% endif %}</td><td>{{ entry.rules|join:", "|default:"None" }}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for entry in history %}<tr><td>{{ entry.version.recorded_at|station_time }}</td><td>{{ entry.event }}{% if entry.version.reason %}: {{ entry.version.reason }}{% endif %}</td><td>{{ entry.who }}</td><td>{{ entry.kind }}, done {{ entry.version.performed_at|station_time }} by {{ entry.performer }}.<br>{{ entry.version.description|linebreaksbr }}{% if entry.costs %}<details><summary class="inventory-disclosure-summary">Costs in this version</summary>{% include "maintenance/_costs.html" with costs=entry.costs label="Costs in this version" %}</details>{% endif %}</td><td>{{ entry.rules|join:", "|default:"None" }}</td></tr>{% endfor %}</tbody>
 </table>
 </div>
 {% if can_record_work and not voided %}

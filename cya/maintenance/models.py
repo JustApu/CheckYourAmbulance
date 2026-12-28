@@ -27,6 +27,8 @@ COST_DIGITS, COST_PLACES = 14, 4
 COST_LIMIT = 10 ** (COST_DIGITS - COST_PLACES)
 QUANTITY_DIGITS, QUANTITY_PLACES = 10, 3
 QUANTITY_LIMIT = 10 ** (QUANTITY_DIGITS - QUANTITY_PLACES)
+# Files of one work record that are not removed (PHO-11).
+MAX_FILES = 10
 
 
 class MaintenanceGrant(models.Model):
@@ -641,3 +643,103 @@ class MaintenanceProblemLink(_Revision):
 
     def __str__(self):
         return f"MaintenanceProblemLink {self.work_id}/{self.problem_id}/{self.revision}"
+
+
+class MaintenanceFile(models.Model):
+    """One photo or document of a draft or of posted work, with a stored file of its own (PHO-11).
+
+    ``sequence`` numbers the files of a work record and of the draft it came from together.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    draft = models.ForeignKey(
+        MaintenanceWorkDraft, null=True, on_delete=models.PROTECT, related_name="files"
+    )
+    work = models.ForeignKey(
+        MaintenanceWork, null=True, on_delete=models.PROTECT, related_name="files"
+    )
+    stored_file = models.OneToOneField(
+        "cya_stored_files.StoredFile", on_delete=models.PROTECT, related_name="+"
+    )
+    sequence = models.PositiveIntegerField()
+    # As it was added; its newest INVOICE or NOT_INVOICE event says what it is now.
+    invoice = models.BooleanField()
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    operation_id = IdentityIDField()
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "maintenance_file"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_file_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "operation_id"], name="maint_file_operation"
+            ),
+            models.UniqueConstraint(fields=["draft", "sequence"], name="maint_file_draft_seq"),
+            models.UniqueConstraint(fields=["work", "sequence"], name="maint_file_work_seq"),
+            models.CheckConstraint(condition=models.Q(sequence__gte=1), name="maint_file_seq"),
+            models.CheckConstraint(
+                condition=models.Q(draft__isnull=False, work__isnull=True)
+                | models.Q(draft__isnull=True, work__isnull=False),
+                name="maint_file_one_owner",
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceFile {self.pk}"
+
+
+class MaintenanceFileEvent(models.Model):
+    """What happened to a file: marked as an invoice or not, removed, then purged (PHO-11, PHO-7).
+
+    A purge replayed after a restore is a named service's, with no user.
+    """
+
+    EVENTS = ("INVOICE", "NOT_INVOICE", "REMOVE", "PURGE")
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey(
+        "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
+    )
+    file = models.ForeignKey(MaintenanceFile, on_delete=models.PROTECT, related_name="events")
+    sequence = models.PositiveIntegerField()
+    event_type = models.CharField(max_length=11)
+    reason = models.CharField(max_length=MAX_TEXT, default="")
+    command = models.ForeignKey(
+        "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
+    )
+    operation_id = IdentityIDField()
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    service_identity = models.CharField(max_length=200, default="")
+    job_key = models.CharField(max_length=200, default="")
+    actor_roles_at_time = models.JSONField(default=list)
+    actor_custom_roles_at_time = models.JSONField(default=list)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "maintenance_file_event"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="maint_file_e_org_id"),
+            models.UniqueConstraint(
+                fields=["organization", "operation_id"], name="maint_file_e_operation"
+            ),
+            models.UniqueConstraint(fields=["file", "sequence"], name="maint_file_e_seq"),
+            models.CheckConstraint(
+                condition=models.Q(event_type__in=("INVOICE", "NOT_INVOICE"), reason="")
+                | (models.Q(event_type__in=("REMOVE", "PURGE")) & non_blank("reason")),
+                name="maint_file_e_type",
+            ),
+        ]
+
+    def __str__(self):
+        return f"MaintenanceFileEvent {self.file_id}/{self.sequence}"

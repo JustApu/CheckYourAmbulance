@@ -29,6 +29,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.authorization.backend import AuthorizationUnavailable
 from cya.core.audit_commands import CommandRefused
+from cya.deficiencies.record_uploads import FILE_WARNING
 from cya.inventory import archive, conditions, incident_files, incidents
 from cya.inventory import assignment as assignments
 from cya.inventory import property as assets
@@ -69,11 +70,6 @@ SAVED_MESSAGES = {
     "file-removed": "The file was removed.",
     "file-purged": "The file was purged. Its copies are deleted shortly.",
 }
-# PHO-5, with documents (PHO-10).
-FILE_WARNING = (
-    "Do not photograph patients, patient information or anything that identifies a person, "
-    "and do not add documents that contain patient information."
-)
 REFUSALS = {
     "ASSET_NOT_FOUND": "That asset was not found.",
     "ASSIGNMENT_NOT_FOUND": "That assignment was not found.",

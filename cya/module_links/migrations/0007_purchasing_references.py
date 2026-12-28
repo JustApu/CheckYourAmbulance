@@ -37,7 +37,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("cya_checklists", "0004_vehicle_officer_roles"),
         ("cya_inventory", "0016_service_vendors"),
-        ("cya_module_links", "0005_work_vendors"),
+        ("cya_module_links", "0006_maintenance_files"),
         ("cya_purchasing", "0002_database_rules"),
     ]
 

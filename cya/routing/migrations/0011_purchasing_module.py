@@ -22,7 +22,7 @@ def refuse_reverse_with_purchasing(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_routing", "0009_maintenance_modules")]
+    dependencies = [("cya_routing", "0010_maintenance_file_purge_owner")]
 
     operations = [
         migrations.RemoveConstraint(

@@ -1,7 +1,7 @@
 """Operator action: delete one purged file from the off-host archive and audit it.
 
-A purge marker names its owner: a deficiency photo, or a property incident's photo or document
-(issue #617). The routing audit action, and the snapshot, follow the owner, so an incident
+A purge marker names its owner: a deficiency photo, a property incident's photo or document
+(issue #617), or a maintenance record's (issue #809). The routing audit action, and the snapshot, follow the owner, so an incident
 file's deletion is never recorded as a deficiency photo's."""
 
 from uuid import UUID
@@ -20,6 +20,11 @@ from cya.routing.photo_archive_deletion import (
 DELETE_ACTIONS = {
     "DEFICIENCY_PHOTO": "DEFICIENCY_PHOTO_ARCHIVE_DELETE",
     "PROPERTY_INCIDENT_FILE": "PROPERTY_INCIDENT_FILE_ARCHIVE_DELETE",
+    "MAINTENANCE_FILE": "MAINTENANCE_FILE_ARCHIVE_DELETE",
+}
+OWNER_KEYS = {
+    "PROPERTY_INCIDENT_FILE": "incident_file_id",
+    "MAINTENANCE_FILE": "maintenance_file_id",
 }
 
 
@@ -33,7 +38,7 @@ def _deletion_snapshot(purge, archive_result):
         snapshot.update(
             {
                 "owner_kind": purge.owner_kind,
-                "incident_file_id": str(purge.photo_id),
+                OWNER_KEYS[purge.owner_kind]: str(purge.photo_id),
                 "file_kind": purge.file_kind,
             }
         )
@@ -42,8 +47,8 @@ def _deletion_snapshot(purge, archive_result):
 
 class Command(BaseCommand):
     help = (
-        "Delete one purged archive object (a deficiency photo, or a property incident's photo or"
-        " document) using the operator-only credential."
+        "Delete one purged archive object (a deficiency photo, or a property incident's or a"
+        " maintenance record's photo or document) using the operator-only credential."
     )
 
     def add_arguments(self, parser):

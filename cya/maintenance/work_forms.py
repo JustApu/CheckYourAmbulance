@@ -6,6 +6,7 @@ from decimal import Decimal
 from cya.core import admin_pages
 from cya.maintenance import rule_forms
 from cya.maintenance.costs import AMOUNTS, MAX_PARTS, CostRefused, Part, WorkCosts
+from cya.maintenance.models import MAX_FILES
 from cya.maintenance.rules import RuleRefused
 from cya.maintenance.vehicles import ReadingRefused
 from cya.maintenance.work import WorkText
@@ -75,13 +76,25 @@ REFUSALS = {
     "READING_NOT_EFFECTIVE": "This reading is no longer in use. Reload the page to see why.",
     "READING_CHANGED": "This reading was corrected meanwhile. Reload the page, then try again.",
     "REASON_REQUIRED": FIELD_ERRORS["reason"],
+    "FILE_LIMIT_REACHED": f"This work can take no more files. It holds up to {MAX_FILES}, with any invoices.",
+    "INVOICE_NOT_SAID": "Say whether the file is an invoice, and choose the file again.",
+    "FILE_NOT_FOUND": "That file was not found.",
+    "FILE_REMOVED": "That file was already removed.",
+    "FILE_NOT_REMOVED": "Remove the file before you purge it.",
+    "FILE_PURGED": "That file was already purged.",
+    "INVALID_FILE": "Choose the file again.",
     "VEHICLE_NOT_FOUND": "This vehicle is no longer available.",
     "INVALID_REQUEST": "Check the form and try again.",
 }
+FILE_LABELS = {"JPEG": "Photo", "PDF": "Document"}
 CONFLICTS = frozenset(
     {
         "ANOMALY_CONFIRMATION_REQUIRED",
         "DRAFT_CLOSED",
+        "FILE_LIMIT_REACHED",
+        "FILE_NOT_REMOVED",
+        "FILE_PURGED",
+        "FILE_REMOVED",
         "NO_CHANGE",
         "READING_CHANGED",
         "READING_NOT_EFFECTIVE",

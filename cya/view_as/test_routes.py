@@ -195,7 +195,7 @@ def _route_path(name, pattern, route_values=None):
     if name.startswith(("vehicle-maintenance", "equipment-maintenance")):
         # Their rules, templates and records are not the other modules' (issues #807 and #808).
         module = name.split("-")[0]
-        own = {"rule_id", "template_id", "work_id", "draft_id", "reading_id", "meter"}
+        own = {"rule_id", "template_id", "work_id", "draft_id", "reading_id", "file_id", "meter"}
         for key in own & set(kwargs):
             kwargs[key] = route_values.get(f"{module}_maintenance_{key}", kwargs[key])
     if name.startswith("purchasing") and "kind" in kwargs:
@@ -551,7 +551,7 @@ class ReadableRouteViewAsTests(ScopeCase):
 
     def _seed_maintenance_fixtures(self):
         """One rule, posted work with a reading and a draft, and one template of each module."""
-        from cya.maintenance import rules, work
+        from cya.maintenance import files, rules, work
         from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE
 
         text = rules.RuleText(name="Synthetic service", time_amount=1, time_unit="years")
@@ -581,9 +581,20 @@ class ReadableRouteViewAsTests(ScopeCase):
             text=work.WorkText(**done, performed_at=timezone.now(), readings={"hours": Decimal(1)}),
         )
         draft = run(work.save_draft, vehicle_id=vehicle_id, text=work.WorkText(**done))
+        file = run(
+            files.add_file,
+            draft_id=draft["draft_id"],
+            stored_file_id=str(uuid.uuid4()),
+            kind="PDF",
+            original_sha256="0" * 64,
+            content_hash="0" * 64,
+            size_bytes=1,
+            invoice=False,
+        )
         return {
             "vehicle_maintenance_work_id": posted["work_id"],
             "vehicle_maintenance_draft_id": draft["draft_id"],
+            "vehicle_maintenance_file_id": file["file_id"],
             "vehicle_maintenance_reading_id": posted["entries"]["hours"],
             "vehicle_maintenance_meter": "hours",
             "vehicle_maintenance_rule_id": rule["rules"][0]["rule_id"],

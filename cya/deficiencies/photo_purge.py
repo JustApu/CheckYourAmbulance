@@ -1,7 +1,7 @@
 """Crash-safe, single-database stages for purge delivery (SPEC PHO-7, PHO-10, §17.10 FS-6).
 
-A purge's owner is a deficiency photo or a property incident file (issue #617 part B2). Spool
-records and routing markers name it with ``owner_kind`` and the stored file's ``file_kind``
+A purge's owner is a deficiency photo, a property incident file (issue #617 part B2) or a
+maintenance file (PHO-11, issue #809). Spool records and routing markers name it with ``owner_kind`` and the stored file's ``file_kind``
 (JPEG or PDF); ``photo_id`` keeps the owner row's id. A spool record written before incident
 files carries neither field and is read as a deficiency photo's JPEG.
 """
@@ -25,6 +25,7 @@ from cya.deficiencies.photo_purge_spool import (
     remove_record,
     write_record,
 )
+from cya.deficiencies.stored_file_owners import files_of
 from cya.routing.audit import RoutingActor, record_change
 from cya.routing.context import ROUTING_ALIAS
 from cya.routing.models import Agency, RoutingPhotoPurge
@@ -38,9 +39,17 @@ PURGE_ALERT_AFTER = timedelta(minutes=10)
 
 DEFICIENCY_PHOTO = "DEFICIENCY_PHOTO"
 INCIDENT_FILE = "PROPERTY_INCIDENT_FILE"
+MAINTENANCE_FILE = "MAINTENANCE_FILE"
 PURGE_ACTIONS = {
     DEFICIENCY_PHOTO: "DEFICIENCY_PHOTO_PURGE",
     INCIDENT_FILE: "PROPERTY_INCIDENT_FILE_PURGE",
+    MAINTENANCE_FILE: "MAINTENANCE_FILE_PURGE",
+}
+# The outbox column, and the key in a routing snapshot, that names each owner's file.
+OWNER_COLUMNS = {
+    DEFICIENCY_PHOTO: "photo_id",
+    INCIDENT_FILE: "incident_file_id",
+    MAINTENANCE_FILE: "maintenance_file_id",
 }
 FILE_KINDS = ("JPEG", "PDF")
 OWNER_FIELDS = frozenset({"owner_kind", "file_kind"})
@@ -66,17 +75,19 @@ def _owner(payload):
 
 def _outbox_owner(row):
     """``(owner_kind, owner id)`` of an outbox row."""
-    if row.incident_file_id is not None:
-        return INCIDENT_FILE, str(row.incident_file_id)
-    return DEFICIENCY_PHOTO, str(row.photo_id)
+    for owner_kind, column in OWNER_COLUMNS.items():
+        owner_id = getattr(row, column)
+        if owner_id is not None:
+            return owner_kind, str(owner_id)
+    raise ValueError("purge outbox row has no owner")
 
 
 def _marker_snapshot(owner_kind, file_kind, owner_id, values):
-    """The routing audit snapshot: a photo's is unchanged; an incident file's names the file and
+    """The routing audit snapshot: a photo's is unchanged; another record's file is named with
     its kind."""
     if owner_kind == DEFICIENCY_PHOTO:
         return {"photo_id": owner_id, **values}
-    return {"incident_file_id": owner_id, "file_kind": file_kind, **values}
+    return {OWNER_COLUMNS[owner_kind]: owner_id, "file_kind": file_kind, **values}
 
 
 @dataclass
@@ -541,10 +552,8 @@ def _apply_restore_purge_page(organization_id, limit):
         if timezone.is_naive(recorded_at):
             raise ValueError("restore purge spool timestamp must include a timezone")
         owner_kind, file_kind = _owner(payload)
-        if owner_kind == INCIDENT_FILE:
-            from cya.inventory.facade import replay_restore_purge
-
-            outbox = replay_restore_purge(
+        if owner_kind != DEFICIENCY_PHOTO:
+            outbox = files_of(owner_kind).replay_restore_purge(
                 organization_id, payload, source_operation_id, recorded_at
             )
             if outbox is None:
