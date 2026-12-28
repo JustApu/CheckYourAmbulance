@@ -5,8 +5,7 @@ Before a merge, a test host runs only what CI does not (issue #823, owner decisi
 CI runs the test suites, the module-alone runs, the static checks and the equivalence check on the
 pull request's head, so this plan never repeats them.
 
-Reads changed paths (both names of a rename) one per line on standard input, the way
-tools/ci_lanes.py does, and prints a checklist for an operator or agent to run on a test host.
+Reads changed paths (both names of a rename) one per line on standard input and prints a checklist for an operator or agent to run on a test host.
 Nothing here connects to a host or changes one; no CI job calls it.
 
 - A changed migration, code that a migration imports, the migrate command or a dependency needs
@@ -15,13 +14,14 @@ Nothing here connects to a host or changes one; no CI job calls it.
   schema inspector needs the audit verification.
 - A changed deployment file needs a trial on a throwaway host before the release that ships it.
 - Anything else needs no host check before a merge.
-- A list that may be incomplete needs every step above.
+- A list that the caller does not call complete needs every step above.
 - ``--release`` prints the full host validation, whatever changed.
 
-Usage: tools/host_check_plan.py [--release] [--changed-files N | --complete] [--query-failed]
-       < paths
+Usage: git diff --no-renames --name-only origin/main...HEAD | tools/host_check_plan.py --complete
+       tools/host_check_plan.py --release
 
-A count is trustworthy with --changed-files, or --complete for a local `git diff --name-only`.
+Nothing in a list shows what is missing from it, not even a file count, because a rename has two
+names. So --complete is the caller's statement that the list holds the whole change.
 """
 
 import argparse
@@ -81,7 +81,7 @@ def _pre_merge(reason, steps):
     return {"scope": "pre-merge", "reason": reason, "steps": tuple(steps)}
 
 
-def plan(paths, *, release=False, query_failed=False, changed_files=None):
+def plan(paths, *, complete=False, release=False):
     """Return {"scope", "reason", "steps"} for the changed paths."""
     paths = {path.strip() for path in paths if path.strip()}
     if release:
@@ -97,16 +97,7 @@ def plan(paths, *, release=False, query_failed=False, changed_files=None):
                 ),
             ),
         }
-    count = ci_lanes.parse_count(changed_files)
-    # A changed file supplies one path, or two for a rename, so a count outside that range means that
-    # the list and the count do not describe the same change.
-    if (
-        query_failed
-        or not paths
-        or count is None
-        or not 0 <= count < ci_lanes.FILE_LIST_LIMIT
-        or not count <= len(paths) <= 2 * count
-    ):
+    if complete is not True or not paths:
         return _pre_merge(
             "the changed-file list may be missing or incomplete", (ROUND_TRIPS, AUDIT, DEPLOYMENT)
         )
@@ -146,23 +137,14 @@ def render(result):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--release", action="store_true", help="a release candidate: full plan")
-    parser.add_argument("--query-failed", action="store_true")
-    parser.add_argument("--changed-files", help="the PR's total changed-file count")
     parser.add_argument(
         "--complete",
         action="store_true",
-        help="the list is the whole change, as from a local `git diff --name-only`",
+        help="the list holds the whole change, both names of each rename included",
     )
     args = parser.parse_args(argv)
-    paths = [] if args.query_failed else sys.stdin.read().splitlines()
-    if args.complete and args.changed_files is None:
-        args.changed_files = len([path for path in paths if path.strip()])
-    result = plan(
-        paths,
-        release=args.release,
-        query_failed=args.query_failed,
-        changed_files=args.changed_files,
-    )
+    paths = [] if args.release else sys.stdin.read().splitlines()
+    result = plan(paths, complete=args.complete, release=args.release)
     sys.stdout.write(render(result))
     return 0
 

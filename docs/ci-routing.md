@@ -398,8 +398,10 @@ and no CI job calls it.
 | `deploy/**` | A trial on a throwaway host before the release that ships it; the merge need not wait |
 | Anything else | None |
 
-A changed-file list that may be incomplete gets every row. A release candidate always gets the full
-host validation ([deployment runbook](deployment-runbook.md#post-deploy-checks)), which
-`--release` prints.
+A list without `--complete`, the caller's statement that it holds the whole change, gets every
+row. List the change with `git diff --no-renames --name-only`, so that a rename shows both names. A
+release candidate always gets the full host validation
+([deployment runbook](deployment-runbook.md#post-deploy-checks)), which `--release` prints.
+
 `tools/module_lane.py --labels <key|core>` prints a lane's labels for a local run.
 
