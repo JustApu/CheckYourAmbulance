@@ -22,6 +22,7 @@ def in_progress(user, now):
     found = (
         SessionProjection.objects.filter(
             organization_id=org,
+            session__vehicle_id__isnull=False,
             session__in=mine,
             state="OPEN",
             ends_at__gt=now,  # at its end instant a session reads as Incomplete (SES-9)
@@ -81,7 +82,9 @@ def problems(user):
     from cya.shell.home import MAX_PROBLEMS
 
     found = DeficiencyProjection.objects.filter(
-        organization_id=user.organization_id, status__in=ACTIVE_STATUSES
+        organization_id=user.organization_id,
+        deficiency__vehicle_id__isnull=False,
+        status__in=ACTIVE_STATUSES,
     )
     total = found.count()
     rows = [
@@ -131,7 +134,11 @@ def last_check(user):
     from cya.checks.models import CheckRecord
 
     record = (
-        CheckRecord.objects.filter(organization_id=user.organization_id, actor_user=user)
+        CheckRecord.objects.filter(
+            organization_id=user.organization_id,
+            actor_user=user,
+            vehicle_id__isnull=False,
+        )
         .select_related("vehicle")
         .order_by("-recorded_at", "-pk")
         .first()
@@ -153,7 +160,11 @@ def supervisor(user, picture):
     org = user.organization_id
     # The readiness picture lists at most VEHICLE_LIMIT vehicles; the fleet total is counted.
     fleet = Vehicle.objects.filter(organization_id=org, active=True).count()
-    active = DeficiencyProjection.objects.filter(organization_id=org, status__in=ACTIVE_STATUSES)
+    active = DeficiencyProjection.objects.filter(
+        organization_id=org,
+        deficiency__vehicle_id__isnull=False,
+        status__in=ACTIVE_STATUSES,
+    )
     counts = active.aggregate(
         open=Count("pk"),
         verifying=Count("pk", filter=Q(status=PENDING_VERIFICATION)),
@@ -222,7 +233,9 @@ def open_problem_count(user):
     from cya.deficiencies.transitions import ACTIVE_STATUSES
 
     return DeficiencyProjection.objects.filter(
-        organization_id=user.organization_id, status__in=ACTIVE_STATUSES
+        organization_id=user.organization_id,
+        deficiency__vehicle_id__isnull=False,
+        status__in=ACTIVE_STATUSES,
     ).count()
 
 

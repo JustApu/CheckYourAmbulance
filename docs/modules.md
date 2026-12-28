@@ -115,6 +115,13 @@ The shared `notify_maintenance_due_alerts` job is marked `maintenance`, so `for_
 for an agency with either maintenance module. The worker checks each subscribed scope separately
 and obtains that module's resume boundary independently.
 
+The shared check subject descriptor lives in `cya.vehicle_checks.subjects`. Other modules build it
+only through `cya.vehicle_checks.facade.vehicle_check_subject` or
+`cya.vehicle_checks.facade.equipment_check_subject`, from a trusted route or job. It carries a
+canonical subject identity; it does not authorize access or replace organization-scoped lookup.
+Vehicle checks readers keep explicit vehicle-only predicates before following a vehicle relation,
+so asset-owned sessions, checks and problems cannot appear in their Home panels.
+
 ## Manifests and ownership
 
 Each module manifest is a literal `MANIFEST` dictionary at `cya/<key>/manifest.py`. The static

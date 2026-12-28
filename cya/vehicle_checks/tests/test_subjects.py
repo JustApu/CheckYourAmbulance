@@ -1,0 +1,40 @@
+from dataclasses import FrozenInstanceError
+
+from django.db import models
+from django.test import SimpleTestCase
+
+from cya.vehicle_checks import facade
+from cya.vehicle_checks.subjects import CheckSubject, one_check_subject, subject_id_values
+
+
+class CheckSubjectTests(SimpleTestCase):
+    def test_subjects_are_immutable_and_keep_the_kind_from_the_trusted_caller(self):
+        vehicle_id = "07a1fcad-2710-4dc2-9a2a-45a3579e8301"
+        asset_id = "04b27c27-e278-4871-93d7-8b880b21f993"
+
+        vehicle = CheckSubject.vehicle(vehicle_id)
+        asset = CheckSubject.asset(asset_id)
+
+        self.assertEqual(subject_id_values(vehicle), {"vehicle_id": vehicle_id, "asset_id": None})
+        self.assertEqual(subject_id_values(asset), {"vehicle_id": None, "asset_id": asset_id})
+        self.assertEqual(facade.vehicle_check_subject(vehicle_id), vehicle)
+        self.assertEqual(facade.equipment_check_subject(asset_id), asset)
+        with self.assertRaises(FrozenInstanceError):
+            vehicle.kind = "asset"
+
+    def test_subject_refuses_malformed_and_noncanonical_ids(self):
+        for value in (
+            "not-a-uuid",
+            "07A1FCAD-2710-4DC2-9A2A-45A3579E8301",
+            "x07a1fcad-2710-4dc2-9a2a-45a3579e8301",
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                CheckSubject("vehicle", value)
+
+        with self.assertRaises(ValueError):
+            CheckSubject("organization", "07a1fcad-2710-4dc2-9a2a-45a3579e8301")
+
+    def test_one_check_subject_constraint_is_named_for_the_schema(self):
+        constraint = one_check_subject("check_subject")
+        self.assertIsInstance(constraint, models.CheckConstraint)
+        self.assertEqual(constraint.name, "check_subject")
