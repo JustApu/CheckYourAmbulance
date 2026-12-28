@@ -236,15 +236,22 @@ class MaintenanceTemplate(_Revision, _RuleText):
         return f"MaintenanceTemplate {self.template_key}/{self.revision}"
 
 
+# A rule, a work record or a draft is of one vehicle or of one asset.
+ONE_SUBJECT = models.Q(vehicle_id__isnull=False, asset_id__isnull=True) | models.Q(
+    vehicle_id__isnull=True, asset_id__isnull=False
+)
+
+
 class MaintenanceRule(models.Model):
-    """A rule's identity: one vehicle for good (MRL-1). Issue #811 adds assets."""
+    """A rule's identity: one vehicle or one asset for good (MRL-1)."""
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = models.ForeignKey(
         "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
     )
-    # Another module's row: cya_module_links holds the key (docs/modules.md).
-    vehicle_id = IdentityIDField()
+    # Exactly one, each another module's row: cya_module_links holds the keys (docs/modules.md).
+    vehicle_id = IdentityIDField(null=True)
+    asset_id = IdentityIDField(null=True)
     command = models.ForeignKey(
         "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
     )
@@ -255,6 +262,7 @@ class MaintenanceRule(models.Model):
         db_table = "maintenance_rule"
         constraints = [
             models.UniqueConstraint(fields=["organization", "id"], name="maint_rule_org_id"),
+            models.CheckConstraint(condition=ONE_SUBJECT, name="maint_rule_subject"),
         ]
 
     def __str__(self):
@@ -458,14 +466,15 @@ MAX_PERFORMER = 200
 
 
 class MaintenanceWork(models.Model):
-    """A posted work record's identity: one vehicle for good (MWK-1). Issue #812 adds assets."""
+    """A posted work record's identity: one vehicle or one asset for good (MWK-1)."""
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = models.ForeignKey(
         "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
     )
-    # Another module's row: cya_module_links holds the key (docs/modules.md).
-    vehicle_id = IdentityIDField()
+    # Exactly one, each another module's row: cya_module_links holds the keys (docs/modules.md).
+    vehicle_id = IdentityIDField(null=True)
+    asset_id = IdentityIDField(null=True)
     command = models.ForeignKey(
         "cya_core.CommandReceipt", on_delete=models.PROTECT, related_name="+"
     )
@@ -476,6 +485,7 @@ class MaintenanceWork(models.Model):
         db_table = "maintenance_work"
         constraints = [
             models.UniqueConstraint(fields=["organization", "id"], name="maint_work_org_id"),
+            models.CheckConstraint(condition=ONE_SUBJECT, name="maint_work_subject"),
         ]
 
     def __str__(self):
@@ -640,7 +650,8 @@ class MaintenanceWorkDraft(models.Model):
     organization = models.ForeignKey(
         "cya_accounts.Organization", on_delete=models.PROTECT, related_name="+"
     )
-    vehicle_id = IdentityIDField()
+    vehicle_id = IdentityIDField(null=True)
+    asset_id = IdentityIDField(null=True)
     revision = models.PositiveIntegerField(default=1)
     state = models.CharField(max_length=9, default="OPEN")
     work = models.OneToOneField(
@@ -671,6 +682,7 @@ class MaintenanceWorkDraft(models.Model):
         db_table = "maintenance_work_draft"
         constraints = [
             models.UniqueConstraint(fields=["organization", "id"], name="maint_work_d_org_id"),
+            models.CheckConstraint(condition=ONE_SUBJECT, name="maint_work_d_subject"),
             models.CheckConstraint(condition=models.Q(revision__gte=1), name="maint_work_d_rev"),
             models.CheckConstraint(
                 condition=models.Q(state__in=("OPEN", "CANCELLED"), work__isnull=True)
@@ -691,6 +703,12 @@ class MaintenanceWorkDraft(models.Model):
                 condition=models.Q(hours__isnull=True)
                 | models.Q(hours__gte=0, hours__lt=READING_LIMIT),
                 name="maint_work_d_hours",
+            ),
+            # Assets have no readings (MRL-2).
+            models.CheckConstraint(
+                condition=models.Q(asset_id__isnull=True)
+                | models.Q(odometer__isnull=True, hours__isnull=True),
+                name="maint_work_d_asset_time",
             ),
         ]
         indexes = [
