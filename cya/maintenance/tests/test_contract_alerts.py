@@ -52,7 +52,7 @@ class ContractAlertTests(ContractCase):
     def test_each_interval_and_the_end_are_told_once_to_who_has_contracts(self):
         self.create(terms=(self.term,))
         self.assertEqual(self.run_job(self.before(31)).transitions, 0)
-        people = ["User admin", "User both", "User nocosts", "User vehicles"]
+        people = ["Synthetic admin", "User both", "User nocosts", "User vehicles"]
         for day, days in ((30, 30), (29, None), (7, 7), (0, None), (-1, 0), (-2, None)):
             with self.subTest(day=day):
                 report = self.run_job(self.before(day))
@@ -75,7 +75,7 @@ class ContractAlertTests(ContractCase):
         self.run_job(self.before(30), ASSET_SCOPE)
         self.assertEqual(
             sorted(name for name, _days in self.told()),
-            ["User admin", "User assets", "User both", "User nocosts", "User vehicles"],
+            ["Synthetic admin", "User assets", "User both", "User nocosts", "User vehicles"],
         )
         emails = {
             row.recipient_user.display_name: row
