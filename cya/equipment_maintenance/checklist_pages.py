@@ -122,6 +122,8 @@ def _page(
     error=None,
     status=200,
     posted_rows=None,
+    posted_checklist_id=None,
+    posted_source_version_id=None,
     posted_revision=None,
     posted_draft_id=None,
     reload_required=False,
@@ -214,6 +216,16 @@ def _page(
         reload_required = reload_required or posted_revision != (draft.revision if draft else 0)
     if posted_draft_id is not None:
         reload_required = reload_required or posted_draft_id != (str(draft.id) if draft else "")
+    current_checklist_id = draft_checklist_id or active_checklist_id or ""
+    current_source_version_id = (
+        str(draft.source_version_id)
+        if draft and draft.source_version_id
+        else (str(latest.id) if latest and active_checklist_id else "")
+    )
+    if posted_checklist_id is not None:
+        reload_required = reload_required or posted_checklist_id != current_checklist_id
+    if posted_source_version_id is not None:
+        reload_required = reload_required or posted_source_version_id != current_source_version_id
     operation_ids = {
         name: admin_pages.new_operation_id() for name in ("save", "publish", "end", "discard")
     }
@@ -227,10 +239,16 @@ def _page(
         "title": f"Checklist setup · {record.name}",
         "record": record,
         "asset_id": asset_id,
-        "checklist_id": draft_checklist_id or active_checklist_id or "",
+        "checklist_id": (
+            posted_checklist_id if posted_checklist_id is not None else current_checklist_id
+        ),
         "draft_checklist_id": draft_checklist_id or "",
         "active_checklist_id": active_checklist_id or "",
-        "source_version_id": source_version_id,
+        "source_version_id": (
+            posted_source_version_id
+            if posted_source_version_id is not None
+            else source_version_id
+        ),
         "expected_revision": expected_revision,
         "expected_draft_id": expected_draft_id,
         "items": rows,
@@ -452,12 +470,26 @@ def save_draft(request, asset_id):
     if response:
         return response
     expected_revision = -1
+    checklist_id = request.POST.get("checklist_id", "")
+    source_version_id = request.POST.get("source_version_id", "")
     expected_draft_id = request.POST.get("expected_draft_id", "")
     try:
         expected_revision = int(request.POST.get("expected_revision", ""))
+    except (TypeError, ValueError):
+        return _page(
+            request,
+            asset_id,
+            error=REFUSALS["INVALID_CHECKLIST_REVISION"],
+            status=400,
+            posted_rows=_posted_display_rows(request),
+            posted_checklist_id=checklist_id,
+            posted_source_version_id=source_version_id,
+            posted_revision=expected_revision,
+            posted_draft_id=expected_draft_id,
+            reload_required=True,
+        )
+    try:
         items = _posted_items(request)
-        checklist_id = request.POST.get("checklist_id") or None
-        source_version_id = request.POST.get("source_version_id") or None
     except (TypeError, ValueError) as error:
         return _page(
             request,
@@ -465,6 +497,8 @@ def save_draft(request, asset_id):
             error=str(error) or "Check the item rows and draft revision.",
             status=400,
             posted_rows=_posted_display_rows(request),
+            posted_checklist_id=checklist_id,
+            posted_source_version_id=source_version_id,
             posted_revision=expected_revision,
             posted_draft_id=expected_draft_id,
         )
@@ -472,8 +506,8 @@ def save_draft(request, asset_id):
         request,
         checklist_commands.save_checklist_draft,
         asset_id=asset_id,
-        checklist_id=checklist_id,
-        source_version_id=source_version_id,
+        checklist_id=checklist_id or None,
+        source_version_id=source_version_id or None,
         expected_revision=expected_revision,
         expected_draft_id=expected_draft_id or None,
         items=items,
@@ -485,6 +519,8 @@ def save_draft(request, asset_id):
             error=failure[1],
             status=failure[0],
             posted_rows=[_display_item(item, index + 1) for index, item in enumerate(items)],
+            posted_checklist_id=checklist_id,
+            posted_source_version_id=source_version_id,
             posted_revision=expected_revision,
             posted_draft_id=expected_draft_id,
             reload_required=failure[0] == 409,
