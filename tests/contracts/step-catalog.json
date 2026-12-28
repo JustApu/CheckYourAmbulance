@@ -2028,8 +2028,16 @@
         "PRN-5",
         "VEH-1",
         "VEH-2",
+        "IMP-6",
+        "IMP-7",
+        "CFG-1",
+        "CFG-4",
         "ODO-1",
+        "ODO-3",
+        "ODO-7",
         "MOV-4",
+        "MNT-9",
+        "MRL-2",
         "EQA-1",
         "EQA-2",
         "EQA-8"
@@ -2049,6 +2057,7 @@
         "change_built_in_and_duplicate_type",
         "change_pumper_type",
         "run_current_and_as_of_reports",
+        "rename_type_and_filter_due_list",
         "rename_copy_and_round_trip_inactive_type",
         "import_each_type_case",
         "open_types_in_each_agency"
@@ -2060,7 +2069,9 @@
         "type_changes_nothing_else",
         "reports_use_current_type",
         "as_of_uses_type_then",
+        "renamed_type_name_by_time",
         "inactive_type_kept_not_offered",
+        "inactive_type_refused_by_server",
         "copy_of_inactive_type_not_set",
         "file_type_rules_hold",
         "types_follow_vehicle_identity_modules"
@@ -2071,11 +2082,14 @@
         "VEH-5",
         "VEH-6",
         "RPT-11",
+        "MNT-9",
+        "MDUE-7",
         "IMP-4",
         "IMP-7",
         "CFG-4",
         "CFG-6",
-        "REG-4"
+        "REG-4",
+        "REG-6"
       ]
     },
     "AC-73": {

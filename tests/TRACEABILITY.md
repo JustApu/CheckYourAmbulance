@@ -74,8 +74,8 @@ Authoritative mappings: `contracts/step-catalog.json` (`cases[*].requirements`);
 | AC-68 | [AC-68.json](scenarios/AC-68.json) | PFL-1, PFL-2, PFL-3, PFL-4, PFL-5, PFL-6, PFL-7, PIV-1, PIV-2, PIV-3, PIV-4, PIV-5, PIV-6, PIV-7, PIV-8, PDS-1, PDS-2, PDS-3, PDS-4 | Symbolic; unimplemented |
 | AC-69 | [AC-69.json](scenarios/AC-69.json) | PRC-1, PRC-2, PRC-3, PRC-4, PRC-5, PST-1, PST-2, PST-3, PST-4, PBG-1, PBG-2, PBG-3, PBG-4, PBG-5, PBG-6 | Symbolic; unimplemented |
 | AC-70 | [AC-70.json](scenarios/AC-70.json) | PNT-1, PNT-2, PNT-3, PNT-4, PLK-1, PLK-2, PLK-3 | Symbolic; unimplemented |
-| AC-71 | [AC-71.json](scenarios/AC-71.json) | PRN-5, VEH-1, VEH-2, ODO-1, MOV-4, EQA-1, EQA-2, EQA-8 | Symbolic; unimplemented |
-| AC-72 | [AC-72.json](scenarios/AC-72.json) | VEH-3, VEH-4, VEH-5, VEH-6, RPT-11, IMP-4, IMP-7, CFG-4, CFG-6, REG-4 | Symbolic; unimplemented |
+| AC-71 | [AC-71.json](scenarios/AC-71.json) | PRN-5, VEH-1, VEH-2, IMP-6, IMP-7, CFG-1, CFG-4, ODO-1, ODO-3, ODO-7, MOV-4, MNT-9, MRL-2, EQA-1, EQA-2, EQA-8 | Symbolic; unimplemented |
+| AC-72 | [AC-72.json](scenarios/AC-72.json) | VEH-3, VEH-4, VEH-5, VEH-6, RPT-11, MNT-9, MDUE-7, IMP-4, IMP-7, CFG-4, CFG-6, REG-4, REG-6 | Symbolic; unimplemented |
 | AC-73 | [AC-73.json](scenarios/AC-73.json) | TEN-7 | Symbolic; unimplemented |
 
 ## Supplemental coverage
