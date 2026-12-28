@@ -1,6 +1,7 @@
 {% extends "shell/base.html" %}
 {% block content %}
 <p><a href="{% url 'equipment-assets' %}">Back to equipment assets</a></p>
+<div class="banner" role="note"><div><p>An ambulance, a truck, or another motor vehicle is a vehicle, never equipment. A boat is equipment, even with a hull identification number or a VIN. A trailer without an odometer is equipment, even with a VIN. A trailer with an odometer is a vehicle only when it also has a 17-character VIN. An off-road vehicle that is not a truck is a vehicle only when it has both a 17-character VIN and an odometer. Vehicles are checked in Vehicle checks.</p></div></div>
 {% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>{{ error }}</p></div></div>{% endif %}
 <form method="post" class="admin-form">
 {% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}">

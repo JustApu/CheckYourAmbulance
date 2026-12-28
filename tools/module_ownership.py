@@ -72,6 +72,8 @@ CORE_CONSUMES = (
 # them runs the full suite, so these entries only excuse the dependency in the edge check.
 MODULE_FULL_USES = {
     "equipment_maintenance": (
+        # A key test reads the links of the full install to the shared asset record.
+        "cya/module_links/migrations/0009_equipment_checklists.py",
         "cya/testing/agency_case.py",
         "cya/testing/installed.py",
     ),
