@@ -230,7 +230,7 @@ class ModuleLaneTests(unittest.TestCase):
         self.assertEqual(module_lane.labels_for("inventory"), INVENTORY_LABELS)
         self.assertEqual(
             module_lane.labels_for("vehicle_checks"),
-            (*AMBULANCE_LABELS, "cya.equipment_maintenance"),
+            (*AMBULANCE_LABELS, "cya.equipment_maintenance.tests.test_check_subject_facade"),
         )
         self.assertEqual(module_lane.labels_for("core"), tuple(CORE_LANE))
 

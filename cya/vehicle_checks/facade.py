@@ -13,12 +13,11 @@ from cya.deficiencies.transitions import (  # noqa: F401
     CLOSED_UNVERIFIABLE,
     CLOSED_VERIFIED,
 )
-from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, module_is_subscribed
+from cya.routing.modules import VEHICLE_CHECKS, module_is_subscribed
 
 # Every service installs Ambulance checks. Only a scoped test install (cya.testing.scoped_settings,
 # issue #720) lacks it; Inventory's lookups below then find nothing.
 INSTALLED = apps.is_installed("cya.deficiencies")
-_equipment_check_policy = None
 
 
 def vehicle_check_subject(vehicle_id):
@@ -33,44 +32,6 @@ def equipment_check_subject(asset_id):
     from cya.vehicle_checks.subjects import CheckSubject
 
     return CheckSubject.asset(asset_id)
-
-
-def register_equipment_check_policy(policy):
-    """Register the asset policy from the Equipment checks integration (issue #832).
-
-    Until that module registers its policy, asset actions fail closed. Re-registering the same
-    callable is harmless, while replacing an installed policy is refused.
-    """
-    if not callable(policy):
-        raise TypeError("equipment check policy must be callable")
-    global _equipment_check_policy
-    if _equipment_check_policy is not None and _equipment_check_policy is not policy:
-        raise RuntimeError("equipment check policy is already registered")
-    _equipment_check_policy = policy
-
-
-def check_subject_permitted(subject, action, actor, *, active=True, context=None):
-    """Apply the existing vehicle policy or the registered asset policy to a trusted subject.
-
-    Constructing a subject is not authorization. Asset access is denied until issue #832 registers
-    the Equipment checks policy, and both kinds are refused while their own module is absent.
-    """
-    from cya.core.audit_commands import Actor
-    from cya.vehicle_checks.subjects import CheckSubject
-
-    if not isinstance(subject, CheckSubject) or not isinstance(actor, Actor) or active is not True:
-        return False
-    if subject.kind == "vehicle":
-        if not module_is_subscribed(VEHICLE_CHECKS) or actor.user is None:
-            return False
-        from cya.authorization.policy import permitted
-
-        return permitted(action, str(actor.user.pk), actor.roles, active=active, context=context)
-    if subject.kind == "asset":
-        if not module_is_subscribed(EQUIPMENT_MAINTENANCE) or _equipment_check_policy is None:
-            return False
-        return _equipment_check_policy(subject, action, actor, active=active, context=context)
-    return False
 
 
 # Re-exported for the shared stored-file code (issue #737), which reaches Ambulance checks only here.

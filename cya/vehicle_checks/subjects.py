@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
+from django.db import models
+
 SubjectKind = Literal["vehicle", "asset"]
 
 
