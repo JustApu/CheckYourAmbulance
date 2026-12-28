@@ -12,7 +12,7 @@ from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
 from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.installed import requires_full_install
 
-BEFORE = [("cya_maintenance", "0013_equipment_alerts")]
+BEFORE = [("cya_maintenance", "0017_contract_alerts")]
 THIS = ("cya_maintenance", "0018_equipment_check_groups")
 
 

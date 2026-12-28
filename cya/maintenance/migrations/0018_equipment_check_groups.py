@@ -16,7 +16,7 @@ def refuse_reverse_with_check_groups(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("cya_maintenance", "0013_equipment_alerts")]
+    dependencies = [("cya_maintenance", "0017_contract_alerts")]
 
     operations = [
         migrations.RemoveConstraint(model_name="maintenancegrant", name="maint_grant_group"),
