@@ -21,5 +21,15 @@ URL_NAMES = ROUTES
 # Asset pages are readable in both read-only modes. POST mutations use the normal module grants.
 VIEW_AS_READABLE = ROUTES
 READABLE_WHILE_OFFBOARDING = ROUTES
+NOTIFICATION_EVENTS = frozenset({"maintenance.equipment_rule_due"})
+NOTIFICATION_VISIBILITY = {
+    "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible"
+}
+NOTIFICATION_VISIBILITY_BATCH = {
+    "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible_many"
+}
+HOME_PANELS = {
+    "equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention"
+}
 APPS = frozenset({"cya.equipment_maintenance"})
 URLCONFS = (("", "cya.equipment_maintenance.urls"),)

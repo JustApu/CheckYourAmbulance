@@ -40,6 +40,7 @@ class DefaultsTests(NotificationCase):
             # SPEC 18.0.0 AEX-4 (issue #609).
             "vehicle.expiration_warning": ["VEHICLE_CREW", "SUPERVISORS"],
             "maintenance.vehicle_rule_due": [],
+            "maintenance.equipment_rule_due": [],
             "vehicle_assignment.changed": ["PERSON"],
             "vehicle_assignment.moved_off": [],
             # SPEC 18.0.0 KAUD-9 (issue #608).
@@ -84,6 +85,15 @@ class DefaultsTests(NotificationCase):
             settings = [row for row in views._rows(self.crew) if row["event_type"] == event]
         self.assertEqual([row["channel"] for row in settings], ["EMAIL"])
         self.assertFalse(settings[0]["digestible"])
+
+    @requires_module("equipment_maintenance")
+    def test_equipment_maintenance_alert_is_email_only_and_fixed_daily(self):
+        event = "maintenance.equipment_rule_due"
+        self.assertEqual(recipients.available_channels(event), ("EMAIL",))
+        self.assertTrue(recipients.fixed_daily(event))
+        self.assertFalse(recipients.digestible(event))
+        self.assertFalse(recipients.accepts_targets(event))
+        self.assertEqual(recipients.digest_fields(event), ("asset_name", "rule_name", "state"))
 
     def test_a_malformed_defaults_file_is_refused(self):
         good = json.loads(recipients.DEFAULTS_FILE.read_text(encoding="utf-8"))

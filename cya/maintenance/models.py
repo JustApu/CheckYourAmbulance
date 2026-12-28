@@ -372,7 +372,7 @@ class MaintenanceSetting(_Revision):
         return f"MaintenanceSetting {self.module}/{self.revision}"
 
 
-ALERT_MODULES = ("vehicle_maintenance",)
+ALERT_MODULES = ("vehicle_maintenance", "equipment_maintenance")
 ALERT_STAGES = ("DUE_SOON", "OVERDUE")
 ALERT_OUTCOMES = ("SENT", "BASELINE", "BACKDATED")
 
@@ -411,7 +411,10 @@ class MaintenanceAlertEvent(models.Model):
                 name="maint_alert_e_transition",
             ),
             models.CheckConstraint(
-                condition=models.Q(module__in=ALERT_MODULES, subject_kind="vehicle"),
+                condition=(
+                    models.Q(module="vehicle_maintenance", subject_kind="vehicle")
+                    | models.Q(module="equipment_maintenance", subject_kind="asset")
+                ),
                 name="maint_alert_e_module_subject",
             ),
             models.CheckConstraint(
