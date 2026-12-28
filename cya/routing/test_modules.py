@@ -348,19 +348,26 @@ class SharedRecordMarkTests(SimpleTestCase):
         modules.SUPPLIER_DIRECTORY: {"inventory", "vehicle_maintenance", "equipment_maintenance"},
         modules.ASSET_RECORDS: {"inventory", "equipment_maintenance"},
         modules.MAINTENANCE: {"vehicle_maintenance", "equipment_maintenance"},
+        modules.CHECK_SETTINGS: {"vehicle_checks"},
     }
 
     def test_every_combination_of_modules(self):
         self.assertEqual(set(self.EXPECTED), set(modules.SHARED))
-        for size in range(len(MODULE_KEYS) + 1):
-            for chosen in combinations(MODULE_KEYS, size):
-                for mark, users in self.EXPECTED.items():
-                    with self.subTest(modules=chosen, mark=mark):
-                        available = bool(users & set(chosen))
-                        self.assertEqual(modules.has_module(set(chosen), mark), available)
-                        with modules.test_agency_modules(chosen):
-                            self.assertEqual(modules.module_is_subscribed(mark), available)
-                            self.assertEqual(modules.available(mark), available)
+        for gate_open in (False, True):
+            with mock.patch("cya.routing.modules._equipment_checks_open", return_value=gate_open):
+                for size in range(len(MODULE_KEYS) + 1):
+                    for chosen in combinations(MODULE_KEYS, size):
+                        for mark, users in self.EXPECTED.items():
+                            with self.subTest(modules=chosen, mark=mark, gate_open=gate_open):
+                                available = bool(users & set(chosen))
+                                if mark == modules.CHECK_SETTINGS:
+                                    available = modules.VEHICLE_CHECKS in chosen or (
+                                        modules.EQUIPMENT_MAINTENANCE in chosen and gate_open
+                                    )
+                                self.assertEqual(modules.has_module(set(chosen), mark), available)
+                                with modules.test_agency_modules(chosen):
+                                    self.assertEqual(modules.module_is_subscribed(mark), available)
+                                    self.assertEqual(modules.available(mark), available)
 
     def test_a_shared_mark_is_not_a_subscribable_module(self):
         for mark in modules.SHARED:

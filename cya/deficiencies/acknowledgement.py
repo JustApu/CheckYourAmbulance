@@ -19,9 +19,10 @@ from cya.deficiencies.models import (
 )
 from cya.deficiencies.service import DeficiencyError
 from cya.operations.models import MAX_TEXT
+from cya.routing.modules import CHECK_SETTINGS
 
 ACK_ACTION = "acknowledge_escalation"
-CONFIGURE_ACTION = "configure_schedules_thresholds_notifications"
+CONFIGURE_ACTION = "configure_problem_limits"
 ACK_COMMAND = "DEFICIENCY_ESCALATION_ACKNOWLEDGE"
 RULE_COMMAND = "DEFICIENCY_ACKNOWLEDGEMENT_MAXIMUM_SET"
 MAX_RULES = 1000
@@ -109,6 +110,7 @@ def set_acknowledgement_maximum(
             },
         )
 
+    build.cya_module = CHECK_SETTINGS
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -200,7 +202,7 @@ def acknowledge_escalation(
                 acknowledgement_until=until,
                 **service.stamp(receipt, current),
             )
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(last_applied_event=event)
             publish_changed(organization_id, deficiency_id, event_id)

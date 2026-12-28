@@ -39,6 +39,7 @@ MANIFEST = {
         "cya/inventory/tests/test_asset_subject_migration.py",
         "cya/inventory/tests/test_contract_migration.py",
         "cya/inventory/tests/test_equipment_alert_migration.py",
+        "cya/inventory/tests/test_equipment_check_group_migration.py",
         "cya/inventory/tests/test_property.py",
     ),
     # Tests build Ambulance checks records; runtime code uses its facade. Only cya.module_links

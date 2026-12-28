@@ -97,6 +97,7 @@ use it; an agency has the mark while it has at least one of them:
 | `SUPPLIER_DIRECTORY` | Inventory, Vehicle maintenance, Equipment maintenance | `supplier`, `supplier_event` |
 | `ASSET_RECORDS` | Inventory, Equipment maintenance | `property_asset`, `property_asset_event` |
 | `MAINTENANCE` | Vehicle maintenance, Equipment maintenance | the tables of `cya/maintenance/` |
+| `CHECK_SETTINGS` | Ambulance checks, Equipment maintenance | the shared organization-level check settings |
 
 - The module that owns the code still registers the route or action. `SHARED_ROUTES` and
   `SHARED_ACTIONS` in `cya/routing/modules.py` replace its mark.
@@ -106,6 +107,12 @@ use it; an agency has the mark while it has at least one of them:
   `cya/operations/vehicles.py` does before it reconciles inspections.
 - A module that later uses a shared record is added to the mark's set. No table moves.
 
+`CHECK_SETTINGS` keeps one set of categories, severities, acknowledgement and age limits, and
+session resume limit for agencies with either module. It marks the existing settings pages, their
+API routes and their commands. Vehicle checks keeps access as today. An Equipment-only agency gets
+the same settings while the Equipment checks release gate is open, which issue #845 does after the
+last part is delivered. The mark checks that gate centrally so pages, actions and commands agree.
+
 `cya/maintenance/` is core's: both maintenance modules use the same grants, rules and work records
 (MNT-9). `cya/vehicle_maintenance/` and `cya/equipment_maintenance/` hold only what each registers.
 What they do is in [Maintenance rules and due state](maintenance.md). Neither is a separate install. "Alone" for them means an agency that subscribes to that module only,
@@ -114,6 +121,19 @@ in a service that has every app.
 The shared `notify_maintenance_due_alerts` job is marked `maintenance`, so `for_agencies` runs it
 for an agency with either maintenance module. The worker checks each subscribed scope separately
 and obtains that module's resume boundary independently.
+
+The shared check subject descriptor lives in `cya.vehicle_checks.subjects`. Other modules build it
+only through `cya.vehicle_checks.facade.vehicle_check_subject` or
+`cya.vehicle_checks.facade.equipment_check_subject`, from a trusted route or job. It carries a
+canonical subject identity; it does not authorize access or replace organization-scoped lookup.
+The first subject-aware policy hook will be added with its first real asset command in issue #836.
+That command will use the subject identity only after resolving the asset within its organization
+and applying the shared policy.
+The default managers of shared subject-owning check records and their projections are vehicle-only.
+A shared command that must read either subject uses the explicit `all_subjects` manager, then
+applies the trusted descriptor and organization-scoped authorization. Home, inspection history and
+search, overdue processing, and the vehicle photo API therefore exclude asset-owned sessions,
+checks and problems.
 
 ## Manifests and ownership
 

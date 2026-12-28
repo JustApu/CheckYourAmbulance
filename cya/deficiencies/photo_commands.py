@@ -92,6 +92,8 @@ def add_photo(
         deficiency = Deficiency.objects.filter(
             organization_id=organization_id, pk=deficiency_id
         ).first()
+        # This endpoint is still a Vehicle checks route. The parent above was read through the
+        # vehicle-only default manager, so its default projection lookup stays in that scope.
         projection = (
             DeficiencyProjection.objects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id

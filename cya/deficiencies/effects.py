@@ -513,7 +513,7 @@ def append_effect(receipt, current, *, organization_id, effect, root_id):
         **stamp(receipt, current),
     )
     end_suspensions(receipt, current, organization_id=organization_id, event=event)
-    DeficiencyProjection.objects.filter(
+    DeficiencyProjection.all_subjects.filter(
         organization_id=organization_id, deficiency_id=effect.deficiency_id
     ).update(status=effect.to_status, last_applied_event=event)
     # COR-4 notice, INV-4 verification reopening and INV-7 reopening notify (issue 14).

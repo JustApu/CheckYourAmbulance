@@ -1,4 +1,4 @@
-"""Change maintenance grants, with a receipt and an audit record (SPEC 19.0.0 MAZ-1 to MAZ-3)."""
+"""Change maintenance grants, with a receipt and an audit record (SPEC 22.0.0 MAZ-1 to MAZ-3)."""
 
 from cya.authorization.backend import canonical_id, load_state
 from cya.authorization.guard import PermissionDenied, Principal, require_permission
@@ -7,7 +7,7 @@ from cya.authorization.models import CustomRole
 from cya.authorization.persistence import DatabaseRoleBackend, current_custom_role_ids, digest
 from cya.authorization.policy import Role
 from cya.core.audit_commands import Actor, CommandDenied, CommandRefused, Plan, run_command
-from cya.maintenance.access import leaves_no_full_holder, module_groups
+from cya.maintenance.access import leaves_no_full_holder, module_groups, with_included
 from cya.maintenance.models import GRANT_MODULES, GRANT_ROLES, MaintenanceGrant
 
 ACTION = "manage_users_roles"
@@ -44,7 +44,8 @@ def _latest(organization_id, module, role_id):
     rows = MaintenanceGrant.objects.filter(
         organization_id=organization_id, module=module, **_role_filter(role_id)
     ).order_by("revision")
-    return {row.group: row for row in rows}
+    known = module_groups(module)
+    return {row.group: row for row in rows if row.group in known}
 
 
 def _group_set(module, values):
@@ -68,17 +69,16 @@ def set_role_groups(
 ):
     """Give a role exactly these permission groups of one module.
 
-    One Save is one command with one receipt; each group it changes is a new revision. View is
-    kept with any other group, as MAZ-1 gives it. expected_groups are the groups the page showed:
+    One Save is one command with one receipt; each group it changes is a new revision. The groups
+    that a chosen one includes are kept with it (MAZ-1). expected_groups are the groups the page showed:
     if the role has others now, the Save is refused instead of applying a stale selection.
     """
     for value in (organization_id, actor_id):
         canonical_id(value)
     if module not in GRANT_MODULES:
         raise CommandRefused("INVALID_GRANT")
-    expected, wanted = _group_set(module, expected_groups), _group_set(module, groups)
-    if wanted:
-        wanted.add("view")
+    expected = _group_set(module, expected_groups)
+    wanted = set(with_included(_group_set(module, groups)))
     if role_id not in GRANT_ROLES:
         canonical_id(role_id)
     request = {

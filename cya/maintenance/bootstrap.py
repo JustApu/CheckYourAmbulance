@@ -1,4 +1,4 @@
-"""The starting grants of a maintenance module (SPEC 19.0.0 MAZ-2, issue #806).
+"""The starting grants of a maintenance module (SPEC 22.0.0 MAZ-2, issues #806 and #832).
 
 Recorded once per agency and module, in the agency's database, before the routing database
 records the subscription. An Administrator's later changes are never undone: a replay writes
@@ -23,14 +23,22 @@ STARTING_GRANTS = {
         "VEHICLE_OFFICER": ("view", "record_work", "manage_rules"),
         "SUPERVISOR": ("view",),
     },
-    EQUIPMENT_MAINTENANCE: {"SUPERVISOR": ("view",)},
+    EQUIPMENT_MAINTENANCE: {
+        "SUPERVISOR": ("view", "check_equipment", "manage_checks"),
+        "VEHICLE_OFFICER": ("check_equipment",),
+        "SUPPLY_OFFICER": ("check_equipment",),
+        "CREW": ("check_equipment",),
+    },
 }
 
 
 def starting_grants(module):
-    """((role, group), ...) in a stable order."""
-    roles = {"ADMINISTRATOR": module_groups(module), **STARTING_GRANTS[module]}
-    return tuple((role, group) for role, groups in roles.items() for group in groups)
+    """((role, group), ...) in a stable order, of the groups that the module has now."""
+    known = module_groups(module)
+    roles = {"ADMINISTRATOR": known, **STARTING_GRANTS[module]}
+    return tuple(
+        (role, group) for role, groups in roles.items() for group in groups if group in known
+    )
 
 
 def bootstrap_maintenance_access(organization_id, module):

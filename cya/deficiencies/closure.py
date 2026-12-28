@@ -126,7 +126,7 @@ def _change(
                 **service.stamp(receipt, current),
             )
             service.end_suspensions(receipt, current, organization_id=organization_id, event=event)
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(status=target_status, last_applied_event=event)
             notices.notify_event(receipt, event)  # administrator close or reopen (issue 14)
