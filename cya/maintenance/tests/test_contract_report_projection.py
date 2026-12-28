@@ -1,7 +1,7 @@
 """Contract reports consume only the module-scoped MCO-6 projection (issue #813)."""
 
 import sys
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
@@ -9,7 +9,14 @@ from unittest.mock import Mock, patch
 from django.http import QueryDict
 from django.test import SimpleTestCase
 
-from cya.maintenance import contract_file_pages, contract_forms, reports, work_pages
+from cya.maintenance import (
+    contract_file_pages,
+    contract_forms,
+    contract_pages,
+    home_panels,
+    reports,
+    work_pages,
+)
 from cya.maintenance.contracts import KEEP, ContractRefused
 from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE
 from cya.routing.registries import REGISTRIES
@@ -190,6 +197,8 @@ class ContractReportProjectionTests(SimpleTestCase):
     def test_report_rows_use_only_the_requested_module_section(self):
         asset = SimpleNamespace(name="Visible asset")
         secret = SimpleNamespace(name="Other-module subject must not appear")
+        removed = SimpleNamespace(name="Removed asset", removed_on=date(2026, 2, 1))
+        asset.removed_on = None
         view = SimpleNamespace(
             kind="SERVICE",
             name="Synthetic service agreement",
@@ -198,7 +207,7 @@ class ContractReportProjectionTests(SimpleTestCase):
             state=SimpleNamespace(name="expiring"),
             sections={
                 "vehicle": SimpleNamespace(subjects=(secret,)),
-                "asset": SimpleNamespace(subjects=(asset,)),
+                "asset": SimpleNamespace(subjects=(asset, removed)),
             },
             terms=(
                 SimpleNamespace(number=1, start_on=date(2026, 1, 1), end_on=date(2026, 12, 31)),
@@ -228,6 +237,7 @@ class ContractReportProjectionTests(SimpleTestCase):
             ended=True,
         )
         self.assertEqual(rows[0]["subjects"], "Visible asset")
+        self.assertNotIn("Removed asset", rows[0]["subjects"])
         self.assertNotIn("Other-module subject must not appear", str(rows[0]))
         self.assertNotIn("cost", rows[0])
         self.assertEqual(rows[0]["withheld"], "Some details are not shown.")
@@ -269,6 +279,85 @@ class ContractReportProjectionTests(SimpleTestCase):
         self.assertNotIn("99999.99", reports.render_csv(result).decode("utf-8"))
         self.assertNotIn("99999.99", str(rows))
 
+    def test_contract_list_rows_omit_subjects_removed_from_coverage(self):
+        current = SimpleNamespace(name="Current asset", removed_on=None)
+        removed = SimpleNamespace(name="Removed asset", removed_on=date(2026, 2, 1))
+        view = SimpleNamespace(
+            id="contract-id",
+            kind="SERVICE",
+            name="Synthetic contract",
+            vendor_name="Synthetic provider",
+            number="",
+            state=SimpleNamespace(name="active", until=None, interval=None),
+            sections={"asset": SimpleNamespace(subjects=(current, removed))},
+            withheld=False,
+        )
+        row = contract_pages._contract_row(view, ASSET_SCOPE)
+        self.assertEqual(row["subjects"], (current,))
+        self.assertNotIn("Removed asset", str(row))
+
+    def test_contract_refusals_have_reason_specific_fallbacks(self):
+        for reason, field, expected in (
+            ("INVALID_CONTRACT", None, "contract form"),
+            ("STALE_CONTRACT", "none", "changed this contract"),
+            ("STALE_CONTRACT", "vehicle", "vehicle coverage"),
+            ("STALE_CONTRACT", "asset", "equipment coverage"),
+            ("STALE_CONTRACT", "vehicle_coverage", "vehicle coverage"),
+            ("STALE_CONTRACT", "asset_coverage", "equipment coverage"),
+            ("STALE_CONTRACT", "cost", "changed this cost"),
+            ("CONTRACT_ENDED", "none", "has ended"),
+        ):
+            with self.subTest(reason=reason, field=field):
+                refused = ContractRefused(reason, field)
+                _status, message, _field = contract_pages._change_refusal(refused)
+                self.assertIn(expected, message)
+
+    def test_renewal_values_keep_all_typed_values_after_refusal(self):
+        request = SimpleNamespace(
+            POST={"start_on": "2027-05-01", "end_on": "2027-10-31", "cost": "123.45"}
+        )
+        self.assertEqual(
+            contract_pages._renewal_values(request, "renew", "2027-01-01"),
+            {"start_on": "2027-05-01", "end_on": "2027-10-31", "cost": "123.45"},
+        )
+
+    def test_new_contract_date_uses_the_agency_station_zone(self):
+        user = SimpleNamespace(organization=SimpleNamespace(station_zone="Pacific/Kiritimati"))
+        moment = datetime(2026, 1, 1, 12, tzinfo=UTC)
+        with patch.object(contract_pages.timezone, "now", return_value=moment):
+            self.assertEqual(contract_pages._station_today(user), date(2026, 1, 2))
+
+    def test_contract_attention_is_visible_to_contracts_users_without_view(self):
+        contract = SimpleNamespace(
+            id="contract-id",
+            name="Synthetic warranty",
+            vendor_name="Synthetic provider",
+            state=SimpleNamespace(name="expiring", until=date(2026, 12, 31)),
+        )
+        user = SimpleNamespace(organization=SimpleNamespace())
+        with (
+            patch.object(home_panels, "module_is_subscribed", return_value=True),
+            patch.object(
+                home_panels,
+                "has_group",
+                side_effect=lambda _user, _module, group: group == "contracts",
+            ),
+            patch.object(home_panels, "due_items") as due,
+            patch.object(
+                home_panels.contract_commands,
+                "attention_contracts",
+                return_value=(contract,),
+            ) as attention,
+            patch.object(home_panels, "reverse", return_value="/contract/"),
+        ):
+            panel = home_panels.vehicle_attention(user, object())
+
+        due.assert_not_called()
+        attention.assert_called_once_with(user, VEHICLE_SCOPE)
+        self.assertEqual(panel["contract_total"], 1)
+        self.assertEqual(panel["contract_rows"][0]["name"], "Synthetic warranty")
+        self.assertEqual(panel["contract_rows"][0]["url"], "/contract/")
+
     def test_contract_file_page_hides_invoice_mark_when_content_is_withheld(self):
         request = SimpleNamespace(method="GET", POST={}, cya_view_as_context=None)
         user = SimpleNamespace()
@@ -297,6 +386,8 @@ class ContractReportProjectionTests(SimpleTestCase):
 
         self.assertFalse(context["contract_files"][0]["invoice"])
         self.assertFalse(context["contract_files"][0]["may_open"])
+        self.assertIn("mark", context["contract_files"][0]["operation_ids"])
+        self.assertIn("Do not photograph patients", context["file_warning"])
 
     def test_contract_file_page_shows_invoice_mark_when_content_is_visible(self):
         request = SimpleNamespace(method="GET", POST={}, cya_view_as_context=None)

@@ -1,6 +1,8 @@
 """Files of contracts, and contracts linked to work (SPEC 19.0.0 PHO-11, MCO-5, MCO-6; #813)."""
 
+import re
 from datetime import date, timedelta
+from decimal import Decimal
 
 from django.db import DatabaseError, transaction
 from django.utils import timezone
@@ -11,7 +13,12 @@ from cya.maintenance import contract_files as files
 from cya.maintenance import contract_links, contracts, work
 from cya.maintenance import files as work_files
 from cya.maintenance.contracts import CoverChange, TermChange, contract_view
-from cya.maintenance.models import MAX_FILES, MaintenanceContract, MaintenanceFile
+from cya.maintenance.models import (
+    MAX_FILES,
+    MaintenanceContract,
+    MaintenanceContractSubject,
+    MaintenanceFile,
+)
 from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE
 from cya.maintenance.tests.test_contracts import SECRET, ContractCase
 from cya.maintenance.tests.test_files import FileStore
@@ -51,6 +58,96 @@ class ContractFileCase(FileStore, ContractCase):
 
 
 class FileTests(ContractFileCase):
+    def test_a_dual_module_user_can_add_the_first_other_kind_from_this_page(self):
+        contract_id = self.create()
+        client = RoleHttpHarness(organization=self.org).sign_in("both")[0]
+
+        page = client.get(f"/vehicle-maintenance/contracts/{contract_id}/")
+        self.assertContains(page, "Change covered equipment assets and coverage")
+        forms = re.findall(r"<form.*?</form>", page.content.decode(), re.S)
+        editor = next(form for form in forms if 'name="subject_kind" value="asset"' in form)
+        values = dict(re.findall(r'name="([^\"]+)" value="([^\"]*)"', editor))
+        values.update(
+            {
+                "do": "coverage",
+                "subject_kind": "asset",
+                "subjects": str(self.asset.pk),
+                "coverage": "Annual calibration",
+            }
+        )
+
+        response = client.post(f"/vehicle-maintenance/contracts/{contract_id}/change/", values)
+        self.assertEqual(response.status_code, 302)
+        view = contract_view(self.both, VEHICLE_SCOPE, contract_id)
+        self.assertEqual(view.sections["asset"].subjects[0].id, str(self.asset.pk))
+        self.assertEqual(view.sections["asset"].coverage, "Annual calibration")
+
+    def test_single_module_user_cannot_post_other_kind_coverage(self):
+        contract_id = self.create(actor=self.vehicles_only)
+        client = RoleHttpHarness(organization=self.org).sign_in("vehicles")[0]
+        page = client.get(f"/vehicle-maintenance/contracts/{contract_id}/")
+        self.assertNotContains(page, 'name="subject_kind" value="asset"')
+        before = MaintenanceContractSubject.objects.filter(contract_id=contract_id).count()
+
+        response = client.post(
+            f"/vehicle-maintenance/contracts/{contract_id}/change/",
+            {
+                "csrfmiddlewaretoken": client.cookies["csrftoken"].value,
+                "operation_id": "unused-invalid-kind",
+                "do": "coverage",
+                "subject_kind": "asset",
+                "text_revision": "0",
+            },
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            MaintenanceContractSubject.objects.filter(contract_id=contract_id).count(), before
+        )
+
+    def test_rendered_invoice_mark_form_posts_its_operation_id(self):
+        contract_id = self.create()
+        file_id = self.attach_to(contract_id, "vehicle")
+        client = RoleHttpHarness(organization=self.org).sign_in("admin")[0]
+
+        page = client.get(f"/vehicle-maintenance/contracts/{contract_id}/")
+        self.assertEqual(page.status_code, 200)
+        forms = re.findall(r"<form.*?</form>", page.content.decode(), re.S)
+        mark_form = next(form for form in forms if 'name="do" value="invoice"' in form)
+        operation_id = re.search(r'name="operation_id" value="([^"]+)"', mark_form).group(1)
+
+        response = client.post(
+            f"/vehicle-maintenance/contracts/{contract_id}/files/{file_id}/change/",
+            {
+                "csrfmiddlewaretoken": client.cookies["csrftoken"].value,
+                "operation_id": operation_id,
+                "do": "invoice",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        (view,) = files.contract_files(self.admin, VEHICLE_SCOPE, contract_id)
+        self.assertTrue(view.invoice)
+
+    def test_an_ended_contract_renders_and_saves_cost_only(self):
+        contract_id = self.create()
+        self.end(contract_id)
+        client = RoleHttpHarness(organization=self.org).sign_in("admin")[0]
+
+        page = client.get(f"/vehicle-maintenance/contracts/{contract_id}/")
+        self.assertContains(page, "Save term cost")
+        self.assertContains(page, "Its dates cannot change")
+        self.assertNotContains(page, "Remove term")
+        forms = re.findall(r"<form.*?</form>", page.content.decode(), re.S)
+        cost_form = next(form for form in forms if 'value="term-save"' in form)
+        values = dict(re.findall(r'name="([^\"]+)" value="([^\"]*)"', cost_form))
+        values.update({"do": "term-save", "cost": "925.00"})
+
+        response = client.post(
+            f"/vehicle-maintenance/contracts/{contract_id}/change/", values
+        )
+        self.assertEqual(response.status_code, 302)
+        view = contract_view(self.both, VEHICLE_SCOPE, contract_id)
+        self.assertEqual(view.terms[0].cost, Decimal("925.00"))
+
     def test_a_file_is_known_only_where_it_is_about(self):
         """AC-62(1): also by a direct request."""
         contract_id = self.create()

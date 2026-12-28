@@ -11,9 +11,17 @@ from cya.authorization.policy import Role
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied
 from cya.deficiencies.photo_archive import PhotoArchiveUnavailable
-from cya.deficiencies.record_uploads import INVALID_UPLOAD, add_upload, content_of, file_response
+from cya.deficiencies.record_uploads import (
+    FILE_WARNING,
+    INVALID_UPLOAD,
+    MAX_FILE_BYTES,
+    add_upload,
+    content_of,
+    file_response,
+)
 from cya.maintenance import contract_files as commands
 from cya.maintenance import contract_pages, contracts
+from cya.maintenance.models import MAX_FILES
 from cya.maintenance.rule_pages import _forbidden, _open, _save, _url
 from cya.maintenance.subjects import scope_for_module
 from cya.shell import navigation
@@ -82,7 +90,7 @@ def file_context(request, user, module, view, *, at=None, failed=None):
                 "url": _url(module, "contract-file", view.id, row.id),
                 "operation_ids": {
                     action: admin_pages.new_operation_id()
-                    for action in ("remove", "invoice", "not-invoice", "purge")
+                    for action in ("remove", "mark", "purge")
                 },
             }
         )
@@ -99,6 +107,8 @@ def file_context(request, user, module, view, *, at=None, failed=None):
         "file_error": failed[1] if failed else "",
         "file_error_field": getattr(failed[2], "field", None) if failed else None,
         "file_operation_id": admin_pages.new_operation_id(),
+        "file_max_mb": MAX_FILE_BYTES // 1_000_000,
+        "file_max_count": MAX_FILES,
         "file_form_about": (
             request.POST.get("about", "")
             if failed and request.method == "POST"
@@ -109,7 +119,7 @@ def file_context(request, user, module, view, *, at=None, failed=None):
         "file_form_invoice": request.POST.get("invoice", "")
         if failed and request.method == "POST"
         else "",
-        "file_warning": "Files are scanned before they are stored. If the scanner is unavailable, the upload is refused.",
+        "file_warning": FILE_WARNING,
     }
 
 

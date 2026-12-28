@@ -547,7 +547,11 @@ def _contract_rows(user, scope, filters):
     rows = []
     for view in views:
         section = view.sections.get(scope.kind)
-        subjects = section.subjects if section else ()
+        subjects = tuple(
+            subject
+            for subject in (section.subjects if section else ())
+            if subject.removed_on is None
+        )
         subject_names = ", ".join(subject.name for subject in subjects)
         for term in view.terms:
             rows.append(
