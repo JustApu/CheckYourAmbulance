@@ -618,6 +618,7 @@ VEHICLE_RECORDS = MappingProxyType(
         "plan_readings": "cya.vehicle_checks.facade.vehicle_plan_readings",
         "problems": "cya.vehicle_checks.facade.vehicle_problems",
         "readings_history": "cya.vehicle_checks.facade.vehicle_readings_history",
+        "reading_changes_after": "cya.vehicle_checks.facade.vehicle_reading_changes_after",
     }
 )
 

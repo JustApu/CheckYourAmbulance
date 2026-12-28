@@ -714,7 +714,6 @@ JOBS = frozenset(
         "archive_inventory_records",
         "notify_inventory_conditions",
         "request_property_confirmations",
-        "send_inventory_digests",
     }
 )
 

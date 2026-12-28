@@ -26,7 +26,7 @@ from cya.notifications.models import (
 )
 from cya.notifications.rules import NotificationError
 from cya.notifications.tests.support import NotificationCase
-from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, VEHICLE_MAINTENANCE, test_agency_modules
 from cya.testing.installed import requires_module
 from cya.testing.notifications import StubSender, transient
 from cya.view_as.routes import READABLE, READABLE_WHILE_OFFBOARDING, ROUTE_MARKS
@@ -225,6 +225,82 @@ class DigestJobTests(InventoryFrameworkCase):
         self.assertIn("Hold placed: 3", message.body)
         self.assertNotIn("Synthetic update", message.body)  # no payload text
         self.assertEqual(self.outcomes(), [(1, "SENT", None)] * 3)
+
+    @requires_module("vehicle_maintenance")
+    def test_fixed_daily_digest_sends_one_email_for_more_than_500_rows(self):
+        recorded_at = datetime(2026, 12, 27, 15, 0, tzinfo=UTC)
+        event = "maintenance.vehicle_rule_due"
+        with (
+            test_agency_modules({VEHICLE_MAINTENANCE}, agency_id=self.org_id),
+            mock.patch("django.utils.timezone.now", return_value=recorded_at),
+        ):
+            for _ in range(digests.MAX_ROWS + 1):
+                self.emit(event_type=event, channels=("EMAIL",), user_ids=[str(self.crew.pk)])
+            held = list(self.outbox(recipient_user=self.crew, channel="EMAIL", event_type=event))
+            due_at = held[0].digest_due_at
+            sender = StubSender()
+            now = due_at + timedelta(minutes=1)
+            with mock.patch.object(digests, "_drop_code", return_value=None):
+                report = digests.send_digests(self.org_id, sender, now=now, base_url="")
+                again = digests.send_digests(
+                    self.org_id, sender, now=now + timedelta(hours=1), base_url=""
+                )
+
+        self.assertEqual((report.emails, report.sent, sender.calls), (1, 501, 1))
+        self.assertIn("and 1 more: /notifications/", sender.sent[0].body)
+        self.assertEqual((again.emails, again.sent, sender.calls), (0, 0, 1))
+        self.assertEqual(
+            NotificationDeliveryEvent.objects.filter(
+                outbox__in=held, outcome="SENT", attempt_number=1
+            ).count(),
+            digests.MAX_ROWS + 1,
+        )
+
+    @requires_module("vehicle_maintenance")
+    def test_mixed_fixed_daily_overflow_links_to_the_notifications_inbox(self):
+        event = "maintenance.vehicle_rule_due"
+        zone = ZoneInfo(self.org.station_zone)
+        before_seven = datetime(2026, 12, 28, 6, 0, tzinfo=zone)
+        with (
+            test_agency_modules({INVENTORY, VEHICLE_MAINTENANCE}),
+            test_agency_modules({INVENTORY, VEHICLE_MAINTENANCE}, agency_id=self.org_id),
+            mock.patch("django.utils.timezone.now", return_value=before_seven),
+        ):
+            self.pref(self.crew, frequency="DAILY")
+            for _ in range(digests.MAX_ROWS + 1):
+                self.emit(
+                    event_type=HOLD,
+                    channels=("EMAIL",),
+                    user_ids=[str(self.crew.pk)],
+                )
+            self.emit(
+                event_type=event,
+                channels=("EMAIL",),
+                user_ids=[str(self.crew.pk)],
+            )
+            rows = list(
+                self.outbox(
+                    recipient_user=self.crew,
+                    channel="EMAIL",
+                    event_type__in=(HOLD, event),
+                )
+            )
+            due_at = rows[0].digest_due_at
+            sender = StubSender()
+            with mock.patch.object(digests, "_drop_code", return_value=None):
+                report = digests.send_digests(
+                    self.org_id, sender, now=due_at + timedelta(minutes=1), base_url=""
+                )
+
+        self.assertEqual(len(rows), digests.MAX_ROWS + 2)
+        self.assertEqual((report.emails, report.sent, sender.calls), (1, len(rows), 1))
+        self.assertIn("and 2 more: /notifications/", sender.sent[0].body)
+        self.assertEqual(
+            NotificationDeliveryEvent.objects.filter(
+                outbox__in=rows, outcome="SENT", attempt_number=1
+            ).count(),
+            len(rows),
+        )
 
     def test_a_row_the_user_may_no_longer_see_is_dropped(self):
         # The test event's source is not an inventory record, so the second look finds nothing.

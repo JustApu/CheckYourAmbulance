@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Default recipients of each notification event (SPEC 13 NOT-3; owner decisions 2026-10-27 and 2026-11-01, issue #14). An administrator overrides any row with notification_recipient_rule; nothing here is mandatory. 'available' lists the recipient kinds an event can name; 'default' lists those on unless overridden. Crew notices and the VEHICLE_CREW and PERSON kinds: SPEC 4.4.0 ASG-7, owner decisions 2026-11-18 (issue #202). Inventory events (SPEC IRP-1, NOT-6; issue #602): LOCATION_PERMISSION is the users holding the event's permission at its location; 'targets' lets an administrator also name roles, custom roles and users (notification_recipient_target); 'digest' lets a user collect its email into a daily or weekly digest. 'label' is the event's name on the My notifications page and in a digest.",
+  "description": "Default recipients of each notification event (SPEC 13 NOT-3; owner decisions 2026-10-27 and 2026-11-01, issue #14). An administrator overrides any row with notification_recipient_rule; nothing here is mandatory. 'available' lists the recipient kinds an event can name; 'default' lists those on unless overridden. Crew notices and the VEHICLE_CREW and PERSON kinds: SPEC 4.4.0 ASG-7, owner decisions 2026-11-18 (issue #202). Inventory events (SPEC IRP-1, NOT-6; issue #602): LOCATION_PERMISSION is the users holding the event's permission at its location; 'targets' lets an administrator also name roles, custom roles and users (notification_recipient_target); 'digest' lets a user collect its email into a daily or weekly digest. Optional 'channels' narrows the available channels; 'fixed_daily' forces an email into the daily digest; 'digest_fields' names the safe event fields a digest may render. 'label' is the event's name on the My notifications page and in a digest.",
   "events": {
     "deficiency.assigned": {
       "available": [
@@ -222,6 +222,15 @@
         "VEHICLE_CREW",
         "SUPERVISORS"
       ]
+    },
+    "maintenance.vehicle_rule_due": {
+      "label": "Vehicle maintenance alert",
+      "available": [],
+      "default": [],
+      "targets": false,
+      "channels": ["EMAIL"],
+      "fixed_daily": true,
+      "digest_fields": ["vehicle_name", "rule_name", "state"]
     },
     "vehicle_assignment.changed": {
       "available": [

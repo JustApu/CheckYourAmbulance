@@ -39,8 +39,10 @@ class NotificationCase(ChecklistCase):
                     source_event_id=source_id,
                     event_type=event_type,
                     template_key="test.template",
-                    payload={"title": "Synthetic update", "vehicle": "Synthetic 1"},
-                    deep_link="/status/vehicles/synthetic/",
+                    payload=extra.pop(
+                        "payload", {"title": "Synthetic update", "vehicle": "Synthetic 1"}
+                    ),
+                    deep_link=extra.pop("deep_link", "/status/vehicles/synthetic/"),
                     roles=roles,
                     user_ids=user_ids,
                     **extra,

@@ -72,3 +72,10 @@ def readings_history(organization_id, vehicle_id, **options):
     return registered_hooks("VEHICLE_RECORDS")["readings_history"](
         organization_id, vehicle_id, **options
     )
+
+
+def reading_changes_after(organization_id, vehicle_ids, instant, *, kind=None):
+    """Vehicle ids with any reading entry or decision recorded after ``instant`` (MAL-3)."""
+    return registered_hooks("VEHICLE_RECORDS")["reading_changes_after"](
+        organization_id, vehicle_ids, instant, kind=kind
+    )

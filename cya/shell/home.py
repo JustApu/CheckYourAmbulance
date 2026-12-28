@@ -14,6 +14,7 @@ import logging
 from django.db import DatabaseError
 from django.utils import timezone
 
+from cya.authorization.backend import AuthorizationUnavailable
 from cya.routing.registries import registered_hooks
 from cya.shell import navigation
 
@@ -33,12 +34,30 @@ class Unavailable:
 
 
 def panel(name):
-    """The registered Vehicle checks reader called *name* (HOME_PANELS, issue #739).
+    """The registered module Home reader called *name* (HOME_PANELS, issue #739).
 
     Resolved at each call, inside the guarded section that uses it, so a reader that cannot be
     loaded or that fails takes down only its own section.
     """
     return registered_hooks("HOME_PANELS")[name]
+
+
+def maintenance_attention(user, now, tabs):
+    """Read the independent maintenance attention panels for modules visible to this user."""
+    hooks = registered_hooks("HOME_PANELS")
+    result = []
+    for tab in tabs:
+        reader_name = f"{tab.key}_attention"
+        if reader_name in hooks:
+            section = _guarded(
+                f"{tab.title} attention",
+                lambda reader_name=reader_name: panel(reader_name)(user, now),
+            )
+            if isinstance(section, Unavailable):
+                section.key = tab.key
+                section.title = tab.title
+            result.append(section)
+    return result
 
 
 def crew_message(request, user):
@@ -52,7 +71,7 @@ def crew_message(request, user):
 def _guarded(name, read):
     try:
         return read()
-    except (DatabaseError, ValueError) as error:
+    except (AuthorizationUnavailable, DatabaseError, ValueError) as error:
         logger.error("home section %s unavailable (%s)", name, type(error).__name__)
         return Unavailable()
 
@@ -119,7 +138,8 @@ def build(user, now=None):
     """Context for the Home template; None for a user with no role (no sections)."""
     roles = navigation.roles_for(user)
     custom_inventory = navigation.has_custom_inventory_role(user)
-    if not roles and not custom_inventory:
+    maintenance = navigation.maintenance_tabs(user)
+    if not roles and not custom_inventory and not maintenance:
         return None
     now = now or timezone.now()
     from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, module_is_subscribed
@@ -132,7 +152,8 @@ def build(user, now=None):
             "greeting": greeting(user, now),
             "vehicle_checks": False,
             "inventory": inventory,
-            "maintenance": navigation.maintenance_tabs(user),
+            "maintenance": maintenance,
+            "maintenance_attention": maintenance_attention(user, now, maintenance),
         }
 
     # Vehicle-check data stays out of the home context for Inventory-only agencies (TEN-7).
@@ -141,7 +162,8 @@ def build(user, now=None):
             "greeting": greeting(user, now),
             "vehicle_checks": False,
             "inventory": inventory,
-            "maintenance": navigation.maintenance_tabs(user),
+            "maintenance": maintenance,
+            "maintenance_attention": maintenance_attention(user, now, maintenance),
         }
     picture = _guarded("readiness", lambda: _readiness(user, now))
     context = {
@@ -154,6 +176,8 @@ def build(user, now=None):
         "supervisor": None,
         "vehicle_checks": True,
         "inventory": inventory,
+        "maintenance": maintenance,
+        "maintenance_attention": maintenance_attention(user, now, maintenance),
     }
     if roles & SUPERVISING:
         context["supervisor"] = (

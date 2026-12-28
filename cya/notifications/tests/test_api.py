@@ -11,7 +11,12 @@ from cya.core.models import AuditEvent, CommandReceipt
 from cya.notifications import delivery, recipients
 from cya.notifications.models import NotificationPolicy, NotificationPref, NotificationRead
 from cya.notifications.tests.support import NotificationCase
-from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+from cya.routing.modules import (
+    INVENTORY,
+    VEHICLE_CHECKS,
+    VEHICLE_MAINTENANCE,
+    test_agency_modules,
+)
 from cya.testing.installed import requires_module
 from cya.testing.notifications import StubSender, transient
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
@@ -294,7 +299,9 @@ class RecipientRuleEndpointTests(NotificationHttpCase):
         self.assertEqual(self.client.get(self.URL).status_code, 403)
         self.assertEqual(self.change(self.client, self.token).status_code, 403)
         admin, _, token = self.as_role("ADMINISTRATOR", "notify-admin")
-        with test_agency_modules({VEHICLE_CHECKS, INVENTORY}, agency_id=str(self.org.pk)):
+        with test_agency_modules(
+            {VEHICLE_CHECKS, INVENTORY, VEHICLE_MAINTENANCE}, agency_id=str(self.org.pk)
+        ):
             listing = admin.get(self.URL).json()
         defaults = recipients.defaults()
         self.assertEqual([e["event_type"] for e in listing["events"]], sorted(defaults))
