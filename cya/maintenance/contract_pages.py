@@ -57,9 +57,27 @@ def _state(view):
     return STATE_LABELS.get(view.state.name, "Unknown")
 
 
+def _station_today(user):
+    return timezone.now().astimezone(ZoneInfo(user.organization.station_zone)).date()
+
+
+def _renewal_values(request, failed_action, renewal_start):
+    if failed_action != "renew":
+        return {"start_on": renewal_start, "end_on": "", "cost": ""}
+    return {
+        "start_on": request.POST.get("start_on", renewal_start),
+        "end_on": request.POST.get("end_on", ""),
+        "cost": request.POST.get("cost", ""),
+    }
+
+
 def _contract_row(view, scope):
     section = view.sections.get(scope.kind)
-    subjects = section.subjects if section else ()
+    subjects = tuple(
+        subject
+        for subject in (section.subjects if section else ())
+        if subject.removed_on is None
+    )
     return {
         "id": view.id,
         "kind": KIND_LABELS.get(view.kind, "Contract"),
@@ -153,9 +171,13 @@ def _create_refusal(refused):
         "VENDOR_INACTIVE": {"vendor": "Choose an active service vendor."},
     }
     field_words = words.get(refused.reason_code, {})
+    fallback = {
+        "INVALID_CONTRACT": "Check the contract form and try again.",
+        "STALE_CONTRACT": "Someone changed this contract. Reload it before trying again.",
+    }.get(refused.reason_code, "Check the form and try again.")
     return (
         409 if refused.reason_code in {"TERMS_OVERLAP", "STALE_CONTRACT"} else 400,
-        (field_words.get(field) or field_words.get("subjects") or "Check the form and try again."),
+        field_words.get(field) or field_words.get("subjects") or fallback,
         field,
     )
 
@@ -173,7 +195,7 @@ def contract_new(request, module):
         "name": "",
         "number": "",
         "vendor": "",
-        "start_on": timezone.localdate().isoformat(),
+        "start_on": _station_today(user).isoformat(),
         "end_on": "",
         "cost": "",
         "vehicle_coverage": "",
@@ -314,41 +336,82 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
     ]
     status = (failed or file_failed or (200, None, None))[0]
     error, refusal = failed[1:] if failed else (None, None)
+    field_error = getattr(refusal, "field", None)
     files_context = file_context(request, user, module, view, at=at, failed=file_failed)
-    section = view.sections.get(scope.kind)
-    current_ids = {
-        subject.id
-        for subject in (section.subjects if section else ())
-        if subject.removed_on is None
-    }
-    subject_rows = {
-        str(row.pk): row for row in scope.subjects(str(user.organization_id), active_only=True)
-    }
-    subject_rows.update(
-        {
-            str(row.pk): row
-            for row in scope.subjects(str(user.organization_id), current_ids)
-            if str(row.pk) not in subject_rows
-        }
+    failed_coverage_kind = (
+        request.POST.get("subject_kind", "")
+        if failed and request.method == "POST" and request.POST.get("do") == "coverage"
+        else ""
     )
-    posted_subjects = set(request.POST.getlist("subjects")) if request.method == "POST" else set()
-    coverage_subjects = [
-        {
-            "id": subject_id,
-            "name": row.display_name,
-            "active": row.active,
-            "selected": subject_id
-            in (
-                posted_subjects
-                if failed and request.method == "POST" and request.POST.get("do") == "coverage"
-                else current_ids
-            ),
-            "current": subject_id in current_ids,
+    coverage_editors = []
+    for kind, section in sections:
+        one_scope = SCOPES[kind]
+        if kind not in view.can or not module_is_subscribed(one_scope.module):
+            continue
+        current_ids = {
+            subject.id for subject in section.subjects if subject.removed_on is None
         }
-        for subject_id, row in sorted(
-            subject_rows.items(), key=lambda item: item[1].display_name.casefold()
+        subject_rows = {
+            str(row.pk): row
+            for row in one_scope.subjects(str(user.organization_id), active_only=True)
+        }
+        subject_rows.update(
+            {
+                str(row.pk): row
+                for row in one_scope.subjects(str(user.organization_id), current_ids)
+                if str(row.pk) not in subject_rows
+            }
         )
-    ]
+        posted_for_section = failed_coverage_kind == kind
+        posted_subjects = set(request.POST.getlist("subjects")) if posted_for_section else set()
+        field_error = getattr(failed[2], "field", None) if posted_for_section else None
+        coverage_editors.append(
+            {
+                "kind": kind,
+                "label": "Vehicles" if kind == "vehicle" else "Equipment assets",
+                "subjects": [
+                    {
+                        "id": subject_id,
+                        "name": row.display_name,
+                        "active": row.active,
+                        "selected": (
+                            subject_id in posted_subjects
+                            if posted_for_section
+                            else subject_id in current_ids
+                        ),
+                        "current": subject_id in current_ids,
+                    }
+                    for subject_id, row in sorted(
+                        subject_rows.items(), key=lambda item: item[1].display_name.casefold()
+                    )
+                ],
+                "coverage": (
+                    request.POST.get("coverage", "")
+                    if posted_for_section
+                    else section.coverage
+                ),
+                "revision": (
+                    request.POST.get("text_revision", "")
+                    if posted_for_section
+                    else section.coverage_revision
+                ),
+                "baseline": (
+                    request.POST.getlist("baseline_subjects")
+                    if posted_for_section
+                    else sorted(current_ids)
+                ),
+                "operation_id": django_admin_pages.new_operation_id(),
+                "field_error": field_error,
+                "error": bool(
+                    posted_for_section
+                    and field_error in {None, "subjects", kind, f"{kind}_coverage"}
+                ),
+                "subject_error": posted_for_section
+                and field_error in {None, "subjects", kind},
+                "coverage_error": posted_for_section
+                and field_error in {None, f"{kind}_coverage"},
+            }
+        )
     vendor_rows = service_vendors(str(user.organization_id))
     if view.vendor_id not in {row["id"] for row in vendor_rows}:
         names = vendor_names(str(user.organization_id), [view.vendor_id])
@@ -361,17 +424,13 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
                     "active": False,
                 },
             ]
-    today = timezone.now().astimezone(ZoneInfo(user.organization.station_zone)).date()
+    today = _station_today(user)
     latest_end = max((term.end_on for term in view.terms if term.end_on), default=None)
     renewal_start = (latest_end + timedelta(days=1) if latest_end else today).isoformat()
     form_values = request.POST if failed and request.method == "POST" else None
     failed_action = request.POST.get("do", "") if failed and request.method == "POST" else ""
     failed_number = request.POST.get("number", "") if failed and request.method == "POST" else ""
-    coverage_baseline = (
-        request.POST.getlist("baseline_subjects")
-        if failed_action == "coverage"
-        else sorted(current_ids)
-    )
+    renewal_values = _renewal_values(request, failed_action, renewal_start)
     form_revision = (
         request.POST.get("expected_revision", "")
         if failed_action in {"basics", "end"}
@@ -415,6 +474,21 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
                 if term.cost is not None
                 else ""
             ),
+            "start_error": (
+                failed_action in {"term-save", "term-remove"}
+                and failed_number == str(term.number)
+                and field_error in {"terms", "start_on"}
+            ),
+            "end_error": (
+                failed_action in {"term-save", "term-remove"}
+                and failed_number == str(term.number)
+                and field_error in {"terms", "end_on"}
+            ),
+            "cost_error": (
+                failed_action in {"term-save", "term-remove"}
+                and failed_number == str(term.number)
+                and field_error == "cost"
+            ),
         }
         for term in view.terms
     ]
@@ -435,14 +509,11 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
             "current_url": _url(module, "contract", contract_id),
             "historical": at is not None,
             "at": at,
-            "coverage_subjects": coverage_subjects,
-            "subject_kind": scope.kind,
-            "coverage_text": section.coverage if section else "",
-            "coverage_revision": section.coverage_revision if section else 0,
-            "coverage_baseline": coverage_baseline,
+            "coverage_editors": coverage_editors,
             "form_revision": form_revision,
             "vendors": vendor_rows,
             "renewal_start": renewal_start,
+            "renewal_values": renewal_values,
             "term_rows": term_rows,
             "change_url": _url(module, "contract-change", contract_id),
             "form_values": form_values,
@@ -450,14 +521,17 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
             "failed_term_number": failed_number,
             "can_edit_basics": at is None and "basics" in view.can,
             "can_edit_terms": at is None and "terms" in view.can,
-            "can_edit_coverage": at is None and scope.kind in view.can and section is not None,
+            "can_edit_ended_costs": (
+                at is None and "costs" in view.can and "terms" not in view.can
+            ),
+            "can_edit_coverage": bool(coverage_editors) and at is None,
             "can_end_contract": at is None and "end" in view.can,
             "change_operation_id": django_admin_pages.new_operation_id(),
             "renewal_operation_id": django_admin_pages.new_operation_id(),
             "coverage_operation_id": django_admin_pages.new_operation_id(),
             "end_operation_id": django_admin_pages.new_operation_id(),
             "error": error,
-            "error_field": getattr(refusal, "field", None),
+            "error_field": field_error,
             **files_context,
         },
         status=status,
@@ -529,19 +603,25 @@ def contract_change(request, module, contract_id):
                 )
             }
         elif action == "coverage":
-            section = view.sections.get(scope.kind)
-            if section is None or scope.kind not in view.can:
+            kind = request.POST.get("subject_kind", "")
+            section = view.sections.get(kind)
+            if (
+                kind not in SCOPES
+                or section is None
+                or kind not in view.can
+                or not module_is_subscribed(SCOPES[kind].module)
+            ):
                 raise Http404
             baseline_ids = request.POST.getlist("baseline_subjects")
             text_revision = request.POST.get("text_revision", "")
             if not text_revision.isascii() or not text_revision.isdigit():
-                raise contracts.ContractRefused("INVALID_CONTRACT", f"{scope.kind}_coverage")
+                raise contracts.ContractRefused("INVALID_CONTRACT", f"{kind}_coverage")
             command = contracts.save_cover
             values = {
                 "cover": (
                     contract_forms.coverage_values(
                         request.POST,
-                        kind=scope.kind,
+                        kind=kind,
                         baseline_ids=baseline_ids,
                         text_revision=int(text_revision),
                     ),
@@ -591,9 +671,18 @@ def _change_refusal(refused):
         "INVALID_COST": {"cost": "Enter a non-negative cost with at most four decimal places."},
         "TERMS_OVERLAP": {"terms": "Terms may not overlap. Adjust the dates and try again."},
         "STALE_CONTRACT": {
-            "terms": "Someone changed this contract. Reload it before trying again."
+            "terms": "Someone changed this contract. Reload it before trying again.",
+            "vehicle": "Someone changed vehicle coverage. Reload the contract and try again.",
+            "asset": "Someone changed equipment coverage. Reload the contract and try again.",
+            "vehicle_coverage": "Someone changed vehicle coverage. Reload the contract and try again.",
+            "asset_coverage": "Someone changed equipment coverage. Reload the contract and try again.",
+            "cost": "Someone changed this cost. Reload the contract and try again.",
+            "none": "Someone changed this contract. Reload it before trying again.",
         },
-        "CONTRACT_ENDED": {"terms": "This contract has ended and cannot be changed."},
+        "CONTRACT_ENDED": {
+            "terms": "This contract has ended and its terms cannot be changed.",
+            "none": "This contract has ended and cannot be changed.",
+        },
         "NO_TERM": {"terms": "A contract must keep at least one term."},
         "TERM_ENDS_FIRST": {"end_on": "The term end date must be on or after its start date."},
         "TOO_MANY_SUBJECTS": {"subjects": "This contract has reached its covered-subject limit."},
@@ -609,7 +698,12 @@ def _change_refusal(refused):
         "NO_CHANGE": {"form": "Nothing changed. Review the form and try again."},
     }
     fields = messages.get(refused.reason_code, {})
-    message = fields.get(refused.field) or fields.get("form") or "Check the form and try again."
+    fallback = {
+        "INVALID_CONTRACT": "Check the contract form and try again.",
+        "STALE_CONTRACT": "Someone changed this contract. Reload it before trying again.",
+        "CONTRACT_ENDED": "This contract has ended and cannot be changed.",
+    }.get(refused.reason_code, "Check the form and try again.")
+    message = fields.get(refused.field) or fields.get("form") or fallback
     status = (
         409 if refused.reason_code in {"STALE_CONTRACT", "TERMS_OVERLAP", "CONTRACT_ENDED"} else 400
     )

@@ -175,7 +175,7 @@ def _contract_form_context(user, groups, scope, subject, form, page_context):
             "contract_date_invalid": False,
         }
     try:
-        performed_at = forms.instant({"performed_at": form.get("performed_at", "")})
+        performed_at = forms.instant(form, "performed_at")
     except CommandRefused:
         return {
             "can_manage_contracts": True,
