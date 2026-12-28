@@ -23,7 +23,7 @@ from cya.routing.modules import (
 )
 from cya.routing.registries import registered_hooks
 from cya.shell import home, navigation
-from cya.testing.installed import requires_module
+from cya.testing.installed import installed, requires_module
 
 
 class GreetingTests(SimpleTestCase):
@@ -326,12 +326,14 @@ class HomePanelHookTests(CrewUiCase):
         "vehicle_choices",
         "zone_of",
         "message_for",
-        "vehicle_maintenance_attention",
     }
 
     def test_every_panel_is_registered_and_callable(self):
         hooks = registered_hooks("HOME_PANELS")
-        self.assertEqual(set(hooks), self.PANELS)
+        expected = set(self.PANELS)
+        if installed(VEHICLE_MAINTENANCE):
+            expected.add("vehicle_maintenance_attention")
+        self.assertEqual(set(hooks), expected)
         for name, hook in hooks.items():
             with self.subTest(panel=name):
                 self.assertTrue(callable(hook))
