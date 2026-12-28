@@ -419,6 +419,16 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         ).latest("recorded_at")
         self.assertEqual(failed.reason_code, "INVALID_CHECKLIST_ITEM")
 
+        with self.assertRaises(CommandRefused) as malformed:
+            self.command(
+                checklist_commands.save_checklist_draft,
+                asset_id=self.asset_id,
+                expected_revision=0,
+                items="not a list",
+            )
+        self.assertEqual(malformed.exception.reason_code, "INVALID_CHECKLIST_ITEMS")
+        self.assertFalse(EquipmentChecklistDraft.objects.filter(asset_id=self.asset_id).exists())
+
         with self.assertRaises(CommandDenied):
             self.command(
                 checklist_commands.save_checklist_draft,

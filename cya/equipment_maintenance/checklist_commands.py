@@ -222,6 +222,8 @@ def save_checklist_draft(
             raise CommandRefused("INVALID_CHECKLIST_REFERENCE") from None
         if type(expected_revision) is not int or expected_revision < 0:
             raise CommandRefused("INVALID_CHECKLIST_REVISION")
+        if not isinstance(items, list):
+            raise CommandRefused("INVALID_CHECKLIST_ITEMS")
         _lock_asset(org, asset_id)
         opened = (
             EquipmentChecklistOpen.objects.select_for_update()
@@ -276,7 +278,7 @@ def save_checklist_draft(
             if item.get("draft_item_id")
         }
         normalized_input = []
-        for raw in items if isinstance(items, list) else ():
+        for raw in items:
             if not isinstance(raw, dict):
                 normalized_input.append(raw)
                 continue
