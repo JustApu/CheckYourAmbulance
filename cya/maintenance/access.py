@@ -74,6 +74,19 @@ def user_groups(user, module):
     return _groups(current_grants(str(user.organization_id), module), role_ids(user))
 
 
+def group_holders(organization_id, module, group):
+    """The active users who have the group in the module now, by name."""
+    if group not in module_groups(module) or not module_is_subscribed(module):
+        return []
+    grants = current_grants(organization_id, module)
+    users = User.objects.filter(organization_id=organization_id, active=True)
+    return [
+        user
+        for user in users.select_related("organization").order_by("display_name", "pk")
+        if group in _groups(grants, role_ids(user))
+    ]
+
+
 def has_group(user, module, group):
     if group not in module_groups(module):
         raise ValueError(f"{module} has no group {group}")

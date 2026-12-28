@@ -22,6 +22,14 @@ CHILDREN = (
     ("deficiency_scope_expansion", "defexpansion_problem_asset_fk"),
     ("check_suspension", "checksusp_problem_asset_fk"),
 )
+# Each child's older key to its problem. MariaDB made an index for it, and removes that index when
+# the longer one of the new key can serve both. The undo makes the older key again, with its index.
+OLDER_KEYS = {
+    "deficiency_affected_item": "cya_def_fk_13",
+    "verification_scope_row": "cya_verscope_fk_03",
+    "deficiency_scope_expansion": "cya_defexp_fk_03",
+    "check_suspension": "cya_checksusp_fk_03",
+}
 BEGIN = "FOR EACH ROW BEGIN\n"
 ABOUT_ASSET = (
     "DECLARE about_asset BOOLEAN DEFAULT EXISTS (SELECT 1 FROM deficiency ad"
@@ -52,9 +60,17 @@ def _vehicle_only(condition):
     return (condition, condition.replace("IF ", "IF NOT about_asset AND ", 1), 1)
 
 
-def _same_item(row):
-    old = f"{row}.item_id=NEW.item_id"
-    return old, f"{row}.item_id<=>NEW.item_id AND {row}.asset_item_id<=>NEW.asset_item_id"
+def _same_item(row, *, version):
+    """The item of `row`; with `version`, as the same checklist version held it.
+
+    An item keeps its identity when its checklist is edited (EQC-5). A row carried over from the
+    revision before names the same version. A correction names the version in force, which can be
+    newer than the one the problem, its affected items or an added item were written with.
+    """
+    new = f"{row}.item_id<=>NEW.item_id AND {row}.asset_item_id<=>NEW.asset_item_id"
+    if version:
+        new += f" AND {row}.asset_item_version_id<=>NEW.asset_item_version_id"
+    return f"{row}.item_id=NEW.item_id", new
 
 
 # A vehicle's row of an asset's problem has no asset, so the key to the problem does not see it.
@@ -120,9 +136,9 @@ CHANGED = {
     "cya_verification_scope_row_bi": _changed(
         "cya_verification_scope_row_bi",
         (BEGIN, BEGIN + ABOUT_ASSET + SAME_KIND, 1),
-        (*_same_item(" p"), 1),
-        (*_same_item("se"), 1),
-        (*_same_item("rp"), 2),
+        (*_same_item(" p", version=True), 1),
+        (*_same_item("se", version=False), 1),
+        (*_same_item("rp", version=True), 2),
         (
             "  (d.item_id IS NOT NULL AND d.kit_id IS NULL AND NEW.item_id=d.item_id) OR\n",
             "  (d.item_id IS NOT NULL AND d.kit_id IS NULL AND NEW.item_id=d.item_id) OR\n"
@@ -186,7 +202,11 @@ class Migration(migrations.Migration):
                 for table, name in reversed(CHILDREN)
                 for statement in (
                     f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`",
+                    f"ALTER TABLE `{table}` DROP FOREIGN KEY `{OLDER_KEYS[table]}`",
                     f"DROP INDEX IF EXISTS `{name}` ON `{table}`",
+                    f"ALTER TABLE `{table}` ADD CONSTRAINT `{OLDER_KEYS[table]}` FOREIGN KEY "
+                    "(`organization_id`,`deficiency_id`) REFERENCES `deficiency` "
+                    "(`organization_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT",
                 )
             ],
         ),

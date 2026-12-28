@@ -16,6 +16,7 @@ from cya.accounts.models import Organization
 from cya.checklists.tests.support import ChecklistCase, InventoryAuditCleanup
 from cya.core import admin_pages
 from cya.core.audit_repository import append_receipt
+from cya.deficiencies.acknowledgement import set_acknowledgement_maximum
 from cya.deficiencies.categories import ensure_default_categories
 from cya.deficiencies.models import (
     NO_INSTANCE,
@@ -38,7 +39,16 @@ from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agen
 RULES = importlib.import_module("cya.deficiencies.migrations.0005_asset_problem_rules")
 LINKS = importlib.import_module("cya.module_links.migrations.0010_asset_problems")
 MODULES = frozenset({EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS})
-NOBODY = ["EMT"]  # A role that no rule of a vehicle's problem lets manage anything.
+NOBODY = ["EMT"]  # The role of a plain report; only the events of EMT_MAY accept it for a vehicle.
+# For these a vehicle's rule accepts crew, so the actor without the right role is an officer whose
+# category mark the problem does not have.
+EMT_MAY = {
+    "DEPENDENCY_ENTERED",
+    "DEPENDENCY_REVISED",
+    "DEPENDENCY_ENDED",
+    "PROGRESS_NOTE",
+    "EXTENSION_REQUESTED",
+}
 
 
 class Rollback(Exception):
@@ -82,18 +92,47 @@ class AssetProblemDatabaseCase(InventoryAuditCleanup, ChecklistCase):
             ],
             **admin_pages.context_ids(self.admin),
         )
+        version = self.publish_asset(asset_id)
+        rows = EquipmentChecklistVersionItem.objects.filter(version_id=version)
+        return asset_id, [
+            self.pin(asset_id, row.item_id, version) for row in rows.order_by("position")
+        ]
+
+    def edited(self, asset_id, pins):
+        """The same items as a newer version of the checklist holds them."""
+        old = EquipmentChecklistVersionItem.objects.filter(
+            version_id=pins[0]["asset_item_version_id"]
+        ).order_by("position")
+        checklist_commands.save_checklist_draft(
+            user=self.admin,
+            asset_id=asset_id,
+            checklist_id=str(old[0].checklist_id),
+            source_version_id=str(old[0].version_id),
+            expected_draft_id=None,
+            expected_revision=0,
+            items=[
+                {
+                    "name": f"{row.name} again",
+                    "instructions": "",
+                    "kind": "condition",
+                    "item_id": str(row.item_id),
+                }
+                for row in old
+            ],
+            **admin_pages.context_ids(self.admin),
+        )
+        version = self.publish_asset(asset_id)
+        return [{**row, "asset_item_version_id": version} for row in pins]
+
+    def publish_asset(self, asset_id):
         draft = checklist_commands.EquipmentChecklistDraft.objects.get(asset_id=asset_id)
-        version = checklist_commands.publish_checklist_draft(
+        return checklist_commands.publish_checklist_draft(
             user=self.admin,
             asset_id=asset_id,
             expected_draft_id=str(draft.pk),
             expected_revision=1,
             **admin_pages.context_ids(self.admin),
         ).body["version_id"]
-        rows = EquipmentChecklistVersionItem.objects.filter(version_id=version)
-        return asset_id, [
-            self.pin(asset_id, row.item_id, version) for row in rows.order_by("position")
-        ]
 
     @staticmethod
     def pin(asset_id, item_id=None, version_id=None):
@@ -128,7 +167,9 @@ class AssetProblemDatabaseCase(InventoryAuditCleanup, ChecklistCase):
             operation_id=stamp["command"].operation_id,
             reported_at=stamp["recorded_at"],
             reporter=stamp["actor_user"],
-            category_version=DeficiencyCategory.objects.filter(organization=self.org).first(),
+            category_version=DeficiencyCategory.objects.filter(
+                organization=self.org, vehicle_related=False, supply_related=False
+            ).first(),
             severity_version=DeficiencySeverity.objects.filter(organization=self.org).first(),
             summary="Synthetic problem",
             description="Synthetic description.",
@@ -281,42 +322,122 @@ class EventTests(AssetProblemDatabaseCase):
         self.asset_problem = self.problem(**self.monitor[1][0])
         self.vehicle_problem = self.problem(vehicle=self.vehicles[0])
 
-    def write(self, header, command_type, event_type, after="OPEN", roles=None, **fields):
+    def write(self, header, *steps, roles=None):
+        """Write each step after the last: (command, event, status after, other fields).
+
+        A number in a field that takes an instant is that many days after the command.
+        """
+
         def insert():
-            stamp = self.stamp(command_type, roles=roles)
-            for name, days in (("deadline", 5), ("acknowledgement_until", 1)):
-                if fields.get(name) is True:
-                    fields[name] = stamp["recorded_at"] + timedelta(days=days)
-            self.event(header, stamp, event_type, "OPEN", after, **fields)
+            status, written = "OPEN", None
+            for number, (command_type, event_type, after, fields) in enumerate(steps, 1):
+                # Only the last step is under test; those before it are an administrator's.
+                last = number == len(steps)
+                stamp = self.stamp(command_type, roles=roles if last else ["ADMINISTRATOR"])
+                values = {
+                    name: stamp["recorded_at"] + timedelta(days=value)
+                    if isinstance(value, int)
+                    else value
+                    for name, value in fields.items()
+                }
+                if event_type == "EXTENSION_DECIDED":
+                    values["request_event"] = written
+                written = self.event(header, stamp, event_type, status, after, **values)
+                status = after
 
         return insert
 
+    WHY = {"explanation": "Synthetic."}
+    CORRECTED = (
+        ("DEFICIENCY_START_WORK", "WORK_STARTED", "IN_PROGRESS", {}),
+        ("DEFICIENCY_CORRECTION_RECORDED", "CORRECTION_RECORDED", "PENDING_VERIFICATION", {}),
+    )
+    ENTERED = (
+        "DEFICIENCY_DEPENDENCY_ENTER",
+        "DEPENDENCY_ENTERED",
+        "AWAITING_EXTERNAL_DEPENDENCY",
+        WHY,
+    )
+    REQUESTED = (
+        ("DEFICIENCY_DEADLINE", "DEADLINE_SET", "OPEN", {"deadline": 5}),
+        (
+            "DEFICIENCY_EXTENSION_REQUEST",
+            "EXTENSION_REQUESTED",
+            "OPEN",
+            {**WHY, "proposed_deadline": 9},
+        ),
+    )
+
     def test_the_groups_of_maintenance_decide_so_no_role_is_asked_for(self):
-        cases = {
-            "ASSIGNED": ("DEFICIENCY_ASSIGN", {"assignee": self.crew}),
-            "DEADLINE_SET": ("DEFICIENCY_DEADLINE", {"deadline": True}),
-            "WORK_STARTED": ("DEFICIENCY_START_WORK", {"after": "IN_PROGRESS"}),
-            "EMPTY_SCOPE_CLOSED": (
-                "DEFICIENCY_EMPTY_SCOPE_CLOSE",
-                {"after": "CLOSED_UNVERIFIABLE", "explanation": "Synthetic."},
+        """Every kind of event whose rule names roles, by an actor with none of them (MAZ-6)."""
+        set_acknowledgement_maximum(maximum_days=30, **self.context())
+        waiting = "AWAITING_EXTERNAL_DEPENDENCY"
+        cases = [
+            (("DEFICIENCY_ASSIGN", "ASSIGNED", "OPEN", {"assignee": self.crew}),),
+            self.REQUESTED[:1],
+            self.CORRECTED[:1],
+            (self.ENTERED,),
+            (
+                self.ENTERED,
+                ("DEFICIENCY_DEPENDENCY_REVISE", "DEPENDENCY_REVISED", waiting, self.WHY),
             ),
-            "CHECKS_SUSPENDED": ("DEFICIENCY_CHECKS_SUSPEND", {"explanation": "Synthetic."}),
-        }
-        for event_type, (command_type, fields) in cases.items():
-            with self.subTest(event_type):
-                self.takes(self.write(self.asset_problem, command_type, event_type, **fields))
-                self.refuses(self.write(self.vehicle_problem, command_type, event_type, **fields))
+            (self.ENTERED, ("DEFICIENCY_DEPENDENCY_END", "DEPENDENCY_ENDED", "OPEN", {})),
+            (("DEFICIENCY_PROGRESS_NOTE", "PROGRESS_NOTE", "OPEN", self.WHY),),
+            self.REQUESTED,
+            (
+                *self.REQUESTED,
+                (
+                    "DEFICIENCY_EXTENSION_DECIDE",
+                    "EXTENSION_DECIDED",
+                    "OPEN",
+                    {**self.WHY, "decision": "DENIED"},
+                ),
+            ),
+            (
+                (
+                    "DEFICIENCY_ESCALATION_ACKNOWLEDGE",
+                    "ESCALATION_ACKNOWLEDGED",
+                    "OPEN",
+                    {**self.WHY, "action_plan": "Synthetic.", "acknowledgement_until": 2},
+                ),
+            ),
+            (
+                (
+                    "DEFICIENCY_EMPTY_SCOPE_CLOSE",
+                    "EMPTY_SCOPE_CLOSED",
+                    "CLOSED_UNVERIFIABLE",
+                    self.WHY,
+                ),
+            ),
+            (
+                *self.CORRECTED,
+                ("DEFICIENCY_SCOPE_EXPAND", "SCOPE_EXPANDED", "PENDING_VERIFICATION", self.WHY),
+            ),
+            (("DEFICIENCY_CHECKS_SUSPEND", "CHECKS_SUSPENDED", "OPEN", self.WHY),),
+        ]
+        for steps in cases:
+            with self.subTest(steps[-1][1]):
+                nobody = ["EMT"] if steps[-1][1] not in EMT_MAY else ["VEHICLE_OFFICER"]
+                self.takes(self.write(self.asset_problem, *steps, roles=nobody))
+                self.takes(self.write(self.vehicle_problem, *steps, roles=["ADMINISTRATOR"]))
+                self.refuses(self.write(self.vehicle_problem, *steps, roles=nobody))
 
     def test_only_an_administrator_closes_and_reopens(self):
-        close = ("DEFICIENCY_ADMINISTRATOR_CLOSE", "ADMINISTRATOR_CLOSED", "CLOSED_ADMINISTRATOR")
+        close = (
+            "DEFICIENCY_ADMINISTRATOR_CLOSE",
+            "ADMINISTRATOR_CLOSED",
+            "CLOSED_ADMINISTRATOR",
+            self.WHY,
+        )
+        reopen = ("DEFICIENCY_ADMINISTRATOR_REOPEN", "ADMINISTRATOR_REOPENED", "OPEN", self.WHY)
         for header in (self.asset_problem, self.vehicle_problem):
-            self.refuses(
-                self.write(header, *close, roles=["SUPERVISOR"], explanation="Synthetic."),
-                "only an administrator may close or reopen",
-            )
-            self.takes(
-                self.write(header, *close, roles=["ADMINISTRATOR"], explanation="Synthetic.")
-            )
+            for steps in ((close,), (close, reopen)):
+                with self.subTest(header=header.pk, event=steps[-1][1]):
+                    self.takes(self.write(header, *steps, roles=["ADMINISTRATOR"]))
+                    self.refuses(
+                        self.write(header, *steps, roles=["SUPERVISOR"]),
+                        "only an administrator may close or reopen",
+                    )
 
     def test_an_event_of_a_vehicles_check_is_refused_by_name(self):
         for event_type in (
@@ -329,7 +450,7 @@ class EventTests(AssetProblemDatabaseCase):
         ):
             with self.subTest(event_type):
                 self.refuses(
-                    self.write(self.asset_problem, "CHECK_RECORD", event_type),
+                    self.write(self.asset_problem, ("CHECK_RECORD", event_type, "OPEN", {})),
                     "a problem on an asset has no checks of a vehicle",
                 )
 
@@ -353,14 +474,15 @@ class EventTests(AssetProblemDatabaseCase):
             email="no-role@example.test",
             display_name="No built-in role",
         )
-        assign = ("DEFICIENCY_ASSIGN", "ASSIGNED")
-        self.takes(self.write(self.asset_problem, *assign, assignee=no_role))
-        self.refuses(
-            self.write(self.vehicle_problem, *assign, roles=["SUPERVISOR"], assignee=no_role),
-            "not an active Crew",
-        )
-        for assignee in (gone, foreign):
-            self.refuses(self.write(self.asset_problem, *assign, assignee=assignee))
+
+        def assign(header, user):
+            step = ("DEFICIENCY_ASSIGN", "ASSIGNED", "OPEN", {"assignee": user})
+            return self.write(header, step, roles=["SUPERVISOR"])
+
+        self.takes(assign(self.asset_problem, no_role))
+        self.refuses(assign(self.vehicle_problem, no_role), "not an active Crew")
+        for user in (gone, foreign):
+            self.refuses(assign(self.asset_problem, user), "not an active user")
         self.refuses(
             lambda: self.problem(**self.pin(self.monitor[0]), assignee=gone), "not an active user"
         )
@@ -460,7 +582,17 @@ class ScopeAndSuspensionTests(AssetProblemDatabaseCase):
         self.takes(lambda: self.correct(self.leads, header=named))
         self.refuses(lambda: self.correct(self.power, header=named))
 
-    def expand(self, *rows):
+    def test_a_correction_may_name_a_newer_version_but_a_carried_row_may_not(self):
+        """EQC-5: the item keeps its identity in a newer version of the checklist."""
+        named = self.problem(**self.leads)
+        power, leads = self.edited(self.asset_id, [self.power, self.leads])
+        for row in (self.power, power):
+            self.takes(lambda row=row: self.correct(row))
+        self.takes(lambda: self.correct(leads, header=named))
+        self.takes(lambda: self.expand(leads))
+        self.refuses(lambda: self.expand(leads, carried_as=power), "time or revision is invalid")
+
+    def expand(self, *rows, carried_as=None):
         correction = self.correct(self.power)
         stamp = self.stamp("DEFICIENCY_SCOPE_EXPAND")
         event = self.event(
@@ -476,7 +608,7 @@ class ScopeAndSuspensionTests(AssetProblemDatabaseCase):
             DeficiencyScopeExpansion.objects.create(event=event, **row, **shared)
         carried = VerificationScopeRow.objects.get(deficiency=self.header_row, scope_revision=1)
         for row, after in (
-            (self.power, carried.required_after),
+            (carried_as or self.power, carried.required_after),
             *((row, stamp["recorded_at"]) for row in rows),
         ):
             VerificationScopeRow.objects.create(

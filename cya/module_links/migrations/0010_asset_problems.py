@@ -39,7 +39,7 @@ CHANGED = {
             "AND e.vehicle_id=w.vehicle_id)",
             "AND (e.vehicle_id=w.vehicle_id OR (w.asset_id IS NOT NULL "
             "AND (e.asset_id=w.asset_id OR e.vehicle_id IS NOT NULL))))",
-        ).replace("problems of its own vehicle", "problems of its own subject"),
+        ),
     ),
     # Supplies go to a vehicle's problem only: without this, two empty vehicles are equal.
     **{

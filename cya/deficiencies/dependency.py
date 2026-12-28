@@ -21,7 +21,7 @@ from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
 from cya.authorization.policy import ResourceContext
 from cya.core.audit_commands import Plan, run_command
-from cya.deficiencies import service
+from cya.deficiencies import service, subjects
 from cya.deficiencies.commands import (
     _authorizer,
     _lock_for_change,
@@ -114,6 +114,7 @@ def _change(
     operation_id,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
     explanation=None,
     follow_up_at=None,
     return_to=None,
@@ -132,16 +133,25 @@ def _change(
         if return_to not in RETURN_STATUSES:
             raise service.malformed("return_to", "return_to must be OPEN or IN_PROGRESS")
     action = NOTE_ACTION if event_type == "PROGRESS_NOTE" else DEPENDENCY_ACTION
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
 
     def build(actor):
         projection, last = _lock_for_change(
-            actor, action, organization_id, actor_id, deficiency_id, expected_event_id
+            actor,
+            action,
+            organization_id,
+            actor_id,
+            deficiency_id,
+            expected_event_id,
+            asset_id,
         )
         service.require_active(projection)
         now = timezone.now()
         to_status = _status_after(event_type, projection, return_to, deficiency_id)
         if event_type == "DEPENDENCY_REVISED":
-            record = service.dependency_state(organization_id, deficiency_id)["dependency"]
+            record = service.dependency_state(
+                organization_id, deficiency_id, about_asset=about_asset
+            )["dependency"]
             if record is None:
                 raise _not_awaiting()
             if (record["explanation"], record["follow_up_at"]) == (explanation, follow_up_at):
@@ -217,8 +227,9 @@ def _change(
             actor_id,
             action,
             context=ResourceContext(supply_related=True, vehicle_related=True),
+            asset_id=asset_id,
         ),
-        prepare=build,
+        prepare=subjects.owned(build, asset_id),
     )
 
 

@@ -500,7 +500,6 @@ JOBS = MappingProxyType(
         "close_inactive_sessions": "vehicle_checks",
         "notify_check_due": "vehicle_checks",
         "notify_expiration_warnings": "vehicle_checks",
-        "notify_overdue": "vehicle_checks",
         "select_kit_audits": "vehicle_checks",
     }
 )

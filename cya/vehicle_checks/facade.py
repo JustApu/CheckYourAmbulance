@@ -305,10 +305,11 @@ class VehicleProblem(NamedTuple):
     summary: str
     reported_at: object
     status: str
+    vehicle_name: str
 
 
-def vehicle_problems(organization_id, *, vehicle_id=None, problem_ids=None):
-    """A vehicle's open problems, or those with these ids, newest first (SPEC 19.0.0 MWK-7).
+def vehicle_problems(organization_id, *, vehicle_id=None, problem_ids=None, every_vehicle=False):
+    """A vehicle's open problems, every vehicle's, or those with these ids, newest first (MWK-7).
 
     Every user of the agency may view its problems. An agency without Ambulance checks has none
     to show, even those from when it had the module.
@@ -324,7 +325,9 @@ def vehicle_problems(organization_id, *, vehicle_id=None, problem_ids=None):
         organization_id=organization_id, deficiency__vehicle_id__isnull=False
     )
     if problem_ids is None:
-        rows = rows.filter(deficiency__vehicle_id=vehicle_id, status__in=ACTIVE_STATUSES)
+        rows = rows.filter(status__in=ACTIVE_STATUSES)
+        if not every_vehicle:
+            rows = rows.filter(deficiency__vehicle_id=vehicle_id)
     else:
         rows = rows.filter(deficiency_id__in={str(value) for value in problem_ids})
     return [
@@ -334,11 +337,104 @@ def vehicle_problems(organization_id, *, vehicle_id=None, problem_ids=None):
             row.deficiency.summary,
             row.deficiency.reported_at,
             STATUS_LABELS.get(row.status, row.status),
+            row.deficiency.vehicle.display_name,
         )
-        for row in rows.select_related("deficiency").order_by(
+        for row in rows.select_related("deficiency__vehicle").order_by(
             "-deficiency__reported_at", "-deficiency_id"
         )
     ]
+
+
+# Problems about an asset (EQC-11, issue #836), for the pages and work of Equipment maintenance. Whoever
+# calls these has checked the person's right to see the problem; each command checks its own.
+
+
+def asset_problem_list(request, organization_id, named_assets):
+    from cya.inspections import asset_problems
+
+    return asset_problems.listing(request, organization_id, named_assets)
+
+
+def asset_problem(user, problem_id):
+    """What the page of an asset's problem shows; None if there is none with this id."""
+    from cya.inspections import asset_problems
+
+    return asset_problems.problem(user, problem_id)
+
+
+def asset_problem_summaries(organization_id, *, asset_id=None, problem_ids=None):
+    """An asset's open problems, or those with these ids, newest first."""
+    from cya.inspections import asset_problems
+
+    return asset_problems.summaries(organization_id, asset_id=asset_id, problem_ids=problem_ids)
+
+
+def asset_problem_step_fields(step):
+    from cya.inspections import asset_problems
+
+    return asset_problems.step_fields(step)
+
+
+def asset_problem_step(step, **values):
+    """Take one step of an asset's problem; a DeficiencyError says why it was refused."""
+    from cya.inspections import asset_problems
+
+    return asset_problems.take_step(step, **values)
+
+
+def asset_problem_saved(step):
+    """What to say after a step was saved; None for a step that does not exist."""
+    from cya.inspections import asset_problems
+
+    return asset_problems.SAVED.get(step)
+
+
+def asset_problem_choices(organization_id, now):
+    """The categories and severity levels a report may name now."""
+    from cya.inspections.workflows import report_options
+
+    return report_options(organization_id, now)
+
+
+def report_asset_problem(**values):
+    from cya.deficiencies.asset_report import report_asset_problem as report
+
+    return report(**values)
+
+
+def asset_problem_error():
+    """The exception with which a problem command refuses (code, status, path)."""
+    from cya.deficiencies.service import DeficiencyError
+
+    return DeficiencyError
+
+
+def asset_problem_parts(request, context, *names):
+    """{name: HTML} of parts that the pages of both kinds of problem show, rendered here because a
+    module's templates do not include another module's."""
+    from django.template.loader import render_to_string
+
+    templates = {
+        "styles": "inspections/inspection.css",
+        "filters": "inspections/deficiency_filters.html",
+        "pagination": "inspections/deficiency_pagination.html",
+        "photos": "inspections/photos_panel.html",
+        "photos_script": "inspections/photos.js",
+    }
+    return {name: render_to_string(templates[name], context, request) for name in names}
+
+
+def asset_problem_photos(name, request, **values):
+    """Answer a photo request about an asset's problem with the shared photo API (PHO-1 to PHO-9)."""
+    from cya.deficiencies import photos_api
+
+    view = {
+        "photos": photos_api.photos,
+        "image": photos_api.photo_image,
+        "removals": photos_api.photo_removals,
+        "purges": photos_api.photo_purges,
+    }[name]
+    return view(request, about_asset=True, **values)
 
 
 def vehicle_current_readings(*args, **options):

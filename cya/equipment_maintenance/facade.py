@@ -3,16 +3,22 @@
 
 def still_visible(row, user):
     """Recheck an Equipment maintenance alert through the shared implementation."""
-    from cya.maintenance.alerts import still_visible as maintenance_alert_still_visible
-
-    return maintenance_alert_still_visible(row, user)
+    return still_visible_many([row], user)[row.pk]
 
 
 def still_visible_many(rows, user):
-    """Recheck a digest batch through the shared maintenance implementation."""
+    """Recheck a batch: problems by the policy of checks, alerts by the shared implementation."""
+    from cya.equipment_maintenance.problem_subject import NOTICE_EVENTS, notices_visible
     from cya.maintenance.alerts import still_visible_many as maintenance_alerts_visible_many
 
-    return maintenance_alerts_visible_many(rows, user)
+    rows = list(rows)
+    problems = [row for row in rows if row.event_type.startswith(NOTICE_EVENTS)]
+    alerts = [row for row in rows if not row.event_type.startswith(NOTICE_EVENTS)]
+    return {
+        **{row.pk: False for row in rows},
+        **maintenance_alerts_visible_many(alerts, user),
+        **notices_visible(problems, user),
+    }
 
 
 def home_attention(user, now):
