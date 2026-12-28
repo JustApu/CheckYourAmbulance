@@ -386,7 +386,9 @@ class ContractReportProjectionTests(SimpleTestCase):
             patch.object(
                 contract_pages,
                 "_page",
-                side_effect=lambda _request, _template, _module, _groups, context, **_kwargs: context,
+                side_effect=lambda _request, _template, _module, _groups, context, **_kwargs: (
+                    context
+                ),
             ),
         ):
             context = contract_pages.contract_history(
