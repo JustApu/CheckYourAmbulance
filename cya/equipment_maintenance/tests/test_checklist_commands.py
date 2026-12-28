@@ -17,7 +17,7 @@ from django.utils import timezone
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.equipment_maintenance import checklist_commands, checklist_pages
+from cya.equipment_maintenance import asset_pages, checklist_commands, checklist_pages
 from cya.equipment_maintenance.models import (
     EquipmentChecklist,
     EquipmentChecklistDraft,
@@ -99,11 +99,19 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         self.assertContains(manager, "Keep items in one flat ordered list")
         self.assertContains(manager, "Vehicles are checked in")
         self.assertContains(manager, "separate equipment-checking page")
+        self.assertContains(manager, "Save the draft to add another item")
+        self.assertEqual(manager.content.decode().count("<h1"), 1)
 
         viewer_request = RequestFactory().get(path)
         viewer_request.cya_user = self.crew
         viewer = checklist_pages.checklist_settings(viewer_request, self.asset_id)
         self.assertEqual(viewer.status_code, 403)
+
+        asset_form_request = RequestFactory().get("/equipment-maintenance/assets/new/")
+        asset_form_request.cya_user = self.admin
+        asset_form = asset_pages.asset_new(asset_form_request)
+        self.assertContains(asset_form, "Vehicles are checked in Vehicle checks.")
+        self.assertNotRegex(asset_form.content.decode(), r'<a[^>]*>Vehicle checks</a>')
 
     def test_publish_edit_preserves_identity_and_kind_change_replaces_it(self):
         draft_item_id = str(uuid4())
@@ -227,7 +235,9 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
             asset_id=self.asset_id,
             expected_revision=1,
         )
-        original = EquipmentChecklistVersionItem.objects.get(version_id=published.body["version_id"])
+        original = EquipmentChecklistVersionItem.objects.get(
+            version_id=published.body["version_id"]
+        )
         publish_receipt = CommandReceipt.objects.filter(
             organization=self.org, command_type="EQUIPMENT_CHECKLIST_PUBLISH"
         ).latest("recorded_at")
@@ -499,9 +509,7 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         )
         self.assertEqual(sum(isinstance(result, str) for result in outcomes), 1)
         self.assertFalse(EquipmentChecklistDraft.objects.filter(asset_id=discard_asset).exists())
-        self.assertIn(
-            EquipmentChecklist.objects.filter(asset_id=discard_asset).count(), (0, 1)
-        )
+        self.assertIn(EquipmentChecklist.objects.filter(asset_id=discard_asset).count(), (0, 1))
 
         end_asset = new_asset("RACE-END")
         self.command(
@@ -539,9 +547,7 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
                 reason="Race ended",
             ),
         )
-        self.assertTrue(
-            EquipmentChecklistEnd.objects.filter(asset_id=end_asset).exists()
-        )
+        self.assertTrue(EquipmentChecklistEnd.objects.filter(asset_id=end_asset).exists())
         end_versions = EquipmentChecklistVersion.objects.filter(asset_id=end_asset).count()
         self.assertIn(end_versions, (1, 2))
         self.assertEqual(
@@ -622,6 +628,127 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         self.assertEqual(
             EquipmentChecklistVersionPublication.objects.filter(asset_id=self.asset_id).count(), 2
         )
+
+    def test_ended_checklist_shows_scheduled_version_never_took_effect(self):
+        self.draft([self.condition("Power", draft_item_id=str(uuid4()))])
+        scheduled_at = timezone.now() + timedelta(days=2)
+        published = self.command(
+            checklist_commands.publish_checklist_draft,
+            asset_id=self.asset_id,
+            expected_revision=1,
+            effective_at=scheduled_at,
+        )
+        self.command(
+            checklist_commands.end_checklist,
+            asset_id=self.asset_id,
+            checklist_id=published.body["checklist_id"],
+            reason="Asset retired before the version took effect",
+        )
+        self.command(
+            assets.retire_equipment_asset,
+            asset_id=self.asset_id,
+            revision=1,
+            reason="No longer in service",
+        )
+
+        request = RequestFactory().get(f"/equipment-maintenance/assets/{self.asset_id}/checklist/")
+        request.cya_user = self.admin
+        page = checklist_pages.checklist_settings(request, self.asset_id)
+
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, "is scheduled for")
+        self.assertNotContains(page, "takes effect")
+        self.assertContains(page, "never took effect")
+        self.assertIn("<ul>", page.content.decode())
+        self.assertNotIn("<ol>", page.content.decode())
+
+    def test_stale_save_keeps_posted_revision_and_item_positions(self):
+        self.draft([self.condition("First draft", draft_item_id=str(uuid4()))])
+        self.draft(
+            [self.condition("Other person's saved change", draft_item_id=str(uuid4()))],
+            expected_revision=1,
+        )
+
+        def post_stale_save(operation_id):
+            request = RequestFactory().post(
+                f"/equipment-maintenance/assets/{self.asset_id}/checklist/draft/save/",
+                data={
+                    "operation_id": operation_id,
+                    "checklist_id": "",
+                    "source_version_id": "",
+                    "expected_revision": "1",
+                    "item_id": [""],
+                    "draft_item_id": [str(uuid4())],
+                    "item_name": ["My unsaved change"],
+                    "instructions": ["Keep this input visible"],
+                    "kind": ["condition"],
+                    "expected_count": [""],
+                    "unit": [""],
+                    "minimum": [""],
+                    "maximum": [""],
+                    "position": ["4"],
+                },
+            )
+            request.cya_user = self.admin
+            return checklist_pages.save_draft(request, self.asset_id)
+
+        first_refusal = post_stale_save(str(uuid4()))
+
+        self.assertEqual(first_refusal.status_code, 409)
+        self.assertContains(
+            first_refusal, 'name="expected_revision" value="1"', status_code=409
+        )
+        self.assertContains(first_refusal, "My unsaved change", status_code=409)
+        self.assertContains(first_refusal, "Keep this input visible", status_code=409)
+        self.assertContains(first_refusal, "Reload the latest draft", status_code=409)
+        self.assertContains(
+            first_refusal,
+            'name="position" min="1" step="1" value="1"',
+            status_code=409,
+        )
+
+        second_refusal = post_stale_save(str(uuid4()))
+
+        self.assertEqual(second_refusal.status_code, 409)
+        self.assertEqual(
+            EquipmentChecklistDraft.objects.get(asset_id=self.asset_id).revision, 2
+        )
+        self.assertEqual(
+            EquipmentChecklistDraft.objects.get(asset_id=self.asset_id).items[0]["name"],
+            "Other person's saved change",
+        )
+
+    def test_item_fields_that_do_not_match_kind_are_refused_with_item_name(self):
+        request = RequestFactory().post(
+            f"/equipment-maintenance/assets/{self.asset_id}/checklist/draft/save/",
+            data={
+                "operation_id": str(uuid4()),
+                "checklist_id": "",
+                "source_version_id": "",
+                "expected_revision": "0",
+                "item_id": [""],
+                "draft_item_id": [str(uuid4())],
+                "item_name": ["Pressure gauge"],
+                "instructions": [""],
+                "kind": ["condition"],
+                "expected_count": ["2"],
+                "unit": [""],
+                "minimum": [""],
+                "maximum": [""],
+                "position": ["3"],
+            },
+        )
+        request.cya_user = self.admin
+
+        response = checklist_pages.save_draft(request, self.asset_id)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(
+            response,
+            "Pressure gauge has values that do not match its selected kind.",
+            status_code=400,
+        )
+        self.assertEqual(EquipmentChecklistDraft.objects.filter(asset_id=self.asset_id).count(), 0)
 
     def test_invalid_post_keeps_measurement_values_on_the_page(self):
         request = RequestFactory().post(

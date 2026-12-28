@@ -1,7 +1,6 @@
 {% extends "shell/base.html" %}{% load station_time %}{% block content %}<p>
 <a href="{% url 'equipment-asset' asset_id %}">Back to {{ record.name }}</a>
 </p>
-<h1>Checklist setup for {{ record.name }}</h1>
 <p>This page is for setting up the asset's checklist. Use the separate equipment-checking page to record an inspection.</p>
 <div class="banner" role="note">
 <div>
@@ -11,6 +10,7 @@
 <span class="indicator-icon" aria-hidden="true">&#9888;</span>
 <div>
 <p>{{ error }}</p>
+{% if reload_required %}<p><a href="{% url 'equipment-checklist' asset_id %}">Reload the latest draft</a></p>{% endif %}
 </div>
 </div>{% endif %}{% if notice %}<div class="banner" role="status">
 <div>
@@ -26,7 +26,7 @@
 <p>Reason: {{ ended.reason }}</p>
 </section>{% endif %}{% if versions %}<section>
 <h2>Published versions</h2>
-<ol>{% for version in versions %}<li>Version {{ version.revision }} takes effect {{ version.effective_at|station_time }}.</li>{% endfor %}</ol>
+<ul>{% for version in versions %}<li>Version {{ version.revision }} {% if version.never_in_force %}was scheduled for {{ version.effective_at|station_time }}, but the checklist ended first and it never took effect.{% elif version.takes_effect %}takes effect {{ version.effective_at|station_time }}.{% else %}took effect {{ version.effective_at|station_time }}.{% endif %}</li>{% endfor %}</ul>
 </section>{% endif %}{% if not asset_active %}<div class="banner" role="status">
 <div>
 <p>This asset is retired or written off. A new checklist cannot be saved or published. Any unpublished draft can still be discarded.</p>
@@ -43,6 +43,7 @@
 <p>Each asset has its own checklist. Keep items in one flat ordered list. Sections and nested items are not accepted.</p>
 <div class="checklist-items">{% for item in items %}<fieldset class="card checklist-item">
 <legend>Item position {{ forloop.counter }}</legend>
+{% if not item.item_id and not item.draft_item_id %}<p>Save the draft to add another item.</p>{% endif %}
 <input type="hidden" name="item_id" value="{{ item.item_id }}">
 <input type="hidden" name="draft_item_id" value="{{ item.draft_item_id }}">
 <p>

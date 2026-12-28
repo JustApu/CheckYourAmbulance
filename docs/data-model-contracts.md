@@ -142,34 +142,6 @@ No deletion frees an identity for a different person (AUTH-2).
 
 ### Checklists and requirements
 
-#### Equipment asset checklists (issue #833, SPEC §11.12 EQC-2 to EQC-5)
-
-`equipment_checklist` is created with its first published version and pins one asset. The mutable
-`equipment_checklist_open` row is the one-current-checklist pointer for `(organization_id,
-asset_id)`. Ending a checklist appends `equipment_checklist_end` with its reason and removes the
-pointer; neither checklist identity nor its history is deleted. A later checklist for the same
-asset receives a new identity.
-
-`equipment_checklist_draft` holds one mutable draft per agency and asset. Its JSON is validated
-against the four flat item kinds on every save. Its optional checklist and source-version keys
-must be both null for a first checklist, or both present and pinned to the current open checklist
-and its latest version. Removed item identities are remembered for the life of the draft. A kind
-change is a new item identity. A rename, reorder, instruction or limit change keeps the identity.
-
-`equipment_checklist_item` is an append-only stable item identity whose kind cannot change.
-`equipment_checklist_version` and `equipment_checklist_version_item` are immutable revision rows
-with an effective instant and unique one-based positions. `equipment_checklist_version_publication` is the append-only seal that
-makes a revision visible after it has at least one item; the database then refuses later item
-inserts. The version-item keys pin its version and item to the same organization, checklist and
-asset. The open pointer and draft are mutable; checklist, end, item identity and publication rows
-are append-only; versions and their contents are versioned tables.
-
-The equipment module's initial migration owns these tables and their internal composite foreign
-keys, including the item-kind identity pin. `cya_module_links` adds only the three composite
-foreign keys from checklist, open pointer and draft to `property_asset`. Published versions can be
-scheduled only after publication and a new revision cannot be scheduled at or before the latest
-revision's effective instant.
-
 [issue #55](https://github.com/JustApu/CheckYourAmbulance-archive/issues/55) implemented these tables; [where the physical schema completes or differs from the rows below](checklists-implementation.md#where-the-schema-completes-or-differs-from-the-contract-text) is recorded there.
 
 | Table | Kind | Columns and keys beyond common identity |
@@ -264,6 +236,34 @@ occurrence gets a RETIRE event (null selected obligation, required supersession
 determination), not an invented replacement. Initial selections cannot retire;
 the trigger checks nullability by event type. Reconciliation of an already
 selected publication/slot is a no-op. This preserves §5.7 and TIME-1 together.
+
+#### Equipment asset checklists (issue #833, SPEC §11.12 EQC-2 to EQC-5)
+
+`equipment_checklist` is created with its first published version and pins one asset. The mutable
+`equipment_checklist_open` row is the one-current-checklist pointer for `(organization_id,
+asset_id)`. Ending a checklist appends `equipment_checklist_end` with its reason and removes the
+pointer; neither checklist identity nor its history is deleted. A later checklist for the same
+asset receives a new identity.
+
+`equipment_checklist_draft` holds one mutable draft per agency and asset. Its JSON is validated
+against the four flat item kinds on every save. Its optional checklist and source-version keys
+must be both null for a first checklist, or both present and pinned to the current open checklist
+and its latest version. Removed item identities are remembered for the life of the draft. A kind
+change is a new item identity. A rename, reorder, instruction or limit change keeps the identity.
+
+`equipment_checklist_item` is an append-only stable item identity whose kind cannot change.
+`equipment_checklist_version` and `equipment_checklist_version_item` are immutable revision rows
+with an effective instant and unique one-based positions. `equipment_checklist_version_publication`
+is the append-only seal that makes a revision visible after it has at least one item; the database
+then refuses later item inserts. The version-item keys pin its version and item to the same
+organization, checklist and asset. The open pointer and draft are mutable; checklist, end, item
+identity and publication rows are append-only; versions and their contents are versioned tables.
+
+The equipment module's initial migration owns these tables and their internal composite foreign
+keys, including the item-kind identity pin. `cya_module_links` adds only the three composite
+foreign keys from checklist, open pointer and draft to `property_asset`. Published versions can be
+scheduled only after publication and a new revision cannot be scheduled at or before the latest
+revision's effective instant.
 
 ### Obligations, sessions and readings
 

@@ -115,7 +115,17 @@ def _display_item(item, position):
     return values
 
 
-def _page(request, asset_id, *, error=None, status=200, posted_rows=None, effective_at=""):
+def _page(
+    request,
+    asset_id,
+    *,
+    error=None,
+    status=200,
+    posted_rows=None,
+    posted_revision=None,
+    reload_required=False,
+    effective_at="",
+):
     user, access = request._equipment_check_user
     record = request._equipment_check_asset
     organization_id = str(user.organization_id)
@@ -164,6 +174,16 @@ def _page(request, asset_id, *, error=None, status=200, posted_rows=None, effect
         ended = EquipmentChecklistEnd.objects.filter(
             organization_id=organization_id, checklist_id=display_checklist_id
         ).first()
+    now = timezone.now()
+    version_rows = [
+        {
+            "revision": version.revision,
+            "effective_at": version.effective_at,
+            "never_in_force": bool(ended and version.effective_at > ended.recorded_at),
+            "takes_effect": not ended and version.effective_at > now,
+        }
+        for version in versions
+    ]
     if posted_rows is not None:
         rows = posted_rows
     elif draft is not None:
@@ -183,7 +203,9 @@ def _page(request, asset_id, *, error=None, status=200, posted_rows=None, effect
         if draft
         else (str(latest.id) if latest and active_checklist_id else "")
     )
-    expected_revision = draft.revision if draft else 0
+    expected_revision = (
+        posted_revision if posted_revision is not None else (draft.revision if draft else 0)
+    )
     operation_ids = {
         name: admin_pages.new_operation_id() for name in ("save", "publish", "end", "discard")
     }
@@ -205,12 +227,15 @@ def _page(request, asset_id, *, error=None, status=200, posted_rows=None, effect
         "items": rows,
         "draft": draft,
         "latest": latest,
-        "versions": versions,
+        "versions": version_rows,
         "ended": ended,
         "asset_active": record.active,
-        "scheduled_at": latest_local if latest_local and latest_local > timezone.now() else None,
+        "scheduled_at": (
+            latest_local if not ended and latest_local and latest_local > now else None
+        ),
         "effective_at": effective_at,
         "error": error,
+        "reload_required": reload_required,
         "notice": notice,
         "operation_ids": operation_ids,
         "cya_module_nav": module_nav(EQUIPMENT_MAINTENANCE, access.groups, "assets"),
@@ -310,6 +335,15 @@ def _posted_items(request):
             (item_id, draft_item_id, name, instructions.strip(), unit, expected, minimum, maximum)
         ):
             continue
+        fields_for_kind = {
+            "condition": (unit, expected, minimum, maximum),
+            "count": (minimum, maximum),
+            "measurement": (expected,),
+            "expiration_date": (unit, expected, minimum, maximum),
+        }
+        if kind in fields_for_kind and any(fields_for_kind[kind]):
+            label = name or f"Item {index + 1}"
+            raise ValueError(f"{label} has values that do not match its selected kind.")
         if not item_id and not draft_item_id:
             draft_item_id = str(uuid.uuid4())
         try:
@@ -412,11 +446,11 @@ def save_draft(request, asset_id):
         checklist_id = request.POST.get("checklist_id") or None
         source_version_id = request.POST.get("source_version_id") or None
         expected_revision = int(request.POST.get("expected_revision", ""))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as error:
         return _page(
             request,
             asset_id,
-            error="Check the item rows and draft revision.",
+            error=str(error) or "Check the item rows and draft revision.",
             status=400,
             posted_rows=_posted_display_rows(request),
         )
@@ -430,7 +464,15 @@ def save_draft(request, asset_id):
         items=items,
     )
     if failure:
-        return _page(request, asset_id, error=failure[1], status=failure[0], posted_rows=items)
+        return _page(
+            request,
+            asset_id,
+            error=failure[1],
+            status=failure[0],
+            posted_rows=[_display_item(item, index + 1) for index, item in enumerate(items)],
+            posted_revision=expected_revision,
+            reload_required=failure[0] == 409,
+        )
     return HttpResponseRedirect(reverse("equipment-checklist", args=[asset_id]) + "?result=saved")
 
 
