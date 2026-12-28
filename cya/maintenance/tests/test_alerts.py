@@ -58,7 +58,7 @@ class AlertTests(RuleCase):
 
         self.assertEqual(due_soon["total"], 1)
         self.assertEqual(due_soon["rows"][0]["state"], "Due soon")
-        self.assertEqual(due_soon["rows"][0]["vehicle"], self.medic1.display_name)
+        self.assertEqual(due_soon["rows"][0]["subject"], self.medic1.display_name)
         self.assertFalse(denied["rows"])
         self.assertEqual(overdue["rows"][0]["state"], "Overdue")
 
