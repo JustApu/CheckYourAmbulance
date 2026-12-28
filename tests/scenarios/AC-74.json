@@ -37,7 +37,7 @@
     "earlier checks are unchanged, the renamed item keeps its history, and the removed item is no longer asked for",
     "none is offered, and the quantity is refused a checklist",
     "none is offered, and the request is refused and saves nothing",
-    "each says that an ambulance, a truck or another motor vehicle is a vehicle and not equipment, and is checked in Vehicle checks"
+    "each says that an ambulance, a truck or another motor vehicle is a vehicle and not equipment, names the exceptions of VEH-1, and says that a vehicle is checked in Vehicle checks"
   ],
   "status": "contract",
   "notes": "Language-neutral contract for SPEC amendments 22.0.0 (issue #827) and 23.0.0 (issue #850). The scenario is not yet bound to application commands.",
