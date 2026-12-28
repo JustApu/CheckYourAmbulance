@@ -1,0 +1,454 @@
+"""Setup pages for an asset's own checklist (SPEC §11.12 EQC-2 to EQC-5)."""
+
+import logging
+import uuid
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+from django.http import Http404, HttpResponseRedirect
+from django.shortcuts import render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+
+from cya.accounts.returns import sign_in_redirect
+from cya.core import admin_pages
+from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
+from cya.equipment_maintenance import checklist_commands
+from cya.equipment_maintenance.models import (
+    EquipmentChecklistDraft,
+    EquipmentChecklist,
+    EquipmentChecklistEnd,
+    EquipmentChecklistOpen,
+    EquipmentChecklistVersion,
+    EquipmentChecklistVersionPublication,
+    EquipmentChecklistVersionItem,
+)
+from cya.maintenance import assets
+from cya.maintenance.check_policy import check_access
+from cya.maintenance.check_gate import equipment_checks_page
+from cya.maintenance.rule_pages import module_nav
+from cya.routing.modules import EQUIPMENT_MAINTENANCE
+from cya.shell import navigation
+from cya.shell.views import deny_section
+
+logger = logging.getLogger(__name__)
+INVALID = "The change could not be confirmed. Reload the page before trying again."
+REFUSALS = {
+    "ASSET_NOT_FOUND": "That asset was not found.",
+    "ASSET_RETIRED": "A retired or written-off asset cannot have a checklist started or published.",
+    "CHECKLIST_EXISTS": "This asset already has a checklist or draft. Reload the page.",
+    "CHECKLIST_ENDED_OR_CHANGED": "That checklist is no longer active. Reload the page.",
+    "CHECKLIST_NEEDS_ITEMS": "Publish a checklist only after it has at least one item.",
+    "CHECKLIST_HAS_NO_VERSION": "That checklist has no published version. Reload the page.",
+    "CHECKLIST_ALREADY_ENDED": "That checklist has already ended.",
+    "INVALID_CHECKLIST_ITEMS": "The checklist has too many items or its item list is invalid.",
+    "INVALID_CHECKLIST_ITEM": "Check the item details and try again.",
+    "INVALID_CHECKLIST_REFERENCE": "The checklist reference is invalid. Reload the page.",
+    "INVALID_CHECKLIST_REVISION": "The checklist draft changed. Reload the page.",
+    "INVALID_CHECKLIST_ITEM_ID": "An item no longer belongs to this checklist. Reload the page.",
+    "INVALID_ASSET_REFERENCE": "The asset reference is invalid. Reload the page.",
+    "INVALID_EFFECTIVE_TIME": "Enter a valid effective date and time.",
+    "EFFECTIVE_TIME_IN_PAST": "A checklist version cannot take effect in the past.",
+    "SCHEDULED_VERSION_BLOCKS_EARLIER": (
+        "A later version is already scheduled. Choose an effective time after its date."
+    ),
+    "STALE_CHECKLIST_DRAFT": "Someone else changed this draft. Reload the page before trying again.",
+    "STALE_CHECKLIST_VERSION": "The checklist changed since this draft began. Reload the page.",
+    "REMOVED_CHECKLIST_ITEM": "An item removed from this draft cannot be added back to it.",
+}
+
+
+def _user(request):
+    user = request.cya_user
+    if user is None:
+        return None, sign_in_redirect(request)
+    access = check_access(user)
+    if not access.may("set_up_equipment_checks"):
+        return None, deny_section(
+            request, user, navigation.roles_for(user), "MANAGE_CHECKS_EQUIPMENT_MAINTENANCE"
+        )
+    return (user, access), None
+
+
+def _asset(request, asset_id):
+    try:
+        value = str(uuid.UUID(str(asset_id)))
+    except (ValueError, TypeError, AttributeError):
+        raise Http404 from None
+    row = assets.asset_contexts(request.cya_user, [value]).get(value)
+    if row is None:
+        raise Http404
+    return value, row
+
+
+def _display_item(item, position):
+    values = dict(item) if isinstance(item, dict) else {
+        "item_id": str(item.item_id),
+        "name": item.name,
+        "instructions": item.instructions,
+        "kind": item.kind,
+        "expected_count": item.expected_count,
+        "count_unit": item.count_unit,
+        "measurement_unit": item.measurement_unit,
+        "measurement_min": item.measurement_min,
+        "measurement_max": item.measurement_max,
+    }
+    values["position"] = position
+    values["unit"] = (
+        values.get("unit")
+        or values.get("count_unit")
+        or values.get("measurement_unit")
+        or ""
+    )
+    values["minimum"] = values.get("measurement_min") or ""
+    values["maximum"] = values.get("measurement_max") or ""
+    if values.get("expected_count") is None:
+        values["expected_count"] = ""
+    values["item_id"] = values.get("item_id") or ""
+    values["draft_item_id"] = values.get("draft_item_id") or ""
+    values["instructions"] = values.get("instructions") or ""
+    return values
+
+
+def _page(request, asset_id, *, error=None, status=200, posted_rows=None, effective_at=""):
+    user, access = request._equipment_check_user
+    record = request._equipment_check_asset
+    organization_id = str(user.organization_id)
+    opened = EquipmentChecklistOpen.objects.filter(
+        organization_id=organization_id, asset_id=asset_id
+    ).first()
+    draft = EquipmentChecklistDraft.objects.filter(
+        organization_id=organization_id, asset_id=asset_id
+    ).first()
+    active_checklist_id = str(opened.checklist_id) if opened else None
+    draft_checklist_id = str(draft.checklist_id) if draft and draft.checklist_id else None
+    display_checklist_id = active_checklist_id or draft_checklist_id
+    if display_checklist_id is None:
+        previous = (
+            EquipmentChecklist.objects.filter(organization_id=organization_id, asset_id=asset_id)
+            .order_by("-recorded_at")
+            .first()
+        )
+        display_checklist_id = str(previous.id) if previous else None
+    latest = None
+    versions = []
+    ended = None
+    if display_checklist_id:
+        latest = (
+            EquipmentChecklistVersion.objects.filter(
+                organization_id=organization_id,
+                checklist_id=display_checklist_id,
+                id__in=EquipmentChecklistVersionPublication.objects.filter(
+                    organization_id=organization_id,
+                    checklist_id=display_checklist_id,
+                ).values("version_id"),
+            )
+            .order_by("-revision")
+            .first()
+        )
+        versions = list(
+            EquipmentChecklistVersion.objects.filter(
+                organization_id=organization_id,
+                checklist_id=display_checklist_id,
+                id__in=EquipmentChecklistVersionPublication.objects.filter(
+                    organization_id=organization_id,
+                    checklist_id=display_checklist_id,
+                ).values("version_id"),
+            ).order_by("-revision")[:20]
+        )
+        ended = EquipmentChecklistEnd.objects.filter(
+            organization_id=organization_id, checklist_id=display_checklist_id
+        ).first()
+    if posted_rows is not None:
+        rows = posted_rows
+    elif draft is not None:
+        rows = [_display_item(item, i + 1) for i, item in enumerate(draft.items)]
+    elif latest is not None and active_checklist_id:
+        source_items = EquipmentChecklistVersionItem.objects.filter(
+            organization_id=organization_id, version_id=latest.id
+        ).order_by("position")
+        rows = [_display_item(item, i + 1) for i, item in enumerate(source_items)]
+    else:
+        rows = []
+    rows = [*rows, _display_item({"draft_item_id": "", "kind": "condition"}, len(rows) + 1)]
+    zone = user.organization.station_zone
+    latest_local = latest.effective_at.astimezone(ZoneInfo(zone)) if latest else None
+    source_version_id = (
+        str(draft.source_version_id)
+        if draft
+        else (str(latest.id) if latest and active_checklist_id else "")
+    )
+    expected_revision = draft.revision if draft else 0
+    operation_ids = {
+        name: admin_pages.new_operation_id() for name in ("save", "publish", "end", "discard")
+    }
+    notice = {
+        "saved": "Draft saved.",
+        "published": "Checklist version published.",
+        "discarded": "Draft discarded.",
+        "ended": "Checklist ended.",
+    }.get(request.GET.get("result"))
+    context = {
+        "title": f"Checklist setup · {record.name}",
+        "record": record,
+        "asset_id": asset_id,
+        "checklist_id": draft_checklist_id or active_checklist_id or "",
+        "draft_checklist_id": draft_checklist_id or "",
+        "active_checklist_id": active_checklist_id or "",
+        "source_version_id": source_version_id,
+        "expected_revision": expected_revision,
+        "items": rows,
+        "draft": draft,
+        "latest": latest,
+        "versions": versions,
+        "ended": ended,
+        "asset_active": record.active,
+        "scheduled_at": latest_local if latest_local and latest_local > timezone.now() else None,
+        "effective_at": effective_at,
+        "error": error,
+        "notice": notice,
+        "operation_ids": operation_ids,
+        "cya_module_nav": module_nav(EQUIPMENT_MAINTENANCE, access.groups, "assets"),
+    }
+    return render(request, "equipment_maintenance/checklist_setup.html", context, status=status)
+
+
+def _run(request, command, **values):
+    context = {
+        **admin_pages.context_ids(request.cya_user),
+        "user": request.cya_user,
+        "operation_id": request.POST.get("operation_id"),
+    }
+    if not context["operation_id"]:
+        return None, (400, "Reload the page before trying again.")
+    try:
+        result = command(**values, **context)
+    except CommandDenied:
+        return None, (403, "Not permitted.")
+    except CommandRefused as refusal:
+        conflict = {
+            "STALE_CHECKLIST_DRAFT",
+            "STALE_CHECKLIST_VERSION",
+            "CHECKLIST_EXISTS",
+            "CHECKLIST_ENDED_OR_CHANGED",
+            "SCHEDULED_VERSION_BLOCKS_EARLIER",
+        }
+        return None, (409 if refusal.reason_code in conflict else 400, REFUSALS.get(refusal.reason_code, "The request was not valid."))
+    except (OperationConflict, ValueError):
+        return None, (409, "Reload the page and try again.")
+    except admin_pages.UNAVAILABLE as error:
+        logger.error("equipment checklist change unavailable (%s)", type(error).__name__)
+        return None, (503, INVALID)
+    if result.operation_reused:
+        return None, (409, "Reload the page and try again.")
+    return result.body, None
+
+
+def _posted_items(request):
+    allowed = {
+        "csrfmiddlewaretoken",
+        "operation_id",
+        "checklist_id",
+        "source_version_id",
+        "expected_revision",
+        "item_id",
+        "draft_item_id",
+        "item_name",
+        "instructions",
+        "kind",
+        "expected_count",
+        "unit",
+        "minimum",
+        "maximum",
+        "position",
+        "remove_item",
+    }
+    if set(request.POST) - allowed:
+        raise ValueError("the form includes unknown checklist fields")
+    fields = {
+        key: request.POST.getlist(key)
+        for key in (
+            "item_id",
+            "draft_item_id",
+            "item_name",
+            "instructions",
+            "kind",
+            "expected_count",
+            "unit",
+            "minimum",
+            "maximum",
+            "position",
+        )
+    }
+    size = len(fields["item_name"])
+    if any(len(values) != size for values in fields.values()):
+        raise ValueError("item fields do not have the same number of rows")
+    removed = set(request.POST.getlist("remove_item"))
+    rows = []
+    for index in range(size):
+        item_id = fields["item_id"][index].strip()
+        draft_item_id = fields["draft_item_id"][index].strip()
+        key = item_id or draft_item_id
+        if key and key in removed:
+            continue
+        name = fields["item_name"][index].strip()
+        instructions = fields["instructions"][index]
+        kind = fields["kind"][index]
+        unit = fields["unit"][index].strip()
+        expected = fields["expected_count"][index].strip()
+        minimum = fields["minimum"][index].strip()
+        maximum = fields["maximum"][index].strip()
+        if not any((item_id, draft_item_id, name, instructions.strip(), unit, expected, minimum, maximum)):
+            continue
+        if not item_id and not draft_item_id:
+            draft_item_id = str(uuid.uuid4())
+        try:
+            position = int(fields["position"][index])
+        except ValueError:
+            raise ValueError("item position is invalid") from None
+        if position < 1:
+            raise ValueError("item position is invalid")
+        item = {"name": name, "instructions": instructions, "kind": kind}
+        item["item_id" if item_id else "draft_item_id"] = item_id or draft_item_id
+        if kind == "count":
+            if not expected.isascii() or not expected.isdigit():
+                raise ValueError("expected count is invalid")
+            item.update(expected_count=int(expected), unit=unit)
+        elif kind == "measurement":
+            item.update(unit=unit, minimum=minimum, maximum=maximum)
+        rows.append((position, item))
+    positions = [position for position, _item in rows]
+    if len(set(positions)) != len(positions):
+        raise ValueError("item positions must be unique")
+    return [item for _position, item in sorted(rows)]
+
+
+def _prepare(request, asset_id):
+    user, response = _user(request)
+    if response:
+        return None, response
+    request._equipment_check_user = user
+    try:
+        asset_id, record = _asset(request, asset_id)
+    except Http404:
+        raise
+    request._equipment_check_asset = record
+    return asset_id, None
+
+
+@never_cache
+@equipment_checks_page
+@require_http_methods(["GET", "HEAD"])
+def checklist_settings(request, asset_id):
+    asset_id, response = _prepare(request, asset_id)
+    if response:
+        return response
+    return _page(request, asset_id)
+
+
+@never_cache
+@equipment_checks_page
+@require_http_methods(["POST"])
+def save_draft(request, asset_id):
+    asset_id, response = _prepare(request, asset_id)
+    if response:
+        return response
+    try:
+        items = _posted_items(request)
+        checklist_id = request.POST.get("checklist_id") or None
+        source_version_id = request.POST.get("source_version_id") or None
+        expected_revision = int(request.POST.get("expected_revision", ""))
+    except (TypeError, ValueError):
+        return _page(request, asset_id, error="Check the item rows and draft revision.", status=400)
+    _body, failure = _run(
+        request,
+        checklist_commands.save_checklist_draft,
+        asset_id=asset_id,
+        checklist_id=checklist_id,
+        source_version_id=source_version_id,
+        expected_revision=expected_revision,
+        items=items,
+    )
+    if failure:
+        return _page(request, asset_id, error=failure[1], status=failure[0], posted_rows=items)
+    return HttpResponseRedirect(reverse("equipment-checklist", args=[asset_id]) + "?result=saved")
+
+
+def _effective_at(request):
+    raw = request.POST.get("effective_at", "").strip()
+    if not raw:
+        return None
+    value = datetime.fromisoformat(raw)
+    if value.tzinfo is not None:
+        return value.astimezone(UTC)
+    from cya.vehicle_checks.facade import resolve_equipment_local_time
+
+    return resolve_equipment_local_time(value.date(), value.time(), request.cya_user.organization.station_zone)
+
+
+@never_cache
+@equipment_checks_page
+@require_http_methods(["POST"])
+def publish_draft(request, asset_id):
+    asset_id, response = _prepare(request, asset_id)
+    if response:
+        return response
+    try:
+        revision = int(request.POST.get("expected_revision", ""))
+        effective_at = _effective_at(request)
+    except (ValueError, TypeError):
+        return _page(request, asset_id, error=REFUSALS["INVALID_EFFECTIVE_TIME"], status=400)
+    _body, failure = _run(
+        request,
+        checklist_commands.publish_checklist_draft,
+        asset_id=asset_id,
+        expected_revision=revision,
+        effective_at=effective_at,
+    )
+    if failure:
+        return _page(request, asset_id, error=failure[1], status=failure[0], effective_at=request.POST.get("effective_at", ""))
+    return HttpResponseRedirect(reverse("equipment-checklist", args=[asset_id]) + "?result=published")
+
+
+@never_cache
+@equipment_checks_page
+@require_http_methods(["POST"])
+def discard_draft(request, asset_id):
+    asset_id, response = _prepare(request, asset_id)
+    if response:
+        return response
+    try:
+        revision = int(request.POST.get("expected_revision", ""))
+    except ValueError:
+        return _page(request, asset_id, error=REFUSALS["STALE_CHECKLIST_DRAFT"], status=400)
+    _body, failure = _run(
+        request,
+        checklist_commands.discard_checklist_draft,
+        asset_id=asset_id,
+        checklist_id=request.POST.get("checklist_id") or None,
+        expected_revision=revision,
+    )
+    if failure:
+        return _page(request, asset_id, error=failure[1], status=failure[0])
+    return HttpResponseRedirect(reverse("equipment-checklist", args=[asset_id]) + "?result=discarded")
+
+
+@never_cache
+@equipment_checks_page
+@require_http_methods(["POST"])
+def end_active_checklist(request, asset_id):
+    asset_id, response = _prepare(request, asset_id)
+    if response:
+        return response
+    _body, failure = _run(
+        request,
+        checklist_commands.end_checklist,
+        asset_id=asset_id,
+        checklist_id=request.POST.get("checklist_id", ""),
+        reason=request.POST.get("reason", ""),
+    )
+    if failure:
+        return _page(request, asset_id, error=failure[1], status=failure[0])
+    return HttpResponseRedirect(reverse("equipment-checklist", args=[asset_id]) + "?result=ended")

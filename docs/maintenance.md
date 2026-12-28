@@ -257,6 +257,27 @@ checks and problems of assets (SPEC 22.0.0 §11.12). Agencies see nothing of it 
 - **Migration.** `0018_equipment_check_groups` widens two CHECKs and changes no row. It cannot be
   reversed while a grant names one of the two groups.
 
+## Equipment checklist setup
+
+Issue #833 adds setup for an asset's own flat checklist. A user with *manage checks* can save a
+draft, publish an immutable version now or at a later station-local time, discard an unpublished
+draft, or end an active checklist with a reason. Each asset owns one open checklist at a time.
+Published item identities survive a rename, reorder, instruction or limit change. Changing an
+item's kind creates a new identity. A later checklist after ending starts with fresh identities.
+
+The setup page is separate from the day-to-day equipment-checking page. It names the four supported
+item kinds and contains no vehicle readings, seals, kits, compartments or *Not Applicable* option.
+It repeats VEH-1 so a user can choose the right module for an ambulance, truck, boat or trailer.
+Until the global issue-#845 gate opens, its routes and posted forms answer 404. A direct asset URL
+is sufficient for browser tests before the later list and attention entry points exist.
+
+`cya.equipment_maintenance.models` owns the checklist, open pointer, end record, stable item
+identity, mutable draft and immutable versions. A publication row seals each version after its item
+rows exist. The equipment migration creates these tables and their immutable-history guards.
+`cya.module_links` pins assets, checklists, versions and items with composite foreign keys in the
+full install. Checklist commands lock the shared asset first, then the draft or open pointer, and
+audit invalid, denied and successful operations.
+
 ## Pages
 
 Both modules use the same views and templates. A route passes its module to the view, which works in
