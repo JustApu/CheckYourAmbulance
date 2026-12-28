@@ -162,7 +162,9 @@ def candidates(organization_id, now):
     ).order_by("-sequence")
     return (
         DeficiencyProjection.objects.filter(
-            organization_id=organization_id, status__in=ACTIVE_STATUSES
+            organization_id=organization_id,
+            deficiency__vehicle_id__isnull=False,
+            status__in=ACTIVE_STATUSES,
         )
         .annotate(
             governing=Subquery(newest.values("deadline")[:1]),
