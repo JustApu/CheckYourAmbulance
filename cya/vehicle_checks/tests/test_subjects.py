@@ -64,31 +64,93 @@ class CheckSubjectTests(SimpleTestCase):
                     str(model.all_subjects.all().query), r"[`\"]vehicle_id[`\"] IS NOT NULL"
                 )
 
-    def test_all_subjects_reads_are_explicitly_allowlisted(self):
+    def test_all_subjects_queries_are_explicitly_allowlisted(self):
         root = Path(__file__).resolve().parents[3]
         allowlisted = {
-            "cya/checks/commands.py": ("DeficiencyProjection.filter",),
-            "cya/deficiencies/acknowledgement.py": ("DeficiencyProjection.filter",),
-            "cya/deficiencies/closure.py": ("DeficiencyProjection.filter",),
-            "cya/deficiencies/commands.py": ("DeficiencyProjection.filter",),
-            "cya/deficiencies/effects.py": ("DeficiencyProjection.filter",),
-            "cya/deficiencies/expansion.py": ("DeficiencyProjection.filter",),
+            "cya/checks/commands.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "update after deficiency authorization, avoiding its projection join",
+                ),
+            ),
+            "cya/deficiencies/acknowledgement.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/deficiencies/closure.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/deficiencies/commands.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/deficiencies/effects.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/deficiencies/expansion.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
             "cya/deficiencies/photo_lifecycle.py": (
-                "DeficiencyProjection.select_for_update",
-                "DeficiencyProjection.select_for_update",
+                (
+                    "DeficiencyProjection.select_for_update",
+                    "lock by projection id without re-locking deficiency through a join",
+                ),
+                (
+                    "DeficiencyProjection.select_for_update",
+                    "lock by projection id without re-locking deficiency through a join",
+                ),
             ),
             "cya/deficiencies/service.py": (
-                "DeficiencyProjection.create",
-                "DeficiencyProjection.filter",
-                "DeficiencyProjection.filter",
-                "DeficiencyProjection.filter",
-                "DeficiencyProjection.filter",
+                (
+                    "DeficiencyProjection.create",
+                    "create within the authorized deficiency command",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update resolved deficiencies within the current command",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update resolved deficiencies within the current command",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update resolved deficiencies within the current command",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update resolved deficiencies within the current command",
+                ),
             ),
             "cya/deficiencies/suspension.py": (
-                "DeficiencyProjection.filter",
-                "DeficiencyProjection.filter",
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
             ),
-            "cya/inspections/projections.py": ("SessionProjection.update_or_create",),
+            "cya/inspections/projections.py": (
+                (
+                    "SessionProjection.update_or_create",
+                    "rebuild by scoped session id without locking its parent through a join",
+                ),
+            ),
         }
         found = {}
         pattern = re.compile(r"\b([A-Z][A-Za-z0-9_]*)\.all_subjects\.(\w+)\b")
@@ -101,7 +163,14 @@ class CheckSubjectTests(SimpleTestCase):
             )
             if matches:
                 found[path.relative_to(root).as_posix()] = matches
-        self.assertEqual(found, allowlisted)
+        expected = {
+            path: tuple(call for call, _reason in entries)
+            for path, entries in allowlisted.items()
+        }
+        self.assertEqual(found, expected)
+        self.assertTrue(
+            all(reason.strip() for entries in allowlisted.values() for _, reason in entries)
+        )
 
     def test_shared_models_do_not_bypass_the_default_manager(self):
         root = Path(__file__).resolve().parents[3]
