@@ -3,7 +3,6 @@
 {% block content %}
 <p><a href="{% maintenance_url subject_kind subject.pk %}">{{ subject.display_name }}</a></p>
 {% include "maintenance/_messages.html" %}
-{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 {% if voided %}<p><span class="pill pill-neutral">Voided</span> It completes no rule.{% if readings %} A reading recorded with it stays in use until it is changed itself.{% endif %}</p>{% endif %}
 <dl>
   <dt>Kind of work</dt><dd>{{ kind }}</dd>

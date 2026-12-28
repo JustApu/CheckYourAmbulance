@@ -6,7 +6,7 @@ from decimal import Decimal
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.http import QueryDict
+from django.http import HttpResponse, QueryDict
 from django.test import RequestFactory, SimpleTestCase
 
 from cya.maintenance import (
@@ -383,19 +383,14 @@ class ContractReportProjectionTests(SimpleTestCase):
                 return_value=(entry,),
             ),
             patch.object(contract_pages, "_url", return_value="/contract/"),
-            patch.object(
-                contract_pages,
-                "_page",
-                side_effect=lambda _request, _template, _module, _groups, context, **_kwargs: (
-                    context
-                ),
-            ),
+            patch.object(contract_pages, "_page", return_value=HttpResponse()) as page,
         ):
-            context = contract_pages.contract_history(
+            contract_pages.contract_history(
                 request, "vehicle_maintenance", "00000000-0000-0000-0000-000000000001"
             )
 
         view.assert_called_once_with(user, VEHICLE_SCOPE, "00000000-0000-0000-0000-000000000001")
+        context = page.call_args.args[4]
         self.assertEqual(context["history"][0]["name"], "Earlier plan")
         self.assertEqual(context["history"][0]["kind_label"], "Warranty")
 

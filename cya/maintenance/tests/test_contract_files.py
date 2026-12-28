@@ -24,7 +24,12 @@ from cya.maintenance.tests.test_contracts import SECRET, ContractCase
 from cya.maintenance.tests.test_files import FileStore
 from cya.maintenance.tests.test_readings import day
 from cya.maintenance.work import WorkText
-from cya.routing.modules import VEHICLE_CHECKS, VEHICLE_MAINTENANCE, test_agency_modules
+from cya.routing.modules import (
+    EQUIPMENT_MAINTENANCE,
+    VEHICLE_CHECKS,
+    VEHICLE_MAINTENANCE,
+    test_agency_modules,
+)
 from cya.testing.role_http import RoleHttpHarness
 
 
@@ -137,7 +142,7 @@ class FileTests(ContractFileCase):
         forms = re.findall(r"<form.*?</form>", page, re.S)
         for marker, changed, invalid, opened in (
             ('name="do" value="renew"', {"end_on": "2020-01-01"}, "renewal-end", 1),
-            ('id="term-start-1"', {"do": "term-save", "end_on": "2020-01-01"}, "term-end-1", 0),
+            ('id="term-start-1"', {"do": "term-save", "end_on": "2020-01-01"}, "term-end-1", 1),
             ('name="subject_kind" value="vehicle"', {"text_revision": "x"}, "", 1),
         ):
             with self.subTest(marker=marker):
@@ -149,6 +154,29 @@ class FileTests(ContractFileCase):
                 self.assertEqual(shown.count("<details open>"), opened)
                 marked = re.findall(r'<input id="([^"]+)"[^>]* aria-invalid="true"', shown)
                 self.assertEqual(marked, [invalid] if invalid else [])
+
+    def test_a_refused_new_contract_marks_the_field(self):
+        client = RoleHttpHarness(organization=self.org).sign_in("both")[0]
+        url = "/vehicle-maintenance/contracts/new/"
+        form = client.get(url).content.decode()
+        values = dict(re.findall(r'type="hidden" name="([^"]+)" value="([^"]*)"', form))
+        values.update(
+            {
+                "kind": "WARRANTY",
+                "name": "Synthetic plan",
+                "vendor": self.vendor_id,
+                "start_on": "2026-05-01",
+                "end_on": "2026-01-01",
+                "vehicle_id": str(self.medic1.pk),
+            }
+        )
+        response = client.post(url, values)
+        self.assertEqual(response.status_code, 400)
+        marked = re.findall(
+            r'<input id="([^"]+)"[^>]* aria-invalid="true"', response.content.decode()
+        )
+        self.assertEqual(marked, ["contract-end"])
+        self.assertFalse(MaintenanceContract.objects.exists())
 
     def test_an_ended_contract_renders_and_saves_cost_only(self):
         contract_id = self.create()
@@ -372,3 +400,57 @@ class LinkTests(ContractCase):
             )
         with self.assertRaises(CommandDenied):
             self.linking(contract_links.link_contract, work_id, contract_id, self.vehicles_only)
+
+
+class OneModuleTests(ContractFileCase):
+    def test_contracts_work_with_either_maintenance_module_alone(self):
+        """The agency has one module: neither the other one, Inventory nor Vehicle checks."""
+        cases = (
+            (VEHICLE_MAINTENANCE, "vehicle", str(self.medic1.pk), "vehicles"),
+            (EQUIPMENT_MAINTENANCE, "asset", self.asset, "assets"),
+        )
+        homes = {
+            VEHICLE_MAINTENANCE: "/vehicle-maintenance/",
+            EQUIPMENT_MAINTENANCE: "/equipment-maintenance/",
+        }
+        clients = {
+            name: RoleHttpHarness(organization=self.org).sign_in(name)[0]
+            for name in ("vehicles", "assets")
+        }
+        for module, kind, subject_id, name in cases:
+            client, home = clients[name], homes[module]
+            other = next(url for key, url in homes.items() if key != module)
+            with (
+                self.subTest(module=module),
+                test_agency_modules({module}, agency_id=str(self.org.pk)),
+                test_agency_modules({module}),
+            ):
+                page = client.get(f"{home}contracts/new/")
+                self.assertEqual(page.status_code, 200)
+                form = re.findall(r"<form.*?</form>", page.content.decode(), re.S)[-1]
+                values = dict(re.findall(r'type="hidden" name="([^"]+)" value="([^"]*)"', form))
+                values.update(
+                    {
+                        "kind": "WARRANTY",
+                        "name": f"Synthetic {kind} warranty",
+                        "vendor": self.vendor_id,
+                        "start_on": "2026-01-01",
+                        "end_on": "2026-12-31",
+                        "cost": "12.50",
+                        f"{kind}_id": subject_id,
+                        f"{kind}_coverage": "Synthetic words",
+                    }
+                )
+                saved = client.post(f"{home}contracts/new/", values)
+                self.assertEqual(saved.status_code, 302)
+                url = saved["Location"].partition("?")[0]
+                for path in (
+                    url,
+                    f"{url}history/",
+                    f"{home}contracts/",
+                    f"{home}reports/?report=contracts&run=1",
+                ):
+                    self.assertContains(client.get(path), f"Synthetic {kind} warranty")
+                self.assertContains(client.get(url), "12.5")
+                for path in (url.replace(home, other), f"{other}contracts/"):
+                    self.assertEqual(client.get(path).status_code, 404)

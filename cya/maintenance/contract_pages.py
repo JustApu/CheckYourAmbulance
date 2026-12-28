@@ -11,7 +11,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from cya.core import admin_pages as django_admin_pages
 from cya.core.audit_commands import CommandDenied
-from cya.maintenance import contract_forms, contracts
+from cya.maintenance import contract_forms, contracts, rule_forms, work_forms
 from cya.maintenance.access import user_groups
 from cya.maintenance.costs import GROUP as COSTS_GROUP
 from cya.maintenance.rule_pages import (
@@ -231,8 +231,8 @@ def contract_new(request, module):
                 return HttpResponseRedirect(
                     f"{_url(module, 'contract', body['contract_id'])}?saved=1"
                 )
-            status, message, refusal = refused
-            failed = (status, form, message, getattr(refusal, "field", None), costs_allowed)
+            status, message, field = refused
+            failed = (status, form, message, field, costs_allowed)
         except CommandDenied:
             return _forbidden(request)
         except contracts.ContractRefused as refusal:
@@ -430,6 +430,9 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
     term_rows = [
         {
             "term": term,
+            "cost_shown": work_forms.money(term.cost) if term.cost is not None else "",
+            "failed": failed_action in {"term-save", "term-remove"}
+            and failed_number == str(term.number),
             "operation_id": django_admin_pages.new_operation_id(),
             "start_value": (
                 request.POST.get("start_on", "")
@@ -461,7 +464,7 @@ def _contract_detail(request, module, contract_id, failed=None, file_failed=None
                 request.POST.get("cost", "")
                 if failed_action in {"term-save", "term-remove"}
                 and failed_number == str(term.number)
-                else str(term.cost)
+                else rule_forms.plain(term.cost)
                 if term.cost is not None
                 else ""
             ),

@@ -170,10 +170,11 @@ contract may cover vehicles, assets or both, and belongs to neither module.
 | File in `cya/maintenance/` | What it holds |
 |---|---|
 | `contract_state.py` | The state on a day, terms that overlap, and when a detail was shared by both modules. It reads no database. |
-| `contracts.py` | The only readers of the contract tables (`contract_view`, `contract_list`, `contract_history`, `contracts_in_force`) and the commands that change them. |
+| `contracts.py` | What a person may see of a contract (`contract_view`, `contract_list`, `contract_history`, `contracts_in_force`), and the commands that change it. Pages, reports and emails read contracts only through these; the files and the alert job also read the tables for their own checks. |
 | `contract_files.py` | The files of a contract. |
 | `contract_links.py` | Contracts linked to work. |
 | `contract_alerts.py` | The daily emails. |
+| `contract_pages.py`, `contract_file_pages.py`, `contract_forms.py` | The pages of both modules: list, new, detail, changes, history and files. The route names the module. |
 
 **Terms and state.** A renewal adds a term; terms never overlap. Terms that follow each other
 without a gap are one run, so a renewal entered in time stops the warning. In a gap before a later
@@ -208,6 +209,9 @@ event is one contract, the term its cover ends with, that date and the interval 
 Everyone with *contracts* in the module is told once, also when they have both modules. Not told:
 a term that had already ended when it was entered, and what happened while the module was off. Each
 line is checked again before the daily email goes out.
+
+**Home.** Expiring and expired contracts are listed with the due rules of their module, to everyone
+with *contracts* there, for as long as the state lasts.
 
 ## Due alerts
 

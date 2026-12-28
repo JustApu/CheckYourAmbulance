@@ -2,7 +2,7 @@
 {% block content %}
 <p><a href="{{ contracts_url }}">Contracts</a></p>
 {% if historical %}<p>This is what had been recorded by {{ at }}. Details remain subject to today's access rules.</p><p><a href="{{ current_url }}">Current contract</a></p>{% endif %}
-{% if error %}<p id="form-error" class="error" role="alert">{{ error }}</p>{% endif %}
+{% include "maintenance/_messages.html" %}
 <h2>{{ kind_label }}</h2>
 <p><strong>Provider</strong> {{ contract.vendor_name }}</p>
 {% if contract.number %}<p><strong>Number</strong> {{ contract.number }}</p>{% endif %}
@@ -20,13 +20,13 @@
 {% if contract.terms %}
 <ol>
 {% for row in term_rows %}{% with term=row.term %}
-  <li>Term {{ term.number }}{% if term.revision > 1 %}, revision {{ term.revision }}{% endif %}, from {{ term.start_on }}{% if term.end_on %} through {{ term.end_on }}{% else %}, no end date{% endif %}{% if term.cost_shown %}. Cost {% if term.cost is None %}Unknown{% else %}{{ term.cost }}{% endif %}{% endif %}
-  {% if can_edit_terms %}<form method="post" class="admin-form" action="{{ change_url }}">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ row.operation_id }}"><input type="hidden" name="number" value="{{ term.number }}"><input type="hidden" name="revision" value="{{ row.revision_value }}"><input type="hidden" name="cost_revision" value="{{ row.cost_revision_value }}">
+  <li>Term {{ term.number }}{% if term.revision > 1 %}, revision {{ term.revision }}{% endif %}, from {{ term.start_on }}{% if term.end_on %} through {{ term.end_on }}{% else %}, no end date{% endif %}{% if term.cost_shown %}. Cost {% if term.cost is None %}Unknown{% else %}{{ row.cost_shown }}{% endif %}{% endif %}
+  {% if can_edit_terms %}<details{% if row.failed %} open{% endif %}><summary class="inventory-disclosure-summary">Change term {{ term.number }}</summary><form method="post" class="admin-form" action="{{ change_url }}">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ row.operation_id }}"><input type="hidden" name="number" value="{{ term.number }}"><input type="hidden" name="revision" value="{{ row.revision_value }}"><input type="hidden" name="cost_revision" value="{{ row.cost_revision_value }}">
     <p><label for="term-start-{{ term.number }}">Term starts</label><br><input id="term-start-{{ term.number }}" type="date" name="start_on" value="{{ row.start_value }}" required{% if row.start_error %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
     <p><label for="term-end-{{ term.number }}">Term ends (optional)</label><br><input id="term-end-{{ term.number }}" type="date" name="end_on" value="{{ row.end_value }}"{% if row.end_error %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
     {% if term.cost_shown %}<p><label for="term-cost-{{ term.number }}">Cost (blank means unknown)</label><br><input id="term-cost-{{ term.number }}" name="cost" inputmode="decimal" value="{{ row.cost_value }}"{% if row.cost_error %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>{% endif %}
     <button class="button" type="submit" name="do" value="term-save">Save term</button> <button class="button" type="submit" name="do" value="term-remove">Remove term</button>
-  </form>{% endif %}</li>
+  </form></details>{% endif %}</li>
 {% endwith %}
 {% endfor %}
 </ol>
@@ -65,7 +65,7 @@
 </form></details>{% endfor %}{% endif %}
 <section aria-labelledby="contract-files-heading">
   <h2 id="contract-files-heading">Files</h2>
-  {% if file_error %}<p id="file-form-error" class="error" role="alert">{{ file_error }}</p>{% endif %}
+  {% if file_error %}<div class="banner banner-error" role="alert" id="file-form-error"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>{{ file_error }}</p></div></div>{% endif %}
   {% if contract_files %}<ul class="home-list" aria-labelledby="contract-files-heading">
     {% for file in contract_files %}<li>{% if file.may_open %}<a href="{{ file.url }}?download=1">{{ file.kind }}{% if file.invoice %} (invoice){% endif %}</a>{% elif file.invoice %}Invoice{% else %}{{ file.kind }}{% endif %} · about {{ file.about }} · added {{ file.added_at }} by {{ file.added_by }}{% if file.removed_at %} · removed {{ file.removed_at }}{% if file.removed_by %} by {{ file.removed_by }}{% endif %}{% if file.reason %}: {{ file.reason }}{% endif %}{% if file.purged_at %} · purged {{ file.purged_at }}{% elif file.may_purge %}
       <form method="post" action="{{ file.url }}change/">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ file.operation_ids.purge }}"><input type="hidden" name="do" value="purge"><p><label for="purge-{{ file.id }}">Reason to purge this removed file</label><br><input id="purge-{{ file.id }}" name="reason" maxlength="500" required></p><button class="button" type="submit">Purge file</button></form>{% endif %}{% endif %}

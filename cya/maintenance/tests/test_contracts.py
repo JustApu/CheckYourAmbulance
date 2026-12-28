@@ -620,3 +620,65 @@ class ChangeTests(ContractCase):
             self.share(self.create(name=f"Synthetic plan {number}"))
         # Two more at most: the names of the other module's subjects.
         self.assertLessEqual(queries(), one + 2)
+
+
+class ContractRaceTests(ContractCase):
+    """Two people changing one contract at once."""
+
+    def setUp(self):
+        super().setUp()
+        self.contract_id = self.create()
+        self.known = {"scope": VEHICLE_SCOPE, "contract_id": self.contract_id}
+        groups = ("view", "contracts", "costs")
+        colleague = self.person(
+            "colleague", {VEHICLE_MAINTENANCE: groups, EQUIPMENT_MAINTENANCE: groups}
+        )
+        self.people = (self.both, colleague)
+
+    def both_at_once(self, *calls):
+        return self.together(
+            *(
+                (command, {**self.context(person), **self.known, **values})
+                for person, (command, values) in zip(self.people, calls, strict=True)
+            )
+        )
+
+    def test_two_changes_of_what_both_modules_see(self):
+        calls = (
+            (
+                contracts.change_contract,
+                {"expected_revision": 1, "text": ContractText("SERVICE", name, self.vendor_id)},
+            )
+            for name in ("One", "Two")
+        )
+        self.one_wins(self.both_at_once(*calls), "STALE_CONTRACT")
+        view = contract_view(self.both, VEHICLE_SCOPE, self.contract_id)
+        self.assertEqual(view.revision, 2)
+        self.assertIn(view.name, ("One", "Two"))
+
+    def test_two_renewals_for_the_same_days(self):
+        renewal = {"terms": (TermChange(date(2027, 1, 1), date(2027, 12, 31)),)}
+        answers = self.both_at_once(
+            (contracts.save_terms, renewal), (contracts.save_terms, renewal)
+        )
+        self.one_wins(answers, "TERMS_OVERLAP")
+        view = contract_view(self.both, VEHICLE_SCOPE, self.contract_id)
+        self.assertEqual([term.number for term in view.terms], [1, 2])
+
+    def test_two_people_each_taking_out_one_of_the_last_two_subjects(self):
+        self.cover(self.contract_id, CoverChange("vehicle", (str(self.medic2.pk),)))
+        calls = (
+            (
+                contracts.save_cover,
+                {"cover": (CoverChange("vehicle", remove=(str(medic.pk),)),)},
+            )
+            for medic in (self.medic1, self.medic2)
+        )
+        self.one_wins(self.both_at_once(*calls), "NO_SUBJECT")
+
+    def test_ending_a_contract_twice(self):
+        ending = {"expected_revision": 1, "reason": "Synthetic reason"}
+        answers = self.both_at_once(
+            (contracts.end_contract, ending), (contracts.end_contract, ending)
+        )
+        self.one_wins(answers, "CONTRACT_ENDED")
