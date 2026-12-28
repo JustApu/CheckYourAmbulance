@@ -199,6 +199,10 @@ def _route_path(name, pattern, route_values=None):
         own |= {"subject_id", "contract_id"}
         for key in own & set(kwargs):
             kwargs[key] = route_values.get(f"{module}_maintenance_{key}", kwargs[key])
+        if "contract_id" in kwargs and "file_id" in kwargs:
+            kwargs["file_id"] = route_values.get(
+                f"{module}_maintenance_contract_file_id", kwargs["file_id"]
+            )
     path = reverse(name, kwargs=kwargs)
     query = dict(ROUTE_QUERY.get(name, {}))
     if name == "inspection-paper-entry-new":
@@ -527,11 +531,21 @@ class ReadableRouteViewAsTests(ScopeCase):
 
     def _seed_maintenance_fixtures(self):
         """A rule, template, work, draft, file and contract of each maintenance module."""
-        from cya.maintenance import assets, contracts, files, rules, work
+        from cya.maintenance import assets, contract_files, contracts, files, rules, work
         from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE
 
         text = rules.RuleText(name="Synthetic service", time_amount=1, time_unit="years")
         done = {"kind": "REPAIR", "description": "Synthetic repair", "performed_by": "Synthetic"}
+
+        def upload():
+            return {
+                "stored_file_id": str(uuid.uuid4()),
+                "kind": "PDF",
+                "original_sha256": "0" * 64,
+                "content_hash": "0" * 64,
+                "size_bytes": 1,
+                "invoice": False,
+            }
 
         def run(command, **values):
             return command(
@@ -562,17 +576,7 @@ class ReadableRouteViewAsTests(ScopeCase):
                 text=work.WorkText(**done, performed_at=timezone.now(), readings=readings),
             )
             draft = run(work.save_draft, **named, text=work.WorkText(**done))
-            file = run(
-                files.add_file,
-                scope=scope,
-                draft_id=draft["draft_id"],
-                stored_file_id=str(uuid.uuid4()),
-                kind="PDF",
-                original_sha256="0" * 64,
-                content_hash="0" * 64,
-                size_bytes=1,
-                invoice=False,
-            )
+            file = run(files.add_file, scope=scope, draft_id=draft["draft_id"], **upload())
             values = {
                 "subject_id": subject_id,
                 "work_id": posted["work_id"],
@@ -589,6 +593,13 @@ class ReadableRouteViewAsTests(ScopeCase):
                     terms=(contracts.TermChange(timezone.now().date()),),
                     cover=(contracts.CoverChange(scope.kind, (subject_id,)),),
                 )["contract_id"]
+                values["contract_file_id"] = run(
+                    contract_files.add_contract_file,
+                    scope=scope,
+                    contract_id=values["contract_id"],
+                    about=scope.kind,
+                    **upload(),
+                )["file_id"]
             if scope.has_readings:
                 values.update(reading_id=posted["entries"]["hours"], meter="hours")
             found.update({f"{scope.module}_{key}": value for key, value in values.items()})

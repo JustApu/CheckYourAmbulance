@@ -149,7 +149,7 @@ class ContractMigrationTests(InventoryAuditCleanup, AgencyCase):
         end = timezone.now() + timedelta(days=7)
         self.create(end.date())
         contract_alerts.notify_contract_alerts(
-            str(self.org.pk), VEHICLE_SCOPE, AlertReport(), now=end
+            str(self.org.pk), VEHICLE_SCOPE, AlertReport(), now=end + timedelta(days=1)
         )
         event = MaintenanceContractAlertEvent.objects.first()
         self.assertIsNotNone(event)

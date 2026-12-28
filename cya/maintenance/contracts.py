@@ -601,8 +601,11 @@ def clean_cover(changes):
             or change.kind in cleaned
         ):
             raise ContractRefused("INVALID_CONTRACT", "subjects")
-        add = tuple(sorted({str(canonical_id(one)) for one in change.add}))
-        remove = tuple(sorted({str(canonical_id(one)) for one in change.remove}))
+        try:
+            add = tuple(sorted({str(canonical_id(one)) for one in change.add}))
+            remove = tuple(sorted({str(canonical_id(one)) for one in change.remove}))
+        except (TypeError, ValueError):
+            raise ContractRefused("INVALID_CONTRACT", change.kind) from None
         if set(add) & set(remove) or len(add) > MAX_SUBJECTS:
             raise ContractRefused("INVALID_CONTRACT", change.kind)
         text = change.text

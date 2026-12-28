@@ -523,11 +523,25 @@ class ChangeTests(ContractCase):
             ("INVALID_COST", {"terms": (TermChange(date(2026, 2, 1), cost=Decimal("NaN")),)}),
             ("NO_SUBJECT", {"cover": (CoverChange("asset", (self.asset,)),)}),
             ("VEHICLE_NOT_FOUND", {"cover": (CoverChange("vehicle", (str(uuid4()),)),)}),
+            ("INVALID_CONTRACT", {"cover": (CoverChange("vehicle", ("not-an-id",)),)}),
         )
         for code, changed in cases:
             with self.subTest(code=code, changed=changed):
                 values = {"text": good, "terms": (YEAR,), "cover": cover, **changed}
                 self.refused(code, contracts.create_contract, **base, **values)
+        contract_id = self.create()
+        for change in (
+            CoverChange("vehicle", ("not-an-id",)),
+            CoverChange("vehicle", remove=("not-an-id",)),
+        ):
+            with self.subTest(change=change):
+                self.refused(
+                    "INVALID_CONTRACT",
+                    contracts.save_cover,
+                    contract_id=contract_id,
+                    cover=(change,),
+                    **base,
+                )
         self.assertFalse(MaintenanceContract.objects.exists())
 
     def test_another_agencys_contract_is_not_found(self):
