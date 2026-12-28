@@ -65,12 +65,3 @@ class SessionProjectionVehicleOnlyManager(VehicleOnlyManager):
 
 class DeficiencyProjectionVehicleOnlyManager(VehicleOnlyManager):
     vehicle_path = "deficiency__vehicle_id"
-
-
-def subject_id_values(subject: CheckSubject) -> dict[str, str | None]:
-    """Return model field values for a subject descriptor."""
-
-    return {
-        "vehicle_id": subject.id if subject.kind == "vehicle" else None,
-        "asset_id": subject.id if subject.kind == "asset" else None,
-    }

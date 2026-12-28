@@ -119,6 +119,8 @@ The shared check subject descriptor lives in `cya.vehicle_checks.subjects`. Othe
 only through `cya.vehicle_checks.facade.vehicle_check_subject` or
 `cya.vehicle_checks.facade.equipment_check_subject`, from a trusted route or job. It carries a
 canonical subject identity; it does not authorize access or replace organization-scoped lookup.
+The facade exposes `check_subject_permitted` as the shared subject-policy hook. Vehicle subjects
+use today's policy; asset subjects fail closed until Equipment checks registers its policy.
 The default managers of shared subject-owning check records and their projections are vehicle-only.
 A shared command that must read either subject uses the explicit `all_subjects` manager, then
 applies the trusted descriptor and organization-scoped authorization. Home, inspection history and

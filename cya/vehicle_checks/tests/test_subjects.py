@@ -1,6 +1,8 @@
 import re
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
 
@@ -9,7 +11,7 @@ from cya.deficiencies.models import Deficiency, DeficiencyProjection
 from cya.inspections.models import InspectionSession, SessionProjection
 from cya.obligations.models import Obligation, ObligationProjection
 from cya.vehicle_checks import facade
-from cya.vehicle_checks.subjects import CheckSubject, subject_id_values
+from cya.vehicle_checks.subjects import CheckSubject
 
 
 class CheckSubjectTests(SimpleTestCase):
@@ -20,12 +22,52 @@ class CheckSubjectTests(SimpleTestCase):
         vehicle = CheckSubject.vehicle(vehicle_id)
         asset = CheckSubject.asset(asset_id)
 
-        self.assertEqual(subject_id_values(vehicle), {"vehicle_id": vehicle_id, "asset_id": None})
-        self.assertEqual(subject_id_values(asset), {"vehicle_id": None, "asset_id": asset_id})
         self.assertEqual(facade.vehicle_check_subject(vehicle_id), vehicle)
         self.assertEqual(facade.equipment_check_subject(asset_id), asset)
         with self.assertRaises(FrozenInstanceError):
             vehicle.kind = "asset"
+
+    @patch("cya.authorization.policy.permitted", return_value=True)
+    @patch("cya.vehicle_checks.facade.module_is_subscribed", return_value=True)
+    def test_vehicle_subject_uses_the_existing_vehicle_policy(self, _subscribed, permitted):
+        from cya.core.audit_commands import Actor
+
+        actor = Actor(user=SimpleNamespace(pk="user-id"), roles=("CREW",))
+        subject = CheckSubject.vehicle("07a1fcad-2710-4dc2-9a2a-45a3579e8301")
+        context = object()
+
+        self.assertTrue(
+            facade.check_subject_permitted(
+                subject, "record_check", actor, context=context
+            )
+        )
+
+        permitted.assert_called_once_with(
+            "record_check", "user-id", ("CREW",), active=True, context=context
+        )
+
+    @patch("cya.vehicle_checks.facade.module_is_subscribed", return_value=True)
+    def test_asset_subject_fails_closed_until_equipment_policy_is_registered(self, _subscribed):
+        from cya.core.audit_commands import Actor
+
+        actor = Actor(user=SimpleNamespace(pk="user-id"), roles=("CREW",))
+        subject = CheckSubject.asset("04b27c27-e278-4871-93d7-8b880b21f993")
+
+        with patch.object(facade, "_equipment_check_policy", None):
+            self.assertFalse(facade.check_subject_permitted(subject, "record_check", actor))
+
+    @patch("cya.vehicle_checks.facade.module_is_subscribed", return_value=True)
+    def test_asset_subject_delegates_to_the_registered_equipment_policy(self, _subscribed):
+        from cya.core.audit_commands import Actor
+
+        actor = Actor(user=SimpleNamespace(pk="user-id"), roles=("CREW",))
+        subject = CheckSubject.asset("04b27c27-e278-4871-93d7-8b880b21f993")
+        policy = Mock(return_value=True)
+
+        with patch.object(facade, "_equipment_check_policy", policy):
+            self.assertTrue(facade.check_subject_permitted(subject, "record_check", actor))
+
+        policy.assert_called_once_with(subject, "record_check", actor, active=True, context=None)
 
     def test_subject_refuses_malformed_and_noncanonical_ids(self):
         for value in (

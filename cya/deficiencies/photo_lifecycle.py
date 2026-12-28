@@ -759,6 +759,8 @@ def _remove_expired_one(organization_id, stored_file_id, *, now=None):
     )
     if photo is None:
         return "skipped"
+    # TEN-7 keeps photo housekeeping core, so a retained asset photo is eligible even when
+    # Equipment maintenance is off, just as a vehicle photo is after Vehicle checks ends.
     projection = (
         DeficiencyProjection.all_subjects.filter(
             organization_id=organization_id,
@@ -802,6 +804,7 @@ def remove_expired_server_copies(organization_id, *, now=None, limit=RETENTION_P
     if not 1 <= limit <= 1000:
         raise ValueError("photo retention page limit must be from 1 through 1000")
     now = now or timezone.now()
+    # This is a core lifecycle scan under TEN-7. Include every subject regardless of subscription.
     closed = DeficiencyProjection.all_subjects.filter(
         organization_id=organization_id,
         status__in=(CLOSED_VERIFIED, CLOSED_ADMINISTRATOR, CLOSED_UNVERIFIABLE),
@@ -1221,6 +1224,7 @@ def _restore_one(organization_id, stored_file_id):
     )
     if photo is None:
         return "skipped"
+    # TEN-7 keeps photo housekeeping core, so restore considers retained photos for every subject.
     projection = DeficiencyProjection.all_subjects.filter(
         organization_id=organization_id,
         deficiency_id=photo.deficiency_id,
@@ -1334,6 +1338,7 @@ def restore_open_server_copies(organization_id, *, limit=RESTORE_PAGE):
     """Restore a rotating bounded page of archived files for active deficiencies."""
     if not 1 <= limit <= 1000:
         raise ValueError("photo restore page limit must be from 1 through 1000")
+    # This is a core lifecycle scan under TEN-7. Include every subject regardless of subscription.
     active = DeficiencyProjection.all_subjects.filter(
         organization_id=organization_id,
         status__in=ACTIVE_STATUSES,
