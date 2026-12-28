@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "AC-68",
+  "criterion": "AC-68",
+  "requirements": [
+    "PFL-1",
+    "PFL-2",
+    "PFL-3",
+    "PFL-4",
+    "PFL-5",
+    "PFL-6",
+    "PFL-7",
+    "PIV-1",
+    "PIV-2",
+    "PIV-3",
+    "PIV-4",
+    "PIV-5",
+    "PIV-6",
+    "PIV-7",
+    "PIV-8",
+    "PDS-1",
+    "PDS-2",
+    "PDS-3",
+    "PDS-4"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "an order of 10 with an inventory item, a service and a free-text line",
+    "receivers with and without manage stock, and a discrepancy tolerance of zero",
+    "agencies with and without Inventory"
+  ],
+  "when": [
+    "deliveries of 4 and 5 are posted, one of them twice, and in another order a unit arrives damaged",
+    "the order is closed short",
+    "a delivery is voided and its discrepancy resolved",
+    "Inventory is subscribed later"
+  ],
+  "then": [
+    "the outstanding quantity is derived and ends when closed short",
+    "stock rises once, only by a receipt, with lot and expiry, or waits for a stock manager",
+    "services and free text never enter stock and damaged goods are not usable",
+    "amounts are withheld from a user who may only receive",
+    "voiding changes no stock and the two kinds of discrepancy stay apart",
+    "earlier deliveries add no stock later"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for proposed SPEC amendment 20.0.0 (issue #621). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

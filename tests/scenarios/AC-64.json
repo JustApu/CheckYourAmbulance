@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "AC-64",
+  "criterion": "AC-64",
+  "requirements": [
+    "PAZ-1",
+    "PAZ-2",
+    "PAZ-3",
+    "PAZ-4",
+    "PAZ-5",
+    "PAZ-6",
+    "PAZ-7",
+    "PAZ-8",
+    "PAL-1",
+    "PAL-2",
+    "PAL-3",
+    "PAL-4",
+    "PAL-5"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a request with lines for a cost center and a project",
+    "roles that approve each of them, a user who sees one line, and a user who may not see amounts",
+    "a split line and a retired cost center"
+  ],
+  "when": [
+    "each approver decides, also on the other's part",
+    "each user reads every surface",
+    "splits are saved and the retired value is chosen",
+    "the last grant of manage settings is removed"
+  ],
+  "then": [
+    "the request is approved only when both parts are, and the other part is refused",
+    "withheld lines are said to exist without details or a total, and no amount is shown without permission",
+    "exact splits are accepted, others refused, and the retired value stays in history only",
+    "the last grant is kept and refusals are audited"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for proposed SPEC amendment 20.0.0 (issue #621). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

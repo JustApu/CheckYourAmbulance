@@ -28,8 +28,7 @@ INVENTORY_LABELS = ci_lanes.lane_labels("inventory")
 
 
 def make_plan(*paths, **kwargs):
-    kwargs.setdefault("changed_files", len(paths))
-    return host_check_plan.plan(list(paths), **kwargs)
+    return host_check_plan.plan(list(paths), complete=True, **kwargs)
 
 
 def step_ids(result):
@@ -85,8 +84,15 @@ class PreMergePlanTests(unittest.TestCase):
                 self.assert_steps(make_plan(path), ["round-trips", "audit"])
 
     def test_an_audit_registration_needs_only_the_audit_verification(self):
-        for path in ("cya/inventory/registry.py", "tools/audit_enforcement.py"):
+        for path in (
+            "cya/inventory/registry.py",
+            "cya/vehicle_maintenance/registry.py",
+            "cya/routing/registries.py",
+            "cya/core/audit_schema.py",
+            "tools/audit_enforcement.py",
+        ):
             with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file(), path)
                 self.assert_steps(make_plan(path), ["audit"])
 
     def test_a_deployment_file_is_tried_before_the_release_and_not_its_documentation(self):
@@ -103,28 +109,21 @@ class PreMergePlanTests(unittest.TestCase):
         self.assert_steps(result, ALL_STEPS)
 
     def test_no_pre_merge_step_runs_a_test_suite(self):
-        for step in host_check_plan.plan([], query_failed=True)["steps"]:
+        for step in host_check_plan.plan([])["steps"]:
             self.assertNotIn(" test ", step["command"] or "")
 
-    def test_a_list_that_may_be_incomplete_needs_every_step(self):
-        self.assert_steps(host_check_plan.plan([AMBULANCE_PATH]), ALL_STEPS)
-        counts = (None, True, 3000, 3001, "3000", "", "abc", -1, 1.5, float("nan"), "1.5", [], {})
-        for count in counts:
-            with self.subTest(count=count):
-                self.assert_steps(
-                    host_check_plan.plan([AMBULANCE_PATH], changed_files=count), ALL_STEPS
-                )
-        self.assert_steps(host_check_plan.plan([], query_failed=True), ALL_STEPS)
-        self.assert_steps(host_check_plan.plan([], changed_files=0), ALL_STEPS)
-        self.assert_steps(host_check_plan.plan(["", "  "], changed_files=2), ALL_STEPS)
+    def test_a_list_not_called_complete_needs_every_step(self):
+        # Both names of a rename, while the deployment file of the same change is missing.
+        renamed = ["docs/old.md", "docs/new.md"]
+        for paths in ([AMBULANCE_PATH], renamed, []):
+            for complete in ({}, {"complete": False}, {"complete": None}, {"complete": "no"}):
+                with self.subTest(paths=paths, complete=complete):
+                    self.assert_steps(host_check_plan.plan(paths, **complete), ALL_STEPS)
 
-    def test_a_count_above_the_paths_given_means_an_incomplete_list(self):
-        one = [AMBULANCE_PATH]
-        self.assert_steps(host_check_plan.plan(one, changed_files=2), ALL_STEPS)
-        self.assert_steps(host_check_plan.plan(one * 2, changed_files="2"), ALL_STEPS)
-        self.assert_steps(host_check_plan.plan([*one, " "], changed_files=2), ALL_STEPS)
-        # One renamed file supplies two paths.
-        self.assert_steps(host_check_plan.plan([*one, INVENTORY_PATH], changed_files=1), [])
+    def test_an_empty_list_is_never_complete(self):
+        for paths in ([], ["", "  "]):
+            with self.subTest(paths=paths):
+                self.assert_steps(make_plan(*paths), ALL_STEPS)
 
     def test_a_release_candidate_always_gets_the_full_validation(self):
         for paths in ((AMBULANCE_PATH,), (MIGRATION,), ("README.md",), ()):
@@ -196,7 +195,7 @@ class CommandLineTests(unittest.TestCase):
         return out.getvalue()
 
     def test_the_plan_prints_a_numbered_advisory_checklist(self):
-        out = self.run_plan(MIGRATION + "\n", ["--changed-files", "1"])
+        out = self.run_plan(MIGRATION + "\n", ["--complete"])
         self.assertIn("Host check plan (pre-merge)", out)
         self.assertIn("1. [round-trips]", out)
         self.assertIn("CI must have passed at the same head", out)
@@ -207,9 +206,9 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("No host check is needed.", out)
         self.assertIn("CI must have passed at the same head", out)
 
-    def test_a_missing_count_or_a_failed_query_prints_every_step(self):
-        for text, argv in ((AMBULANCE_PATH + "\n", []), ("", ["--query-failed"])):
-            with self.subTest(argv=argv):
+    def test_without_the_statement_every_step_is_printed(self):
+        for text, argv in ((AMBULANCE_PATH + "\n", []), ("", ["--complete"]), ("", [])):
+            with self.subTest(text=text, argv=argv):
                 out = self.run_plan(text, argv)
                 for step in ALL_STEPS:
                     self.assertIn(f"[{step}]", out)
