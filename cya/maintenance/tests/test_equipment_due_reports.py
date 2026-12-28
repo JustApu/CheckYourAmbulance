@@ -1,11 +1,13 @@
 """Equipment-scoped due state and reports (SPEC 19.0.0 §11, M11 Part C)."""
 
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.db import DatabaseError, transaction
 
 from cya.maintenance import alerts, assets, reports, rules, work
+from cya.maintenance.costs import WorkCosts
 from cya.maintenance.due_list import due_items, rule_items
 from cya.maintenance.models import MaintenanceAlertEvent
 from cya.maintenance.rules import RuleText, Start
@@ -103,6 +105,35 @@ class EquipmentDueReportTests(WorkCase):
         self.assertTrue(alerts.still_visible(row, self.admin))
         self.assertFalse(
             MaintenanceAlertEvent.objects.filter(module=VEHICLE_MAINTENANCE).exists()
+        )
+
+    def test_vehicle_and_equipment_alert_cycles_are_independent(self):
+        now = datetime(2026, 12, 15, 12, tzinfo=UTC)
+        vehicle = alerts.notify_due_alerts(str(self.org.pk), VEHICLE_SCOPE, now=now)
+        equipment = alerts.notify_due_alerts(str(self.org.pk), ASSET_SCOPE, now=now)
+
+        self.assertGreaterEqual(vehicle.transitions, 1)
+        self.assertEqual(equipment.transitions, 1)
+        self.assertEqual(
+            set(MaintenanceAlertEvent.objects.values_list("module", "subject_kind")),
+            {(VEHICLE_MAINTENANCE, "vehicle"), (EQUIPMENT_MAINTENANCE, "asset")},
+        )
+
+    def test_equipment_resume_baselines_existing_due_state_without_email(self):
+        resumed_at = datetime(2026, 12, 14, 12, tzinfo=UTC)
+        report = alerts.notify_due_alerts(
+            str(self.org.pk),
+            ASSET_SCOPE,
+            now=datetime(2026, 12, 15, 12, tzinfo=UTC),
+            resumed_at=resumed_at,
+        )
+        event = MaintenanceAlertEvent.objects.get(module=EQUIPMENT_MAINTENANCE)
+        from cya.notifications.models import NotificationOutbox
+
+        self.assertEqual((report.baselined, report.transitions, report.notifications), (1, 0, 0))
+        self.assertEqual(event.outcome, "BASELINE")
+        self.assertFalse(
+            NotificationOutbox.objects.filter(source_event_id=str(event.pk)).exists()
         )
 
     def test_alert_database_rules_reject_mixed_module_and_subject_pairs(self):
@@ -220,4 +251,27 @@ class EquipmentDueReportTests(WorkCase):
         self.assertEqual(result.total, 1)
         self.assertEqual(result.columns[0], ("asset", "Asset"))
         self.assertEqual(result.rows[0]["asset"], "SYN-REPORT-1 — Synthetic monitor")
+        self.assertIn("Asset", reports.render_csv(result).decode("utf-8").splitlines()[0])
+
+    def test_equipment_cost_report_groups_by_asset_and_exports_its_label(self):
+        work.post_work(
+            scope=ASSET_SCOPE,
+            asset_id=self.asset_id,
+            costs=WorkCosts(tax=Decimal("7.25")),
+            text=WorkText(
+                kind="REPAIR",
+                performed_at=datetime(2026, 3, 1, 12, tzinfo=UTC),
+                description="Synthetic equipment repair",
+                performed_by="Station 1",
+            ),
+            **self.context(self.admin),
+        )
+        result = reports.run_report(
+            self.admin, ASSET_SCOPE, "costs", {"asset": self.asset_id}
+        )
+        self.assertEqual(result.columns[0], ("asset", "Asset"))
+        self.assertEqual(result.total, 1)
+        self.assertEqual(result.rows[0]["total"], Decimal("7.25"))
+        subject_total = next(row for row in result.summaries if row["group"] == "subject")
+        self.assertEqual(subject_total["name"], "SYN-REPORT-1 — Synthetic monitor")
         self.assertIn("Asset", reports.render_csv(result).decode("utf-8").splitlines()[0])

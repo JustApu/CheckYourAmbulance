@@ -164,23 +164,25 @@ A usage part that cannot be computed is **Unknown**, and the page says what to e
 
 ## Due alerts
 
-`notify_maintenance_due_alerts` observes Vehicle maintenance rules daily through
-`cya-notify-maintenance-alerts`. It appends an audited event for each due-soon or overdue stage
-and, for each eligible recipient, writes its email outbox row in the same transaction. The event
-ledger also records a resume baseline or a transition suppressed because newly entered work or
-readings have past effective dates. A stage is recorded once per rule and due cycle, including
-when nobody receives an email. A corrected rule anchor or due target starts a new cycle. Each
-agency-local day uses one job identity, so rerunning a completed pass changes nothing. When
-Vehicle maintenance resumes after being off, its first pass baselines the rules at the resume
-instant, then handles any new transition since that instant.
+`notify_maintenance_due_alerts` observes each subscribed Vehicle maintenance and Equipment
+maintenance scope daily through `cya-notify-maintenance-alerts`. The shared worker checks vehicle
+rules and asset rules independently, and skips a scope while its module is off. It appends an
+audited event for each due-soon or overdue stage and, for each eligible recipient, writes its email
+outbox row in the same transaction. The event ledger also records a resume baseline or a transition
+suppressed because newly entered work or readings have past effective dates. A stage is recorded
+once per rule and due cycle, including when nobody receives an email. A corrected rule anchor or
+due target starts a new cycle. Each agency-local day uses one job identity, so rerunning a completed
+pass changes nothing. When either maintenance module resumes after being off, its first pass
+baselines that module's rules at its resume instant, then handles any new transition since that
+instant.
 
-Recipients are active users who currently have Vehicle maintenance view access. A named
-notification recipient still needs that access. Each recipient may switch off the email. The
-hourly shared digest worker groups alert rows into one email for the agency's daily boundary. At
-send time the event owner checks the user's current access, the rule, and its current due stage and
-cycle again. A due-soon event that has become overdue is dropped, then the overdue stage can be
-sent separately. The digest names the vehicle, rule and state, includes a same-site link, and
-contains no cost. Work or usage readings entered with past effective dates do not start an email
+Recipients are active users who currently have view access to the module that owns the subject.
+A named notification recipient still needs that access. Each recipient may switch off the email.
+The hourly shared digest worker groups alert rows into one email for the agency's daily boundary.
+At send time the event owner checks the user's current access, the rule, and its current due stage
+and cycle again. A due-soon event that has become overdue is dropped, then the overdue stage can be
+sent separately. The digest names the vehicle or asset, rule and state, includes a same-site link,
+and contains no cost. Work or usage readings entered with past effective dates do not start an email
 transition.
 
 ## Pages

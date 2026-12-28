@@ -62,6 +62,13 @@ REVERSE = [
 ]
 
 
+def refuse_reverse_with_equipment_alerts(apps, schema_editor):
+    alias = schema_editor.connection.alias
+    events = apps.get_model("cya_maintenance", "MaintenanceAlertEvent").objects.using(alias)
+    if events.filter(module="equipment_maintenance", subject_kind="asset").exists():
+        raise RuntimeError("cannot reverse equipment alert support while equipment events remain")
+
+
 class Migration(migrations.Migration):
     dependencies = [("cya_maintenance", "0012_asset_subjects")]
 
@@ -80,4 +87,6 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.RunSQL(FORWARD, REVERSE),
+        # Run first on reversal, before restoring the vehicle-only CHECK or triggers.
+        migrations.RunPython(migrations.RunPython.noop, refuse_reverse_with_equipment_alerts),
     ]

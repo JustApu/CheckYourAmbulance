@@ -2698,7 +2698,7 @@ synthetic data and release `036d45c`. The installed files are in
    | `cya-notify-check-due` | `notify_check_due --limit 50`; skipped while the release lacks the command | 5 minutes |
    | `cya-notify-expiration-warnings` | `notify_expiration_warnings --limit 50`; skipped while the release lacks the command | hour |
    | `cya-notify-delivery` | `deliver_notifications --limit 50` | minute |
-   | `cya-notify-maintenance-alerts` | `notify_maintenance_due_alerts`; skipped for agencies without Vehicle maintenance | daily |
+   | `cya-notify-maintenance-alerts` | `notify_maintenance_due_alerts`; skipped for agencies without either maintenance module and checks each subscribed scope separately | daily |
    | `cya-notify-inventory-digests` | `send_inventory_digests --limit 50`; shared across installed modules | hour |
 
    ```sh

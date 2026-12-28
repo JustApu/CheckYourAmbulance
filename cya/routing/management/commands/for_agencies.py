@@ -32,7 +32,7 @@ from cya.routing import names
 from cya.routing.context import use_agency
 from cya.routing.migration_reset import RecordRefused
 from cya.routing.models import Agency, AgencyDrop
-from cya.routing.modules import CORE, bind_agency_modules, job_module
+from cya.routing.modules import CORE, bind_agency_modules, has_module, job_module
 from cya.routing.schema import (
     agency_lock,
     begin_migration,
@@ -146,7 +146,7 @@ class Command(BaseCommand):
                         # Re-read under the lock: a migration may have raised the fence meanwhile.
                         maintenance, generation = fence_of(agency_id)
                         with bind_agency_modules(agency_id) as modules:
-                            if module != CORE and module not in modules:
+                            if module != CORE and not has_module(modules, module):
                                 self.stdout.write(
                                     f"agency {agency_id}: skipped, it does not have {module}"
                                 )
