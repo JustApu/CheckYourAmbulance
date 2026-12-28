@@ -1,11 +1,13 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.http import Http404
 from django.test import SimpleTestCase
 
-from cya.inspections import search_views, views, workflow_views
+from cya.core.audit_commands import CommandDenied
+from cya.inspections import commands, search_views, views, workflow_views
+from cya.inspections.commands import SessionError
 
 
 def undecorated(view):
@@ -15,6 +17,66 @@ def undecorated(view):
 
 
 class VehicleSubjectFilterTests(SimpleTestCase):
+    @patch("cya.inspections.models.InspectionSession.objects")
+    def test_session_command_only_resolves_vehicle_sessions(self, sessions):
+        sessions.filter.return_value.first.return_value = None
+        actor = SimpleNamespace()
+        session_id = "07a1fcad-2710-4dc2-9a2a-45a3579e8301"
+
+        with self.assertRaises(CommandDenied):
+            commands._session("agency-id", session_id, actor)
+
+        sessions.filter.assert_called_once_with(
+            organization_id="agency-id", pk=session_id, vehicle_id__isnull=False
+        )
+
+    @patch("cya.inspections.models.SessionProjection.objects")
+    def test_inactive_session_job_only_selects_vehicle_sessions(self, projections):
+        rows = projections.filter.return_value.order_by.return_value.values_list.return_value
+        rows.__getitem__.return_value = []
+
+        due = commands.due_sessions(now=datetime(2026, 6, 10, tzinfo=UTC))
+
+        self.assertEqual(due, [])
+        projections.filter.assert_called_once_with(
+            state="OPEN",
+            ends_at__lte=datetime(2026, 6, 10, tzinfo=UTC),
+            session__vehicle_id__isnull=False,
+        )
+
+    @patch("cya.inspections.models.InspectionSession.objects")
+    def test_inactive_session_close_refuses_an_asset_session(self, sessions):
+        sessions.filter.return_value.first.return_value = None
+
+        with self.assertRaisesRegex(SessionError, "session is unavailable"):
+            commands.auto_close_session(
+                organization_id="07a1fcad-2710-4dc2-9a2a-45a3579e8301",
+                session_id="17a1fcad-2710-4dc2-9a2a-45a3579e8301",
+            )
+
+        sessions.filter.assert_called_once_with(
+            organization_id="07a1fcad-2710-4dc2-9a2a-45a3579e8301",
+            pk="17a1fcad-2710-4dc2-9a2a-45a3579e8301",
+            vehicle_id__isnull=False,
+        )
+
+    @patch("cya.inspections.models.InspectionSession.objects")
+    @patch("cya.inspections.commands.auto_close_session")
+    def test_session_end_settlement_skips_an_asset_session(self, close, sessions):
+        sessions.filter.return_value.first.return_value = None
+
+        commands._settle_end(
+            "07a1fcad-2710-4dc2-9a2a-45a3579e8301",
+            "17a1fcad-2710-4dc2-9a2a-45a3579e8301",
+        )
+
+        sessions.filter.assert_called_once_with(
+            organization_id="07a1fcad-2710-4dc2-9a2a-45a3579e8301",
+            pk="17a1fcad-2710-4dc2-9a2a-45a3579e8301",
+            vehicle_id__isnull=False,
+        )
+        close.assert_not_called()
+
     @patch("cya.inspections.search_views._start_of", return_value="bound")
     @patch("cya.inspections.models.InspectionSession.objects")
     def test_session_search_only_keys_vehicle_sessions(self, sessions, _start_of):
