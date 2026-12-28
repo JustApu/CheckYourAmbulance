@@ -13,6 +13,7 @@
 {% include "maintenance/_rows.html" with label="Rules" %}
 {% else %}<p>No active rules.</p>{% endif %}
 {% if can_manage_rules %}<p><a class="button{% if not rows and not can_record_work %} primary{% endif %}" href="{% maintenance_url 'rule-new' subject.pk %}">Add a rule</a></p>{% endif %}
+{% if can_manage_contracts %}<h2>Contracts in force</h2>{% if contracts %}<ul>{% for contract in contracts %}<li><a href="{{ contract.url }}">{{ contract.name }}</a> · {{ contract.kind }}</li>{% endfor %}</ul>{% else %}<p>No contracts are in force for this {{ subject_kind }} today.</p>{% endif %}<p><a href="{{ contracts_url }}">View contracts</a></p>{% endif %}
 {% if ended %}<h2>Ended rules</h2>
 <ul>{% for row in ended %}<li><a href="{% maintenance_url 'rule' row.rule_id %}">{{ row.name }}</a>: {{ row.interval }}</li>{% endfor %}</ul>{% endif %}
 {% endblock %}

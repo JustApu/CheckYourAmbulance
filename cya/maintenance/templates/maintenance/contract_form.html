@@ -1,0 +1,28 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{{ contracts_url }}">Contracts</a></p>
+<p>The contract name and number are visible from every module it covers. What it covers is recorded separately for vehicles and equipment.</p>
+{% include "maintenance/_messages.html" %}
+<form method="post" class="admin-form">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <p><label for="contract-kind">Kind</label><br><select id="contract-kind" name="kind"{% include "maintenance/_invalid.html" with name="kind" %}>{% for value, label in kind_choices %}<option value="{{ value }}"{% if form.kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+  <p><label for="contract-name">Name</label><br><input id="contract-name" name="name" value="{{ form.name }}" maxlength="200" required{% include "maintenance/_invalid.html" with name="name" %}></p>
+  <p><label for="contract-vendor">Provider</label><br><select id="contract-vendor" name="vendor" required{% include "maintenance/_invalid.html" with name="vendor" %}><option value="">Choose a service vendor</option>{% for vendor in vendors %}<option value="{{ vendor.id }}"{% if form.vendor == vendor.id %} selected{% endif %}>{{ vendor.name }}</option>{% endfor %}</select></p>
+  <p><label for="contract-number">Number (optional)</label><br><input id="contract-number" name="number" value="{{ form.number }}" maxlength="200"{% include "maintenance/_invalid.html" with name="number" %}></p>
+  <h2>First term</h2>
+  <p><label for="contract-start">Starts</label><br><input id="contract-start" type="date" name="start_on" value="{{ form.start_on }}" min="1900-01-01" max="2199-12-31" required{% include "maintenance/_invalid.html" with name="start_on" %}></p>
+  <p><label for="contract-end">Ends (optional)</label><br><input id="contract-end" type="date" name="end_on" value="{{ form.end_on }}" min="1900-01-01" max="2199-12-31"{% include "maintenance/_invalid.html" with name="end_on" %}></p>
+  {% if costs_allowed %}<p><label for="contract-cost">Cost (optional)</label><br><input id="contract-cost" name="cost" inputmode="decimal" value="{{ form.cost }}"{% include "maintenance/_invalid.html" with name="cost" %}><br>Leave blank for an unknown cost. Costs require access in every module the contract covers.</p>{% endif %}
+  <h2>Covered subjects</h2>
+  {% for option in cover_options %}
+  <fieldset{% include "maintenance/_invalid.html" with name=option.kind %}>
+    <legend>{{ option.label }}</legend>
+    {% if option.subjects %}<label for="covered-{{ option.kind }}">Choose one or more {{ option.label|lower }}</label><br><select id="covered-{{ option.kind }}" name="{{ option.field }}" multiple size="8">{% for subject in option.subjects %}<option value="{{ subject.id }}"{% if subject.id in option.selected_ids %} selected{% endif %}>{{ subject.name }}</option>{% endfor %}</select>
+    {% else %}<p>There are no active {{ option.label|lower }} to add.</p>{% endif %}
+    <p><label for="coverage-{{ option.kind }}">What this contract covers for {{ option.label|lower }}</label><br><textarea id="coverage-{{ option.kind }}" name="{{ option.coverage_field }}" rows="3" maxlength="4000">{{ option.coverage }}</textarea></p>
+  </fieldset>
+  {% endfor %}
+  <p><button class="button primary" type="submit">Save contract</button> <a class="button" href="{{ contracts_url }}">Cancel</a></p>
+</form>
+{% endblock %}

@@ -41,6 +41,9 @@ class DefaultsTests(NotificationCase):
             "vehicle.expiration_warning": ["VEHICLE_CREW", "SUPERVISORS"],
             "maintenance.vehicle_rule_due": [],
             "maintenance.equipment_rule_due": [],
+            # SPEC 19.0.0 MAL-1 (issue #813).
+            "maintenance.vehicle_contract_expiry": [],
+            "maintenance.equipment_contract_expiry": [],
             "vehicle_assignment.changed": ["PERSON"],
             "vehicle_assignment.moved_off": [],
             # SPEC 18.0.0 KAUD-9 (issue #608).

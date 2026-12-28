@@ -10,6 +10,8 @@ from uuid import uuid4
 
 from django.utils import timezone
 
+from cya.testing.installed import installed
+
 # Cross-organization isolation (cya.tests.test_cross_organization_isolation) ----------------------
 
 # Strings that appear only in agency A's inventory data, besides its object ids.
@@ -147,19 +149,23 @@ class InventoryIsolationFixtures:
     def agency_a_supplier(self):
         """One supplier of agency A (#582), for the supplier page route."""
         from cya.inventory import suppliers
-        from cya.routing.modules import INVENTORY, test_agency_modules
+        from cya.routing.modules import INVENTORY, VEHICLE_MAINTENANCE, test_agency_modules
 
+        values, modules = {"name": "Synthetic isolation supplier"}, {INVENTORY}
+        if installed("vehicle_maintenance"):
+            # A contract of agency A names it, too (issue #813).
+            values["service_vendor"] = True
+            modules.add(VEHICLE_MAINTENANCE)
         # The database admits a supplier only from its create command (#675); catalog access and
         # the selected agency's modules are not what this test is about, so both checks are
         # skipped.
         with (
-            test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
+            test_agency_modules(modules),
+            test_agency_modules(modules, agency_id=str(self.org.pk)),
             mock.patch("cya.routing.modules.available", return_value=True),
             mock.patch.object(suppliers, "_require_catalog"),
         ):
-            return suppliers.create_supplier(
-                values={"name": "Synthetic isolation supplier"}, **self.context()
-            ).body["supplier_id"]
+            return suppliers.create_supplier(values=values, **self.context()).body["supplier_id"]
 
     def agency_a_count(self):
         """One open count session of agency A (#598), for the count page route. The database
@@ -493,7 +499,9 @@ def seed_view_as_records(*, organization, crew, admin_context):
     ):
         supplier = Supplier.objects.get(
             pk=suppliers.create_supplier(
-                values={"name": "Synthetic view-as supplier"}, **admin_context()
+                # It does maintenance too, so that a contract can name it (issue #813).
+                values={"name": "Synthetic view-as supplier", "service_vendor": True},
+                **admin_context(),
             ).body["supplier_id"]
         )
 
