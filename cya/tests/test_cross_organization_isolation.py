@@ -433,11 +433,9 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         self.maintenance_records = {}
         if not installed("vehicle_maintenance"):
             return {}
-        from cya.equipment_maintenance.registry import ROUTES as EQUIPMENT_ROUTES
         from cya.maintenance import assets, files, rules, work
         from cya.maintenance.bootstrap import bootstrap_maintenance_access
         from cya.maintenance.subjects import scope_for_module
-        from cya.vehicle_maintenance.registry import ROUTES as VEHICLE_ROUTES
 
         text = rules.RuleText(name="Isolation service", time_amount=1, time_unit="years")
         done = work.WorkText(
@@ -457,9 +455,9 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                 assets.create_equipment_asset,
                 values={"asset_tag": "ISOLATION-1", "name": "Isolation monitor"},
             )
-            for module, subject_id, names in (
-                ("vehicle_maintenance", str(self.vehicle.pk), VEHICLE_ROUTES),
-                ("equipment_maintenance", asset["asset_id"], EQUIPMENT_ROUTES),
+            for module, subject_id in (
+                ("vehicle_maintenance", str(self.vehicle.pk)),
+                ("equipment_maintenance", asset["asset_id"]),
             ):
                 scope = scope_for_module(module)
                 named = {scope.column: subject_id}
@@ -487,7 +485,10 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                     "draft_id": run(work.save_draft, **named, text=done)["draft_id"],
                     "file_id": added["file_id"],
                 }
-                self.maintenance_records.update(dict.fromkeys(names, records))
+                prefix = module.replace("_", "-")
+                self.maintenance_records.update(
+                    {name: records for _r, name, _p in routes() if (name or "").startswith(prefix)}
+                )
         records = self.maintenance_records["vehicle-maintenance"]
         return {name: records[name] for name in ("rule_id", "work_id", "draft_id")}
 

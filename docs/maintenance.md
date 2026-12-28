@@ -15,7 +15,7 @@ Code, all in `cya/maintenance/`: `rules.py` (commands), `due_state.py` (the calc
 #808), `costs.py`, `vendors.py` and `files.py` (issue #809), `alerts.py` and `reports.py` (issue
 #810), and the pages: `rule_pages.py`, `rule_forms.py`, `work_pages.py`, `work_forms.py`,
 `file_pages.py`, `vendor_pages.py` and `report_pages.py`. The two module
-packages hold their routes and first page. Vehicles and readings come from Ambulance checks through the
+packages hold their routes, and Equipment maintenance the pages of its assets. Vehicles and readings come from Ambulance checks through the
 `VEHICLE_RECORDS` hooks (`vehicles.py`), and `cya_module_links` holds a rule's key to its vehicle
 ([modules](modules.md)). Tables: [data model contracts](data-model-contracts.md).
 
@@ -185,19 +185,23 @@ transition.
 
 ## Pages
 
+Both modules use the same views and templates. A route passes its module to the view, which works in
+that module's scope, and `{% maintenance_url %}` builds a link to a page of the same module, so a page
+of one module never leads to a record of the other.
+
 | Page | Permission |
 |---|---|
-| What is due, with filters by state, vehicle and rule; Vehicles; one vehicle's rules; one rule with its history | view |
-| Work: open drafts and posted work; one work record; a vehicle's readings and one reading | view |
-| Record, draft, correct or void work; link a problem; add a file; add, correct or replace a reading | record work |
+| What is due, with filters by state, vehicle or asset, rule and, for assets, place; the vehicles or assets; the rules of one; one rule with its history | view |
+| Work: open drafts and posted work; one work record; a vehicle's readings and one reading (Vehicle maintenance only) | view |
+| Record, draft, correct or void work; add a file; for a vehicle, link a problem and add, correct or replace a reading | record work |
 | Invalidate another person's reading | view, and the Administrator role |
 | Add, change, end or restart a rule | manage rules |
 | Templates and warnings; apply a template | manage rules |
 | Filtered reports and their CSV/Excel exports | view; costs are included only with costs |
 
 Daily work and setup are separate entries of the module's navigation, and setup is shown only to
-those who may use it (MDUE-7). The filter by place comes with equipment rules (issue #812): a vehicle has
-no place.
+those who may use it (MDUE-7). The filter by place names a place as the asset pages do, so a
+place that the user may not see stays unnamed. A vehicle has no place.
 
 Reports reuse the derived due-state calculation and the effective work-version history. A costs
 report can be filtered by vehicle, service vendor and the agency-local performed date. It uses the
