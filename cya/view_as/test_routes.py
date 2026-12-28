@@ -555,15 +555,15 @@ class ReadableRouteViewAsTests(ScopeCase):
                 **values,
             ).body
 
-        asset = run(
-            assets.create_equipment_asset,
-            values={"asset_tag": "SYN-ROUTE", "name": "Synthetic monitor"},
-        )
+        subjects = [(VEHICLE_SCOPE, str(self.vehicles[0].pk))]
+        if installed("equipment_maintenance"):  # Without it there are no assets and no routes.
+            asset = run(
+                assets.create_equipment_asset,
+                values={"asset_tag": "SYN-ROUTE", "name": "Synthetic monitor"},
+            )
+            subjects.append((ASSET_SCOPE, asset["asset_id"]))
         found = {}
-        for scope, subject_id in (
-            (VEHICLE_SCOPE, str(self.vehicles[0].pk)),
-            (ASSET_SCOPE, asset["asset_id"]),
-        ):
+        for scope, subject_id in subjects:
             named = {scope.column: subject_id}
             template = run(rules.create_template, module=scope.module, text=text)
             rule = run(
