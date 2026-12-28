@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "AC-65",
+  "criterion": "AC-65",
+  "requirements": [
+    "PPC-1",
+    "PPC-2",
+    "PPC-3",
+    "PPC-4",
+    "PPC-5",
+    "PPC-6",
+    "PDC-1",
+    "PDC-2",
+    "PDC-3",
+    "PDC-4",
+    "PDC-5",
+    "PDC-6",
+    "PHO-12"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "supplier products with different packaging, one without a conversion, and an expired price",
+    "a document attached to several records, a sensitive document and a requirement for a quote"
+  ],
+  "when": [
+    "prices are compared and a purchase is ordered and received at another price",
+    "a version is added after submission",
+    "an order is placed without the quote",
+    "a user opens, searches for and requests the sensitive document",
+    "a file is uploaded without the scanner, and a web address is saved",
+    "a user who may see every line of one of two orders opens the quote attached to both"
+  ],
+  "then": [
+    "prices compare for each base unit, not comparable is said, and expired is marked",
+    "quoted, ordered and paid prices are all kept",
+    "submitted orders keep their version",
+    "placing is refused with the missing category",
+    "the sensitive document stays closed on every surface",
+    "the upload is refused and nothing is fetched",
+    "the quote opens for a user who may see every line of one of its records, the other record is not named, and a user who may see none finds no trace"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for proposed SPEC amendment 20.0.0 (issue #621). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "AC-69",
+  "criterion": "AC-69",
+  "requirements": [
+    "PRC-1",
+    "PRC-2",
+    "PRC-3",
+    "PRC-4",
+    "PRC-5",
+    "PST-1",
+    "PST-2",
+    "PST-3",
+    "PST-4",
+    "PBG-1",
+    "PBG-2",
+    "PBG-3",
+    "PBG-4",
+    "PBG-5",
+    "PBG-6"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a monthly template, paused for a time",
+    "a standing order with a limit of 1,000.00",
+    "a budget and a request that is partly ordered and partly received"
+  ],
+  "when": [
+    "the daily job runs repeatedly",
+    "releases and a delivery go over the limit",
+    "the budget is read at each step and then exceeded",
+    "the standing order passes its end date"
+  ],
+  "then": [
+    "there is one draft for each date and none for the paused dates",
+    "the release over the limit is refused and the delivery is recorded",
+    "each amount counts once as pending, committed or received",
+    "the warning blocks nothing",
+    "no release is possible after the end and nothing renews"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for proposed SPEC amendment 20.0.0 (issue #621). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

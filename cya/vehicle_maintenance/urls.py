@@ -2,8 +2,7 @@
 
 from django.urls import path
 
-from cya.maintenance import file_pages, vendor_pages, work_pages
-from cya.maintenance import report_pages
+from cya.maintenance import file_pages, report_pages, vendor_pages, work_pages
 from cya.maintenance import rule_pages as pages
 from cya.routing.modules import VEHICLE_MAINTENANCE
 from cya.vehicle_maintenance import views

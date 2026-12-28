@@ -24,6 +24,8 @@ class PhysicalAuditManifestTests(TestCase):
                     "audit_event",
                     "role_grant",
                     "maintenance_grant",
+                    "maintenance_alert",
+                    "maintenance_alert_event",
                     "maintenance_file_event",
                     "maintenance_file",
                     "maintenance_problem_link",

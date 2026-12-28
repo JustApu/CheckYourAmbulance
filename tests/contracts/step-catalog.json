@@ -1675,6 +1675,324 @@
         "MAL-3",
         "MAL-4"
       ]
+    },
+    "AC-63": {
+      "setup": [
+        "purchasing_only_agency",
+        "other_module_combinations",
+        "line_with_unknown_price"
+      ],
+      "actions": [
+        "buy_goods_service_and_free_text",
+        "call_surfaces_without_module",
+        "toggle_purchasing_module"
+      ],
+      "assert": [
+        "standalone_purchase_completes",
+        "module_off_refused_everywhere",
+        "other_modules_unchanged",
+        "nothing_created_for_time_off",
+        "unknown_price_not_zero"
+      ],
+      "requirements": [
+        "PUR-1",
+        "PUR-2",
+        "PUR-3",
+        "PUR-4",
+        "PUR-5",
+        "PUR-6",
+        "PUR-7"
+      ]
+    },
+    "AC-64": {
+      "setup": [
+        "request_with_two_scopes",
+        "scoped_approvers_and_limited_users",
+        "split_line_and_retired_value"
+      ],
+      "actions": [
+        "decide_each_part",
+        "read_every_surface",
+        "save_splits_and_retired_value",
+        "remove_last_settings_grant"
+      ],
+      "assert": [
+        "every_scope_must_approve",
+        "withheld_lines_without_details",
+        "amounts_withheld_without_permission",
+        "splits_add_up_exactly",
+        "retired_values_kept_in_history",
+        "last_settings_grant_kept"
+      ],
+      "requirements": [
+        "PAZ-1",
+        "PAZ-2",
+        "PAZ-3",
+        "PAZ-4",
+        "PAZ-5",
+        "PAZ-6",
+        "PAZ-7",
+        "PAZ-8",
+        "PAL-1",
+        "PAL-2",
+        "PAL-3",
+        "PAL-4",
+        "PAL-5"
+      ]
+    },
+    "AC-65": {
+      "setup": [
+        "supplier_products_with_packaging",
+        "shared_and_sensitive_documents",
+        "quote_requirement"
+      ],
+      "actions": [
+        "compare_supplier_prices",
+        "order_and_receive_at_other_price",
+        "add_document_version",
+        "place_order_without_quote",
+        "request_sensitive_document",
+        "upload_purchasing_file",
+        "open_document_shared_by_two_records"
+      ],
+      "assert": [
+        "prices_compared_per_base_unit",
+        "expired_price_marked",
+        "three_price_facts_kept",
+        "submitted_version_kept",
+        "missing_document_blocks_step",
+        "sensitive_document_withheld",
+        "purchasing_file_refused_without_scan",
+        "shared_document_opens_through_one_record_without_naming_others"
+      ],
+      "requirements": [
+        "PPC-1",
+        "PPC-2",
+        "PPC-3",
+        "PPC-4",
+        "PPC-5",
+        "PPC-6",
+        "PDC-1",
+        "PDC-2",
+        "PDC-3",
+        "PDC-4",
+        "PDC-5",
+        "PDC-6",
+        "PHO-12"
+      ]
+    },
+    "AC-66": {
+      "setup": [
+        "approval_rules_with_levels",
+        "requests_by_value",
+        "named_person_without_grant",
+        "agencies_by_approval_setting"
+      ],
+      "actions": [
+        "decide_own_and_other_request",
+        "decide_stale_revision",
+        "change_after_approval",
+        "order_same_quantity_twice",
+        "decide_level_concurrently",
+        "submit_around_threshold",
+        "split_purchase_under_threshold",
+        "change_approval_setting_while_waiting",
+        "order_within_and_outside_approved_request",
+        "submit_with_amount_per_item",
+        "change_approved_order_below_amount",
+        "order_part_of_request_at_higher_price"
+      ],
+      "assert": [
+        "own_request_not_approved",
+        "levels_in_order",
+        "unknown_amount_above_limits",
+        "stale_decision_refused",
+        "material_change_reapproved",
+        "approval_orders_nothing",
+        "quantity_ordered_once",
+        "no_approval_needed_recorded",
+        "threshold_measures_whole_total",
+        "possible_split_warned_not_blocked",
+        "setting_change_clears_nothing_by_itself",
+        "order_within_request_uses_its_approval",
+        "item_total_measured_per_item",
+        "changed_approved_purchase_shows_approval",
+        "split_adds_one_person_once",
+        "price_rise_on_part_needs_approval"
+      ],
+      "requirements": [
+        "PRQ-1",
+        "PRQ-2",
+        "PRQ-3",
+        "PRQ-4",
+        "PAP-1",
+        "PAP-2",
+        "PAP-3",
+        "PAP-4",
+        "PAP-5",
+        "PAP-6",
+        "PAP-7",
+        "PAP-8",
+        "PAP-9",
+        "PAP-10",
+        "PAP-11",
+        "PAP-12"
+      ]
+    },
+    "AC-67": {
+      "setup": [
+        "approved_and_revised_orders",
+        "suppliers_with_unknown_price",
+        "overdue_expected_delivery"
+      ],
+      "actions": [
+        "send_order_twice",
+        "record_order_placed_outside",
+        "revise_placed_order",
+        "accept_and_split_suggestion",
+        "send_during_read_only_access"
+      ],
+      "assert": [
+        "only_cleared_revision_placed",
+        "one_email_per_operation",
+        "sent_document_unchanged_and_clean",
+        "supplier_told_revision_shown",
+        "suggestions_make_drafts_only",
+        "late_is_derived",
+        "no_supplier_email_when_read_only"
+      ],
+      "requirements": [
+        "POR-1",
+        "POR-2",
+        "POR-3",
+        "POR-4",
+        "POR-5",
+        "POR-6",
+        "PSG-1",
+        "PSG-2",
+        "PSG-3",
+        "PSG-4",
+        "PCM-1",
+        "PCM-2",
+        "PCM-3",
+        "PCM-4",
+        "PCM-5",
+        "PCM-6",
+        "PCM-7",
+        "PCM-8"
+      ]
+    },
+    "AC-68": {
+      "setup": [
+        "order_with_goods_service_and_text",
+        "receivers_with_and_without_stock_grant",
+        "agencies_with_and_without_inventory"
+      ],
+      "actions": [
+        "post_partial_deliveries",
+        "replay_delivery",
+        "close_order_short",
+        "void_delivery",
+        "resolve_purchasing_discrepancy",
+        "subscribe_inventory_later"
+      ],
+      "assert": [
+        "outstanding_is_derived",
+        "stock_rises_once_by_receipt",
+        "stock_waits_without_grant",
+        "services_never_in_stock",
+        "damaged_goods_not_usable",
+        "void_leaves_stock_unchanged",
+        "discrepancies_stay_separate"
+      ],
+      "requirements": [
+        "PFL-1",
+        "PFL-2",
+        "PFL-3",
+        "PFL-4",
+        "PFL-5",
+        "PFL-6",
+        "PFL-7",
+        "PIV-1",
+        "PIV-2",
+        "PIV-3",
+        "PIV-4",
+        "PIV-5",
+        "PIV-6",
+        "PIV-7",
+        "PIV-8",
+        "PDS-1",
+        "PDS-2",
+        "PDS-3",
+        "PDS-4"
+      ]
+    },
+    "AC-69": {
+      "setup": [
+        "paused_monthly_template",
+        "standing_order_with_limit",
+        "budget_with_partly_received_request"
+      ],
+      "actions": [
+        "run_recurring_job_repeatedly",
+        "release_over_limit",
+        "read_budget_at_each_step",
+        "exceed_budget",
+        "pass_standing_order_end"
+      ],
+      "assert": [
+        "one_draft_per_date",
+        "over_limit_release_refused",
+        "each_amount_counted_once",
+        "budget_warns_without_blocking",
+        "no_automatic_renewal"
+      ],
+      "requirements": [
+        "PRC-1",
+        "PRC-2",
+        "PRC-3",
+        "PRC-4",
+        "PRC-5",
+        "PST-1",
+        "PST-2",
+        "PST-3",
+        "PST-4",
+        "PBG-1",
+        "PBG-2",
+        "PBG-3",
+        "PBG-4",
+        "PBG-5",
+        "PBG-6"
+      ]
+    },
+    "AC-70": {
+      "setup": [
+        "purchasing_users_by_scope",
+        "order_linked_to_work_record",
+        "orders_under_archive_rule"
+      ],
+      "actions": [
+        "read_purchasing_surfaces",
+        "read_linked_totals",
+        "toggle_linked_module",
+        "run_purchasing_archive"
+      ],
+      "assert": [
+        "surfaces_follow_permissions",
+        "purchasing_event_once_without_amounts",
+        "linked_costs_not_added",
+        "links_survive_module_end",
+        "open_orders_not_archived"
+      ],
+      "requirements": [
+        "PNT-1",
+        "PNT-2",
+        "PNT-3",
+        "PNT-4",
+        "PLK-1",
+        "PLK-2",
+        "PLK-3"
+      ]
     }
   }
 }

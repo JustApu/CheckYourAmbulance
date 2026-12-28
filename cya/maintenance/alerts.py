@@ -9,6 +9,7 @@ from django.db import DatabaseError
 from django.utils import timezone
 
 from cya.accounts.models import Organization, User
+from cya.authorization.backend import AuthorizationUnavailable
 from cya.authorization.persistence import digest
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
 from cya.maintenance import vehicles
@@ -445,7 +446,7 @@ def notify_due_alerts(organization_id, scope, *, now=None, resumed_at=None):
                     snapshot_at=resumed_at,
                     report=report,
                 )
-            except (DatabaseError, ValueError):
+            except (AuthorizationUnavailable, DatabaseError, ValueError):
                 logger.exception("maintenance alert baseline failed")
                 report.errors += 1
                 return report
@@ -461,7 +462,7 @@ def notify_due_alerts(organization_id, scope, *, now=None, resumed_at=None):
             snapshot_at=now,
             report=report,
         )
-    except (DatabaseError, ValueError):
+    except (AuthorizationUnavailable, DatabaseError, ValueError):
         logger.exception("maintenance due alert pass failed")
         report.errors += 1
     return report
