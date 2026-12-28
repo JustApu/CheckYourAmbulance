@@ -200,7 +200,14 @@ def _normalize_items(items, *, source_ids, removed_ids, removed_draft_ids):
 
 
 def save_checklist_draft(
-    *, asset_id, checklist_id=None, source_version_id=None, expected_revision=0, items, **context
+    *,
+    asset_id,
+    checklist_id=None,
+    source_version_id=None,
+    expected_revision=0,
+    expected_draft_id=None,
+    items,
+    **context,
 ):
     """Save the complete ordered item set, refusing stale and cross-checklist identities."""
     org = str(context["organization_id"])
@@ -209,15 +216,17 @@ def save_checklist_draft(
         "checklist_id": checklist_id,
         "source_version_id": source_version_id,
         "expected_revision": expected_revision,
+        "expected_draft_id": expected_draft_id,
         "items": items,
     }
 
     def build(actor):
-        nonlocal asset_id, checklist_id, source_version_id
+        nonlocal asset_id, checklist_id, source_version_id, expected_draft_id
         try:
             asset_id = canonical_id(asset_id)
             checklist_id = canonical_id(checklist_id) if checklist_id else None
             source_version_id = canonical_id(source_version_id) if source_version_id else None
+            expected_draft_id = canonical_id(expected_draft_id) if expected_draft_id else None
         except (TypeError, ValueError):
             raise CommandRefused("INVALID_CHECKLIST_REFERENCE") from None
         if type(expected_revision) is not int or expected_revision < 0:
@@ -255,11 +264,12 @@ def save_checklist_draft(
             if (
                 (str(draft.checklist_id) if draft.checklist_id else None) != current_checklist
                 or draft.revision != expected_revision
+                or str(draft.id) != expected_draft_id
                 or (str(draft.source_version_id) if draft.source_version_id else None)
                 != expected_source
             ):
                 raise CommandRefused("STALE_CHECKLIST_DRAFT")
-        elif expected_revision != 0:
+        elif expected_revision != 0 or expected_draft_id is not None:
             raise CommandRefused("STALE_CHECKLIST_DRAFT")
 
         source_ids = set()
@@ -363,6 +373,7 @@ def save_checklist_draft(
                 "values": {
                     "asset_id": asset_id,
                     "checklist_id": current_checklist,
+                    "draft_id": draft_id,
                     "revision": next_revision,
                 },
             },
@@ -379,20 +390,24 @@ def save_checklist_draft(
     )
 
 
-def publish_checklist_draft(*, asset_id, expected_revision, effective_at=None, **context):
+def publish_checklist_draft(
+    *, asset_id, expected_revision, expected_draft_id=None, effective_at=None, **context
+):
     """Publish a nonempty draft as an immutable, ordered version."""
     org = str(context["organization_id"])
     effective_key = effective_at.isoformat() if isinstance(effective_at, datetime) else effective_at
     intent = {
         "asset_id": asset_id,
         "expected_revision": expected_revision,
+        "expected_draft_id": expected_draft_id,
         "effective_at": effective_key,
     }
 
     def build(actor):
-        nonlocal asset_id
+        nonlocal asset_id, expected_draft_id
         try:
             asset_id = canonical_id(asset_id)
+            expected_draft_id = canonical_id(expected_draft_id) if expected_draft_id else None
         except (TypeError, ValueError):
             raise CommandRefused("INVALID_ASSET_REFERENCE") from None
         if type(expected_revision) is not int or expected_revision < 1:
@@ -407,7 +422,11 @@ def publish_checklist_draft(*, asset_id, expected_revision, effective_at=None, *
             .filter(organization_id=org, asset_id=asset_id)
             .first()
         )
-        if draft is None or draft.revision != expected_revision:
+        if (
+            draft is None
+            or draft.revision != expected_revision
+            or str(draft.id) != expected_draft_id
+        ):
             raise CommandRefused("STALE_CHECKLIST_DRAFT")
         if not draft.items:
             raise CommandRefused("CHECKLIST_NEEDS_ITEMS")
@@ -552,20 +571,24 @@ def publish_checklist_draft(*, asset_id, expected_revision, effective_at=None, *
     )
 
 
-def discard_checklist_draft(*, asset_id, expected_revision, checklist_id=None, **context):
+def discard_checklist_draft(
+    *, asset_id, expected_revision, checklist_id=None, expected_draft_id=None, **context
+):
     """Discard a draft, including one whose asset has since been retired or written off."""
     org = str(context["organization_id"])
     intent = {
         "asset_id": asset_id,
         "checklist_id": checklist_id,
         "expected_revision": expected_revision,
+        "expected_draft_id": expected_draft_id,
     }
 
     def build(actor):
-        nonlocal asset_id, checklist_id
+        nonlocal asset_id, checklist_id, expected_draft_id
         try:
             asset_id = canonical_id(asset_id)
             checklist_id = canonical_id(checklist_id) if checklist_id else None
+            expected_draft_id = canonical_id(expected_draft_id) if expected_draft_id else None
         except (TypeError, ValueError):
             raise CommandRefused("INVALID_CHECKLIST_REFERENCE") from None
         if type(expected_revision) is not int or expected_revision < 1:
@@ -579,6 +602,7 @@ def discard_checklist_draft(*, asset_id, expected_revision, checklist_id=None, *
         if (
             draft is None
             or draft.revision != expected_revision
+            or str(draft.id) != expected_draft_id
             or (str(draft.checklist_id) if draft.checklist_id else None) != checklist_id
         ):
             raise CommandRefused("STALE_CHECKLIST_DRAFT")

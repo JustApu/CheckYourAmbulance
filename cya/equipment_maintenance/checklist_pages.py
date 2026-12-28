@@ -123,6 +123,7 @@ def _page(
     status=200,
     posted_rows=None,
     posted_revision=None,
+    posted_draft_id=None,
     reload_required=False,
     effective_at="",
 ):
@@ -206,6 +207,13 @@ def _page(
     expected_revision = (
         posted_revision if posted_revision is not None else (draft.revision if draft else 0)
     )
+    expected_draft_id = (
+        posted_draft_id if posted_draft_id is not None else (str(draft.id) if draft else "")
+    )
+    if posted_revision is not None:
+        reload_required = reload_required or posted_revision != (draft.revision if draft else 0)
+    if posted_draft_id is not None:
+        reload_required = reload_required or posted_draft_id != (str(draft.id) if draft else "")
     operation_ids = {
         name: admin_pages.new_operation_id() for name in ("save", "publish", "end", "discard")
     }
@@ -224,6 +232,7 @@ def _page(
         "active_checklist_id": active_checklist_id or "",
         "source_version_id": source_version_id,
         "expected_revision": expected_revision,
+        "expected_draft_id": expected_draft_id,
         "items": rows,
         "draft": draft,
         "latest": latest,
@@ -284,6 +293,7 @@ def _posted_items(request):
         "checklist_id",
         "source_version_id",
         "expected_revision",
+        "expected_draft_id",
         "item_id",
         "draft_item_id",
         "item_name",
@@ -441,11 +451,13 @@ def save_draft(request, asset_id):
     asset_id, response = _prepare(request, asset_id)
     if response:
         return response
+    expected_revision = -1
+    expected_draft_id = request.POST.get("expected_draft_id", "")
     try:
+        expected_revision = int(request.POST.get("expected_revision", ""))
         items = _posted_items(request)
         checklist_id = request.POST.get("checklist_id") or None
         source_version_id = request.POST.get("source_version_id") or None
-        expected_revision = int(request.POST.get("expected_revision", ""))
     except (TypeError, ValueError) as error:
         return _page(
             request,
@@ -453,6 +465,8 @@ def save_draft(request, asset_id):
             error=str(error) or "Check the item rows and draft revision.",
             status=400,
             posted_rows=_posted_display_rows(request),
+            posted_revision=expected_revision,
+            posted_draft_id=expected_draft_id,
         )
     _body, failure = _run(
         request,
@@ -461,6 +475,7 @@ def save_draft(request, asset_id):
         checklist_id=checklist_id,
         source_version_id=source_version_id,
         expected_revision=expected_revision,
+        expected_draft_id=expected_draft_id or None,
         items=items,
     )
     if failure:
@@ -471,6 +486,7 @@ def save_draft(request, asset_id):
             status=failure[0],
             posted_rows=[_display_item(item, index + 1) for index, item in enumerate(items)],
             posted_revision=expected_revision,
+            posted_draft_id=expected_draft_id,
             reload_required=failure[0] == 409,
         )
     return HttpResponseRedirect(reverse("equipment-checklist", args=[asset_id]) + "?result=saved")
@@ -497,16 +513,38 @@ def publish_draft(request, asset_id):
     asset_id, response = _prepare(request, asset_id)
     if response:
         return response
+    revision = -1
+    expected_draft_id = request.POST.get("expected_draft_id", "")
     try:
         revision = int(request.POST.get("expected_revision", ""))
+    except (ValueError, TypeError):
+        return _page(
+            request,
+            asset_id,
+            error=REFUSALS["INVALID_CHECKLIST_REVISION"],
+            status=400,
+            posted_revision=revision,
+            posted_draft_id=expected_draft_id,
+            reload_required=True,
+        )
+    try:
         effective_at = _effective_at(request)
     except (ValueError, TypeError):
-        return _page(request, asset_id, error=REFUSALS["INVALID_EFFECTIVE_TIME"], status=400)
+        return _page(
+            request,
+            asset_id,
+            error=REFUSALS["INVALID_EFFECTIVE_TIME"],
+            status=400,
+            posted_revision=revision,
+            posted_draft_id=expected_draft_id,
+            effective_at=request.POST.get("effective_at", ""),
+        )
     _body, failure = _run(
         request,
         checklist_commands.publish_checklist_draft,
         asset_id=asset_id,
         expected_revision=revision,
+        expected_draft_id=expected_draft_id or None,
         effective_at=effective_at,
     )
     if failure:
@@ -516,6 +554,9 @@ def publish_draft(request, asset_id):
             error=failure[1],
             status=failure[0],
             effective_at=request.POST.get("effective_at", ""),
+            posted_revision=revision,
+            posted_draft_id=expected_draft_id,
+            reload_required=failure[0] == 409,
         )
     return HttpResponseRedirect(
         reverse("equipment-checklist", args=[asset_id]) + "?result=published"
@@ -529,19 +570,38 @@ def discard_draft(request, asset_id):
     asset_id, response = _prepare(request, asset_id)
     if response:
         return response
+    revision = -1
+    expected_draft_id = request.POST.get("expected_draft_id", "")
     try:
         revision = int(request.POST.get("expected_revision", ""))
     except ValueError:
-        return _page(request, asset_id, error=REFUSALS["STALE_CHECKLIST_DRAFT"], status=400)
+        return _page(
+            request,
+            asset_id,
+            error=REFUSALS["STALE_CHECKLIST_DRAFT"],
+            status=400,
+            posted_revision=revision,
+            posted_draft_id=expected_draft_id,
+            reload_required=True,
+        )
     _body, failure = _run(
         request,
         checklist_commands.discard_checklist_draft,
         asset_id=asset_id,
         checklist_id=request.POST.get("checklist_id") or None,
         expected_revision=revision,
+        expected_draft_id=expected_draft_id or None,
     )
     if failure:
-        return _page(request, asset_id, error=failure[1], status=failure[0])
+        return _page(
+            request,
+            asset_id,
+            error=failure[1],
+            status=failure[0],
+            posted_revision=revision,
+            posted_draft_id=expected_draft_id,
+            reload_required=failure[0] == 409,
+        )
     return HttpResponseRedirect(
         reverse("equipment-checklist", args=[asset_id]) + "?result=discarded"
     )

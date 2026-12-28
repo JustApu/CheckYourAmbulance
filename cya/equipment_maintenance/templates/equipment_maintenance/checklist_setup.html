@@ -26,7 +26,7 @@
 <p>Reason: {{ ended.reason }}</p>
 </section>{% endif %}{% if versions %}<section>
 <h2>Published versions</h2>
-<ul>{% for version in versions %}<li>Version {{ version.revision }} {% if version.never_in_force %}was scheduled for {{ version.effective_at|station_time }}, but the checklist ended first and it never took effect.{% elif version.takes_effect %}takes effect {{ version.effective_at|station_time }}.{% else %}took effect {{ version.effective_at|station_time }}.{% endif %}</li>{% endfor %}</ul>
+<ul>{% for version in versions %}<li>Version {{ version.revision }} {% if version.never_in_force %}was scheduled for {{ version.effective_at|station_time }}, but the checklist ended first and it never took effect.{% elif version.takes_effect %}takes effect {{ version.effective_at|station_time }}.{% else %}took effect {{ version.effective_at|station_time }}.{% endif %}</li> {% endfor %}</ul>
 </section>{% endif %}{% if not asset_active %}<div class="banner" role="status">
 <div>
 <p>This asset is retired or written off. A new checklist cannot be saved or published. Any unpublished draft can still be discarded.</p>
@@ -39,6 +39,7 @@
 <input type="hidden" name="checklist_id" value="{{ checklist_id }}">
 <input type="hidden" name="source_version_id" value="{{ source_version_id }}">
 <input type="hidden" name="expected_revision" value="{{ expected_revision }}">
+<input type="hidden" name="expected_draft_id" value="{{ expected_draft_id }}">
 <h2>{% if draft %}Edit draft{% elif active_checklist_id %}Start an edit from version {{ latest.revision }}{% else %}Start a checklist{% endif %}</h2>
 <p>Each asset has its own checklist. Keep items in one flat ordered list. Sections and nested items are not accepted.</p>
 <div class="checklist-items">{% for item in items %}<fieldset class="card checklist-item">
@@ -98,7 +99,8 @@
 <button type="submit" class="button primary"{% if not asset_active %} disabled{% endif %}>Save draft</button>
 </p>
 </form>{% endif %}{% if draft %}<form method="post" action="{% url 'equipment-checklist-draft-publish' asset_id %}" class="admin-form">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_ids.publish }}">
-<input type="hidden" name="expected_revision" value="{{ draft.revision }}">
+<input type="hidden" name="expected_revision" value="{{ expected_revision }}">
+<input type="hidden" name="expected_draft_id" value="{{ expected_draft_id }}">
 <h2>Publish this draft</h2>
 <p>Leave the effective time empty to put the version in force when it is published. To schedule it, enter a later date and time in the agency's time zone.</p>
 <p>
@@ -112,7 +114,8 @@
 </form>
 <form method="post" action="{% url 'equipment-checklist-draft-discard' asset_id %}" class="admin-form">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_ids.discard }}">
 <input type="hidden" name="checklist_id" value="{{ checklist_id }}">
-<input type="hidden" name="expected_revision" value="{{ draft.revision }}">
+<input type="hidden" name="expected_revision" value="{{ expected_revision }}">
+<input type="hidden" name="expected_draft_id" value="{{ expected_draft_id }}">
 <p>
 <button type="submit" class="button">Discard draft</button>
 </p>
