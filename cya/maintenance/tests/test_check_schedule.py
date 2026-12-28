@@ -245,6 +245,15 @@ class WindowTests(unittest.TestCase):
         # Three days of grace would pass the last instant that a datetime can hold.
         self.assertEqual(last.grace_until, datetime.max.replace(tzinfo=UTC))
 
+    def test_the_first_dates_of_the_calendar(self):
+        """A morning east of UTC has no instant on the first date, and a window starts no earlier."""
+        early = schedule(daily(date.min), at=time(0, 30))
+        begin = datetime.min.replace(tzinfo=UTC)
+        for zone, day in (("UTC", 1), ("Asia/Tokyo", 2), (NEW_YORK, 1)):
+            with self.subTest(zone=zone):
+                self.assertEqual(first_due_time(early, zone, begin).due_date, date(1, 1, day))
+        self.assertEqual(first_due_time(early, "UTC", begin).opens_at, begin)
+
     def test_the_last_evening_west_of_utc_has_no_instant(self):
         late = schedule(daily(date(9999, 12, 30)), at=time(20))
         end = datetime.max.replace(tzinfo=UTC)
@@ -362,6 +371,12 @@ class RefusalTests(unittest.TestCase):
             ("first_date", {"first_date": None, "repeat": "daily"}),
             ("first_date", {"first_date": datetime(2026, 1, 1), "repeat": "daily"}),
             ("repeat", {"first_date": first, "repeat": "hourly"}),
+            ("repeat", {"first_date": first, "repeat": None}),
+            ("repeat", {"first_date": first, "repeat": ["daily"]}),
+            ("repeat", {"first_date": first, "repeat": {"daily": 1}}),
+            ("weekdays", {"first_date": first, "repeat": "days_of_week", "weekdays": ([1],)}),
+            ("weekdays", {"first_date": first, "repeat": "days_of_week", "weekdays": None}),
+            ("every", {"first_date": first, "repeat": "days", "every": [3]}),
             ("weekdays", {"first_date": first, "repeat": "days_of_week"}),
             ("weekdays", {"first_date": first, "repeat": "days_of_week", "weekdays": (7,)}),
             ("weekdays", {"first_date": first, "repeat": "days_of_week", "weekdays": (True,)}),
@@ -377,11 +392,16 @@ class RefusalTests(unittest.TestCase):
             with self.subTest(fields=fields):
                 self.assertRefused(code, Repetition, **fields)
 
+    def test_malformed_schedules(self):
+        for repetition in (None, [], {"repeat": "daily"}, date(2026, 1, 1)):
+            with self.subTest(repetition=repetition):
+                self.assertRefused("repetition", CheckSchedule, repetition, time(7), HOUR, HOUR)
+
     def test_malformed_times(self):
         self.assertRefused("due_time", schedule, daily(), at="07:00")
         self.assertRefused("due_time", schedule, daily(), at=time(7, tzinfo=UTC))
         for code, field in (("window_seconds", "window"), ("grace_seconds", "grace")):
-            for seconds in (-1, 1.5, True, 2**31):
+            for seconds in (-1, 1.5, True, 2**31, "3600", [HOUR]):
                 with self.subTest(field=field, seconds=seconds):
                     self.assertRefused(code, schedule, daily(), **{field: seconds})
 

@@ -28,6 +28,7 @@ HOUR, DAY = 3600, 86_400
 MAX_SECONDS = 2_147_483_647
 # The Gregorian calendar repeats exactly after 400 years.
 CYCLE_MONTHS, CYCLE_DAYS = 4_800, 146_097
+FIRST_INSTANT = datetime.min.replace(tzinfo=UTC)
 LAST_INSTANT = datetime.max.replace(tzinfo=UTC)
 
 
@@ -54,7 +55,7 @@ class Repetition:
     def __post_init__(self):
         if type(self.first_date) is not date:
             raise ScheduleRefused("first_date", "A schedule needs a first date")
-        if self.repeat not in {"daily", "days_of_week", "days", "months"}:
+        if self.repeat not in ("daily", "days_of_week", "days", "months"):
             raise ScheduleRefused("repeat", "Unknown repetition")
         days = self.weekdays
         if not isinstance(days, tuple) or any(type(d) is not int or not 0 <= d <= 6 for d in days):
@@ -78,6 +79,8 @@ class CheckSchedule:
     grace_seconds: int
 
     def __post_init__(self):
+        if not isinstance(self.repetition, Repetition):
+            raise ScheduleRefused("repetition", "A schedule needs its dates")
         if not isinstance(self.due_time, time) or self.due_time.tzinfo is not None:
             raise ScheduleRefused("due_time", "The due time is a local time of day")
         for code in ("window_seconds", "grace_seconds"):
@@ -162,12 +165,18 @@ def _from(schedule: CheckSchedule, zone: ZoneInfo, start: datetime) -> Iterator[
     current = None
     for day, due_at in _instants(schedule, zone, start):
         if current is not None:
-            opens = due_at - window
+            opens = _earlier(due_at, window)
             until = min(_later(current[1], grace), opens - timedelta.resolution)
-            yield DueTime(*current, current[1] - window, until, opens)
+            yield DueTime(*current, _earlier(current[1], window), until, opens)
         current = (day, due_at)
     if current is not None:
-        yield DueTime(*current, current[1] - window, _later(current[1], grace), None)
+        opens = _earlier(current[1], window)
+        yield DueTime(*current, opens, _later(current[1], grace), None)
+
+
+def _earlier(instant: datetime, by: timedelta) -> datetime:
+    """``instant`` moved earlier, but not past the first instant that a datetime can hold."""
+    return instant - min(by, instant - FIRST_INSTANT)
 
 
 def _later(instant: datetime, by: timedelta) -> datetime:
@@ -187,7 +196,9 @@ def _instants(
         try:
             due_at = _instant(day, schedule.due_time, zone)
         except OverflowError:
-            return  # the last evening of the calendar, west of UTC, has no instant
+            # The first morning of the calendar, east of UTC, has no instant, and neither has its
+            # last evening, west of UTC.
+            continue
         # A skipped date's due time falls on the next date's first instant, which may be due too.
         if due_at >= start and due_at != previous:
             previous = due_at
