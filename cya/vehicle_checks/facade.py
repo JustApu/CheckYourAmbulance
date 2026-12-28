@@ -19,6 +19,21 @@ from cya.routing.modules import VEHICLE_CHECKS, module_is_subscribed
 # issue #720) lacks it; Inventory's lookups below then find nothing.
 INSTALLED = apps.is_installed("cya.deficiencies")
 
+
+def vehicle_check_subject(vehicle_id):
+    """Build the check subject for a vehicle from a trusted vehicle-checks route or job."""
+    from cya.vehicle_checks.subjects import CheckSubject
+
+    return CheckSubject.vehicle(vehicle_id)
+
+
+def equipment_check_subject(asset_id):
+    """Build the check subject for an asset from a trusted Equipment maintenance route or job."""
+    from cya.vehicle_checks.subjects import CheckSubject
+
+    return CheckSubject.asset(asset_id)
+
+
 # Re-exported for the shared stored-file code (issue #737), which reaches Ambulance checks only here.
 if INSTALLED:
     from cya.deficiencies.models import (
@@ -296,7 +311,11 @@ def vehicle_problems(organization_id, *, vehicle_id=None, problem_ids=None):
 
     if not module_is_subscribed(VEHICLE_CHECKS):
         return []
-    rows = DeficiencyProjection.objects.filter(organization_id=organization_id)
+    # The shared deficiency table may also contain asset problems. These Vehicle checks
+    # projections remain vehicle-only even when a caller supplies explicit problem IDs.
+    rows = DeficiencyProjection.objects.filter(
+        organization_id=organization_id, deficiency__vehicle_id__isnull=False
+    )
     if problem_ids is None:
         rows = rows.filter(deficiency__vehicle_id=vehicle_id, status__in=ACTIVE_STATUSES)
     else:
@@ -534,7 +553,10 @@ def problem_quantity_evidence(organization_id, problem_id, item_id, vehicle_id):
 
 
 def problem_evidence(organization_id):
-    """The organization's problem evidence rows, unevaluated."""
+    """The organization's vehicle-problem evidence rows, unevaluated."""
     from cya.deficiencies.models import DeficiencyEvidence
 
-    return DeficiencyEvidence.objects.filter(organization_id=organization_id)
+    return DeficiencyEvidence.objects.filter(
+        organization_id=organization_id,
+        deficiency__vehicle_id__isnull=False,
+    )

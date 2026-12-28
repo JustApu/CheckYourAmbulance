@@ -4,6 +4,11 @@ from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
 from cya.checklists.models import organization_fk
+from cya.vehicle_checks.subjects import (
+    AllSubjectsManager,
+    SessionProjectionVehicleOnlyManager,
+    VehicleOnlyManager,
+)
 
 STATES = ("OPEN", "INCOMPLETE", "CLOSED")
 EVENT_TYPES = (
@@ -52,6 +57,9 @@ class InspectionSession(Evidence):
     # The organization's resume limit when the session opened (SES-8). The resume deadline is
     # opened_at plus these hours; a later change of the limit never moves it.
     resume_limit_hours = models.PositiveSmallIntegerField()
+
+    objects = VehicleOnlyManager()
+    all_subjects = AllSubjectsManager()
 
     class Meta:
         db_table = "inspection_session"
@@ -177,6 +185,9 @@ class SessionProjection(models.Model):
     last_applied_event = models.ForeignKey(SessionEvent, on_delete=models.PROTECT, related_name="+")
     # The session's end instant (SPEC 6.3 SES-9), so the job finds what is due in one query.
     ends_at = models.DateTimeField()
+
+    objects = SessionProjectionVehicleOnlyManager()
+    all_subjects = AllSubjectsManager()
 
     class Meta:
         db_table = "session_projection"

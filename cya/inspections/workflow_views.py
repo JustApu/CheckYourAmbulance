@@ -369,9 +369,9 @@ def _paginated_page(request, queryset, *, filter_query, key="results"):
 def deficiencies(request, user):
     org, now = str(user.organization_id), timezone.now()
     severity_levels = _severity_levels(org, now)
-    queryset = DeficiencyProjection.objects.filter(organization_id=org).select_related(
-        "deficiency__vehicle", "severity_version", "assignee"
-    )
+    queryset = DeficiencyProjection.objects.filter(
+        organization_id=org, deficiency__vehicle_id__isnull=False
+    ).select_related("deficiency__vehicle", "severity_version", "assignee")
     queryset, filter_context = _deficiency_filters(
         request,
         org,
@@ -661,7 +661,11 @@ PHOTO_WARNING = (
 @page
 def deficiency(request, user, deficiency_id):
     found = (
-        Deficiency.objects.filter(organization_id=user.organization_id, pk=_identity(deficiency_id))
+        Deficiency.objects.filter(
+            organization_id=user.organization_id,
+            pk=_identity(deficiency_id),
+            vehicle_id__isnull=False,
+        )
         .select_related(
             "vehicle",
             "reporter",
@@ -806,9 +810,9 @@ def queue(request, user):
         return deny_section(request, user, roles, "VIEW_DEFICIENCY_QUEUE")
     org, now = str(user.organization_id), timezone.now()
     severity_levels = _severity_levels(org, now)
-    active = DeficiencyProjection.objects.filter(organization_id=org).select_related(
-        "deficiency__vehicle", "assignee", "severity_version"
-    )
+    active = DeficiencyProjection.objects.filter(
+        organization_id=org, deficiency__vehicle_id__isnull=False
+    ).select_related("deficiency__vehicle", "assignee", "severity_version")
     active, filter_context = _deficiency_filters(
         request,
         org,
@@ -1114,7 +1118,11 @@ def paper_entries(request, user, vehicle_id):
 
 def _verification_deficiency(user, deficiency_id):
     found = (
-        Deficiency.objects.filter(organization_id=user.organization_id, pk=_identity(deficiency_id))
+        Deficiency.objects.filter(
+            organization_id=user.organization_id,
+            pk=_identity(deficiency_id),
+            vehicle_id__isnull=False,
+        )
         .select_related("vehicle")
         .first()
     )

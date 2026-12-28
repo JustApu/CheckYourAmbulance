@@ -21,8 +21,9 @@ from cya.deficiencies import service
 from cya.deficiencies.commands import _authorizer, _operation_id
 from cya.deficiencies.models import MAX_AGE_DAYS, MAX_AGE_THRESHOLDS, DeficiencyAgeRule
 from cya.deficiencies.service import DeficiencyError
+from cya.routing.modules import CHECK_SETTINGS
 
-ACTION = "configure_schedules_thresholds_notifications"
+ACTION = "configure_problem_limits"
 COMMAND_TYPE = "DEFICIENCY_AGE_RULE_SET"
 MAX_LONG_RUNNING_EXTENSIONS = 1000
 
@@ -140,6 +141,7 @@ def set_age_rule(
             },
         )
 
+    build.cya_module = CHECK_SETTINGS
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,

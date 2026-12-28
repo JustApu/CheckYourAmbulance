@@ -165,7 +165,8 @@ def lock_deficiencies(organization_id, deficiency_ids):
 
     A deficiency of another organization looks the same as one that does not exist (404). A
     deficiency without its lock row or projection is a configuration failure, never created
-    lazily.
+    lazily. Current Vehicle checks callers reach this through vehicle-scoped parent lookups; the
+    default projection manager is retained here until a subject-aware command passes asset policy.
     """
     ids = sorted(set(deficiency_ids))
     locked = {
@@ -284,7 +285,7 @@ def insert_deficiency(
         deadline=deadline,
         **fields_of_command,
     )
-    DeficiencyProjection.objects.create(
+    DeficiencyProjection.all_subjects.create(
         organization_id=organization_id,
         deficiency=header,
         status=OPEN,
@@ -923,7 +924,8 @@ def suggest_related(organization_id, vehicle_id, item_id=None):
     """Possible matches for a new deficiency: read-only, the crew member decides (DEF-1).
 
     Active deficiencies of the vehicle, newest first, narrowed to those whose scope covers the
-    item when one is named. Nothing here links, attaches or selects anything.
+    item when one is named. The explicit vehicle id is the subject boundary. Nothing here links,
+    attaches or selects anything.
     """
     rows = DeficiencyProjection.objects.filter(
         organization_id=organization_id,
@@ -1090,7 +1092,7 @@ def insert_regrade(
         severity_version=severity,
         **stamp(receipt, current),
     )
-    DeficiencyProjection.objects.filter(
+    DeficiencyProjection.all_subjects.filter(
         organization_id=organization_id, deficiency_id=last.deficiency_id
     ).update(severity_version=severity, last_applied_event=event)
     return event
@@ -1133,7 +1135,7 @@ def insert_lifecycle(
         changes["assignee_id"] = assignee_id
     if event_type == "DEADLINE_SET":
         changes["deadline"] = deadline
-    DeficiencyProjection.objects.filter(
+    DeficiencyProjection.all_subjects.filter(
         organization_id=organization_id, deficiency_id=last.deficiency_id
     ).update(**changes)
     notices.notify_event(receipt, event)  # ASSIGNED only (issue 14)
@@ -1174,7 +1176,7 @@ def insert_dependency_event(
         follow_up_at=follow_up_at,
         **stamp(receipt, current),
     )
-    DeficiencyProjection.objects.filter(
+    DeficiencyProjection.all_subjects.filter(
         organization_id=organization_id, deficiency_id=last.deficiency_id
     ).update(last_applied_event=event, status=to_status)
     return event
@@ -1216,7 +1218,7 @@ def insert_extension_event(
         request_event_id=request_event_id,
         **stamp(receipt, current),
     )
-    DeficiencyProjection.objects.filter(
+    DeficiencyProjection.all_subjects.filter(
         organization_id=organization_id, deficiency_id=last.deficiency_id
     ).update(last_applied_event=event)
     notices.notify_event(receipt, event)  # extension requested or decided (issue 14)
