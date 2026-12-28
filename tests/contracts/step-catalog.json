@@ -2247,7 +2247,8 @@
       ],
       "actions": [
         "check_move_and_check_again",
-        "run_equipment_checks_in_each_agency",
+        "run_equipment_checks_where_module_is_on",
+        "open_asset_with_inventory_only",
         "change_status_of_inventory_asset",
         "try_equipment_actions_by_role",
         "repeat_operation_and_check_at_once",
@@ -2259,6 +2260,7 @@
         "check_keeps_its_place",
         "asset_and_vehicle_checklists_separate",
         "equipment_checks_need_no_other_module",
+        "inventory_only_shows_no_equipment_checks",
         "vehicle_figures_exclude_assets",
         "one_service_status_with_inventory",
         "starting_grants_for_equipment_checks",
