@@ -129,6 +129,9 @@ ROW_PARTS = MappingProxyType(
         # SPEC 18.0.0 EXW-4, §3.3 (issue #601): Inventory's own expiration warning intervals,
         # an Administrator setting like the Ambulance checks override, but of Inventory.
         "configure_inventory_expiry_warnings": "configure_schedules_thresholds_notifications",
+        # SPEC 22.0.0 EQC-17 (issue #831): these limits are part of the schedules, thresholds and
+        # notifications row, but belong to the shared check-settings mark.
+        "configure_problem_limits": "configure_schedules_thresholds_notifications",
     }
 )
 

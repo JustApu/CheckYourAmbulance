@@ -14,3 +14,14 @@ class MaintenanceConfig(AppConfig):
         from cya.maintenance.files import FILES
 
         register_files(FILES)
+        # Issue #831: route, action and command marks share the single Equipment-checks release
+        # gate. This branch can precede issue #832, so absence of that gate leaves the mark closed.
+        try:
+            from cya.maintenance.check_gate import equipment_checks_open
+        except ModuleNotFoundError as error:
+            if error.name != "cya.maintenance.check_gate":
+                raise
+        else:
+            from cya.routing.modules import set_check_settings_gate
+
+            set_check_settings_gate(equipment_checks_open)
