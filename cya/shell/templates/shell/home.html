@@ -29,7 +29,7 @@
     <li><a href="{{ row.url }}">{{ row.rule }}</a> <span class="muted">{{ row.subject }} · {{ row.state }}{% if row.due_on %} · due <time>{{ row.due_on }}</time>{% endif %}</span></li>
   {% endfor %}
   {% for row in attention.contract_rows %}
-    <li><a href="{{ row.url }}">{{ row.name }}</a> <span class="muted">{{ row.provider }} · contract {{ row.state }}{% if row.until %} through <time>{{ row.until }}</time>{% endif %}</span></li>
+    <li><a href="{{ row.url }}">{{ row.name }}</a> <span class="muted">{{ row.provider }} · {{ row.state }}{% if row.until %} · last day <time>{{ row.until }}</time>{% endif %}</span></li>
   {% endfor %}
   </ul>
   {% if attention.total > attention.rows|length %}<p class="muted">The first {{ attention.rows|length }} of {{ attention.total }} {{ attention.title|lower }} rules are shown. <a href="{% url attention.url_name %}">See all {{ attention.title }} rules</a></p>{% endif %}

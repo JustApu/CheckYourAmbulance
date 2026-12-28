@@ -1,12 +1,13 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 <p><a href="{{ contracts_url }}">Contracts</a></p>
-{% if historical %}<p>This is what had been recorded by {{ at }}. Details remain subject to today's access rules.</p><p><a href="{{ current_url }}">Current contract</a></p>{% endif %}
+{% if historical %}<p>This is what had been recorded by {{ at|station_time:"seconds" }}. Details remain subject to today's access rules.</p><p><a href="{{ current_url }}">Current contract</a></p>{% endif %}
 {% include "maintenance/_messages.html" %}
 <h2>{{ kind_label }}</h2>
 <p><strong>Provider</strong> {{ contract.vendor_name }}</p>
 {% if contract.number %}<p><strong>Number</strong> {{ contract.number }}</p>{% endif %}
-<p><strong>State</strong> {{ state_label }}{% if contract.state.until %} through {{ contract.state.until }}{% endif %}{% if contract.state.interval %} (within {{ contract.state.interval }} days){% endif %}</p>
+<p><strong>State</strong> {{ state_label }}{% if contract.state.until %}, last day {{ contract.state.until }}{% endif %}{% if contract.state.interval %} (within {{ contract.state.interval }} days){% endif %}</p>
 {% if contract.withheld %}<p class="banner" role="status">This contract also covers others. Some details are not shown.</p>{% endif %}
 {% if can_edit_basics %}<details{% if failed_action == "basics" %} open{% endif %}><summary class="inventory-disclosure-summary">Change shared contract details</summary>
 <form method="post" class="admin-form" action="{{ change_url }}">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ change_operation_id }}"><input type="hidden" name="do" value="basics"><input type="hidden" name="expected_revision" value="{{ form_revision }}">
@@ -67,7 +68,7 @@
   <h2 id="contract-files-heading">Files</h2>
   {% if file_error %}<div class="banner banner-error" role="alert" id="file-form-error"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>{{ file_error }}</p></div></div>{% endif %}
   {% if contract_files %}<ul class="home-list" aria-labelledby="contract-files-heading">
-    {% for file in contract_files %}<li>{% if file.may_open %}<a href="{{ file.url }}?download=1">{{ file.kind }}{% if file.invoice %} (invoice){% endif %}</a>{% elif file.invoice %}Invoice{% else %}{{ file.kind }}{% endif %} · about {{ file.about }} · added {{ file.added_at }} by {{ file.added_by }}{% if file.removed_at %} · removed {{ file.removed_at }}{% if file.removed_by %} by {{ file.removed_by }}{% endif %}{% if file.reason %}: {{ file.reason }}{% endif %}{% if file.purged_at %} · purged {{ file.purged_at }}{% elif file.may_purge %}
+    {% for file in contract_files %}<li>{% if file.may_open %}<a href="{{ file.url }}?download=1">{{ file.kind }}{% if file.invoice %} (invoice){% endif %}</a>{% elif file.invoice %}Invoice{% else %}{{ file.kind }}{% endif %} · about {{ file.about }} · added {{ file.added_at|station_time }} by {{ file.added_by }}{% if file.removed_at %} · removed {{ file.removed_at|station_time }}{% if file.removed_by %} by {{ file.removed_by }}{% endif %}{% if file.reason %}: {{ file.reason }}{% endif %}{% if file.purged_at %} · purged {{ file.purged_at|station_time }}{% elif file.may_purge %}
       <form method="post" action="{{ file.url }}change/">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ file.operation_ids.purge }}"><input type="hidden" name="do" value="purge"><p><label for="purge-{{ file.id }}">Reason to purge this removed file</label><br><input id="purge-{{ file.id }}" name="reason" maxlength="500" required></p><button class="button" type="submit">Purge file</button></form>{% endif %}{% endif %}
       {% if file.may_mark %}<form method="post" action="{{ file.url }}change/">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ file.operation_ids.mark }}"><input type="hidden" name="do" value="{% if file.invoice %}not-invoice{% else %}invoice{% endif %}"><button type="submit" class="button">{% if file.invoice %}Mark not an invoice{% else %}Mark as an invoice{% endif %}</button></form>{% endif %}
       {% if file.may_remove %}<details><summary class="inventory-disclosure-summary">Remove file</summary><form method="post" class="admin-form" action="{{ file.url }}change/">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ file.operation_ids.remove }}"><input type="hidden" name="do" value="remove"><p><label for="remove-{{ file.id }}">Reason for removal</label><br><input id="remove-{{ file.id }}" name="reason" maxlength="500" required></p><button type="submit" class="button">Remove file</button></form></details>{% endif %}

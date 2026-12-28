@@ -30,6 +30,7 @@ from cya.routing.modules import (
     VEHICLE_MAINTENANCE,
     test_agency_modules,
 )
+from cya.shell.templatetags.station_time import station_time
 from cya.testing.role_http import RoleHttpHarness
 
 
@@ -177,6 +178,18 @@ class FileTests(ContractFileCase):
         )
         self.assertEqual(marked, ["contract-end"])
         self.assertFalse(MaintenanceContract.objects.exists())
+
+    def test_times_are_the_agencys_and_the_last_day_is_named(self):
+        contract_id = self.create()
+        self.attach_to(contract_id, "vehicle")
+        client = RoleHttpHarness(organization=self.org).sign_in("both")[0]
+        url = f"/vehicle-maintenance/contracts/{contract_id}/"
+        (file,) = files.contract_files(self.both, VEHICLE_SCOPE, contract_id)
+        self.assertContains(client.get(url), f"added {station_time(file.added_at)} by")
+        self.assertContains(client.get(url), "Active, last day Dec. 31, 2026")
+        (entry, *_) = contracts.contract_history(self.both, VEHICLE_SCOPE, contract_id)
+        self.assertContains(client.get(f"{url}history/"), station_time(entry.at))
+        self.assertContains(client.get("/vehicle-maintenance/contracts/"), "last day Dec. 31, 2026")
 
     def test_an_ended_contract_renders_and_saves_cost_only(self):
         contract_id = self.create()

@@ -1,11 +1,12 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block content %}
 <p><a href="{{ contracts_url }}">Contracts</a> · <a href="{{ contract_url }}">Current contract</a></p>
 <p>Earlier versions show what had been recorded by each time, with today's access rules applied. Hidden entries are not listed.</p>
 {% if history %}
 <ol aria-label="Visible contract history">
 {% for entry in history %}
-  <li><a href="{{ entry.url }}">{{ entry.name }}</a> · {{ entry.what }} · {{ entry.at }} · {{ entry.actor }}{% if entry.detail %}<p>{{ entry.detail }}</p>{% endif %}</li>
+  <li><a href="{{ entry.url }}">{{ entry.name }}</a> · {{ entry.what }} · {{ entry.at|station_time }} · {{ entry.actor }}{% if entry.detail %}<p>{{ entry.detail }}</p>{% endif %}</li>
 {% endfor %}
 </ol>
 {% else %}<p>No history is visible.</p>{% endif %}

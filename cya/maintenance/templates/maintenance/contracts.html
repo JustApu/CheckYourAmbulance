@@ -18,7 +18,7 @@
   <li>
     <a href="{{ row.url }}"><strong>{{ row.name }}</strong></a>
     <span class="pill">{{ row.state }}</span>
-    <br>{{ row.kind }}{% if row.vendor %} · {{ row.vendor }}{% endif %}{% if row.number %} · {{ row.number }}{% endif %}
+    <br>{{ row.kind }}{% if row.vendor %} · {{ row.vendor }}{% endif %}{% if row.number %} · {{ row.number }}{% endif %}{% if row.until %} · last day {{ row.until }}{% endif %}
     {% if row.subjects %}<br>{{ subject_label }}{% if row.subjects|length != 1 %}s{% endif %}: {% for subject in row.subjects %}{% if not forloop.first %}, {% endif %}{{ subject.name }}{% endfor %}{% endif %}
     {% if row.withheld %}<p>Also covers others. Some details are not shown.</p>{% endif %}
   </li>
