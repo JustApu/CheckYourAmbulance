@@ -259,9 +259,10 @@ then refuses later item inserts. The version-item keys pin its version and item 
 organization, checklist and asset. The open pointer and draft are mutable; checklist, end, item
 identity and publication rows are append-only; versions and their contents are versioned tables.
 
-The equipment module's initial migration owns these tables and their internal composite foreign
-keys, including the item-kind identity pin. `cya_module_links` adds only the three composite
-foreign keys from checklist, open pointer and draft to `property_asset`. Published versions can be
+The equipment module's initial migration creates these tables. Its `0002_database_rules` migration
+installs the internal composite foreign keys, including the item-kind identity pin, and the
+immutable-history triggers. `cya_module_links` adds only the three composite foreign keys from
+checklist, open pointer and draft to `property_asset`. Published versions can be
 scheduled only after publication and a new revision cannot be scheduled at or before the latest
 revision's effective instant.
 

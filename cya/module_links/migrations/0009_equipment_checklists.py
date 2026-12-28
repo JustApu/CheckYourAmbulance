@@ -34,7 +34,7 @@ def refuse_reverse_with_rows(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("cya_equipment_maintenance", "0001_initial"),
+        ("cya_equipment_maintenance", "0002_database_rules"),
         ("cya_inventory", "0016_service_vendors"),
         ("cya_module_links", "0008_maintenance_contracts"),
     ]

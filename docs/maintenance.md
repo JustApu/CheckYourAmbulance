@@ -273,9 +273,9 @@ is sufficient for browser tests before the later list and attention entry points
 
 `cya.equipment_maintenance.models` owns the checklist, open pointer, end record, stable item
 identity, mutable draft and immutable versions. A publication row seals each version after its item
-rows exist. The equipment migration creates these tables and their immutable-history guards.
-The Equipment migration pins checklists, drafts, versions and item identities to one another with
-composite foreign keys. `cya.module_links` adds the three composite keys to `property_asset`.
+rows exist. The initial migration creates these tables. The follow-on `0002_database_rules`
+migration installs their immutable-history guards, internal composite keys and data-preserving
+reverse guard. `cya.module_links` adds the three composite keys to `property_asset`.
 Checklist commands lock the shared asset first, then the draft or open pointer, and audit invalid,
 denied and successful operations.
 

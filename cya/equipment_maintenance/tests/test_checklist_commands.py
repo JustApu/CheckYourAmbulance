@@ -1134,7 +1134,7 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         apps = importlib.import_module("django.apps").apps
 
         equipment_guard = importlib.import_module(
-            "cya.equipment_maintenance.migrations.0001_initial"
+            "cya.equipment_maintenance.migrations.0002_database_rules"
         ).refuse_reverse_with_rows
         module_links_guard = importlib.import_module(
             "cya.module_links.migrations.0009_equipment_checklists"
