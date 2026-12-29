@@ -22,6 +22,7 @@ from cya.equipment_maintenance.change_pages import (
     Confirmation,
     confirm_page,
     item_names,
+    items_listed,
 )
 from cya.equipment_maintenance.models import (
     EquipmentChecklist,
@@ -400,19 +401,18 @@ def _version_words(request, asset_id, draft):
         )
         added = [item["name"] for item in draft.items if not item.get("item_id")]
         removed = [name for item_id, name in old.items() if item_id not in change.items]
-        summary = [f"It has {len(draft.items)} item{'' if len(draft.items) == 1 else 's'}."]
+        items = []
         if added:
-            summary.append(
-                f"New: {', '.join(added)}. A new item is owed from the first window that opens "
-                "after the version applies."
-            )
+            note = "A new item is owed from the first window that opens after the version applies."
+            items.append(items_listed(added, label="New", kind="new", note=note))
         if removed:
-            summary.append(f"Removed: {', '.join(removed)}.")
+            items.append(items_listed(removed, label="Removed", kind="removed"))
         return _words(
             request,
             asset_id,
             heading="Publish the next version",
-            summary=tuple(summary),
+            summary=(f"It has {len(draft.items)} item{'' if len(draft.items) == 1 else 's'}.",),
+            items=tuple(items),
             button="Publish version",
         )
 

@@ -5,12 +5,14 @@
 {% if error %}<div class="banner banner-error" role="alert" id="form-error"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><p>{{ error }}</p></div></div>{% endif %}
 <section aria-labelledby="change-heading">
 <h2 id="change-heading">{{ confirmation.heading }}</h2>
-<p>Nothing has been changed yet.</p>
-{% for line in confirmation.summary %}<p>{{ line }}</p>
+{% if not error %}<p>Nothing has been changed yet.</p>
+{% endif %}{% for line in confirmation.summary %}<p>{{ line }}</p>
+{% endfor %}{% for items in confirmation.items %}<p>{{ items.label }}: {{ items.count }} item{{ items.count|pluralize }}.{% if items.note %} {{ items.note }}{% endif %}</p>
+{% if not items.inline %}<details><summary>Show the {{ items.count }} {{ items.kind }} items</summary>{% endif %}<ul>{% for name in items.names %}<li>{{ name }}</li>{% endfor %}</ul>{% if not items.inline %}</details>{% endif %}
 {% endfor %}<p>{% if later %}It applies from {{ later|station_time }}.{% else %}It applies at once.{% endif %}</p>
 </section>
 <section aria-labelledby="effect-heading">
-<h2 id="effect-heading">What it does to checks that are open now</h2>
+<h2 id="effect-heading">What it does to checks that are open {% if later %}then{% else %}now{% endif %}</h2>
 {% if outcomes %}{% if later %}<p>This is what happens on {{ later|station_time }} if nothing else is checked before then.</p>
 {% endif %}<ul>{% for outcome in outcomes %}<li>Due {{ outcome.due_at|station_time }}: {% include "equipment_maintenance/_items_named.html" with items=outcome.items %} {% if outcome.kind == "MISSED" %}become{{ outcome.items.count|pluralize:"s," }} Missed.{% elif outcome.kind == "DROPPED" %}{{ outcome.items.count|pluralize:"is,are" }} no longer owed.{% elif outcome.kind == "NEW" %}{{ outcome.items.count|pluralize:"is,are" }} owed {% if later %}from then on{% else %}at once{% endif %}.{% elif outcome.until %}{{ outcome.items.count|pluralize:"stays,stay" }} owed until {{ outcome.until|station_time }}.{% else %}{{ outcome.items.count|pluralize:"stays,stay" }} owed.{% endif %}{% if not outcome.items.inline %}<details><summary>Show the {{ outcome.items.count }} items</summary><ul>{% for name in outcome.items.names %}<li>{{ name }}</li>{% endfor %}</ul></details>{% endif %}</li>
 {% endfor %}</ul>
