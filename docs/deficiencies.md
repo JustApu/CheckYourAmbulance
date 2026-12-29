@@ -306,6 +306,35 @@ wiring is implemented.
   is merged and no other deficiency changes (DEF-2).
 - Result: `deficiency_id`, `creation_event_id`, `related_link_event_ids`, `server_recorded_at`.
 
+## Problems about an asset (issue #836)
+
+SPEC 22.0.0 EQC-11 reports and follows up a problem about an equipment asset with the same records and
+steps as a vehicle's. What differs:
+
+- **Which problem.** Every command, reader and photo view takes `about_asset`, given by the route or
+  the job. Without it only vehicles' problems exist, and with it only assets', so each module's pages
+  answer 404 for the other's. No posted value sets it.
+- **What it is about.** `report_asset_problem` takes an asset and either one item of its checklist or
+  any number of affected items. An asset without a checklist may have a problem; a retired or
+  written-off asset takes no new one.
+- **Who may.** `cya/maintenance/check_policy.py` decides (MAZ-6), by Equipment maintenance's groups and
+  never by a category's mark. *View* or *check equipment* reads. *Check equipment* reports, adds notes
+  and photos, links and records a repair, and an assignee needs it. *Manage checks* does what a
+  Supervisor does for a vehicle. An Administrator closes without verification, reopens and purges.
+- **Verification.** A repair moves the problem to Pending Verification with the items in force then.
+  If none is left, someone who manages checks closes it as an empty scope. The check that verifies an
+  item, and the events only a check causes, are issue #837's.
+- **Links.** A problem links to another asset's, or to a vehicle's by someone who may link both. It
+  shows on both pages to those who may see both.
+- **Notices.** Their own events, [`equipment_problem.*`](notifications.md#which-events-notify-and-whom).
+
+The pages are under `/equipment-maintenance/problems/` (`cya/equipment_maintenance/problem_pages.py`):
+the list with the filters of the vehicles' list, the report form, and one page per problem on which
+each step is a form with its own operation id and the event it was read at. A refused form keeps what
+was typed and its ids. The photo panel uses the photo API through the module's own routes
+(`problems/<id>/photos…`). Nothing of this exists while equipment checks are closed (SPEC §2.1d): the
+pages answer 404 and their links are not shown.
+
 ## Links and suggestions
 
 `POST /api/v1/deficiencies/{id}/links` and `.../link-removals` with `operation_id` and

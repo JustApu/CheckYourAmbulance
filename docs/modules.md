@@ -126,9 +126,13 @@ The shared check subject descriptor lives in `cya.vehicle_checks.subjects`. Othe
 only through `cya.vehicle_checks.facade.vehicle_check_subject` or
 `cya.vehicle_checks.facade.equipment_check_subject`, from a trusted route or job. It carries a
 canonical subject identity; it does not authorize access or replace organization-scoped lookup.
-The first subject-aware policy hook will be added with its first real asset command in issue #836.
-That command will use the subject identity only after resolving the asset within its organization
-and applying the shared policy.
+Commands on an asset's problem (issue #836) ask Equipment maintenance through the `ASSET_PROBLEMS`
+registry mapping: who may do what, the asset's row and its lock, the checklist items in force, who is
+told and the page's address. `cya/deficiencies/subjects.py` is the only caller in Vehicle checks; core
+reads the same mapping for the links of maintenance work. The pages of Equipment maintenance reach the
+shared problem code only through `cya.vehicle_checks.facade`, which also renders the parts both kinds
+of page share (`asset_problem_parts`), as a template never includes another module's. Whether a command is about an asset comes
+from the route or job, never from a posted value.
 The default managers of shared subject-owning check records and their projections are vehicle-only.
 A shared command that must read either subject uses the explicit `all_subjects` manager, then
 applies the trusted descriptor and organization-scoped authorization. Home, inspection history and

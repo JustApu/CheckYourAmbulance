@@ -292,12 +292,16 @@ def notify(
     participant_ids=(),
     person_id=None,
     crew_vehicle_id=None,
+    allowed=None,
 ):
     """Enqueue event_type for its effective recipients inside the causing command's transaction.
 
     The person arguments say who those kinds mean for this event; a kind left unset names nobody.
     VEHICLE_CREW is the current crew of crew_vehicle_id when the event is recorded (SPEC 15.4
     ASG-7), read after the causing command wrote its own changes.
+    ``allowed`` is for an event whose audience a module decides by its own groups (NOT-9): it maps
+    SUPERVISORS and ADMINISTRATORS to the people they are here, in place of the roles, and SEES to
+    everyone who may be told. A named person who is not in SEES is skipped.
     Returns the outbox rows written (none when every recipient is off, inactive or the actor).
     """
     event = known_event(event_type)
@@ -318,6 +322,9 @@ def notify(
         ).values_list("pk", flat=True)
     }
     roles = sorted(ROLE_KINDS[k] for k in kinds if k in ROLE_KINDS)
+    if allowed is not None:
+        roles = []
+        active = (active & allowed["SEES"]).union(*(allowed[k] for k in kinds if k in ROLE_KINDS))
     if not active and not roles:
         return []
     return enqueue(

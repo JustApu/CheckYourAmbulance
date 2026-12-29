@@ -6,7 +6,13 @@ registers nothing.
 """
 
 # A file's content is never served while viewing as someone else (PHO-6).
-FILE = frozenset({"equipment-maintenance-file", "equipment-maintenance-contract-file"})
+FILE = frozenset(
+    {
+        "equipment-maintenance-contract-file",
+        "equipment-maintenance-file",
+        "equipment-maintenance-problem-photo-image",
+    }
+)
 # Forms with no page of their own.
 POSTED = frozenset(
     {
@@ -21,6 +27,8 @@ POSTED = frozenset(
         "equipment-maintenance-contract-file-add",
         "equipment-maintenance-contract-file-change",
         "equipment-maintenance-file-change",
+        "equipment-maintenance-problem-photo-purges",
+        "equipment-maintenance-problem-photo-removals",
         "equipment-maintenance-work-files",
     }
 )
@@ -39,6 +47,10 @@ PAGES = frozenset(
         "equipment-maintenance-contract",
         "equipment-maintenance-contracts",
         "equipment-maintenance-draft",
+        "equipment-maintenance-problem",
+        "equipment-maintenance-problem-new",
+        "equipment-maintenance-problem-photos",
+        "equipment-maintenance-problems",
         "equipment-maintenance-report-export",
         "equipment-maintenance-reports",
         "equipment-maintenance-rule",
@@ -62,7 +74,18 @@ _READ_ONLY_PAGES = PAGES - {"equipment-maintenance-report-export"}
 VIEW_AS_READABLE = _READ_ONLY_PAGES
 READABLE_WHILE_OFFBOARDING = _READ_ONLY_PAGES | FILE
 NOTIFICATION_EVENTS = frozenset(
-    {"maintenance.equipment_rule_due", "maintenance.equipment_contract_expiry"}
+    {
+        "maintenance.equipment_rule_due",
+        "maintenance.equipment_contract_expiry",
+        # The problem events of NOT-3 for a problem about an asset (NOT-9, issue #836).
+        "equipment_problem.reported",
+        "equipment_problem.assigned",
+        "equipment_problem.extension_requested",
+        "equipment_problem.extension_decided",
+        "equipment_problem.deadline_overdue",
+        "equipment_problem.administrator_closed",
+        "equipment_problem.reopened_by_administrator",
+    }
 )
 NOTIFICATION_VISIBILITY = {
     "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible"
@@ -108,6 +131,16 @@ TEST_TRUNCATE_TABLES = (
     "equipment_checklist_item",
     "equipment_checklist",
 )
+# What the shared problem commands ask about an asset (cya.deficiencies.subjects, issue #836).
+ASSET_PROBLEMS = {
+    "access": "cya.equipment_maintenance.problem_subject.access",
+    "lock": "cya.equipment_maintenance.problem_subject.lock",
+    "items": "cya.equipment_maintenance.problem_subject.items",
+    "people": "cya.equipment_maintenance.problem_subject.people",
+    "link": "cya.equipment_maintenance.problem_subject.link",
+    # For the pages of maintenance work, which are core's (MWK-7).
+    "shown": "cya.equipment_maintenance.problem_subject.shown",
+}
 HOME_PANELS = {"equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention"}
 ACTIONS = frozenset({"configure_equipment_maintenance_expiry_warnings"})
 APPS = frozenset({"cya.equipment_maintenance"})

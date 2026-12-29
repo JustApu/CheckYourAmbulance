@@ -31,7 +31,7 @@ vehicles, Equipment maintenance with its assets.
   for, so a record of the other module is refused as an unknown id, also for someone with every
   permission in both. The scope is part of the request, so an operation id used in one module is not
   answered in the other.
-- An asset's rule counts time only, and its work has no readings and no problems (MRL-2).
+- An asset's rule counts time only, and its work has no readings (MRL-2).
 - Locks are taken in one order: the agency, then the vehicle or asset (several in the order of their
   ids), then the draft, work or rule. Assets come through the `ASSET_RECORDS` hook `subjects`,
   which needs no permission of Inventory and works without it.
@@ -92,7 +92,7 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
 | `MAINTENANCE_WORK_DRAFT_SAVE`, `MAINTENANCE_WORK_DRAFT_CANCEL` | Keep work that is not posted yet; it changes nothing |
 | `MAINTENANCE_WORK_POST` | Post the work, its readings and the rules it completes: all of it, or nothing |
 | `MAINTENANCE_WORK_CORRECT`, `MAINTENANCE_WORK_VOID` | A new version with a reason; the earlier ones stay |
-| `MAINTENANCE_WORK_PROBLEM_LINK`, `MAINTENANCE_WORK_PROBLEM_UNLINK` | Link the work to a problem of the same vehicle, or remove the link |
+| `MAINTENANCE_WORK_PROBLEM_LINK`, `MAINTENANCE_WORK_PROBLEM_UNLINK` | Link the work to a problem of the same vehicle or asset (an asset's work also to a vehicle's problem), or remove the link |
 
 - Each needs the **record work** group, checked again under lock, holds the row of the vehicle or asset, and
   is idempotent by operation id. There is no `--dry-run`.
@@ -101,8 +101,8 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
   replaces it in the same step.
 - Work that names a rule with a distance or engine hours, and has no such reading, is posted only
   after a warning. That part is Unknown until a correction adds the reading (MWK-5).
-- Problems exist only with Ambulance checks. Without that module nothing can be linked, and earlier
-  links are not shown. A link changes neither the problem nor the work (MWK-7).
+- A vehicle's problems exist only with Ambulance checks, and an asset's only while equipment checks
+  are open. Without them nothing can be linked, and earlier links are not shown. A link changes neither the problem nor the work (MWK-7).
 
 ## Costs and vendors
 
@@ -317,7 +317,7 @@ of one module never leads to a record of the other.
 |---|---|
 | What is due, with filters by state, vehicle or asset, rule and, for assets, place; the vehicles or assets; the rules of one; one rule with its history | view |
 | Work: open drafts and posted work; one work record; a vehicle's readings and one reading (Vehicle maintenance only) | view |
-| Record, draft, correct or void work; add a file; for a vehicle, link a problem and add, correct or replace a reading | record work |
+| Record, draft, correct or void work; add a file; link a problem; for a vehicle, add, correct or replace a reading | record work |
 | Invalidate another person's reading | view, and the Administrator role |
 | Add, change, end or restart a rule | manage rules |
 | Templates and warnings; apply a template | manage rules |

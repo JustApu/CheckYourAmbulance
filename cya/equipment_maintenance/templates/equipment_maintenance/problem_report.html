@@ -1,0 +1,49 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block head %}<style>{{ parts.styles }}</style>{% endblock %}
+{% block content %}
+<p><a href="{% url 'equipment-maintenance-problems' %}">All equipment problems</a></p>
+{% if error %}<div class="banner banner-error" role="alert" id="form-error" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was reported.</p><p>{{ error }}</p></div></div>{% endif %}
+{% if not asset %}
+{% if assets %}
+<form method="get" class="admin-form">
+<p><label for="problem-asset">Which asset has the problem?</label><br><select id="problem-asset" name="asset" required><option value="">Choose an asset</option>{% for row in assets %}<option value="{{ row.pk }}">{{ row.display_name }}</option>{% endfor %}</select></p>
+<p><button type="submit" class="button primary">Continue</button></p>
+</form>
+{% else %}<p>There is no equipment asset in use to report a problem for.</p>{% endif %}
+{% elif not asset.active %}
+<p><strong>{{ asset.display_name }}</strong></p>
+<p>This asset is retired or written off, so no problem can be reported for it.</p>
+{% else %}
+<p><strong>{{ asset.display_name }}</strong> · <a href="{% url 'equipment-maintenance-problem-new' %}">Choose another asset</a></p>
+<p>A report does not record a check or a repair, and does not change the asset's status.</p>
+{% if open_problems %}
+<section class="panel" aria-labelledby="open-problems-title"><h2 id="open-problems-title">Open problems of this asset</h2>
+<p>If yours is one of these, open it and add a note instead.</p>
+<ul>{% for row in open_problems %}<li><a href="{{ row.url }}">{{ row.summary }}</a> · {{ row.status }} · {{ row.reported_at|station_time }}</li>{% endfor %}</ul></section>
+{% endif %}
+<form method="post" class="admin-form">
+{% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_id }}"><input type="hidden" name="asset" value="{{ asset.pk }}">
+<fieldset><legend>What is the problem about?</legend>
+<p><label class="check"><input type="radio" name="about" value="asset" required{% if form.about == "asset" or not form.about and not items %} checked{% endif %}> The whole asset</label></p>
+{% if items %}<p><label class="check"><input type="radio" name="about" value="item" required{% if form.about == "item" %} checked{% endif %}> One item of its checklist</label></p>
+<p><label for="problem-item">Item</label><br><select id="problem-item" name="item_id" aria-describedby="problem-item-hint"><option value="">Choose an item</option>{% for id, name in items %}<option value="{{ id }}"{% if form.item_id == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></p>
+<p id="problem-item-hint" class="hint">Only for a problem about one item.</p>{% endif %}
+</fieldset>
+{% if items %}
+<fieldset><legend>For the whole asset: which items does it affect? (optional)</legend>
+<p class="hint">After the repair, each of these needs a check that passes.</p>
+{% for id, name in items %}<p><label class="check"><input type="checkbox" name="item_ids" value="{{ id }}"{% if id in chosen_items %} checked{% endif %}> {{ name }}</label></p>{% endfor %}</fieldset>
+{% endif %}
+<p><label for="problem-category">Category</label><br><select id="problem-category" name="category_id" required><option value="">Choose a category</option>{% for category in options.categories %}<option value="{{ category.id }}"{% if form.category_id == category.id %} selected{% endif %}>{{ category.label }}</option>{% endfor %}</select></p>
+<fieldset><legend>Severity — choose using these criteria</legend>
+{% for level in options.severities %}<p><label class="severity-choice"><input type="radio" name="severity" value="{{ level.code }}" required{% if form.severity == level.code %} checked{% endif %}> <strong>{{ level.label }}</strong>: {{ level.description }}</label></p>{% empty %}<p>No severity levels are available. Tell an administrator.</p>{% endfor %}</fieldset>
+<p><label for="problem-summary">Summary</label><br><input id="problem-summary" name="summary" maxlength="200" required value="{{ form.summary }}"></p>
+<p><label for="problem-description">Description</label><br><textarea id="problem-description" name="description" rows="4" maxlength="4000" required>{{ form.description }}</textarea></p>
+<p><button type="submit" class="button primary">Report the problem</button></p>
+</form>
+{% endif %}
+{% endblock %}
+{% block scripts %}{{ block.super }}<script>
+{% include "equipment_maintenance/focus.js" %}
+</script>{% endblock %}

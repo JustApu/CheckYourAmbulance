@@ -259,6 +259,93 @@
       "fixed_daily": true,
       "digest_fields": ["asset_name", "contract_name", "state"]
     },
+    "equipment_problem.reported": {
+      "label": "Equipment problem reported",
+      "available": [
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ],
+      "default": [
+        "SUPERVISORS"
+      ]
+    },
+    "equipment_problem.assigned": {
+      "label": "Equipment problem assigned",
+      "available": [
+        "ASSIGNEE",
+        "REPORTER",
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ],
+      "default": [
+        "ASSIGNEE"
+      ]
+    },
+    "equipment_problem.extension_requested": {
+      "label": "Equipment problem: extension requested",
+      "available": [
+        "ASSIGNEE",
+        "REPORTER",
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ],
+      "default": [
+        "SUPERVISORS"
+      ]
+    },
+    "equipment_problem.extension_decided": {
+      "label": "Equipment problem: extension decided",
+      "available": [
+        "REQUESTER",
+        "ASSIGNEE",
+        "REPORTER",
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ],
+      "default": [
+        "REQUESTER",
+        "ASSIGNEE"
+      ]
+    },
+    "equipment_problem.deadline_overdue": {
+      "label": "Equipment problem overdue",
+      "available": [
+        "ASSIGNEE",
+        "REPORTER",
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ],
+      "default": [
+        "ASSIGNEE",
+        "SUPERVISORS"
+      ]
+    },
+    "equipment_problem.administrator_closed": {
+      "label": "Equipment problem closed by an administrator",
+      "available": [
+        "ASSIGNEE",
+        "REPORTER",
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ],
+      "default": [
+        "ASSIGNEE",
+        "REPORTER"
+      ]
+    },
+    "equipment_problem.reopened_by_administrator": {
+      "label": "Equipment problem reopened by an administrator",
+      "available": [
+        "ASSIGNEE",
+        "REPORTER",
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ],
+      "default": [
+        "ASSIGNEE",
+        "REPORTER"
+      ]
+    },
     "vehicle_assignment.changed": {
       "available": [
         "PERSON",

@@ -1,5 +1,6 @@
 """The setup page of an asset's check schedule (SPEC §11.12 EQC-8, EQC-16, issue #834)."""
 
+import re
 from datetime import time, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -361,7 +362,9 @@ class SchedulePageTests(ScheduleCase):
         self.assertEqual(self.request(asset_pages.asset_detail, self.crew).status_code, 403)
         shown = self.page(self.crew)
         self.assertContains(shown, "Cardiac monitor 3")
-        self.assertNotContains(shown, 'href="/equipment-maintenance/')
+        # Problems are the one part of the module this person may open (issue #836).
+        links = re.findall(r'href="(/equipment-maintenance/[^"]*)"', shown.content.decode())
+        self.assertEqual(set(links), {"/equipment-maintenance/problems/"})
         with open_equipment_checks(False), self.assertRaises(Http404):
             self.page(self.crew)
 

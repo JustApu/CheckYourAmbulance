@@ -14,7 +14,8 @@
     if (encoded === "" || encoded === "." || encoded === "..") { throw new Error("INVALID_LINK"); }
     return encoded;
   }
-  const base = DEFICIENCY_PATH + segment(config.deficiency_id) + "/photos";
+  // An asset's problem has its photos under its own page (issue #836).
+  const base = config.photos_url || DEFICIENCY_PATH + segment(config.deficiency_id) + "/photos";
   const $ = (id) => document.getElementById(id);
   const status = $("photos-status");
   const error = $("photos-error");

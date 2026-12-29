@@ -134,6 +134,10 @@ MIGRATION_TEST_INPUTS = frozenset(
         "cya/tests/test_scoped_install.py",
         # Inventory's tagged migration round-trip fixture imports the catalog test case.
         "cya/inventory/tests/test_catalog.py",
+        # The undo of asset problems (issue #836) builds on the direct database tests of its rules.
+        "cya/checklists/tests/support.py",
+        "cya/maintenance/tests/test_asset_problem_database.py",
+        "cya/maintenance/tests/test_asset_problem_migration.py",
     }
 )
 # What decides which tests run and how the test database is built: the shared test package and

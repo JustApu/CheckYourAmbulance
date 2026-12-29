@@ -281,7 +281,7 @@ def _page(request, asset_id, *, failed=None, form=None, end=None):
     access, record = request._equipment_check_access, request._equipment_check_asset
     organization_id = str(request.cya_user.organization_id)
     checklist_id, in_use = _checklist(organization_id, asset_id)
-    # Check equipment does not bring view (MAZ-1), and the asset's page and the menu need it.
+    # Check equipment does not bring view (MAZ-1), and the asset's page needs it.
     sees_module = "view" in access.groups
     rows = schedules.revisions(organization_id, checklist_id) if checklist_id else []
     now = timezone.now()
@@ -326,9 +326,7 @@ def _page(request, asset_id, *, failed=None, form=None, end=None):
         "notice": NOTICES.get(request.GET.get("result")) if request.method == "GET" else None,
         "operation_ids": {name: admin_pages.new_operation_id() for name in ("set", "end")},
         "sees_module": sees_module,
-        "cya_module_nav": (
-            module_nav(EQUIPMENT_MAINTENANCE, access.groups, "assets") if sees_module else None
-        ),
+        "cya_module_nav": module_nav(EQUIPMENT_MAINTENANCE, access.groups, "assets"),
     }
     return render(request, "equipment_maintenance/check_schedule.html", context, status=status)
 

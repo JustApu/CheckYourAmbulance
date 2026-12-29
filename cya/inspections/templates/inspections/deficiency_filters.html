@@ -3,9 +3,11 @@
 <label class="deficiency-filter-wide" for="deficiency-search">Problem text
 <input id="deficiency-search" type="search" name="q" maxlength="100" value="{{ filters.q }}" autocomplete="off">
 </label>
-<label for="deficiency-vehicle">Vehicle name or number
+{% if filter_subject == "asset" %}<label for="deficiency-asset">Asset name or ID
+<input id="deficiency-asset" type="search" name="asset" maxlength="100" value="{{ filters.asset }}">
+</label>{% else %}<label for="deficiency-vehicle">Vehicle name or number
 <input id="deficiency-vehicle" type="search" name="vehicle" maxlength="100" value="{{ filters.vehicle }}"{% if filter_vehicle_suggestions %} list="deficiency-vehicle-suggestions"{% endif %}>
-</label>
+</label>{% endif %}
 <label for="deficiency-severity">Severity
 <select id="deficiency-severity" name="severity">
 <option value="">Any severity</option>
