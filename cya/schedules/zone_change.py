@@ -6,10 +6,12 @@ One audited command, SCHEDULE_ZONE_CHANGE, in the agency's database and in one t
    revision's zone to equal it);
 2. each slot's current schedule rule gets a new revision, effective at the change's instant, in
    the new zone and at the same local wall time, recurrence, interval, anchor and windows;
-3. the obligations due after that instant that no one has acted on are retired, as generation
+3. the schedules that other modules keep for themselves, such as an asset's check schedule, get
+   their new revision the same way (the ZONE_SCHEDULES registry; issue #839);
+4. the obligations due after that instant that no one has acted on are retired, as generation
    retires one (a SUPERSEDED determination naming the zone change, then a RETIRE selection), and
    the next generation run creates them again under the new revisions (TIME-1);
-4. its audit event names the operation, the old and new zones, the instant, the reason and the
+5. its audit event names the operation, the old and new zones, the instant, the reason and the
    revisions.
 
 Only the schema-owner path of cya.routing.zone_changes runs it, as the worker
@@ -40,6 +42,8 @@ from cya.conditions.models import ObligationDetermination
 from cya.core.audit_commands import Actor, CommandDenied, CommandRefused, Plan, run_command
 from cya.core.models import CommandReceipt
 from cya.obligations.models import ObligationSelection
+from cya.routing.modules import CORE
+from cya.routing.registries import registered_hooks
 from cya.schedules.commands import _append
 from cya.schedules.engine import Rule, due_instants
 from cya.schedules.models import ScheduleRule
@@ -90,6 +94,7 @@ class ZonePlan:
     current: tuple  # each slot's current ScheduleRule row, by slot
     rules: dict  # slot -> the new revision's Rule
     retirements: tuple
+    parts: dict  # name -> what another module's own schedules get (see _parts)
 
     def revisions(self):
         return [
@@ -145,10 +150,34 @@ def current_revisions(organization_id):
     return tuple(latest[slot] for slot in sorted(latest))
 
 
-def later_revisions(current, effective_at):
-    """Slots whose latest revision takes effect at or after the instant: a revision there must
-    take effect after every earlier one (cya_schedule_rule_bi), so the change cannot apply."""
-    return [row.slot for row in current if row.effective_at >= effective_at]
+def _parts(organization_id, new_zone, effective_at):
+    """What the change does to the schedules that other modules keep, by registered name.
+
+    Each part has ``later``, the schedules whose last revision takes effect at or after the
+    instant, ``lines`` for the dry run, ``revisions`` for the audit event, and ``write(receipt)``.
+    They change whether or not the agency has the module now, so its schedules are right when it
+    has it again.
+    """
+    return {
+        name: read(str(organization_id), new_zone, effective_at)
+        for name, read in sorted(registered_hooks("ZONE_SCHEDULES").items())
+    }
+
+
+def _later(current, parts, effective_at):
+    """A revision takes effect after every earlier one (cya_schedule_rule_bi), so the change cannot
+    apply while one of these has a revision at or after the instant."""
+    slots = [f"slot {row.slot}" for row in current if row.effective_at >= effective_at]
+    return [*slots, *(name for part in parts.values() for name in part.later)]
+
+
+def later_revisions(organization_id, new_zone, effective_at):
+    """The schedules that keep the change from applying, named for the operator."""
+    return _later(
+        current_revisions(organization_id),
+        _parts(organization_id, new_zone, effective_at),
+        effective_at,
+    )
 
 
 def _new_rule(row, zone, effective_at):
@@ -223,7 +252,12 @@ def plan_zone_change(organization_id, change):
     would retire. Writes nothing; the dry run prints it."""
     current = current_revisions(organization_id)
     rules = {row.slot: _new_rule(row, change.new_zone, change.effective_at) for row in current}
-    return ZonePlan(current, rules, _retirements(organization_id, change.effective_at, rules))
+    return ZonePlan(
+        current,
+        rules,
+        _retirements(organization_id, change.effective_at, rules),
+        _parts(organization_id, change.new_zone, change.effective_at),
+    )
 
 
 def _explanation(change):
@@ -300,7 +334,7 @@ def apply_zone_change(organization_id, change):
     The caller has selected the agency (use_agency) and holds its fence and lock. Returns the
     command's Result; a receipt already committed under the change's operation id is replayed,
     never applied again. Raises CommandRefused if the organization is not in the old zone or a
-    slot has a revision effective at or after the instant.
+    schedule has a revision effective at or after the instant.
     """
     if settings.CYA_DATABASE_ROLE != "schema_owner":
         raise PermissionError("a zone change requires schema_owner mode")
@@ -319,10 +353,10 @@ def apply_zone_change(organization_id, change):
         if org.station_zone != change.old_zone:
             raise CommandRefused("ZONE_NOT_CURRENT", "the agency is not in the change's old zone")
         plan = plan_zone_change(organization_id, change)
-        if later_revisions(plan.current, change.effective_at):
+        if _later(plan.current, plan.parts, change.effective_at):
             raise CommandRefused(
                 "SCHEDULE_REVISION_LATER",
-                "a slot has a revision effective at or after the change's instant",
+                "a schedule has a revision effective at or after the change's instant",
             )
         revisions = plan.revisions()
 
@@ -337,6 +371,8 @@ def apply_zone_change(organization_id, change):
                     receipt,
                     current,
                 )
+            for part in plan.parts.values():
+                part.write(receipt)
             _retire(plan, change, receipt, current)
 
         return Plan(
@@ -344,6 +380,7 @@ def apply_zone_change(organization_id, change):
                 "code": "ZONE_CHANGED",
                 "revisions": len(revisions),
                 "retired": len(plan.retirements),
+                **{name: len(part.lines) for name, part in plan.parts.items()},
             },
             apply=apply,
             target_type="ORGANIZATION",
@@ -365,10 +402,13 @@ def apply_zone_change(organization_id, change):
                     "reason": change.reason,
                     "revisions": revisions,
                     "retired": len(plan.retirements),
+                    **{name: part.revisions for name, part in plan.parts.items()},
                 },
             },
         )
 
+    # The zone is the agency's own (TIME-5), so an agency without Vehicle checks changes it too.
+    prepare.cya_module = CORE
     return run_command(
         organization_id=organization_id,
         operation_id=receipt_operation_id(organization_id, change.operation_id),

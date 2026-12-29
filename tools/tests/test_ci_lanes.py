@@ -421,6 +421,7 @@ EXPECTED_INVENTORY_LABELS = frozenset(
         "cya.tests.test_cross_organization_isolation",
         "cya.maintenance.tests.test_asset_check_migration",
         "cya.maintenance.tests.test_asset_problem_migration",
+        "cya.maintenance.tests.test_check_schedule_zone_migration",
         "cya.tests.test_later_reset",
         "cya.tests.test_module_installation_contract",
         "cya.tests.test_scoped_install",

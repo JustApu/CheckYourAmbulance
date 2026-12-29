@@ -126,6 +126,10 @@ The shared check subject descriptor lives in `cya.vehicle_checks.subjects`. Othe
 only through `cya.vehicle_checks.facade.vehicle_check_subject` or
 `cya.vehicle_checks.facade.equipment_check_subject`, from a trusted route or job. It carries a
 canonical subject identity; it does not authorize access or replace organization-scoped lookup.
+A change of the agency's time zone (`cya/schedules/zone_change.py`) asks each module for the
+schedules it keeps itself through the `ZONE_SCHEDULES` registry mapping, a name and a function each.
+The function reads what the change would do; the command writes that in its own transaction (issue
+#839). It is asked whether or not the agency has the module now.
 Commands on an asset's sessions, checks and problems (issues #836 and #837) ask Equipment maintenance
 through the `ASSET_PROBLEMS` registry mapping: who may do what, the asset's lock and recorded place,
 the checklist version and items in force, an item as a version has it, who is told and the page's

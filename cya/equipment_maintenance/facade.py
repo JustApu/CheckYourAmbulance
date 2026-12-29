@@ -21,6 +21,13 @@ def still_visible_many(rows, user):
     }
 
 
+def zone_schedules(organization_id, new_zone, effective_at):
+    """What a change of the agency's time zone does to the check schedules of its assets."""
+    from cya.equipment_maintenance.schedule_zone import read
+
+    return read(organization_id, new_zone, effective_at)
+
+
 def home_attention(user, now):
     """Show due equipment maintenance from core Home without requiring Vehicle maintenance."""
     from cya.maintenance.home_panels import equipment_attention

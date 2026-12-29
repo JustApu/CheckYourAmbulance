@@ -369,7 +369,8 @@ class EquipmentCheckSchedule(models.Model):
 
     A checklist has one line of revisions, each in force from ``effective_at`` until the next one.
     ``zone`` is the agency's when the revision was written: its due times keep that local time.
-    ``weekdays`` has a bit for each day, Monday the lowest.
+    ``weekdays`` has a bit for each day, Monday the lowest. A change of that zone writes a revision
+    of its own (TIME-5), which no user made, at the change's instant even when it is applied later.
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
@@ -391,7 +392,9 @@ class EquipmentCheckSchedule(models.Model):
     reason = models.CharField(max_length=2_000, null=True)  # noqa: DJ001 (none when set)
     recorded_at = models.DateTimeField()
     command = models.ForeignKey("cya_core.CommandReceipt", on_delete=models.PROTECT)
-    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "equipment_check_schedule"
@@ -412,7 +415,8 @@ class EquipmentCheckSchedule(models.Model):
                 name="eq_sch_order",
             ),
             models.CheckConstraint(
-                condition=models.Q(effective_at__gte=models.F("recorded_at")),
+                condition=models.Q(effective_at__gte=models.F("recorded_at"))
+                | models.Q(actor_user__isnull=True, event="SET"),
                 name="eq_sch_effective",
             ),
             models.CheckConstraint(condition=_schedule_fields(), name="eq_sch_fields"),

@@ -293,6 +293,10 @@ owed for a due time until issue #838, so a change has no effect on checks yet (i
   set again. Each one applies at once or from a later local time, and always later than the one
   before it. So while a later change waits, an earlier one is refused, and the page shows the one
   that waits. A revision keeps the agency's zone of when it was written.
+- **Time zone.** A change of the agency's zone gives each schedule that is set, of a checklist in
+  use, a new revision with the same local values in the new zone (issue #839). Core's zone change
+  asks for them through the `ZONE_SCHEDULES` registry (`schedule_zone.py`), also while the agency
+  does not have the module. It is refused while a schedule has a revision at or after its instant.
 - **Starting times.** An empty time before or after is filled by the page with the usual one of
   EQC-8. The command always gets both, and never replaces one that was entered.
 - **Limits.** As for maintenance rules, up to 36,500 days or 1,200 months and first dates from 1900

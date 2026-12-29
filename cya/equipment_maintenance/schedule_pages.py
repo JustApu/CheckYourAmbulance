@@ -124,6 +124,8 @@ def _described(row, ended=None):
         "effective_at": row.effective_at,
         "never": ended is not None and row.effective_at > ended.recorded_at,
         "ended": row.event == "ENDED",
+        "zone_changed": row.actor_user_id is None,
+        "zone": row.zone,
         "reason": row.reason,
     }
     if row.event == "SET":

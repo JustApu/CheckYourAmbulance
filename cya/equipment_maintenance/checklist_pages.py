@@ -47,7 +47,6 @@ REFUSALS = {
     "CHECKLIST_HAS_NO_VERSION": "That checklist has no published version. Reload the page.",
     "CHECKLIST_ALREADY_ENDED": "That checklist has already ended.",
     "INVALID_CHECKLIST_ITEMS": "The checklist has too many items or its item list is invalid.",
-    "INVALID_CHECKLIST_ITEM": "Check the item details and try again.",
     "INVALID_CHECKLIST_REFERENCE": "The checklist reference is invalid. Reload the page.",
     "INVALID_CHECKLIST_REVISION": "The checklist draft changed. Reload the page.",
     "INVALID_CHECKLIST_ITEM_ID": "An item no longer belongs to this checklist. Reload the page.",
@@ -61,6 +60,13 @@ REFUSALS = {
     "STALE_CHECKLIST_VERSION": "The checklist changed since this draft began. Reload the page.",
     "REMOVED_CHECKLIST_ITEM": "An item removed from this draft cannot be added back to it.",
 }
+
+
+def refused_text(refusal):
+    """What the page says; a refusal about one item names the item and what is wrong with it."""
+    if refusal.reason_code == "INVALID_CHECKLIST_ITEM":
+        return f"{refusal}."
+    return REFUSALS.get(refusal.reason_code, "The request was not valid.")
 
 
 def _user(request):
@@ -307,7 +313,7 @@ def _run(request, command, **values):
         }
         return None, (
             409 if refusal.reason_code in conflict else 400,
-            REFUSALS.get(refusal.reason_code, "The request was not valid."),
+            refused_text(refusal),
         )
     except (OperationConflict, ValueError):
         return None, (409, "Reload the page and try again.")
@@ -376,22 +382,22 @@ def _posted_items(request, others=DRAFT_FIELDS):
             "measurement": (expected,),
             "expiration_date": (unit, expected, minimum, maximum),
         }
+        label = name or f"Item {index + 1}"
         if kind in fields_for_kind and any(fields_for_kind[kind]):
-            label = name or f"Item {index + 1}"
             raise ValueError(f"{label} has values that do not match its selected kind.")
         if not item_id and not draft_item_id:
             draft_item_id = str(uuid.uuid4())
         try:
             position = int(fields["position"][index])
         except ValueError:
-            raise ValueError("item position is invalid") from None
+            position = 0
         if position < 1:
-            raise ValueError("item position is invalid")
+            raise ValueError(f"{label}: the position must be a whole number from 1.")
         item = {"name": name, "instructions": instructions, "kind": kind}
         item["item_id" if item_id else "draft_item_id"] = item_id or draft_item_id
         if kind == "count":
             if not expected.isascii() or not expected.isdigit():
-                raise ValueError("expected count is invalid")
+                raise ValueError(f"{label}: the expected count must be a whole number, 0 or more.")
             item.update(expected_count=int(expected), unit=unit)
         elif kind == "measurement":
             item.update(unit=unit, minimum=minimum, maximum=maximum)

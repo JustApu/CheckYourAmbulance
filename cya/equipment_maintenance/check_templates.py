@@ -14,6 +14,7 @@ from cya.equipment_maintenance.checklist_commands import (
     _execute,
     _normalize_items,
     agency_zone,
+    item_refusal,
     write_version,
 )
 from cya.equipment_maintenance.models import (
@@ -103,9 +104,13 @@ def _items(items):
     if not items:
         raise CommandRefused("TEMPLATE_NEEDS_ITEMS")
     identified = []
-    for item in items:
-        if not isinstance(item, dict) or {"item_id", "draft_item_id"} & set(item):
-            raise CommandRefused("INVALID_CHECKLIST_ITEM")
+    for number, item in enumerate(items, 1):
+        if not isinstance(item, dict):
+            raise item_refusal(item, number, "The item cannot be read")
+        if {"item_id", "draft_item_id"} & set(item):
+            raise item_refusal(
+                item, number, "It is an item of a checklist, and a template takes only new items"
+            )
         identified.append({**item, "draft_item_id": new_id()})
     cleaned = _normalize_items(
         identified, source_ids=set(), removed_ids=set(), removed_draft_ids=set()

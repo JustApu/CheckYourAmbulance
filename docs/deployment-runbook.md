@@ -495,9 +495,9 @@ characters) and is kept in both audit logs.
        --reason "The station moved to Eastern time." --dry-run
    ```
 
-   It writes nothing. It prints a `revision:` line for each schedule slot (the next revision, at
-   the same local wall time in the new zone, effective at the instant) and a `retire:` line for
-   each obligation that would be retired as things stand now: a routine obligation due after the
+   It writes nothing. It prints a `revision:` line for each schedule slot and for the check schedule
+   of each asset (the next revision, at the same local wall time in the new zone, effective at the
+   instant) and a `retire:` line for each obligation that would be retired as things stand now: a routine obligation due after the
    instant that no one has acted on (no determination, check or seal link) and whose due instant
    is not an occurrence of its slot's new revision. The next generation run creates the
    inspections again under the new revisions.
@@ -505,9 +505,9 @@ characters) and is kept in both audit logs.
    an ISO 8601 instant with a UTC offset, not in the past. The command refuses a name that is not
    an IANA zone, the agency's current zone, an agency that is not active or suspended, an agency
    that already has a pending change (at most one), a routing entry whose zone differs from the
-   agency's (inspect it first), and an instant at or before which a slot already has a later
-   schedule revision (publish no future revision, or choose a later instant). The change is
-   recorded as Pending in the routing database, with its operation id, audited
+   agency's (inspect it first), and an instant at or before which a slot or an asset's check
+   schedule already has a later revision: publish no future revision, or choose a later instant. The
+   refusal names the first 20 of them. The change is recorded as Pending in the routing database, with its operation id, audited
    (`AGENCY_ZONE_CHANGE_RECORDED`).
    - With `now` the command then applies it at once and prints `applied at ...`.
    - With a later instant, `apply_zone_changes` applies it at that instant (below).
@@ -524,7 +524,7 @@ characters) and is kept in both audit logs.
 migration. While the fence is up the agency's users are refused and recurring jobs skip it, so do
 it at a quiet time; it normally takes seconds. Under the agency's lock it then commits one
 transaction in the agency's database (command `SCHEDULE_ZONE_CHANGE`, service identity
-`operator.zone_change`: the zone, each slot's new revision, the retirements and an audit event
+`operator.zone_change`: the zone, each schedule's new revision, the retirements and an audit event
 naming the operation, both zones, the instant, the reason and the revisions), and then one routing
 transaction that copies the zone to the routing entry, marks the change Applied
 (`AGENCY_ZONE_CHANGE_APPLIED`) and lowers the fence. It applies nothing, and the change stays
@@ -532,7 +532,7 @@ Pending, when the fence is held by a migration, a restore or an operator, or a j
 still holds the agency's lock after 15 minutes. The change's fence, whichever run raised it, is
 then lowered (`AGENCY_ZONE_FENCE_OFF`) if the agency's lock is free and the agency's transaction
 has not committed, and otherwise stays raised for the next run. Before raising the fence the run
-checks that the agency is still in the old zone and that no slot has since gained a schedule
+checks that the agency is still in the old zone and that no slot or asset has since gained a schedule
 revision effective at or after the instant; if either fails it alerts without raising the fence,
 and the operator cancels the change.
 

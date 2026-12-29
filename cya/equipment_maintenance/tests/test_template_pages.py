@@ -192,7 +192,11 @@ class TemplatePageTests(PageCase):
         for text, items, values in (
             ("Enter a name of at most 200 characters.", [CASE], {"name": " "}),
             ("A template needs at least one item.", [{}], {}),
-            ("Expected count is invalid", [{**CANISTERS, "expected_count": "x"}], {}),
+            (
+                "the expected count must be a whole number",
+                [{**CANISTERS, "expected_count": "x"}],
+                {},
+            ),
             ("Item positions must be unique", [CASE, {**CANISTERS, "position": "1"}], {}),
             ("Enter a whole number from 1", [CASE], {**MONTHLY, "every": "0"}),
             ("Enter the time of day", [CASE], {**MONTHLY, "due_time": "8"}),
