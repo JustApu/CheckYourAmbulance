@@ -116,7 +116,8 @@ def change_effect(organization_id, asset_id, change, now):
     start = look_back(at - timedelta(hours=lookback_hours()), breaks)
     stored = tails(organization_id, asset_id, at, start - SAME_DATE, None)
     rows = [row for row in stored if row.early_at <= at]
-    known = {(str(row.asset_item_id), row.due_at) for row in stored}
+    # Only what is open: another schedule may open the window of a stored due time earlier.
+    known = {(str(row.asset_item_id), row.due_at) for row in rows}
     rows += _not_stored(organization_id, asset_id, known, at, start, breaks, None)
     before = _by_key(item_states(organization_id, asset_id, rows, at, breaks))
     known |= {(str(row.asset_item_id), row.due_at) for row in rows}

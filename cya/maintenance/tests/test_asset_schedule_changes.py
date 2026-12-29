@@ -388,6 +388,15 @@ class EffectTests(ChangeCase):
             with self.subTest(when=when, **values):
                 self.assertEqual(self.words(self.shown(*when, **values)), words)
 
+    def test_a_wider_window_that_is_open_at_once_is_shown(self):
+        """The due time stays, and its row was created for a window that has not opened."""
+        self.assertEqual(self.effective(), [(0, 7, 0), (1, 7, 0)])
+        values = {"due": time(7), "window_seconds": 7200}
+        effect = self.shown(0, 5, 30, **values)
+        self.assertEqual(self.words(effect), [(7, "NEW", None, 2, True)])
+        self.do_shown(effect.digest, 0, 5, 30, **values)
+        self.assertEqual(self.open_now(0, 5, 31), {7: "CURRENT"})
+
     def test_the_items_that_were_checked_for_the_next_date_are_counted(self):
         self.check(0, 6, 10)
         effect = self.shown(0, 6, 30, due=time(12))
