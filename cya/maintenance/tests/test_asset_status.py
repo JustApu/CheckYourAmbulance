@@ -169,6 +169,16 @@ class ExemptTests(StatusCase):
         self.assertEqual(self.state(0, 0, 9), "SATISFIED")
         self.assertEqual(self.state(0, 0, 9, pin=self.leads), "EXEMPT")
 
+    def test_at_the_very_same_time_the_status_applies_first(self):
+        """Whichever was saved first: a status holds from its own moment on."""
+        self.passed(0, 6, 10)
+        self.out(0, 6, 10)
+        self.assertEqual(self.state(0, 0, 9), "EXEMPT")
+        self.back(1, 5)
+        self.out(1, 6, 10)
+        self.passed(1, 6, 10)
+        self.assertEqual(self.state(1, 1, 9), "EXEMPT")
+
     def test_a_check_while_it_is_out_counts_only_if_it_is_back_by_the_due_time(self):
         self.out(0, 5)
         self.passed(0, 6, 10)
