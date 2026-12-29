@@ -83,7 +83,7 @@
 <form method="post" class="admin-form">{% include "equipment_maintenance/_step.html" %}<h2>Update what is holding up the work</h2>
 <p><label for="waiting-explanation">Explanation</label><br><textarea id="waiting-explanation" name="explanation" required maxlength="4000">{% if form.failed %}{{ form.posted.explanation }}{% else %}{{ dependency.explanation }}{% endif %}</textarea></p>
 {% if follow_up_passed %}<p>The follow-up set for {{ follow_up_passed|station_time }} has passed; set a new one or leave it empty.</p>{% endif %}
-<p><label for="waiting-follow-up">Follow-up date and time (optional; no automatic reminder)</label><br><input id="waiting-follow-up" name="follow_up_at" type="datetime-local" value="{% if form.failed %}{{ form.posted.follow_up_at }}{% else %}{{ follow_up_prefill|date:'Y-m-d\TH:i' }}{% endif %}"></p>
+<p><label for="waiting-follow-up">Follow-up date and time (optional; no automatic reminder)</label><br><input id="waiting-follow-up" name="follow_up_at" type="datetime-local" value="{% if form.failed %}{{ form.posted.follow_up_at }}{% else %}{{ follow_up_prefill }}{% endif %}"></p>
 <p><button type="submit" class="button primary">Save update</button></p></form>
 {% endwith %}{% endif %}
 {% if steps.dependency_exit %}{% with form=steps.dependency_exit %}

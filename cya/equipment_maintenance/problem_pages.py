@@ -27,6 +27,7 @@ from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.problems import asset_work_of_problem
 from cya.maintenance.rule_pages import module_nav
+from cya.maintenance.work_forms import local_input
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 from cya.shell import navigation
 from cya.shell.views import deny_section
@@ -476,6 +477,7 @@ def _problem_page(request, user, access, problem_id, step, failure):
             "title": header.summary,
             "asset": subject[0] if subject else None,
             "about_item": about,
+            "follow_up_prefill": local_input(found["follow_up_prefill"]),
             "maintenance_work": asset_work_of_problem(user, problem_id),
             "affected": sorted(
                 named.get((version, item), "Item") for item, version in found["affected"]

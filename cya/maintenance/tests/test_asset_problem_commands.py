@@ -1,5 +1,10 @@
 """The commands of a problem about an asset (SPEC EQC-11, MAZ-6, NOT-9, issue #836)."""
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("equipment_maintenance")
+
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import timedelta
@@ -27,6 +32,7 @@ from cya.deficiencies import (
     suspension,
 )
 from cya.deficiencies.asset_report import report_asset_problem
+from cya.deficiencies.categories import ensure_default_categories
 from cya.deficiencies.models import (
     CheckSuspension,
     Deficiency,
@@ -39,12 +45,14 @@ from cya.deficiencies.models import (
     VerificationScopeRow,
 )
 from cya.deficiencies.service import DeficiencyError
+from cya.deficiencies.severity import ensure_default_severities
 from cya.equipment_maintenance import checklist_commands
 from cya.equipment_maintenance.models import EquipmentChecklistVersionItem
 from cya.maintenance import assets
 from cya.maintenance.access import current_grants
+from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.grants import set_role_groups
-from cya.maintenance.tests.test_asset_problem_database import AssetProblemDatabaseCase
+from cya.maintenance.tests.test_asset_problem_database import MODULES, AssetProblemDatabaseCase
 from cya.notifications.models import NotificationOutbox
 from cya.routing.modules import (
     EQUIPMENT_MAINTENANCE,
@@ -52,6 +60,7 @@ from cya.routing.modules import (
     notification_events,
     test_agency_modules,
 )
+from cya.testing.agency_case import other_agency
 from cya.testing.equipment_checks import open_equipment_checks
 
 COMMAND = "cya.deficiencies.management.commands.notify_overdue"
@@ -523,6 +532,52 @@ class AssetProblemLinkTests(AssetProblemCommandCase):
         self.groups("CREW", "view")
         with self.assertRaises(CommandDenied):
             self.link(mine, ours)
+
+
+class OtherAgencyTests(AssetProblemCommandCase):
+    def test_another_agencys_records_are_unknown_to_every_command(self):
+        """The other agency's user may do everything there, so only the agency check refuses."""
+        other, stranger = other_agency()
+        self.enterContext(test_agency_modules(MODULES, agency_id=str(other.pk)))
+        bootstrap_maintenance_access(str(other.pk), EQUIPMENT_MAINTENANCE)
+        started = timezone.now() - timedelta(days=1)
+        ensure_default_severities(str(other.pk), started)
+        ensure_default_categories(str(other.pk), started)
+
+        def there():
+            return {**self.context(stranger), "organization_id": str(other.pk)}
+
+        asset_id = assets.create_equipment_asset(
+            values={"asset_tag": "OTHER-1", "name": "Synthetic other asset"}, **there()
+        ).body["asset_id"]
+        category = DeficiencyCategory.objects.filter(organization=other).first()
+        values = self.values(asset_id=asset_id, category_id=str(category.stable_category_id))
+        theirs = report_asset_problem(**values, **there()).body["deficiency_id"]
+        ours = self.report()
+        rows = DeficiencyEvent.objects.count()
+        monitor = {**values, "asset_id": self.monitor[0]}
+        seen = {"about_asset": True, "expected_event_id": self.last(ours)}
+        for name, call in {
+            "report": lambda: report_asset_problem(**monitor, **there()),
+            "note": lambda: dependency.add_progress_note(
+                deficiency_id=ours, note="Not ours", **seen, **there()
+            ),
+            "start": lambda: commands.start_work(deficiency_id=ours, **seen, **there()),
+            "link": lambda: self.link_to(theirs, ours, there()),
+            "link back": lambda: self.link_to(ours, theirs, self.context(self.crew)),
+        }.items():
+            with self.subTest(name):
+                self.refused("NOT_FOUND", call)
+        self.refused(
+            "INVALID_ASSIGNEE",
+            lambda: self.do(commands.assign_deficiency, ours, assignee_id=str(stranger.pk)),
+        )
+        self.assertEqual(DeficiencyEvent.objects.count(), rows)
+
+    def link_to(self, first, second, context):
+        return commands.add_link(
+            deficiency_id=first, related_deficiency_id=second, about_asset=True, **context
+        )
 
 
 class AssetProblemNoticeTests(AssetProblemCommandCase):

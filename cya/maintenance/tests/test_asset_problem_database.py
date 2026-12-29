@@ -4,6 +4,11 @@ Every attempt is rolled back, and the valid row is accepted first, so that each 
 the one thing the test changed.
 """
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("equipment_maintenance")
+
 import importlib
 from datetime import timedelta
 from unittest.mock import patch

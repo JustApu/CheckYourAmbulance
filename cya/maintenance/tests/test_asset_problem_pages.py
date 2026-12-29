@@ -1,5 +1,10 @@
 """The pages and photo routes of a problem about an asset (SPEC EQC-11, MAZ-6, MWK-7, #836)."""
 
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("equipment_maintenance")
+
 import json
 import re
 from datetime import timedelta
@@ -219,6 +224,13 @@ class StepPageTests(ProblemPageCase):
             problem_id, "extension-decision", decision="APPROVED", explanation="Fine", deadline=""
         )
         self.assertContains(self.as_(self.crew).get(url("", problem_id)), f"{later} 09:00")
+        self.saved(
+            problem_id, "dependency", explanation="Part ordered", follow_up_at=f"{later}T14:15"
+        )
+        page = self.as_(self.crew).get(url("", problem_id))
+        self.assertContains(
+            page, f'name="follow_up_at" type="datetime-local" value="{later}T14:15"'
+        )
         answer = self.step(problem_id, "deadline", deadline="soon")
         self.assertContains(answer, "Enter a valid date and time.", status_code=400)
 
