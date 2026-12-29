@@ -96,8 +96,8 @@ class ParallelOrderTests(SimpleTestCase):
                 pass
 
         class Undoes(TransactionTestCase):
-            # Not with @tag: tools/ci_lanes.py would take this module for a migration test.
-            tags = {runner.UNDOES_MIGRATIONS}
+            # Not the decorator: this file is no migration test (tools/ci_lanes.py).
+            tags = {"migration_rollback"}
 
             def test_it(self):
                 pass

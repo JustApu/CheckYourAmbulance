@@ -600,7 +600,6 @@ ZONE_CHANGE = MappingProxyType(
         "plan_zone_change": "cya.vehicle_checks.facade.zone_plan_zone_change",
         "apply_zone_change": "cya.vehicle_checks.facade.zone_apply_zone_change",
         "receipt_exists": "cya.vehicle_checks.facade.zone_receipt_exists",
-        "current_revisions": "cya.vehicle_checks.facade.zone_current_revisions",
         "later_revisions": "cya.vehicle_checks.facade.zone_later_revisions",
     }
 )

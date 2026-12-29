@@ -212,16 +212,10 @@ def zone_receipt_exists(organization_id, operation_id):
     return zone_change.receipt_exists(organization_id, operation_id)
 
 
-def zone_current_revisions(organization_id):
+def zone_later_revisions(organization_id, new_zone, effective_at):
     from cya.schedules import zone_change
 
-    return zone_change.current_revisions(organization_id)
-
-
-def zone_later_revisions(current, effective_at):
-    from cya.schedules import zone_change
-
-    return zone_change.later_revisions(current, effective_at)
+    return zone_change.later_revisions(organization_id, new_zone, effective_at)
 
 
 def vehicles(organization_id):

@@ -212,6 +212,14 @@ class TemplateTests(TemplateCase):
         ):
             with self.subTest(code, **values):
                 self.assertRefusedBy(code, self.save, **values)
+        for message, item in (
+            ("Item 2: The item cannot be read", "Case"),
+            ("Case: It is an item of a checklist", {**condition, "item_id": str(uuid4())}),
+            ("Case: An item has fields the form does not allow", {**condition, "section": "Bag"}),
+            ("Item 2: Enter a valid item name", {**condition, "name": " "}),
+        ):
+            with self.subTest(message), self.assertRaisesMessage(CommandRefused, message):
+                self.save(items=[condition, item])
         for field, schedule in (
             ("repeat", {}),
             ("repeat", {**MONTHLY, "first_date": FIRST}),

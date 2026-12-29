@@ -10,6 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, IntegrityError, connection, connections
+from django.test import override_settings
 from django.utils import timezone
 
 from cya.accounts.models import Organization
@@ -17,10 +18,11 @@ from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.equipment_maintenance import checklist_commands, schedules
-from cya.equipment_maintenance.models import EquipmentCheckSchedule
+from cya.equipment_maintenance.models import SCHEDULE_FIELDS, EquipmentCheckSchedule
 from cya.maintenance import assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.check_schedule import DAY, HOUR
+from cya.routing import schema
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, test_agency_modules
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup, other_agency
 from cya.testing.equipment_checks import open_equipment_checks
@@ -32,6 +34,7 @@ DAILY = {
     "window_seconds": HOUR,
     "grace_seconds": HOUR,
 }
+CHICAGO = "America/Chicago"
 KINDS = {
     "every day": DAILY,
     "chosen days": {**DAILY, "repeat": "days_of_week", "weekdays": [0, 3, 6]},
@@ -131,6 +134,34 @@ class ScheduleCase(InventoryAuditCleanup, AgencyCase):
             ).exists(),
             audited.reason_code,
         )
+
+
+class ZoneScheduleCase(ScheduleCase):
+    """The same, as the schema owner that changes the agency's time zone (issue #839)."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(override_settings(CYA_DATABASE_ROLE="schema_owner"))
+
+    def change(self, zone=CHICAGO, effective_at=None):
+        """The agency's transaction of a zone change, at once unless an instant is given."""
+        spec = schema.zone_change_hook("ZoneChange")(
+            str(uuid4()),
+            Organization.objects.get(pk=self.org.pk).station_zone,
+            zone,
+            effective_at or timezone.now(),
+            "The station moved.",
+        )
+        return schema.zone_change_hook("apply_zone_change")(str(self.org.pk), spec)
+
+    def later(self, effective_at):
+        return schema.zone_change_hook("later_revisions")(str(self.org.pk), CHICAGO, effective_at)
+
+    def values(self, row):
+        return {name: getattr(row, name) for name in SCHEDULE_FIELDS}
+
+    def zone(self):
+        return Organization.objects.get(pk=self.org.pk).station_zone
 
 
 class ScheduleCommandTests(ScheduleCase):

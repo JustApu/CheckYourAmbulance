@@ -9,8 +9,10 @@ from datetime import UTC, datetime, time, timedelta
 from functools import partial
 from io import StringIO
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.core.management import call_command
+from django.test import override_settings
 
 from cya.accounts.fields import new_id
 from cya.checks import asset_links
@@ -25,6 +27,7 @@ from cya.core.models import AuditEvent, CommandReceipt
 from cya.deficiencies import suspension
 from cya.deficiencies.models import Deficiency
 from cya.equipment_maintenance import check_templates, checklist_commands, schedules
+from cya.equipment_maintenance.models import EquipmentCheckSchedule
 from cya.maintenance import assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.models import MaintenanceRule
@@ -32,11 +35,12 @@ from cya.maintenance.tests.test_asset_check_commands import AssetCheckCommandCas
 from cya.maintenance.tests.test_asset_problem_database import MODULES
 from cya.obligations import asset_due, asset_obligations, module_breaks
 from cya.obligations.models import Obligation, ObligationSelection
+from cya.routing import schema
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.agency_case import other_agency
 from cya.testing.equipment_checks import open_equipment_checks
 
-ZONE = "UTC"
+ZONE, CHICAGO = "UTC", "America/Chicago"
 
 
 class AssetOwedCase(AssetCheckCommandCase):
@@ -267,6 +271,44 @@ class ReconcileTests(AssetOwedCase):
                 "generate_obligations", "--organization", str(self.org.pk), stdout=StringIO()
             )
         self.assertFalse(Obligation.all_subjects.exists())
+
+
+class ZoneChangeTests(AssetOwedCase):
+    """EQC-8, TIME-5: the schedule keeps its local time, so its due times move (issue #839)."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(override_settings(CYA_DATABASE_ROLE="schema_owner"))
+        self.set_schedule(0)
+
+    def move(self, *when):
+        with self.at(*when):
+            spec = schema.zone_change_hook("ZoneChange")(
+                new_id(), ZONE, CHICAGO, self.when(*when), "The station moved."
+            )
+            schema.zone_change_hook("apply_zone_change")(str(self.org.pk), spec)
+
+    def in_chicago(self, day):
+        """07:00 of that day in Chicago, as effective() names it."""
+        local = datetime.combine(
+            self.first_day + timedelta(days=day), time(7), ZoneInfo(CHICAGO)
+        ).astimezone(UTC)
+        return (day, local.hour, local.minute)
+
+    def test_what_has_not_opened_moves_to_the_new_local_time(self):
+        self.move(0, 15)
+        self.reconcile(0, 15)
+        self.assertEqual(self.effective(), [(0, 7, 0), self.in_chicago(1), self.in_chicago(2)])
+        schedule_id = self.row(*self.in_chicago(1)).check_schedule_id
+        self.assertEqual(EquipmentCheckSchedule.objects.get(pk=schedule_id).zone, CHICAGO)
+        self.assertEqual(self.reconcile(0, 15).status, "UNCHANGED")
+
+    def test_one_that_is_open_stays_as_it_was(self):
+        self.reconcile(1, 6, 30)
+        self.move(1, 6, 30)
+        self.reconcile(1, 6, 30)
+        self.assertIn((1, 7, 0), self.effective())
+        self.assertNotIn((2, 7, 0), self.effective())
 
 
 class ModuleBreakTests(AssetOwedCase):

@@ -157,6 +157,8 @@ ASSET_PROBLEMS = {
     # For the pages of maintenance work, which are core's (MWK-7).
     "shown": "cya.equipment_maintenance.problem_subject.shown",
 }
+# A change of the agency's time zone gives each check schedule a new revision (SPEC TIME-5).
+ZONE_SCHEDULES = {"equipment_check_schedules": "cya.equipment_maintenance.facade.zone_schedules"}
 HOME_PANELS = {"equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention"}
 ACTIONS = frozenset({"configure_equipment_maintenance_expiry_warnings"})
 APPS = frozenset({"cya.equipment_maintenance"})

@@ -279,6 +279,12 @@ own command (`EQUIPMENT_CHECK_SCHEDULE_SET`, `EQUIPMENT_CHECK_SCHEDULE_END`). No
 deleted. Composite keys with `organization_id` tie a row to its checklist and asset, and to the
 revision before it.
 
+A change of the agency's zone (issue #839, SPEC TIME-5) writes the only revisions without an
+`actor_user`. The trigger accepts one only from the receipt of `SCHEDULE_ZONE_CHANGE` with the
+service identity `operator.zone_change`, and only as a `SET` with the values of the revision before
+it in the agency's current zone. Its `effective_at` is the change's instant, which may be before
+`recorded_at`.
+
 #### Equipment check templates and copies (issue #835, SPEC §11.12 EQC-6)
 
 `equipment_check_template` is a versioned table: each row is one revision of a template, named by
