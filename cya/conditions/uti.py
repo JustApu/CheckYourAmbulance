@@ -307,7 +307,11 @@ def invalidate_supervisor_completion(
         prior = ObligationDetermination.objects.filter(
             organization_id=org_id, pk=determination_id
         ).first()
-        if prior is None:
+        # An asset's is taken back by asset_uti, under Equipment maintenance's own permissions.
+        if prior is None or (
+            prior.obligation_id is not None
+            and not Obligation.objects.filter(pk=prior.obligation_id).exists()
+        ):
             raise UnableCompletionError("NOT_FOUND")
         if prior.determination_type != "SUPERVISOR_COMPLETED":
             raise UnableCompletionError("NOT_CURRENT_DETERMINATION")

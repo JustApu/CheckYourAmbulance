@@ -173,6 +173,7 @@ def _change(
             **intent,
         },
         build=build,
+        changes_what_is_owed=True,
     )
 
 

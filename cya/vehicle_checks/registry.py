@@ -496,7 +496,6 @@ NOTIFICATION_EVENTS = MappingProxyType(
 # Recurring per-agency jobs (the commands for_agencies runs), by the work they produce.
 JOBS = MappingProxyType(
     {
-        "generate_obligations": "vehicle_checks",
         "notify_check_due": "vehicle_checks",
         "notify_expiration_warnings": "vehicle_checks",
         "select_kit_audits": "vehicle_checks",
@@ -632,8 +631,10 @@ SCHEMA_LINKS = (
     # cya.module_links holds the keys and trigger rules between Inventory and Ambulance checks.
     {"from": "full", "target": "cya_checklists", "spec": "SPEC 10.13 accountable property"},
     {"from": "full", "target": "cya_checks", "spec": "SPEC 11.12 checks of assets"},
+    {"from": "full", "target": "cya_conditions", "spec": "SPEC 11.12 determinations about assets"},
     {"from": "full", "target": "cya_deficiencies", "spec": "SPEC 8 deficiency lifecycle"},
     {"from": "full", "target": "cya_inspections", "spec": "SPEC 11.12 sessions about assets"},
+    {"from": "full", "target": "cya_obligations", "spec": "SPEC 11.12 obligations of assets"},
     {"from": "full", "target": "cya_odometer", "spec": "SPEC 11.5 readings of work done"},
 )
 

@@ -405,7 +405,7 @@ the commands above. What differs:
   (`ASSET_RETIRED`) and without a checklist in use (`NO_CHECKLIST`), also in a session still open.
 - **The warning.** Without a due time to compare within, someone else's newest effective check of the
   item warns unless it is `basis_check_id` or `acknowledges_check_id`. The item is the same across
-  versions. Issue #838 adds due times; no obligation link is written yet.
+  versions. While a due time is open, only a check made since its window opened warns.
 - **Corrections.** By the author, of any value, and judged by the version and the day of the first
   check. In a session, it must be open. They stay possible for a removed item, an ended checklist and a
   retired asset, as does an invalidation. The outcomes a correction may give are a vehicle's.

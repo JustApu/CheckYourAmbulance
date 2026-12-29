@@ -134,14 +134,17 @@ MIGRATION_TEST_INPUTS = frozenset(
         "cya/tests/test_scoped_install.py",
         # Inventory's tagged migration round-trip fixture imports the catalog test case.
         "cya/inventory/tests/test_catalog.py",
-        # The undo of asset problems (issue #836) and of asset sessions and checks (issue #837)
+        # The undo of asset problems, sessions, checks and obligations (issues #836 to #838)
         # builds on the direct database tests of their rules.
         "cya/checklists/tests/support.py",
         "cya/maintenance/tests/test_asset_check_database.py",
         "cya/maintenance/tests/test_asset_check_migration.py",
+        "cya/maintenance/tests/test_asset_obligation_database.py",
+        "cya/maintenance/tests/test_asset_obligation_migration.py",
         "cya/maintenance/tests/test_asset_problem_database.py",
         "cya/maintenance/tests/test_asset_problem_migration.py",
         "cya/maintenance/tests/test_asset_session_database.py",
+        "cya/obligations/tests/support.py",
         # The undo of what lets a zone change write check schedules (issue #839).
         "cya/equipment_maintenance/tests/test_schedules.py",
         "cya/maintenance/tests/test_check_schedule_zone_migration.py",

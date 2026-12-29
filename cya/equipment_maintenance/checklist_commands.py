@@ -28,6 +28,7 @@ from cya.equipment_maintenance.models import (
 from cya.equipment_maintenance.schedule_values import schedule_columns, schedule_from_json
 from cya.maintenance import assets
 from cya.maintenance.check_policy import check_access
+from cya.vehicle_checks.facade import asset_schedule_changed
 
 _COMMON = {"name", "instructions", "kind"}
 _KIND_FIELDS = {
@@ -48,7 +49,15 @@ _ALLOWED = _COMMON | {"item_id", "draft_item_id"} | set().union(*_KIND_FIELDS.va
 
 
 def _execute(
-    *, user, operation_id, correlation_id, request_attempt_id, command_type, intent, build
+    *,
+    user,
+    operation_id,
+    correlation_id,
+    request_attempt_id,
+    command_type,
+    intent,
+    build,
+    changes_what_is_owed=False,
 ):
     organization_id, actor_id = str(user.organization_id), str(user.pk)
     canonical_id(organization_id)
@@ -68,7 +77,7 @@ def _execute(
                 raise CommandDenied(actor)
             return actor
 
-    return run_command(
+    result = run_command(
         organization_id=organization_id,
         operation_id=operation_id,
         command_type=command_type,
@@ -78,6 +87,9 @@ def _execute(
         authorize=authorize,
         prepare=build,
     )
+    if changes_what_is_owed:
+        asset_schedule_changed(organization_id, canonical_id(intent["asset_id"]))
+    return result
 
 
 def _lock_asset(organization_id, asset_id, *, allow_closed=False):
@@ -607,6 +619,7 @@ def publish_checklist_draft(
         command_type="EQUIPMENT_CHECKLIST_PUBLISH",
         intent=intent,
         build=build,
+        changes_what_is_owed=True,
     )
 
 
@@ -727,4 +740,5 @@ def end_checklist(*, asset_id, checklist_id, reason, **context):
         command_type="EQUIPMENT_CHECKLIST_END",
         intent=intent,
         build=build,
+        changes_what_is_owed=True,
     )

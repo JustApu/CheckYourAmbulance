@@ -356,6 +356,14 @@ def asset_problem_summaries(organization_id, *, asset_id=None, problem_ids=None)
     return asset_problems.summaries(organization_id, asset_id=asset_id, problem_ids=problem_ids)
 
 
+def asset_schedule_changed(organization_id, asset_id, *, horizon=None):
+    """Bring what the asset owes up to date after its schedule or checklist changed (EQC-9), for
+    what opens within ``horizon`` hours, or the usual ones."""
+    from cya.obligations.asset_obligations import keep_up_to_date
+
+    keep_up_to_date(organization_id, asset_id, horizon=horizon)
+
+
 def asset_problem_step_fields(step):
     from cya.inspections import asset_problems
 

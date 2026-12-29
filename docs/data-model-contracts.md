@@ -344,6 +344,43 @@ ends for one asset wait for each other. The keys and rules that need another mod
 `cya_module_links` (`0011_asset_checks`), the others in `cya_inspections` (`0004_asset_sessions`) and
 `cya_checks` (`0005_asset_checks`). Undoing them is refused while such a row exists.
 
+### Obligations of an asset (SPEC EQC-9, issue #838)
+
+An `obligation` and an `obligation_selection` are about exactly one vehicle or one asset. An asset's
+has no vehicle, item, requirement version, kit or `late_seconds`, and is always routine.
+
+- `obligation` then holds `asset_id`, `asset_item_id`, `asset_item_version_id` (the version that
+  governs it), `check_schedule_id` (the `equipment_check_schedule` revision) and `next_opens_at?`
+  (when the next window of that revision opens). Unique by asset, item, due time, version and
+  revision. early_at ≤ due_at, and grace_at is before next_opens_at; a clock change can put grace_at
+  before due_at.
+- `obligation_selection` holds `asset_id` and `asset_item_id`; its stream is per asset, item and due
+  time. A row that was replaced can be selected again.
+- The late limit is not stored. It is when the next window opens under the history of the schedule,
+  so [the state](obligation-state.md#an-assets-obligation-issue-838) computes it.
+- `check_obligation_link` of an asset's check has ordinal 0 only: a check counts for at most one due
+  time. The database refuses a link to another asset or item, to an obligation that is not selected,
+  before the window, from the next window on, and after the schedule or checklist ended or the item
+  was removed. The time of the first check of the chain counts.
+- A check of an asset that was recorded before its obligation existed, after a failed run, has no link and
+  gets none. It counts by the time of its first check: inside the window as it opened, before the
+  obligation was recorded and before the due time ended (`asset_links.made_before`). A
+  `determination_check` accepts it on the same terms, and the database refuses it when it is too late, as
+  it does for a link. A read as of a moment before the obligation was
+  recorded shows neither.
+- Both database rules know one limit only in part. Which window a later schedule opened first follows
+  from its calendar and time zone, which SQL cannot compute, so they read it from the obligations of
+  that schedule. While a failed run has left those out, only the command decides, from the history of
+  the schedule (`asset_links.open_obligation`). The database does not refuse when they are missing: the
+  first window can lie weeks ahead, and a valid check would be lost.
+- `obligation_determination` of an asset has no vehicle. The roles that may complete one are a policy
+  (MAZ-6), so the command decides and the trigger's role test is for vehicles only.
+
+Each such insert locks the `property_asset` row first. The rules that need another module's tables
+are in `cya_module_links` (`0012_asset_obligations`), the others in `cya_obligations`
+(`0004_asset_obligations`), `cya_checks` (`0006_asset_links`) and `cya_conditions`
+(`0003_asset_determinations`). Undoing them is refused while such a row exists.
+
 ### Obligations, sessions and readings
 
 [issue #59](https://github.com/JustApu/CheckYourAmbulance-archive/issues/59) implemented `requirement_version`, `obligation`, `obligation_selection` and `odometer_obligation`; [where the physical schema completes or differs from the rows below](obligation-generation.md#where-the-schema-completes-or-differs-from-the-contract-text) is recorded there. The `requirement_binding` table row was added by [issue #168](https://github.com/JustApu/CheckYourAmbulance/issues/168).
@@ -942,9 +979,9 @@ references a command receipt with an authorized `command_type`:
 | `deficiency_requirement_map` | `cya_deficiency_requirement_map_bi` | `'ITEM_REQUIREMENT_CUTOVER'` |
 | `vehicle_position_key` | `cya_vehicle_position_key_bi` | `'CHECKLIST_CUTOVER'`, `'POSITION_ADD'`, `'POSITION_KEY_SET'`, `'VEHICLE_DUPLICATE'`, `'VEHICLE_IMPORT'` |
 | `requirement_version` | `cya_requirement_version_bi` | `'OBLIGATIONS_RECONCILE'` or `'AD_HOC_INSPECTION_REQUEST'` by binding origin |
-| `obligation` | `cya_obligation_bi` | `'OBLIGATIONS_RECONCILE'` or `'AD_HOC_INSPECTION_REQUEST'` by routine flag |
-| `obligation_selection` | `cya_obligation_selection_bi` | `'OBLIGATIONS_RECONCILE'`; also `'SCHEDULE_ZONE_CHANGE'`, for a `RETIRE` only (obligations 0021, issue #481) |
-| `obligation_determination` | `cya_obligation_determination_bi` | the commands that record determinations (last rewritten by checks 0023), plus `'SCHEDULE_ZONE_CHANGE'`, only for a first `SUPERSEDED` determination with an explanation, of an obligation with no other determination and no check or seal link (obligations 0021, issue #481) |
+| `obligation` | `cya_obligation_bi` | `'OBLIGATIONS_RECONCILE'` or `'AD_HOC_INSPECTION_REQUEST'` by routine flag; for an asset `'ASSET_OBLIGATIONS_RECONCILE'` (issue #838) |
+| `obligation_selection` | `cya_obligation_selection_bi` | `'OBLIGATIONS_RECONCILE'`; for an asset `'ASSET_OBLIGATIONS_RECONCILE'` (issue #838); also `'SCHEDULE_ZONE_CHANGE'`, for a `RETIRE` only (obligations 0021, issue #481) |
+| `obligation_determination` | `cya_obligation_determination_bi` | the commands that record determinations (last rewritten by conditions 0003, which adds `'ASSET_OBLIGATIONS_RECONCILE'`), plus `'SCHEDULE_ZONE_CHANGE'`, only for a first `SUPERSEDED` determination with an explanation, of an obligation with no other determination and no check or seal link (obligations 0021, issue #481) |
 | `odometer_obligation` | `cya_odometer_obligation_bi` | `'OBLIGATIONS_RECONCILE'` |
 | `audit_event` | `cya_audit_attribution_bi` | When `command_id` is non-null: `NEW.action = r.command_type` (or auxiliary actions `'ROSTER_CONFLICT_DETECTED'`, `'ROSTER_CONFLICT_NOTIFICATION_DELIVERED'`, `'ROSTER_CONFLICT_NOTIFICATION_FAILED'` when `r.command_type = 'RECORD_SESSION_ROSTER_CORRECTION'`) |
 
