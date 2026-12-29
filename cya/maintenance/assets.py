@@ -50,6 +50,16 @@ def place_history(user, asset_id):
     return _hook("place_history")(user, asset_id)
 
 
+def recorded_places(user, places):
+    """{key: name} of the places that records have: (asset id, kind, location, vehicle, name)."""
+    return _hook("recorded_places")(user, places)
+
+
+def places_at(user, moments):
+    """{key: the name of the asset's place then} for {key: (asset id, instant)}."""
+    return _hook("places_at")(user, moments)
+
+
 def inventory_add_options(user):
     return _hook("inventory_add_options")(user)
 

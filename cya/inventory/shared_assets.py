@@ -15,7 +15,13 @@ from cya.authorization.backend import canonical_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory import property as property_assets
 from cya.inventory.item_labels import ItemChoice, safe_choice_options
-from cya.inventory.models import CatalogItem, CatalogVariant, PropertyAsset, PropertyAssetEvent
+from cya.inventory.models import (
+    CatalogItem,
+    CatalogVariant,
+    PropertyAsset,
+    PropertyAssetEvent,
+    StorageLocation,
+)
 from cya.routing.modules import (
     ASSET_RECORDS,
     EQUIPMENT_MAINTENANCE,
@@ -380,13 +386,84 @@ def asset_place_history(user, asset_id):
     return list(reversed(history))
 
 
+def recorded_places(user, places):
+    """{key: the name of a place that an asset had}, for a report (EQC-10, RPT-12).
+
+    ``places`` is {key: (asset id, place kind, location id, vehicle id, place name)}, as a record of
+    that time has them. Who may see it is decided by today's rights, as in ``asset_place_history``.
+    """
+    organization_id = str(user.organization_id)
+    if not places or not _available(organization_id):
+        return dict.fromkeys(places, PLACE_HIDDEN)
+    found = {
+        str(row.pk): row
+        for row in PropertyAsset.objects.filter(
+            organization_id=organization_id, pk__in={str(place[0]) for place in places.values()}
+        ).only("item_id", "home_location_id")
+    }
+    location_ids = {str(place[2]) for place in places.values() if place[2]}
+    locations = {
+        str(pk): name
+        for pk, name in StorageLocation.objects.filter(
+            organization_id=organization_id, pk__in=location_ids
+        ).values_list("pk", "name")
+    }
+    vehicle_ids = {str(place[3]) for place in places.values() if place[3]}
+    records = _vehicle_records(organization_id, vehicle_ids) if vehicle_ids else None
+    vehicles = {str(row.pk): row.display_name for row in records or ()}
+    inventory_enabled = has_module(agency_modules(organization_id), INVENTORY)
+    access = property_assets.Access(user) if inventory_enabled else None
+
+    def name(asset_id, kind, location_id, vehicle_id, place_name):
+        asset = found.get(str(asset_id))
+        if asset is None:
+            return PLACE_HIDDEN
+        if not _place_visible(
+            access, asset, kind, location_id, inventory_enabled=inventory_enabled
+        ):
+            return PLACE_HIDDEN if _in_inventory(asset) else STORAGE_HIDDEN
+        if kind == "STORAGE":
+            return locations.get(str(location_id), STORAGE_HIDDEN)
+        if kind == "VEHICLE":
+            return vehicles.get(str(vehicle_id), "(vehicle not shown)")
+        return (place_name if kind == "NAMED" else None) or "Not recorded"
+
+    return {key: name(*place) for key, place in places.items()}
+
+
+def places_at(user, moments):
+    """{key: the name of the asset's place then}; ``moments`` is {key: (asset id, instant)}.
+
+    The place is the last one recorded by that instant.
+    """
+    if not moments:
+        return {}
+    events = {}
+    for asset_id, *event in (
+        PropertyAssetEvent.objects.filter(
+            organization_id=user.organization_id,
+            asset_id__in={str(asset_id) for asset_id, _at in moments.values()},
+            recorded_at__lte=max(at for _asset_id, at in moments.values()),
+        )
+        .order_by("sequence")
+        .values_list(
+            "asset_id", "recorded_at", "place_kind", "location_id", "place_vehicle_id", "place_name"
+        )
+    ):
+        events.setdefault(str(asset_id), []).append(event)
+    places = {}
+    for key, (asset_id, at) in moments.items():
+        known = [event for event in events.get(str(asset_id), ()) if event[0] <= at]
+        places[key] = (asset_id, *(known[-1][1:] if known else ("UNKNOWN", None, None, None)))
+    return recorded_places(user, places)
+
+
 def inventory_add_options(user):
     """Choices the caller may use to add an asset to Inventory at a permitted home."""
     organization_id = str(user.organization_id)
     if not has_module(agency_modules(organization_id), INVENTORY):
         return {"enabled": False, "items": [], "variants": [], "homes": [], "conditions": []}
     from cya.inventory.conditions import active_conditions
-    from cya.inventory.models import StorageLocation
 
     access = property_assets.Access(user)
     homes = [
@@ -447,8 +524,6 @@ def equipment_place_options(user):
     storage = []
     placed = PropertyAsset.objects.filter(organization_id=organization_id)
     if has_module(agency_modules(organization_id), INVENTORY):
-        from cya.inventory.models import StorageLocation
-
         access = property_assets.Access(user)
         visible_location_ids = access.locations("property")
         storage = [
@@ -719,7 +794,6 @@ def move_equipment_asset(
             if place_kind == "STORAGE":
                 if not has_module(agency_modules(organization_id), INVENTORY):
                     raise CommandRefused("STORAGE_PLACE_REQUIRES_INVENTORY")
-                from cya.inventory.models import StorageLocation
 
                 location = (
                     StorageLocation.objects.filter(

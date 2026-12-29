@@ -43,6 +43,8 @@ PAGES = frozenset(
         "equipment-maintenance",
         "equipment-maintenance-apply",
         "equipment-maintenance-asset",
+        "equipment-maintenance-check-report-export",
+        "equipment-maintenance-check-reports",
         "equipment-maintenance-checklist-template",
         "equipment-maintenance-checklist-template-apply",
         "equipment-maintenance-checklist-template-new",
@@ -75,7 +77,10 @@ ROUTES = PAGES | FILE | POSTED
 URL_NAMES = ROUTES
 # Every page is read with GET; a change is refused in both read-only modes by its method. The
 # export runs an audited command although it answers with a file, so neither mode has it.
-_READ_ONLY_PAGES = PAGES - {"equipment-maintenance-report-export"}
+_READ_ONLY_PAGES = PAGES - {
+    "equipment-maintenance-check-report-export",
+    "equipment-maintenance-report-export",
+}
 VIEW_AS_READABLE = _READ_ONLY_PAGES
 READABLE_WHILE_OFFBOARDING = _READ_ONLY_PAGES | FILE
 NOTIFICATION_EVENTS = frozenset(
