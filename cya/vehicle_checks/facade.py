@@ -6,6 +6,7 @@ from functools import wraps
 from typing import NamedTuple
 
 from django.apps import apps
+from django.utils import timezone
 
 from cya.checks.commands import CheckError  # noqa: F401
 from cya.checks.conflicts import CheckConflict  # noqa: F401
@@ -376,41 +377,68 @@ def asset_check_page_state(organization_id, asset_id, item_ids, *, session_id=No
     """
     from cya.checks.asset_checks import newest_checks
     from cya.obligations.asset_due import due_times, session_items
+    from cya.obligations.state import State
 
     organization_id, asset_id = str(organization_id), str(asset_id)
     wanted = {str(value) for value in item_ids}
+    at = timezone.now() if at is None else at
     due_by_item = {}
     due_rows = []
     for due in due_times(organization_id, asset_id, at):
-        left = tuple(due.left)
-        missed = tuple(due.missed)
-        suspended = tuple(due.suspended)
-        completed_unable = tuple(due.completed_unable)
+        opened_states = {
+            item_id: state
+            for item_id, state in due.states.items()
+            if state.obligation.early_at <= at
+        }
+        if not opened_states:
+            continue
+        left = tuple(
+            item_id
+            for item_id, state in opened_states.items()
+            if state.state in {State.UPCOMING, State.CURRENT, State.DUE, State.OVERDUE}
+        )
+        missed = tuple(
+            item_id for item_id, state in opened_states.items() if state.state == State.MISSED
+        )
+        suspended = tuple(
+            item_id for item_id, state in opened_states.items() if state.state == State.SUSPENDED
+        )
+        completed_unable = tuple(
+            item_id
+            for item_id, state in opened_states.items()
+            if state.outcome == "SUPERVISOR_COMPLETED"
+        )
+        exempt = tuple(
+            item_id for item_id, state in opened_states.items() if state.state == State.EXEMPT
+        )
         due_rows.append(
             {
                 "due_at": due.due_at,
-                "checked": due.checked,
+                "checked": not left and not missed and not exempt,
                 "left": left,
                 "missed": missed,
                 "suspended": suspended,
                 "completed_unable": completed_unable,
-                # EQC-12 status support adds these to DueTime. Keep this read face compatible
-                # while the status work is stacked and make the public shape stable for callers.
-                "exempt": tuple(getattr(due, "exempt", ())),
+                "exempt": exempt,
                 # EQC-12 pauses the whole asset, unlike ``exempt`` which is per item.
                 "paused": bool(getattr(due, "paused", False)),
             }
         )
-        for item_id, state in due.states.items():
+        for item_id, state in opened_states.items():
             if item_id in wanted:
                 due_by_item[item_id] = {
                     "state": state.state,
                     "outcome": state.outcome,
-                    "display_text": state.display_text,
+                    "display_text": {
+                        "CURRENT": "Open now",
+                        "DUE": "Due",
+                        "OVERDUE": "Overdue",
+                        "MISSED": "Missed",
+                    }.get(state.state, state.display_text),
                     "due_at": due.due_at,
                     "early_at": state.obligation.early_at,
                     "grace_at": state.obligation.grace_at,
-                    "late_limit_at": state.obligation.late_limit_at,
+                    "late_limit_at": state.obligation.missed_at,
                 }
 
     done = {}

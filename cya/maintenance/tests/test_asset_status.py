@@ -21,7 +21,7 @@ from cya.conditions import asset_uti
 from cya.conditions.uti import UnableCompletionError
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
-from cya.equipment_maintenance import asset_pages
+from cya.equipment_maintenance import asset_pages, check_pages
 from cya.equipment_maintenance.facade import still_visible
 from cya.maintenance import asset_status, assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
@@ -336,6 +336,61 @@ class ExemptTests(StatusCase):
                     **self.context(self.admin),
                 )
         self.assertEqual([change.status for change in self.history()], [IN, OUT])
+
+
+class CheckingPageTests(StatusCase):
+    """The page for checks while the asset is out of service, from its real obligations (EQC-12)."""
+
+    def checking(self, *when):
+        request = RequestFactory().get(f"/equipment-maintenance/assets/{self.asset_id}/check/")
+        request.cya_user = self.crew
+        with self.at(*when):
+            page = check_pages.asset_check(request, self.asset_id)
+        self.assertEqual(page.status_code, 200)
+        text = page.content.decode()
+        return text, re.findall(r"<strong>Status</strong> ([^<]*)</p>", text)
+
+    def test_what_was_already_due_is_paused_and_can_still_be_done(self):
+        self.assertEqual(self.checking(0, 9)[1], ["Overdue", "Overdue"])
+        self.out(0, 7, 30)
+        text, shown = self.checking(0, 9)
+        self.assertEqual(shown, ["Scheduled check paused"] * 2)
+        self.assertEqual(text.count("It can be completed late until"), 2)
+        self.assertNotIn("Overdue", text)
+        self.assertNotIn("Latest open due time", text)
+        self.passed(0, 9)
+        text, shown = self.checking(0, 10)
+        self.assertEqual(sorted(shown), ["Done", "Scheduled check paused"])
+        self.assertEqual(text.count("It can be completed late until"), 1)
+
+    def test_the_next_due_time_does_not_hide_the_one_that_is_open(self):
+        """Obligations are stored ahead; one whose window is not open yet is not the item's state."""
+        for when, word in (((0, 7), "Due"), ((0, 9), "Overdue"), ((1, 5, 59), "Overdue")):
+            text, shown = self.checking(*when)
+            self.assertEqual(shown, [word] * 2, when)
+            self.assertIn("2 items remain", text)
+        self.passed(0, 9)
+        self.assertEqual(sorted(self.checking(0, 10)[1]), ["Done", "Overdue"])
+
+    def test_no_state_is_shown_as_its_code(self):
+        self.out(1, 5)
+        for when in ((0, 5), (0, 6, 30), (0, 7), (0, 9), (1, 5, 30), (1, 6, 30), (1, 9)):
+            for shown in self.checking(*when)[1]:
+                self.assertNotRegex(shown, r"^[A-Z_]+$", when)
+
+    def test_an_exempt_due_time_is_named_and_offers_nothing_late(self):
+        self.out(0, 5)
+        text, shown = self.checking(0, 9)
+        self.assertEqual(shown, ["Exempt — out of service"] * 2)
+        self.assertIn("Exempt for this due time:", text)
+        self.assertNotIn("It can be completed late until", text)
+
+    def test_after_the_return_the_next_due_time_is_shown_as_usual(self):
+        self.out(0, 5)
+        self.back(1, 5)
+        text, shown = self.checking(1, 9)
+        self.assertEqual(shown, ["Overdue", "Overdue"])
+        self.assertNotIn("Scheduled checks are paused", text)
 
 
 class RetiredTests(StatusCase):

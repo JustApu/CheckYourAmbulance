@@ -200,7 +200,8 @@ class EquipmentCheckPageTests(EquipmentCheckPageCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(
-            assets.asset_subjects(str(self.org.pk), [self.asset_id])[0].status, "OUT_OF_SERVICE"
+            assets.asset_contexts(self.admin, [self.asset_id])[self.asset_id].status,
+            "OUT_OF_SERVICE",
         )
         check_page = self.get(
             check_pages.asset_check,
@@ -231,7 +232,7 @@ class EquipmentCheckPageTests(EquipmentCheckPageCase):
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(
-            assets.asset_subjects(str(self.org.pk), [self.asset_id])[0].status, "IN_SERVICE"
+            assets.asset_contexts(self.admin, [self.asset_id])[self.asset_id].status, "IN_SERVICE"
         )
         forbidden = self.post(
             asset_pages.asset_detail,
