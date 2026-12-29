@@ -5,8 +5,11 @@ from cya.testing.installed import require_module_for_tests
 
 require_module_for_tests("equipment_maintenance")
 
-from datetime import datetime, timedelta
+import re
+from datetime import date, datetime, timedelta
+from html import unescape
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -94,6 +97,13 @@ class StatusCase(AssetOwedCase):
 
     def record_now(self):
         return assets.asset_contexts(self.admin, [self.asset_id])[self.asset_id]
+
+    def history(self, organization_id=None):
+        """All of it, the first status first."""
+        rows = assets.status_page(
+            organization_id or str(self.org.pk), self.asset_id, offset=0, limit=100
+        )
+        return rows[::-1]
 
     def change(self, command, *when, actor=None, reason="Synthetic", **values):
         revision = self.record_now().revision
@@ -254,7 +264,78 @@ class ExemptTests(StatusCase):
     def test_another_agency_and_the_past_see_their_own(self):
         self.out(0, 6, 30)
         self.assertEqual(self.state(0, 0, 6, 20), "CURRENT")
-        self.assertEqual(assets.status_history(str(uuid4()), self.asset_id), ())
+        self.assertEqual(self.history(str(uuid4())), ())
+
+    def test_what_is_read_from_a_moment_on_decides_as_the_whole_history(self):
+        """NFR-6: only what matters from then on is read, and no answer differs for it."""
+        self.out(1, 12)
+        self.back(2, 12)
+        self.out(3, 12)
+        self.retired(4, 12)
+        self.restored(5, 12)
+        self.retired(6, 12)
+        self.restored(7, 12)
+        self.back(8, 12)
+        self.out(9, 12)
+        whole, organization_id = self.history(), str(self.org.pk)
+        moments = [self.when(day, hour) for day in range(0, 12) for hour in (7, 12, 20)]
+        for since in moments:
+            part = asset_status.history(organization_id, self.asset_id, since)
+            self.assertEqual(part, whole[len(whole) - len(part) :])
+            self.assertEqual(
+                asset_status.paused_until(organization_id, self.asset_id, since),
+                max(
+                    (
+                        min(since, p.ended_at or since)
+                        for p in asset_status.pauses(whole)
+                        if p.recorded_at <= since
+                    ),
+                    default=None,
+                ),
+            )
+            for due_at in moments:
+                if due_at < since:
+                    continue
+                with self.subTest(since=since, due_at=due_at):
+                    self.assertEqual(
+                        asset_status.paused_at(part, due_at), asset_status.paused_at(whole, due_at)
+                    )
+                    for at in (None, *(moment for moment in moments if moment >= since)):
+                        self.assertEqual(
+                            asset_status.closed_at(part, due_at, at),
+                            asset_status.closed_at(whole, due_at, at),
+                        )
+        self.assertEqual(len(asset_status.history(organization_id, self.asset_id, moments[-1])), 2)
+
+    def test_a_history_over_the_limit_is_refused_and_not_cut(self):
+        self.out(0, 5)
+        self.back(0, 9)
+        organization_id = str(self.org.pk)
+        with patch("cya.inventory.shared_assets.STATUS_ROWS", 3):
+            self.assertEqual(
+                len(asset_status.history(organization_id, self.asset_id, self.when(0, 1))), 3
+            )
+            self.assertEqual(self.state(0, 0, 10), "EXEMPT")
+        with patch("cya.inventory.shared_assets.STATUS_ROWS", 2):
+            with self.assertRaisesRegex(RuntimeError, "too many changes of status"):
+                self.state(0, 0, 10)
+            # From the return to service on, only that one change is read.
+            changes = asset_status.history(organization_id, self.asset_id, self.when(0, 10))
+            self.assertEqual([change.status for change in changes], [IN])
+
+    def test_moves_are_not_read_with_the_status(self):
+        self.out(0, 5)
+        for number in range(3):
+            revision = self.record_now().revision
+            with self.at(0, 6, number):
+                assets.move_equipment_asset(
+                    asset_id=self.asset_id,
+                    revision=revision,
+                    place_kind="NAMED",
+                    place_name=f"Synthetic shelf {number}",
+                    **self.context(self.admin),
+                )
+        self.assertEqual([change.status for change in self.history()], [IN, OUT])
 
 
 class RetiredTests(StatusCase):
@@ -300,7 +381,7 @@ class RetiredTests(StatusCase):
 class CommandTests(StatusCase):
     def test_manage_checks_changes_it_with_a_reason_and_one_event(self):
         result = self.out(0, 5, reason=" Battery  fault ")
-        event = assets.status_history(str(self.org.pk), self.asset_id)[-1]
+        event = self.history()[-1]
         self.assertEqual(
             (self.record_now().status, event.status, event.reason), (OUT, OUT, "Battery fault")
         )
@@ -392,12 +473,10 @@ class CommandTests(StatusCase):
         first = assets.set_equipment_asset_status(**values, reason="Synthetic", **context)
         again = assets.set_equipment_asset_status(**values, reason="Synthetic", **context)
         self.assertEqual(first.body, again.body)
-        self.assertEqual(len(assets.status_history(str(self.org.pk), self.asset_id)), 2)
+        self.assertEqual(len(self.history()), 2)
         other = assets.set_equipment_asset_status(**values, reason="Another", **context)
         self.assertTrue(other.operation_reused)
-        self.assertEqual(
-            assets.status_history(str(self.org.pk), self.asset_id)[-1].reason, "Synthetic"
-        )
+        self.assertEqual(self.history()[-1].reason, "Synthetic")
 
     def test_without_the_module_it_is_denied(self):
         with test_agency_modules({VEHICLE_CHECKS}), self.assertRaises(CommandDenied):
@@ -409,7 +488,7 @@ class CommandTests(StatusCase):
             test_agency_modules({EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS}, agency_id=str(other.pk))
         )
         bootstrap_maintenance_access(str(other.pk), EQUIPMENT_MAINTENANCE)
-        self.assertEqual(assets.status_history(str(other.pk), self.asset_id), ())
+        self.assertEqual(self.history(str(other.pk)), ())
         context = {**self.context(admin), "organization_id": str(other.pk)}
         self.refused(
             "ASSET_NOT_FOUND",
@@ -440,8 +519,8 @@ class CommandTests(StatusCase):
 
 
 class PageTests(StatusCase):
-    def page(self, *when, user=None, **post):
-        factory, url = RequestFactory(), "/equipment-maintenance/assets/x/"
+    def page(self, *when, user=None, query="", **post):
+        factory, url = RequestFactory(), "/equipment-maintenance/assets/x/" + query
         request = factory.post(url, post) if post else factory.get(url)
         request.cya_user = user or self.admin
         with self.at(*when), timezone.override(ZoneInfo("UTC")):
@@ -473,6 +552,81 @@ class PageTests(StatusCase):
         self.assertIn("This asset is in service.", page)
         self.assertIn("Exempt — out of service (2 items)", page)
         self.assertNotIn("then.", page.split("Next due:")[1].split("</p>")[0])
+
+    def follow(self, page, words):
+        """The query of the page's link with these words, or None."""
+        found = re.search(rf'<a href="(\?[^"#]*)#[\w-]+">{words}</a>', page)
+        return found and unescape(found[1])
+
+    def exempt_days(self, *when):
+        """The days of the exempt due times on the page and on each earlier one, page by page."""
+        found, query = [], ""
+        while query is not None:
+            page = self.page(*when, query=query).content.decode()
+            shown = page.split('aria-labelledby="exempt-due">')[1:]
+            dates = re.findall(r"<li>(\d{4}-\d\d-\d\d) 07:00: Exempt", shown[0]) if shown else []
+            found.append([(date.fromisoformat(day) - self.first_day).days for day in dates])
+            query = self.follow(page, "Show earlier exempt due times")
+        return found
+
+    def test_every_exempt_due_time_can_be_reached(self):
+        """EQC-12 names them without a limit; each page has at most 31 days of them (NFR-6)."""
+        self.passed(0, 7)
+        self.out(0, 12)
+        for day in range(0, 71):
+            self.reconcile(day, 13)
+        while_out = self.exempt_days(70, 9)
+        self.assertEqual([day for page in while_out for day in page], list(range(70, 0, -1)))
+        self.assertEqual([len(page) for page in while_out], [31, 31, 8])
+        self.back(70, 12)
+        # The first page has the newest ones, however long ago that was.
+        self.assertEqual(
+            [day for page in self.exempt_days(300, 9) for day in page], list(range(70, 0, -1))
+        )
+
+    def test_the_time_between_two_pauses_is_passed_over(self):
+        self.out(0, 6)
+        self.reconcile(0, 6, 30)
+        self.back(0, 12)
+        self.out(200, 6)
+        self.reconcile(200, 6, 30)
+        self.assertEqual(self.exempt_days(200, 9), [[200], [0]])
+        latest = self.page(200, 9, query="?exempt=2000-01-01T00:00:00%2B00:00&saved=1")
+        self.assertNotIn('id="exempt-due"', latest.content.decode())
+        for value in (
+            "x",
+            "2026-13-01",
+            "2026-12-30T07:00:00",
+            "9999-01-01T00:00:00Z",
+            "0001-01-01T00:00:00%2B14:00",
+        ):
+            query = f"?exempt={value}"
+            page = self.page(200, 9, query=query).content.decode()
+            self.assertEqual(page.count("07:00: Exempt"), 1, query)
+
+    def test_the_history_has_pages(self):
+        """NFR-6: 20 changes at a time, and all of them can be reached."""
+        for number in range(1, 46):
+            self.change(
+                assets.set_equipment_asset_status,
+                *(0, 9, number),
+                status=OUT if number % 2 else IN,
+                reason=f"Synthetic {number:02}.",
+            )
+        seen, query, sizes = [], "", []
+        while query is not None:
+            page = self.page(0, 12, query=query).content.decode()
+            rows = re.findall(r"<li>[^<]*</li>", page.split('aria-labelledby="status-history">')[1])
+            sizes.append(len([row for row in rows if "service" in row]))
+            seen += re.findall(r"Synthetic (\d\d)\.", page)
+            query = self.follow(page, "Show older changes of status")
+        self.assertEqual(sizes, [20, 20, 6])  # with the first status, which has no reason
+        self.assertEqual([int(number) for number in seen], list(range(45, 0, -1)))
+        self.assertEqual(self.follow(page, "Show newer changes of status"), "?history=20")
+        self.assertIn('<ol start="41"', page)
+        for query in ("?history=x", "?history=-5"):
+            self.assertIn("Synthetic 45.", self.page(0, 12, query=query).content.decode())
+        self.assertEqual(self.page(0, 12, query="?history=" + "9" * 30).status_code, 200)
 
     def test_a_refusal_keeps_what_was_entered(self):
         page = self.page(0, 5, **self.form(revision="99", reason="Battery"))

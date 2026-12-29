@@ -53,4 +53,6 @@ class Migration(migrations.Migration):
             reverse_sql=migrations.RunSQL.noop,
         ),
         *(replace_trigger(name, OBLIGATIONS[name], TRIGGERS[name]) for name in NAMES),
+        # An undo starts here: cya_inventory 0017 refuses it too, but only after this one is undone.
+        migrations.RunPython(migrations.RunPython.noop, EVENTS.refuse_reverse_with_events),
     ]

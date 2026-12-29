@@ -331,8 +331,10 @@ permanently issued one (`ASSET_PERMANENTLY_ISSUED`) and for a retired or written
 The change sends the notice [`equipment_asset.status_changed`](notifications.md#which-events-notify-and-whom).
 A change made in Inventory sends none; that module has its own events.
 
-The asset page shows, to who may see equipment checks, the status, what was exempt in the last 31
-days, the next due time and the history of the status. A reason is shown only of a change made here,
+The asset page shows, to who may see equipment checks, the status, the exempt due times, the next due
+time and the history of the status. The exempt due times are shown for 31 days at a time, the newest
+first, with a link to earlier ones as far back as the asset was out of service; the history shows 20
+changes at a time. A reason is shown only of a change made here,
 because that of a permanent issue can say to whom. What the status does to the checks that are owed
 is in [obligation state](obligation-state.md#out-of-service-issued-and-retired-issue-841).
 

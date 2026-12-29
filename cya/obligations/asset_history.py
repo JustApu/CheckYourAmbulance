@@ -59,7 +59,7 @@ def asset_due(organization_id, at, *, asset_ids=None, since, until=None, limit=N
         # Until it is due, the asset may be back in service.
         and not (each.state.state == State.EXEMPT and each.row.due_at > at)
     ]
-    changes = asset_status.histories(organization_id, {each.row.asset_id for each in found})
+    changes = asset_status.histories(organization_id, {each.row.asset_id for each in found}, at)
     paused = {
         asset_id for asset_id, of in changes.items() if asset_status.paused_at(of, at) is not None
     }

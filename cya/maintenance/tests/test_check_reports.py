@@ -373,6 +373,13 @@ class DueReportTests(ReportCase):
             with self.assertRaises(reports.ReportTooLarge):
                 self.run_report("due", 1)
 
+    def test_too_many_changes_of_status_are_refused(self):
+        self.reconcile(0, 6)
+        self.status("OUT_OF_SERVICE", 0, 9)
+        with patch("cya.inventory.shared_assets.STATUS_ROWS", 1):
+            with self.assertRaises(reports.ReportTooLarge):
+                self.run_report("due", 0, 10)
+
     def second_asset(self):
         """The id of a second asset that is due at the same time."""
         with self.at(0, 5):

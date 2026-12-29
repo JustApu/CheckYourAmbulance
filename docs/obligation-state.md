@@ -111,6 +111,9 @@ A vehicle's evidence never has these times, so these two states never occur for 
 
 The asset's own history of statuses decides, whoever changed it: Equipment maintenance or Inventory
 (EQC-12 to EQC-14). `cya/maintenance/asset_status.py` reads it; nothing is stored with the obligations.
+It reads from the last time in service before the first due time that is asked for: nothing earlier
+decides about it. Moves and other events of the asset are not read. More than 10,000 changes in that
+range are refused with an error, because a shortened history could give a wrong state.
 
 - **Exempt:** the asset was out of service or permanently issued at `min(D, T)`, as for a vehicle. A
   change at the very moment of D counts for D. `display_text` says which of the two it was.

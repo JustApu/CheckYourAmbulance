@@ -33,13 +33,33 @@ def recorded_place(organization_id, asset_id):
     return _hook("recorded_place")(organization_id, asset_id)
 
 
-def status_histories(organization_id, asset_ids):
-    """{asset id: [(id, recorded_at, status, reason)]}: each change of status, from its first one on."""
-    return _hook("status_histories")(organization_id, {str(asset_id) for asset_id in asset_ids})
+class TooManyStatusChanges(RuntimeError):
+    """More changes of status than may be read at once; an answer without some could be wrong."""
 
 
-def status_history(organization_id, asset_id):
-    return status_histories(organization_id, [asset_id]).get(str(asset_id), ())
+def status_histories(organization_id, asset_ids, since):
+    """{asset id: [(id, recorded_at, status, reason)] in order}, for the assets that have any.
+
+    Each starts where the asset was last in service at or before ``since``.
+    """
+    found = _hook("status_histories")(organization_id, {str(pk) for pk in asset_ids}, since)
+    if found is None:
+        raise TooManyStatusChanges("too many changes of status to calculate what is owed")
+    return found
+
+
+def status_history(organization_id, asset_id, since):
+    return status_histories(organization_id, [asset_id], since).get(str(asset_id), ())
+
+
+def status_page(organization_id, asset_id, *, offset, limit):
+    """At most ``limit`` of them, the newest first."""
+    return _hook("status_page")(organization_id, asset_id, offset, limit)
+
+
+def status_until(organization_id, asset_id, statuses, before):
+    """The last moment up to ``before`` at which the asset had one of these statuses, or None."""
+    return _hook("status_until")(organization_id, asset_id, statuses, before)
 
 
 def asset_options(user, *, active_only=True, limit=100, offset=0):

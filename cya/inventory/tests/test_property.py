@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import F
 from django.http import Http404
 from django.test import RequestFactory, tag
@@ -1965,7 +1966,7 @@ class EquipmentStatusTests(PropertyCase):
             self.assertEqual(self.row(asset_id).status, "OUT_OF_SERVICE")
             self.refuses("ASSET_IN_INVENTORY", asset_id, "IN_SERVICE")
             self.change(assets.set_status, asset_id, status="IN_SERVICE", reason="Secret reason")
-            found = equipment_assets.status_history(str(self.org.pk), asset_id)
+            found = equipment_assets.status_page(str(self.org.pk), asset_id, offset=0, limit=10)
         self.assertEqual(
             [(change.status, change.reason) for change in found],
             [("IN_SERVICE", ""), ("OUT_OF_SERVICE", "Synthetic"), ("IN_SERVICE", "")],
@@ -2005,7 +2006,7 @@ class EquipmentStatusTests(PropertyCase):
         with self.using(EQUIPMENT_MAINTENANCE):
             for status in ("IN_SERVICE", "OUT_OF_SERVICE"):
                 self.refuses("ASSET_PERMANENTLY_ISSUED", asset_id, status)
-            change = equipment_assets.status_history(str(self.org.pk), asset_id)[-1]
+            [change] = equipment_assets.status_page(str(self.org.pk), asset_id, offset=0, limit=1)
         self.assertEqual((change.status, change.reason), ("PERMANENTLY_ISSUED", ""))
 
     def test_the_database_takes_only_such_a_change(self):
@@ -2054,6 +2055,16 @@ class EquipmentStatusMigrationTests(PropertyCase):
             cursor.execute("SHOW CREATE TRIGGER `cya_property_asset_evt_bi`")
             return cursor.fetchone()[2]
 
+    def rules_and_records(self):
+        """Every trigger of the database, and which migrations it has."""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT trigger_name, action_statement FROM information_schema.triggers"
+                " WHERE trigger_schema=DATABASE()"
+            )
+            rules = dict(cursor.fetchall())
+        return rules, set(MigrationRecorder(connection).applied_migrations())
+
     def migrate(self, targets=None):
         executor = MigrationExecutor(connection)
         executor.migrate(targets or executor.loader.graph.leaf_nodes())
@@ -2088,9 +2099,12 @@ class EquipmentStatusMigrationTests(PropertyCase):
                 reason="Synthetic",
                 **self.context(self.admin),
             )
+        before = self.rules_and_records()
         try:
             with self.assertRaisesRegex(RuntimeError, "cannot reverse while"):
                 self.migrate([("cya_inventory", "0016_service_vendors")])
+            # Refused before the first step, so no rule and no record of a migration was undone.
+            self.assertEqual(self.rules_and_records(), before)
         finally:
             self.migrate()
         self.assertIn("'EQUIPMENT_ASSET_STATUS'", self.rule())

@@ -79,10 +79,15 @@ def closed_at(changes, due_at, at=None):
     return start
 
 
-def histories(organization_id, asset_ids):
-    """{asset id: its history}; an asset without one is not in it."""
-    return assets.status_histories(organization_id, asset_ids)
+def histories(organization_id, asset_ids, since):
+    """{asset id: the changes that decide about due times, and moments, from ``since`` on} (NFR-6)."""
+    return assets.status_histories(organization_id, asset_ids, since)
 
 
-def history(organization_id, asset_id):
-    return assets.status_history(organization_id, asset_id)
+def history(organization_id, asset_id, since):
+    return histories(organization_id, [asset_id], since).get(str(asset_id), ())
+
+
+def paused_until(organization_id, asset_id, before):
+    """The last moment up to ``before`` at which the asset was paused, or None if it never was."""
+    return assets.status_until(organization_id, asset_id, PAUSED, before)

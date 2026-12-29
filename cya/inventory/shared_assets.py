@@ -8,7 +8,8 @@ import re
 from datetime import datetime
 from typing import NamedTuple
 
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
@@ -34,6 +35,7 @@ from cya.routing.registries import registered_hooks
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 PLACE_CHOICE_LIMIT = 1000
+STATUS_ROWS = 10000  # as MAX_ROWS of the calculations for vehicles
 
 
 class AssetRecord(NamedTuple):
@@ -168,25 +170,67 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
     ]
 
 
-def status_histories(organization_id, asset_ids):
-    """{asset id: each change of its status, from its first status on, whoever made it}.
-
-    For Equipment maintenance, which has checked its own permission. The reason of a change made in
-    Inventory is left out: that of a permanent issue can say to whom (EQC-14).
-    """
+def _status_events(organization_id, **asset):
+    """Each asset's first event and its changes of status; the database lets no other event change it."""
     if not _available(organization_id):
-        return {}
+        return PropertyAssetEvent.objects.none()
+    return PropertyAssetEvent.objects.filter(
+        Q(sequence=1) | Q(event_type="STATUS_CHANGED"), organization_id=organization_id, **asset
+    )
+
+
+_CHANGE = ("pk", "recorded_at", "status", "reason", "command__command_type")
+
+
+def _status_change(pk, recorded_at, status, reason, command_type):
+    """The reason of a change made in Inventory is left out: that of an issue can say to whom (EQC-14)."""
+    here = command_type.startswith("EQUIPMENT_ASSET_")
+    return StatusChange(str(pk), recorded_at, status, reason if here else "")
+
+
+def status_histories(organization_id, asset_ids, since):
+    """{asset id: the changes of its status that matter from ``since`` on, whoever made them}.
+
+    Each starts where the asset was last in service at or before ``since``: nothing earlier has a
+    part in what it owes from then on. None for more than STATUS_ROWS, because an answer without
+    some of the changes could be wrong. For Equipment maintenance, which has checked its own permission.
+    """
+    in_service = (
+        _status_events(organization_id, asset_id=OuterRef("asset_id"))
+        .filter(status="IN_SERVICE", recorded_at__lte=since)
+        .order_by("-sequence")
+        .values("sequence")[:1]
+    )
+    rows = list(
+        _status_events(organization_id, asset_id__in=asset_ids)
+        .filter(sequence__gte=Coalesce(Subquery(in_service), 1))
+        .order_by("asset_id", "sequence")
+        .values_list("asset_id", *_CHANGE)[: STATUS_ROWS + 1]
+    )
+    if len(rows) > STATUS_ROWS:
+        return None
     found = {}
-    for asset_id, pk, recorded_at, status, reason, command_type in (
-        PropertyAssetEvent.objects.filter(organization_id=organization_id, asset_id__in=asset_ids)
-        .order_by("sequence")
-        .values_list("asset_id", "pk", "recorded_at", "status", "reason", "command__command_type")
-    ):
-        changes = found.setdefault(str(asset_id), [])
-        if not changes or changes[-1].status != status:
-            here = command_type.startswith("EQUIPMENT_ASSET_")
-            changes.append(StatusChange(str(pk), recorded_at, status, reason if here else ""))
+    for asset_id, *change in rows:
+        found.setdefault(str(asset_id), []).append(_status_change(*change))
     return {asset_id: tuple(changes) for asset_id, changes in found.items()}
+
+
+def status_page(organization_id, asset_id, offset, limit):
+    """At most ``limit`` changes of the asset's status, the newest first."""
+    rows = _status_events(organization_id, asset_id=asset_id).order_by("-sequence")
+    return tuple(
+        _status_change(*row) for row in rows.values_list(*_CHANGE)[offset : offset + limit]
+    )
+
+
+def status_until(organization_id, asset_id, statuses, before):
+    """The last moment up to ``before`` at which the asset had one of these statuses, or None."""
+    events = _status_events(organization_id, asset_id=asset_id).order_by("sequence")
+    last = events.filter(status__in=statuses, recorded_at__lte=before).last()
+    if last is None:
+        return None
+    after = events.filter(sequence__gt=last.sequence).first()
+    return before if after is None else min(before, after.recorded_at)
 
 
 def recorded_place(organization_id, asset_id):

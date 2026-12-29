@@ -381,14 +381,15 @@ def asset_check_history(organization_id, at, **filters):
 def asset_due_history(organization_id, at, **filters):
     """What assets owed and what was done for it, as it was at ``at``, for a report (RPT-12).
 
-    None when that is more than ``limit`` stored rows.
+    None when that is more than ``limit`` stored rows, or too many changes of status.
     """
+    from cya.maintenance.assets import TooManyStatusChanges
     from cya.obligations.asset_due import TooManyRows
     from cya.obligations.asset_history import asset_due
 
     try:
         return asset_due(organization_id, at, **filters)
-    except TooManyRows:
+    except (TooManyRows, TooManyStatusChanges):
         return None
 
 

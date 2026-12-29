@@ -405,6 +405,8 @@ class SharedRecordMarkTests(SimpleTestCase):
                 "status_histories",
                 "recorded_places",
                 "places_at",
+                "status_page",
+                "status_until",
             },
         )
         self.assertEqual(hooks["contexts"].__module__, "cya.inventory.facade")
