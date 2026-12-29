@@ -356,6 +356,7 @@ class CheckingPageTests(StatusCase):
         text, shown = self.checking(0, 9)
         self.assertEqual(shown, ["Scheduled check paused"] * 2)
         self.assertEqual(text.count("It can be completed late until"), 2)
+        self.assertIn("It is exempt if the asset is still out of service then.", text)
         self.assertNotIn("Overdue", text)
         self.assertNotIn("Latest open due time", text)
         self.passed(0, 9)

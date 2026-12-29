@@ -93,6 +93,7 @@ class EquipmentCheckPageTests(EquipmentCheckPageCase):
         )
         self.assertEqual(detail.status_code, 200)
         self.assertContains(detail, "Check this asset")
+        self.assertEqual(detail.content.count(b"<h1"), 1)
         self.assertNotContains(detail, "Maintenance of this asset")
         self.assertNotContains(detail, "Asset details")
 

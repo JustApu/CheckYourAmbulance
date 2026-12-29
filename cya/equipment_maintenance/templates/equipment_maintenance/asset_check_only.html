@@ -1,6 +1,5 @@
 {% extends "shell/base.html" %}
 {% block content %}
-<h1>{{ record.name }}</h1>
 <dl>
 <dt>Asset ID</dt><dd>{{ record.asset_tag }}</dd>
 <dt>Category</dt><dd>{{ record.category|default:"Not recorded" }}</dd>
