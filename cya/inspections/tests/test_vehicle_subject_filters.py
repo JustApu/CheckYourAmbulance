@@ -2,12 +2,12 @@ from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from django.db.models import Q
 from django.http import Http404
 from django.test import SimpleTestCase
 
 from cya.core.audit_commands import CommandDenied
 from cya.inspections import commands, search_views, views, workflow_views
-from cya.inspections.commands import SessionError
 
 
 def undecorated(view):
@@ -30,8 +30,9 @@ class VehicleSubjectFilterTests(SimpleTestCase):
             organization_id="agency-id", pk=session_id, vehicle_id__isnull=False
         )
 
-    @patch("cya.inspections.models.SessionProjection.objects")
+    @patch("cya.inspections.models.SessionProjection.all_subjects")
     def test_inactive_session_job_only_selects_vehicle_sessions(self, projections):
+        """While equipment checks are closed (SPEC §2.1d); test_asset_check_commands has the rest."""
         rows = projections.filter.return_value.order_by.return_value.values_list.return_value
         rows.__getitem__.return_value = []
 
@@ -39,28 +40,12 @@ class VehicleSubjectFilterTests(SimpleTestCase):
 
         self.assertEqual(due, [])
         projections.filter.assert_called_once_with(
+            Q(session__vehicle_id__isnull=False),
             state="OPEN",
             ends_at__lte=datetime(2026, 6, 10, tzinfo=UTC),
-            session__vehicle_id__isnull=False,
         )
 
-    @patch("cya.inspections.models.InspectionSession.objects")
-    def test_inactive_session_close_refuses_an_asset_session(self, sessions):
-        sessions.filter.return_value.first.return_value = None
-
-        with self.assertRaisesRegex(SessionError, "session is unavailable"):
-            commands.auto_close_session(
-                organization_id="07a1fcad-2710-4dc2-9a2a-45a3579e8301",
-                session_id="17a1fcad-2710-4dc2-9a2a-45a3579e8301",
-            )
-
-        sessions.filter.assert_called_once_with(
-            organization_id="07a1fcad-2710-4dc2-9a2a-45a3579e8301",
-            pk="17a1fcad-2710-4dc2-9a2a-45a3579e8301",
-            vehicle_id__isnull=False,
-        )
-
-    @patch("cya.inspections.models.InspectionSession.objects")
+    @patch("cya.inspections.models.InspectionSession.all_subjects")
     @patch("cya.inspections.commands.auto_close_session")
     def test_session_end_settlement_skips_an_asset_session(self, close, sessions):
         sessions.filter.return_value.first.return_value = None
@@ -73,7 +58,7 @@ class VehicleSubjectFilterTests(SimpleTestCase):
         sessions.filter.assert_called_once_with(
             organization_id="07a1fcad-2710-4dc2-9a2a-45a3579e8301",
             pk="17a1fcad-2710-4dc2-9a2a-45a3579e8301",
-            vehicle_id__isnull=False,
+            asset_id__isnull=True,
         )
         close.assert_not_called()
 

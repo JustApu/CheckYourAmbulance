@@ -15,7 +15,8 @@ from decimal import Decimal
 from functools import partial
 from zoneinfo import ZoneInfo
 
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, F, OuterRef, Window
+from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from cya.accounts.fields import new_id, new_ordered_id
@@ -200,10 +201,18 @@ def newest_checks(organization_id, asset_id):
     An authoritative read of committed rows, for a page that has checked who asks. Its check ids
     are what a new check names as the one that was shown (``basis_check_id``).
     """
-    found = {}
-    for row in _effective(organization_id, asset_id).order_by("recorded_at", "id"):
-        found[str(row.asset_item_id)] = row
-    return found
+    rows = (
+        _effective(organization_id, asset_id)
+        .annotate(
+            newest=Window(
+                RowNumber(),
+                partition_by=[F("asset_item_id")],
+                order_by=[F("recorded_at").desc(), F("id").desc()],
+            )
+        )
+        .filter(newest=1)
+    )
+    return {str(row.asset_item_id): row for row in rows}
 
 
 def _refuse_conflict(organization_id, asset_id, item_id, *, actor, shown):

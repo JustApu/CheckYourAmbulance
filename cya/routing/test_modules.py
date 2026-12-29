@@ -386,6 +386,7 @@ class SharedRecordMarkTests(SimpleTestCase):
             {
                 "contexts",
                 "subjects",
+                "recorded_place",
                 "options",
                 "place_history",
                 "inventory_add_options",

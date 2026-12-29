@@ -538,6 +538,19 @@ class AssetCheckRecordTests(AssetCheckCommandCase):
 
 
 class AssetCheckConflictTests(AssetCheckCommandCase):
+    def test_the_newest_effective_check_of_each_item_is_read(self):
+        first, second = self.passes()["check_id"], self.passes()["check_id"]
+        other = self.passes(self.leads)["check_id"]
+
+        def newest():
+            found = asset_checks.newest_checks(self.org.pk, self.asset_id)
+            return {item: str(row.pk) for item, row in found.items()}
+
+        power, leads = self.power["asset_item_id"], self.leads["asset_item_id"]
+        self.assertEqual(newest(), {power: second, leads: other})
+        self.invalidate(second)
+        self.assertEqual(newest(), {power: first, leads: other})
+
     def test_someone_elses_newer_check_warns_and_both_are_kept(self):
         first = self.passes()["check_id"]
         with self.assertRaises(CheckConflict) as caught:
