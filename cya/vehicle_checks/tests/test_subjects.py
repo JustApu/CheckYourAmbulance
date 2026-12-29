@@ -152,11 +152,11 @@ class CheckSubjectTests(SimpleTestCase):
             "cya/obligations/asset_due.py": (
                 (
                     "ObligationSelection.filter",
-                    "which obligations of an asset applied; the filter names the asset",
+                    "which obligations of assets applied; the filter leaves out vehicles'",
                 ),
                 (
                     "CheckRecord.filter",
-                    "the checks linked to them; the filter names the asset",
+                    "the checks linked to them; the filter names the assets",
                 ),
                 (
                     "Obligation.filter",
@@ -197,6 +197,12 @@ class CheckSubjectTests(SimpleTestCase):
                 (
                     "DeficiencyProjection.filter",
                     "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/obligations/asset_history.py": (
+                (
+                    "CheckRecord.filter",
+                    "the checks that count for assets' obligations; the filter names them by id",
                 ),
             ),
             "cya/deficiencies/asset_history.py": (
