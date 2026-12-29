@@ -358,8 +358,7 @@ def asset_check(request, asset_id):
                 path = refused.path
                 if (
                     refused.code == "NOT_FOUND"
-                    and
-                    path is None
+                    and path is None
                     and action == "record"
                     and posted.get("existing_deficiency_id", "").strip()
                 ):
