@@ -26,6 +26,8 @@ from cya.equipment_maintenance.models import (
     EquipmentChecklistVersionItem,
     EquipmentChecklistVersionPublication,
 )
+from cya.equipment_maintenance.schedule_values import as_row, schedule_from_json
+from cya.equipment_maintenance.schedule_words import schedule_text
 from cya.maintenance import assets
 from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
@@ -71,6 +73,11 @@ def _user(request):
             request, user, navigation.roles_for(user), "MANAGE_CHECKS_EQUIPMENT_MAINTENANCE"
         )
     return (user, access), None
+
+
+def sees_module(access):
+    """Whether the asset's page opens: check equipment and manage checks bring no view (MAZ-1)."""
+    return "view" in access.groups
 
 
 def _asset(request, asset_id):
@@ -232,6 +239,7 @@ def _page(
     }
     notice = {
         "saved": "Draft saved.",
+        "copied": "Draft started from the other asset's checklist. Publish it to put it in use.",
         "published": "Checklist version published.",
         "discarded": "Draft discarded.",
         "ended": "Checklist ended.",
@@ -264,6 +272,14 @@ def _page(
         "reload_required": reload_required,
         "notice": notice,
         "operation_ids": operation_ids,
+        "can_copy": record.active and opened is None and draft is None,
+        "draft_schedule": (
+            schedule_text(as_row(schedule_from_json(draft.schedule)))
+            if draft and draft.schedule
+            else None
+        ),
+        "leave_out_schedule": request.POST.get("leave_out_schedule") == "1",
+        "sees_module": sees_module(access),
         "cya_module_nav": module_nav(EQUIPMENT_MAINTENANCE, access.groups, "assets"),
     }
     return render(request, "equipment_maintenance/checklist_setup.html", context, status=status)
@@ -303,43 +319,35 @@ def _run(request, command, **values):
     return result.body, None
 
 
-def _posted_items(request):
-    allowed = {
-        "csrfmiddlewaretoken",
-        "operation_id",
+ITEM_FIELDS = (
+    "item_id",
+    "draft_item_id",
+    "item_name",
+    "instructions",
+    "kind",
+    "expected_count",
+    "unit",
+    "minimum",
+    "maximum",
+    "position",
+)
+DRAFT_FIELDS = frozenset(
+    {
         "checklist_id",
         "source_version_id",
         "expected_revision",
         "expected_draft_id",
-        "item_id",
-        "draft_item_id",
-        "item_name",
-        "instructions",
-        "kind",
-        "expected_count",
-        "unit",
-        "minimum",
-        "maximum",
-        "position",
-        "remove_item",
+        "leave_out_schedule",
     }
+)
+
+
+def _posted_items(request, others=DRAFT_FIELDS):
+    """The item rows of the form in their order; ``others`` are the fields it has besides."""
+    allowed = {"csrfmiddlewaretoken", "operation_id", "remove_item", *ITEM_FIELDS, *others}
     if set(request.POST) - allowed:
         raise ValueError("the form includes unknown checklist fields")
-    fields = {
-        key: request.POST.getlist(key)
-        for key in (
-            "item_id",
-            "draft_item_id",
-            "item_name",
-            "instructions",
-            "kind",
-            "expected_count",
-            "unit",
-            "minimum",
-            "maximum",
-            "position",
-        )
-    }
+    fields = {key: request.POST.getlist(key) for key in ITEM_FIELDS}
     size = len(fields["item_name"])
     if any(len(values) != size for values in fields.values()):
         raise ValueError("item fields do not have the same number of rows")
@@ -396,19 +404,7 @@ def _posted_items(request):
 
 def _posted_display_rows(request):
     """Keep the submitted fields visible when a malformed row cannot be parsed."""
-    names = (
-        "item_id",
-        "draft_item_id",
-        "item_name",
-        "instructions",
-        "kind",
-        "expected_count",
-        "unit",
-        "minimum",
-        "maximum",
-        "position",
-    )
-    fields = {name: request.POST.getlist(name) for name in names}
+    fields = {name: request.POST.getlist(name) for name in ITEM_FIELDS}
     size = max((len(values) for values in fields.values()), default=0)
     removed = set(request.POST.getlist("remove_item"))
     rows = []
@@ -510,6 +506,7 @@ def save_draft(request, asset_id):
         expected_revision=expected_revision,
         expected_draft_id=expected_draft_id or None,
         items=items,
+        leave_out_schedule=request.POST.get("leave_out_schedule") == "1",
     )
     if failure:
         return _page(

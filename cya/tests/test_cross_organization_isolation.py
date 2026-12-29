@@ -453,6 +453,7 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         self.maintenance_records = {}
         if not installed("vehicle_maintenance"):
             return {}
+        from cya.equipment_maintenance.check_templates import save_template
         from cya.maintenance import assets, contract_files, contracts, files, rules, work
         from cya.maintenance.bootstrap import bootstrap_maintenance_access
         from cya.maintenance.subjects import scope_for_module
@@ -537,9 +538,18 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                     }
                 )
             problem = self.agency_a_asset_problem(asset["asset_id"])
+            check_template = run(
+                save_template,
+                user=self.admin,
+                name="Isolation checklist",
+                items=[{"name": "Isolation item", "kind": "condition"}],
+            )
         for name, records in self.maintenance_records.items():
             if name.startswith("equipment-maintenance-problem"):
                 self.maintenance_records[name] = {**records, **problem}
+            elif name.startswith("equipment-maintenance-checklist-template"):
+                template_id = check_template["template_id"]
+                self.maintenance_records[name] = {**records, "template_id": template_id}
         records = self.maintenance_records["vehicle-maintenance"]
         return {
             **{name: records[name] for name in ("rule_id", "work_id", "draft_id", "contract_id")},
@@ -751,10 +761,12 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                     if name not in READ_ONLY_MAINTENANCE:
                         data = {"csrfmiddlewaretoken": self.foreign_token}
                         self.assertEqual(self.foreign.post(path, data).status_code, 404)
-            self.assertEqual(visited, 47)
+            self.assertEqual(visited, 49)
             problems = self.foreign.get("/equipment-maintenance/problems/", {"status": "all"})
             self.assertContains(problems, "No problems match")
             self.assertNotContains(problems, "Isolation")
+            templates = self.foreign.get("/equipment-maintenance/setup/checklist-templates/")
+            self.assertContains(templates, "No checklist templates yet.")
             asset_id = self.maintenance_records["equipment-maintenance"]["subject_id"]
             report = "/equipment-maintenance/problems/new/"
             self.assertEqual(self.foreign.get(report, {"asset": asset_id}).status_code, 404)

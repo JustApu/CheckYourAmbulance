@@ -1,0 +1,22 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{% url 'equipment-maintenance-checklist-template' template.template_key %}">Back to {{ template.name }}</a></p>
+{% include "equipment_maintenance/_setup_messages.html" %}
+{% include "equipment_maintenance/_vehicle_note.html" %}
+{% if fleet %}
+<form method="post" class="admin-form">
+{% csrf_token %}
+<fieldset{% include "maintenance/_invalid.html" with name="assets" %}>
+<legend>Assets, up to {{ limit }}</legend>
+{% for asset in fleet %}<p><label><input type="checkbox" name="asset" value="{{ asset.pk }}"{% if asset.pk in chosen %} checked{% endif %}> {{ asset.display_name }}</label></p>
+{% endfor %}</fieldset>
+{% if schedule %}<p>Schedule: {{ schedule }}</p>
+<p><label for="first_date">First date</label><br><input id="first_date" type="date" name="first_date" value="{{ first_date }}" min="{{ first_dates.0 }}" max="{{ first_dates.1 }}" required{% include "maintenance/_invalid.html" with name="first_date" help="first-help" %}><br><span id="first-help">Days and months are counted from this date. Nothing is due before it.</span></p>
+{% endif %}<p><button type="submit" class="button primary" name="stage" value="preview">Preview</button></p>
+</form>
+{% else %}<p>No asset can start a checklist now.</p>{% endif %}
+{% if left_out %}<section aria-labelledby="left-out-heading">
+<h2 id="left-out-heading">Not offered</h2>
+<ul>{% for asset in left_out %}<li>{{ asset.name }}: {{ asset.why }}</li>{% endfor %}</ul>
+</section>{% endif %}
+{% endblock %}

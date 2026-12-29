@@ -1,0 +1,47 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'equipment-maintenance-checklist-templates' %}">Checklist templates</a></p>
+{% include "equipment_maintenance/_setup_messages.html" %}
+{% if template %}{% if template.active %}<p><a class="button" href="{% url 'equipment-maintenance-checklist-template-apply' template.template_key %}">Apply to assets</a></p>
+{% else %}<div class="banner" role="note"><div><p>This template is out of use and cannot be applied.</p></div></div>{% endif %}
+<p>A change here changes no asset's checklist.</p>{% endif %}
+<section aria-labelledby="form-heading">
+<h2 id="form-heading">{% if template %}Change the template{% else %}New template{% endif %}</h2>
+<form method="post" class="admin-form" aria-labelledby="form-heading">
+{% csrf_token %}
+<input type="hidden" name="operation_id" value="{{ operation_id }}">
+<input type="hidden" name="revision" value="{{ revision }}">
+<p><label for="template-name">Template name</label><br><input id="template-name" name="name" value="{{ name }}" maxlength="200" required{% include "maintenance/_invalid.html" with name="name" %}></p>
+<h3>Items</h3>
+<p>Keep items in one flat ordered list. Rows left empty are not saved.</p>
+{% include "equipment_maintenance/_checklist_items.html" %}
+<p><button type="submit" class="button" name="stage" value="more" formnovalidate>Add empty rows</button></p>
+<h3>Schedule (optional)</h3>
+<p>The first date is chosen when the template is applied.</p>
+{% include "equipment_maintenance/_schedule_fields.html" %}
+<p><button type="submit" class="button primary" name="stage" value="save">Save the template</button></p>
+</form>
+</section>
+{% if template %}
+<section aria-labelledby="use-heading">
+<h2 id="use-heading">{% if template.active %}Take out of use{% else %}Use again{% endif %}</h2>
+<p>{% if template.active %}It can then no longer be applied. It is not deleted, and it can be used again later.{% else %}It can then be applied to assets again.{% endif %}</p>
+<form method="post" class="admin-form" aria-labelledby="use-heading">
+{% csrf_token %}
+<input type="hidden" name="operation_id" value="{{ active_operation_id }}">
+<input type="hidden" name="revision" value="{{ template.revision }}">
+<input type="hidden" name="active" value="{% if template.active %}0{% else %}1{% endif %}">
+<p><button type="submit" class="button" name="stage" value="active">{% if template.active %}Take out of use{% else %}Use again{% endif %}</button></p>
+</form>
+</section>
+<section aria-labelledby="history-heading">
+<h2 id="history-heading">History</h2>
+{% for row in history %}<details><summary>Version {{ row.revision }}, {{ row.recorded_at|station_time }}, {{ row.who }}{% if not row.active %}, out of use{% endif %}</summary>
+<p>{{ row.name }}</p>
+{% include "equipment_maintenance/_items_shown.html" with items=row.items %}
+<p>Schedule: {{ row.schedule|default:"none" }}</p>
+</details>{% endfor %}
+</section>
+{% endif %}
+{% endblock %}

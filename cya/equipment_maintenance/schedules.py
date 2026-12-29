@@ -15,84 +15,19 @@ from cya.core.local_time import resolve_local
 from cya.equipment_maintenance.checklist_commands import _execute, _lock_asset
 from cya.equipment_maintenance.models import (
     FIRST_DATES,
-    MAX_EVERY,
     SCHEDULE_FIELDS,
     EquipmentChecklistOpen,
     EquipmentCheckSchedule,
 )
-from cya.maintenance.check_schedule import (
-    LAST_INSTANT,
-    CheckSchedule,
-    Repetition,
-    ScheduleRefused,
-    due_times,
+from cya.equipment_maintenance.schedule_values import (
+    ScheduleCommandRefused,
+    build_schedule,
+    schedule_columns,
+    schedule_of,
 )
+from cya.maintenance.check_schedule import LAST_INSTANT, due_times
 
 MAX_REASON = 2_000
-
-
-class ScheduleCommandRefused(CommandRefused):
-    """A refusal that the page can place: ``field`` is the calculator's name for what is wrong."""
-
-    def __init__(self, reason_code, field=None, message=""):
-        super().__init__(reason_code, message)
-        self.field = field
-
-
-# Between a schedule and its row
-
-
-def build_schedule(
-    *, repeat, first_date, due_time, window_seconds, grace_seconds, weekdays=(), every=None
-):
-    """The schedule that EQC-8 allows with these values, or a refusal that names the field."""
-    if type(first_date) is not date or not FIRST_DATES[0] <= first_date <= FIRST_DATES[1]:
-        raise ScheduleCommandRefused("INVALID_CHECK_SCHEDULE", "first_date")
-    if type(due_time) is not time or due_time.second or due_time.microsecond or due_time.fold:
-        raise ScheduleCommandRefused("INVALID_CHECK_SCHEDULE", "due_time")
-    if type(every) is int and every > max(MAX_EVERY.values()):
-        raise ScheduleCommandRefused("INVALID_CHECK_SCHEDULE", "every")
-    try:
-        schedule = CheckSchedule(
-            Repetition(first_date, repeat, tuple(weekdays), every),
-            due_time,
-            window_seconds,
-            grace_seconds,
-        )
-    except ScheduleRefused as refusal:
-        code = "SCHEDULE_OVERLAP" if refusal.code == "overlap" else "INVALID_CHECK_SCHEDULE"
-        raise ScheduleCommandRefused(code, refusal.code, str(refusal)) from None
-    except TypeError:
-        raise ScheduleCommandRefused("INVALID_CHECK_SCHEDULE", "repeat") from None
-    if every is not None and every > MAX_EVERY[repeat]:
-        raise ScheduleCommandRefused("INVALID_CHECK_SCHEDULE", "every")
-    return schedule
-
-
-def schedule_columns(schedule, zone):
-    """The columns of a revision that sets this schedule; issue #835 copies one with it."""
-    repetition = schedule.repetition
-    return {
-        "repeat": repetition.repeat,
-        "weekdays": sum(1 << day for day in repetition.weekdays) or None,
-        "every": repetition.every,
-        "first_date": repetition.first_date,
-        "due_time": schedule.due_time,
-        "window_seconds": schedule.window_seconds,
-        "grace_seconds": schedule.grace_seconds,
-        "zone": zone,
-    }
-
-
-def schedule_of(row):
-    """The schedule that a revision sets, for the calculator."""
-    days = tuple(day for day in range(7) if (row.weekdays or 0) >> day & 1)
-    return CheckSchedule(
-        Repetition(row.first_date, row.repeat, days, row.every),
-        row.due_time,
-        row.window_seconds,
-        row.grace_seconds,
-    )
 
 
 # Reading

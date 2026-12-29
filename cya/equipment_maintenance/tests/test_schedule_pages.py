@@ -14,6 +14,7 @@ from django.utils import timezone
 from cya.core.models import AuditEvent
 from cya.equipment_maintenance import asset_pages, checklist_commands, checklist_pages, schedules
 from cya.equipment_maintenance import schedule_pages as pages
+from cya.equipment_maintenance.schedule_words import duration_text, repetition_text
 from cya.equipment_maintenance.tests.test_schedules import KINDS, ScheduleCase
 from cya.maintenance import assets
 from cya.maintenance.check_schedule import DAY, HOUR
@@ -43,14 +44,12 @@ class WordTests(SimpleTestCase):
             (3 * DAY, "3 days"),
             (61, "61 seconds"),
         ):
-            self.assertEqual(pages.duration_text(seconds), text)
+            self.assertEqual(duration_text(seconds), text)
 
     def test_repetitions(self):
         def text(**values):
             schedule = schedules.build_schedule(**values)
-            return pages.repetition_text(
-                SimpleNamespace(**schedules.schedule_columns(schedule, "UTC"))
-            )
+            return repetition_text(SimpleNamespace(**schedules.schedule_columns(schedule, "UTC")))
 
         self.assertEqual(text(**KINDS["every day"]), "Every day")
         self.assertEqual(text(**KINDS["chosen days"]), "Every Monday, Thursday and Sunday")
