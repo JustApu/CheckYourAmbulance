@@ -18,7 +18,6 @@ HOOKS = (
     "plan_zone_change",
     "apply_zone_change",
     "receipt_exists",
-    "current_revisions",
     "later_revisions",
 )
 

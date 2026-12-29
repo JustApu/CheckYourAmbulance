@@ -66,7 +66,7 @@
 {% if history %}
 <section aria-labelledby="history-heading">
 <h2 id="history-heading">History</h2>
-<ul>{% for change in history %}<li>From {{ change.effective_at|station_time }}{% if change.never %} (never applied, because the checklist ended first){% endif %}: {% if change.ended %}no schedule. Reason: {{ change.reason }}{% else %}{{ change.repetition }} at {{ change.due_time }}, first date {{ change.first_date }}, on time from {{ change.window }} before to {{ change.grace }} after.{% endif %}</li>{% endfor %}</ul>
+<ul>{% for change in history %}<li>From {{ change.effective_at|station_time }}{% if change.never %} (never applied, because the checklist ended first){% endif %}: {% if change.ended %}no schedule. Reason: {{ change.reason }}{% else %}{{ change.repetition }} at {{ change.due_time }}, first date {{ change.first_date }}, on time from {{ change.window }} before to {{ change.grace }} after.{% if change.zone_changed %} The agency’s time zone became {{ change.zone }}; the schedule keeps its local time.{% endif %}{% endif %}</li>{% endfor %}</ul>
 </section>
 {% endif %}
 {% endblock %}

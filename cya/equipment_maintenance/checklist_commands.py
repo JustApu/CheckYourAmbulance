@@ -134,80 +134,85 @@ def _decimal(value, field):
 def _normalize_items(items, *, source_ids, removed_ids, removed_draft_ids):
     if not isinstance(items, list) or len(items) > MAX_CHECKLIST_ITEMS:
         raise CommandRefused("INVALID_CHECKLIST_ITEMS")
-    normalized, used_ids, used_draft_ids = [], set(), set()
-    for raw in items:
-        if not isinstance(raw, dict) or set(raw) - _ALLOWED:
-            raise CommandRefused(
-                "INVALID_CHECKLIST_ITEM", "An item has fields the form does not allow"
-            )
-        item_id, draft_item_id = raw.get("item_id"), raw.get("draft_item_id")
-        if bool(item_id) == bool(draft_item_id):
-            raise CommandRefused("INVALID_CHECKLIST_ITEM", "An item needs one valid identity")
-        identity = item_id or draft_item_id
+    used = (set(), set())
+    normalized = []
+    for number, raw in enumerate(items, 1):
         try:
-            identity = canonical_id(identity)
-        except (TypeError, ValueError):
+            normalized.append(
+                _normalize_item(raw, used, source_ids, removed_ids, removed_draft_ids)
+            )
+        except CommandRefused as refused:
+            name = raw.get("name") if isinstance(raw, dict) else None
+            name = name.strip() if isinstance(name, str) else ""
             raise CommandRefused(
-                "INVALID_CHECKLIST_ITEM", "The item identity is not valid"
+                refused.reason_code, f"{name[:MAX_ITEM_NAME] or f'Item {number}'}: {refused}"
             ) from None
-        if item_id:
-            if identity not in source_ids or identity in removed_ids or identity in used_ids:
-                raise CommandRefused(
-                    "INVALID_CHECKLIST_ITEM", "That item is not in this draft's source version"
-                )
-            used_ids.add(identity)
-        else:
-            if identity in removed_draft_ids or identity in used_draft_ids:
-                raise CommandRefused(
-                    "INVALID_CHECKLIST_ITEM", "That draft item was already removed"
-                )
-            used_draft_ids.add(identity)
-
-        kind = raw.get("kind")
-        if not isinstance(kind, str) or kind not in _KIND_FIELDS:
-            raise CommandRefused("INVALID_CHECKLIST_ITEM", "Choose a valid item kind")
-        identity_key = "item_id" if item_id else "draft_item_id"
-        allowed = _COMMON | {identity_key} | _KIND_FIELDS[kind]
-        required = {"name", "kind", identity_key}
-        if kind == "count":
-            required |= {"expected_count", "unit"}
-        elif kind == "measurement":
-            required.add("unit")
-        if set(raw) - allowed or not required <= set(raw):
-            raise CommandRefused(
-                "INVALID_CHECKLIST_ITEM", "An item has fields that do not match its kind"
-            )
-        item = {
-            "name": _text(raw.get("name"), "item name", MAX_ITEM_NAME, required=True),
-            "instructions": _text(
-                raw.get("instructions", ""), "instructions", MAX_ITEM_INSTRUCTIONS, required=False
-            ),
-            "kind": kind,
-        }
-        if item_id:
-            item["item_id"] = identity
-        else:
-            item["draft_item_id"] = identity
-        if kind == "count":
-            count = raw.get("expected_count")
-            if type(count) is not int or not 0 <= count <= 2_147_483_647:
-                raise CommandRefused("INVALID_CHECKLIST_ITEM", "Enter an exact expected count")
-            item["expected_count"] = count
-            item["count_unit"] = _text(raw.get("unit"), "unit", MAX_UNIT_LENGTH, required=True)
-        elif kind == "measurement":
-            item["measurement_unit"] = _text(
-                raw.get("unit"), "unit", MAX_UNIT_LENGTH, required=True
-            )
-            low = _decimal(raw.get("minimum"), "lowest value")
-            high = _decimal(raw.get("maximum"), "highest value")
-            if low is not None and high is not None and low > high:
-                raise CommandRefused(
-                    "INVALID_CHECKLIST_ITEM", "The lowest value exceeds the highest"
-                )
-            item["measurement_min"] = str(low) if low is not None else None
-            item["measurement_max"] = str(high) if high is not None else None
-        normalized.append(item)
     return normalized
+
+
+def _normalize_item(raw, used, source_ids, removed_ids, removed_draft_ids):
+    used_ids, used_draft_ids = used
+    if not isinstance(raw, dict) or set(raw) - _ALLOWED:
+        raise CommandRefused("INVALID_CHECKLIST_ITEM", "An item has fields the form does not allow")
+    item_id, draft_item_id = raw.get("item_id"), raw.get("draft_item_id")
+    if bool(item_id) == bool(draft_item_id):
+        raise CommandRefused("INVALID_CHECKLIST_ITEM", "An item needs one valid identity")
+    identity = item_id or draft_item_id
+    try:
+        identity = canonical_id(identity)
+    except (TypeError, ValueError):
+        raise CommandRefused("INVALID_CHECKLIST_ITEM", "The item identity is not valid") from None
+    if item_id:
+        if identity not in source_ids or identity in removed_ids or identity in used_ids:
+            raise CommandRefused(
+                "INVALID_CHECKLIST_ITEM", "That item is not in this draft's source version"
+            )
+        used_ids.add(identity)
+    else:
+        if identity in removed_draft_ids or identity in used_draft_ids:
+            raise CommandRefused("INVALID_CHECKLIST_ITEM", "That draft item was already removed")
+        used_draft_ids.add(identity)
+
+    kind = raw.get("kind")
+    if not isinstance(kind, str) or kind not in _KIND_FIELDS:
+        raise CommandRefused("INVALID_CHECKLIST_ITEM", "Choose a valid item kind")
+    identity_key = "item_id" if item_id else "draft_item_id"
+    allowed = _COMMON | {identity_key} | _KIND_FIELDS[kind]
+    required = {"name", "kind", identity_key}
+    if kind == "count":
+        required |= {"expected_count", "unit"}
+    elif kind == "measurement":
+        required.add("unit")
+    if set(raw) - allowed or not required <= set(raw):
+        raise CommandRefused(
+            "INVALID_CHECKLIST_ITEM", "An item has fields that do not match its kind"
+        )
+    item = {
+        "name": _text(raw.get("name"), "item name", MAX_ITEM_NAME, required=True),
+        "instructions": _text(
+            raw.get("instructions", ""), "instructions", MAX_ITEM_INSTRUCTIONS, required=False
+        ),
+        "kind": kind,
+    }
+    if item_id:
+        item["item_id"] = identity
+    else:
+        item["draft_item_id"] = identity
+    if kind == "count":
+        count = raw.get("expected_count")
+        if type(count) is not int or not 0 <= count <= 2_147_483_647:
+            raise CommandRefused("INVALID_CHECKLIST_ITEM", "Enter an exact expected count")
+        item["expected_count"] = count
+        item["count_unit"] = _text(raw.get("unit"), "unit", MAX_UNIT_LENGTH, required=True)
+    elif kind == "measurement":
+        item["measurement_unit"] = _text(raw.get("unit"), "unit", MAX_UNIT_LENGTH, required=True)
+        low = _decimal(raw.get("minimum"), "lowest value")
+        high = _decimal(raw.get("maximum"), "highest value")
+        if low is not None and high is not None and low > high:
+            raise CommandRefused("INVALID_CHECKLIST_ITEM", "The lowest value exceeds the highest")
+        item["measurement_min"] = str(low) if low is not None else None
+        item["measurement_max"] = str(high) if high is not None else None
+    return item
 
 
 def save_checklist_draft(

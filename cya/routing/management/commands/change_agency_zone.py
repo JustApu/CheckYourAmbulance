@@ -4,7 +4,7 @@
         --reason <text> [--dry-run]
     manage.py change_agency_zone --agency <id> --cancel --reason <text>
 
-Schema-owner role only. --dry-run makes every check and prints each slot's new schedule revision
+Schema-owner role only. --dry-run makes every check and prints each schedule's new revision
 and each obligation that would be retired, as things stand now; it writes nothing. Without it the
 change is recorded Pending in the routing database (cya.routing.zone_changes). A change effective
 now is applied at once: the agency is unavailable to its users for those minutes, under its
@@ -143,12 +143,15 @@ class Command(BaseCommand):
                 f"revision: slot {revision['slot']} revision {revision['revision']}: "
                 f"{revision['wall_time']} {revision['recurrence']}{interval} in {revision['zone']}"
             )
+        for line in preview.other_revisions:
+            self.stdout.write(f"revision: {line}")
         for retired in preview.retirements:
             self.stdout.write(
                 f"retire: obligation {retired['obligation_id']} vehicle {retired['vehicle_id']} "
                 f"item {retired['item_id']} due {retired['due_at']}"
             )
         self.stdout.write(
-            f"{len(preview.revisions)} revision(s), {len(preview.retirements)} obligation(s) "
+            f"{len(preview.revisions) + len(preview.other_revisions)} revision(s), "
+            f"{len(preview.retirements)} obligation(s) "
             "would be retired (as of now)"
         )

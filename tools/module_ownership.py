@@ -146,6 +146,7 @@ CONTRACT_TESTS = (
     # The undo of problems, and of sessions and checks, about assets (issues #836 and #837).
     "cya.maintenance.tests.test_asset_check_migration",
     "cya.maintenance.tests.test_asset_problem_migration",
+    "cya.maintenance.tests.test_check_schedule_zone_migration",
     # The schema the reset migrations build and the record move onto them (issue #720).
     "cya.tests.test_later_reset",
     "cya.tests.test_module_installation_contract",

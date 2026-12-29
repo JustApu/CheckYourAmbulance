@@ -23,6 +23,7 @@ from cya.equipment_maintenance.checklist_pages import (
     _posted_display_rows,
     _posted_items,
     _user,
+    refused_text,
     sees_module,
 )
 from cya.equipment_maintenance.models import (
@@ -94,10 +95,7 @@ REFUSALS = {
         None,
         True,
     ),
-    **{
-        code: (400, CHECKLIST_REFUSALS[code], "items", False)
-        for code in ("INVALID_CHECKLIST_ITEM", "INVALID_CHECKLIST_ITEMS")
-    },
+    "INVALID_CHECKLIST_ITEMS": (400, CHECKLIST_REFUSALS["INVALID_CHECKLIST_ITEMS"], "items", False),
     **{
         code: (400, CHECKLIST_REFUSALS[code], None, True)
         for code in ("ASSET_NOT_FOUND", "ASSET_RETIRED", "INVALID_CHECKLIST_REFERENCE")
@@ -117,6 +115,8 @@ NOTICES = {
 
 def _refused(refusal):
     """What the page shows for a refusal of these commands, or of a schedule in them."""
+    if refusal.reason_code == "INVALID_CHECKLIST_ITEM":
+        return 400, refused_text(refusal), "items", False
     return REFUSALS.get(refusal.reason_code) or schedule_forms._failed(refusal)
 
 

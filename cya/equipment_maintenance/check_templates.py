@@ -105,7 +105,7 @@ def _items(items):
     identified = []
     for item in items:
         if not isinstance(item, dict) or {"item_id", "draft_item_id"} & set(item):
-            raise CommandRefused("INVALID_CHECKLIST_ITEM")
+            raise CommandRefused("INVALID_CHECKLIST_ITEM", "A template's item has no identity")
         identified.append({**item, "draft_item_id": new_id()})
     cleaned = _normalize_items(
         identified, source_ids=set(), removed_ids=set(), removed_draft_ids=set()
