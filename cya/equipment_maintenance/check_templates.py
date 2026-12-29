@@ -5,6 +5,7 @@ as well. Applying copies: the checklists that it starts never follow the templat
 """
 
 from datetime import date
+from time import monotonic
 
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
@@ -31,8 +32,12 @@ from cya.equipment_maintenance.schedule_values import (
     schedule_json,
 )
 from cya.maintenance import assets
+from cya.vehicle_checks.facade import asset_schedule_changed
 
 MAX_ASSETS = 100
+# How long applying a template may spend on what the new checklists owe, while the person waits.
+# generate_obligations does the rest.
+OWED_SECONDS = 10
 # Why an asset is left out when a template is applied.
 RETIRED, CHECKLIST, DRAFT = "RETIRED", "CHECKLIST", "DRAFT"
 _SCHEDULE_VALUES = set(SCHEDULE_FIELDS) - {"first_date", "zone"}
@@ -316,4 +321,10 @@ def apply_template(
         "skipped": skipped,
         "first_date": str(first_date) if first_date else None,
     }
-    return _run("EQUIPMENT_CHECK_TEMPLATE_APPLY", intent, context, build)
+    result = _run("EQUIPMENT_CHECK_TEMPLATE_APPLY", intent, context, build)
+    stop = monotonic() + OWED_SECONDS
+    for asset_id in result.body["checklists"]:
+        if monotonic() >= stop:
+            break
+        asset_schedule_changed(organization_id, asset_id)
+    return result

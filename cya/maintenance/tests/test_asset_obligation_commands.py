@@ -24,7 +24,7 @@ from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.deficiencies import suspension
 from cya.deficiencies.models import Deficiency
-from cya.equipment_maintenance import checklist_commands, schedules
+from cya.equipment_maintenance import check_templates, checklist_commands, schedules
 from cya.maintenance import assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.models import MaintenanceRule
@@ -121,6 +121,64 @@ class ReconcileTests(AssetOwedCase):
             (self.when(1, 6), self.when(1, 8), self.when(2, 6)),
         )
         self.assertEqual(str(row.asset_item_version_id), self.power["asset_item_version_id"])
+
+    def test_a_template_creates_what_each_new_checklist_owes(self):
+        ids = partial(admin_pages.context_ids, self.admin)
+        pump = assets.create_equipment_asset(
+            values={"asset_tag": "PUMP-9", "name": "Suction pump"}, **ids()
+        ).body["asset_id"]
+        with self.at(0):
+            template = check_templates.save_template(
+                user=self.admin,
+                name="Pump",
+                items=[{"name": "Case", "kind": "condition"}],
+                schedule={
+                    "repeat": "daily",
+                    "every": None,
+                    "weekdays": [],
+                    "due_time": time(7),
+                    "window_seconds": 3600,
+                    "grace_seconds": 3600,
+                },
+                **ids(),
+            ).body
+            check_templates.apply_template(
+                user=self.admin,
+                template_id=template["template_id"],
+                expected_revision=1,
+                asset_ids=[pump],
+                skipped={},
+                first_date=self.first_day,
+                **ids(),
+            )
+        rows = Obligation.all_subjects.filter(asset_id=pump).order_by("due_at")
+        self.assertEqual([row.due_at for row in rows], [self.when(0, 7), self.when(1, 7)])
+
+    def test_applying_a_template_leaves_to_the_job_what_takes_too_long(self):
+        ids = partial(admin_pages.context_ids, self.admin)
+        pumps = [
+            assets.create_equipment_asset(
+                values={"asset_tag": tag, "name": "Suction pump"}, **ids()
+            ).body["asset_id"]
+            for tag in ("PUMP-8", "PUMP-9")
+        ]
+        template = check_templates.save_template(
+            user=self.admin, name="Pump", items=[{"name": "Case", "kind": "condition"}], **ids()
+        ).body
+        with (
+            patch.object(check_templates, "monotonic", side_effect=[0, 9, 10]),
+            patch.object(check_templates, "asset_schedule_changed") as changed,
+        ):
+            applied = check_templates.apply_template(
+                user=self.admin,
+                template_id=template["template_id"],
+                expected_revision=1,
+                asset_ids=pumps,
+                skipped={},
+                **ids(),
+            ).body
+        self.assertEqual(set(applied["checklists"]), set(pumps))
+        self.assertEqual(changed.call_count, 1)
 
     def test_a_run_with_nothing_to_do_writes_nothing(self):
         self.set_schedule(0)
