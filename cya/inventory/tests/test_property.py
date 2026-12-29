@@ -1983,6 +1983,7 @@ class EquipmentStatusTests(PropertyCase):
         self.assertEqual((change.status, change.reason), ("PERMANENTLY_ISSUED", ""))
 
     def test_the_database_takes_only_such_a_change(self):
+        """It does not know the agency's modules: that Inventory decides is up to the command."""
         asset_id = self.add()
 
         def event(**values):
