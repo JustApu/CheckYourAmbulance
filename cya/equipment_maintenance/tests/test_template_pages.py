@@ -211,6 +211,21 @@ class TemplatePageTests(PageCase):
                         self.assertContains(page, f'value="{item["item_name"]}"', status_code=400)
         self.assertEqual(EquipmentCheckTemplate.objects.count(), 0)
 
+    def test_a_wrong_count_or_position_is_marked_in_its_own_row(self):
+        wrong = 'aria-invalid="true" aria-describedby="form-error"'
+        for name, field in (("expected_count", "count"), ("position", "position")):
+            with self.subTest(name):
+                page = self.new(CASE, {**CANISTERS, name: "x"})
+                self.assertContains(page, wrong, count=1, status_code=400)
+                marked = re.search(
+                    rf'<input id="item-{field}-(\d)"[^>]*aria-invalid', self.html(page)
+                )
+                self.assertEqual(marked[1], "2")
+
+    @staticmethod
+    def html(page):
+        return page.content.decode()
+
     def test_a_form_that_is_not_this_pages_is_refused(self):
         """AC-74(6): a section or a kit in a direct request saves nothing."""
         for values in (

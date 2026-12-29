@@ -25,6 +25,7 @@ def revision(number, effective_at, **values):
     return SimpleNamespace(
         pk=f"revision-{number}",
         event="SET",
+        actor_user_id="someone",
         effective_at=effective_at,
         zone="UTC",
         **{
@@ -50,29 +51,30 @@ MONTHLY = {"repeat": "months", "every": 1, "first_date": date(2026, 6, 20)}
 class WindowTests(SimpleTestCase):
     def opened(self, rows, start, end):
         return [
-            (w.schedule_id[-1], w.due.due_at, w.opens_at, w.owed) for w in windows(rows, start, end)
+            (w.schedule_id[-1], w.due.due_at, w.opens_at, w.until)
+            for w in windows(rows, start, end)
         ]
 
     def test_a_window_is_taken_by_when_it_opens(self):
         rows = [revision(1, at(1))]
         self.assertEqual(
-            self.opened(rows, at(2, 7), at(3, 6) - TICK), [("1", at(2, 7), at(2, 6), True)]
+            self.opened(rows, at(2, 7), at(3, 6) - TICK), [("1", at(2, 7), at(2, 6), None)]
         )
         self.assertEqual(len(self.opened(rows, at(2, 7), at(3, 6))), 2)
         # A window of three days is no special case.
         rows = [revision(1, at(1), **MONTHLY, window_seconds=3 * 86400)]
         self.assertEqual(self.opened(rows, at(1), at(17, 7) - TICK), [])
-        self.assertEqual(self.opened(rows, at(1), at(17, 7)), [("1", at(20, 7), at(17, 7), True)])
+        self.assertEqual(self.opened(rows, at(1), at(17, 7)), [("1", at(20, 7), at(17, 7), None)])
 
     def test_the_first_window_opens_no_earlier_than_its_schedule(self):
         rows = [revision(1, at(2, 6, 30))]
-        self.assertEqual(self.opened(rows, at(1), at(2, 12)), [("1", at(2, 7), at(2, 6, 30), True)])
+        self.assertEqual(self.opened(rows, at(1), at(2, 12)), [("1", at(2, 7), at(2, 6, 30), None)])
 
     def test_a_due_time_belongs_to_the_revision_in_force_then(self):
         rows = [revision(1, at(1)), revision(2, at(2, 6, 30), due_time=time(9))]
         self.assertEqual(
             self.opened(rows, at(2), at(2, 12)),
-            [("1", at(2, 7), at(2, 6), False), ("2", at(2, 9), at(2, 8), True)],
+            [("1", at(2, 7), at(2, 6), at(2, 6, 30)), ("2", at(2, 9), at(2, 8), None)],
         )
         self.assertEqual(self.opened([revision(1, at(1)), ended(2, at(2, 5))], at(2), at(9)), [])
 

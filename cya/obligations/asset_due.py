@@ -7,7 +7,7 @@ has few obligations in the range that a page shows.
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
@@ -36,6 +36,8 @@ from cya.obligations.state import (
 )
 from cya.routing.registries import registered_hooks
 
+# Two due times on one local date are never further apart, also where a clock change adds an hour.
+SAME_DATE = timedelta(days=2)
 LEFT = frozenset({State.UPCOMING, State.CURRENT, State.DUE, State.OVERDUE})
 
 
@@ -81,21 +83,23 @@ class SessionItem:
     state: ObligationState | None
 
 
-def _tails(organization_id, asset_id, at, since, until):
+def tails(organization_id, asset_id, at, since, until, item_id=None):
     """The obligations that applied at ``at``, by due time."""
     rows = ObligationSelection.all_subjects.filter(
         organization_id=organization_id, asset_id=asset_id, recorded_at__lte=at
     )
+    if item_id is not None:
+        rows = rows.filter(asset_item_id=item_id)
     if since is not None:
         rows = rows.filter(due_at__gte=since)
     if until is not None:
         rows = rows.filter(due_at__lte=until)
-    tails = {
+    applying = {
         (row.asset_item_id, row.due_at): row.selected_obligation
         for row in rows.select_related("selected_obligation").order_by("sequence")
     }
     return sorted(
-        (row for row in tails.values() if row is not None),
+        (row for row in applying.values() if row is not None),
         key=lambda row: (row.due_at, str(row.asset_item_id)),
     )
 
@@ -199,43 +203,28 @@ def _suspensions(organization_id, asset_id, rows, at):
     ]
 
 
-def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
-    """[DueTime] of what the asset owed at ``at``, for due times from ``since`` to ``until``.
+@dataclass(frozen=True)
+class ItemState:
+    """One obligation that the asset owed, or that was satisfied, with the limits of its item."""
 
-    Without ``since`` it starts with the newest due time whose window had opened. What was no
-    longer owed is left out. Only what was recorded by ``at`` counts (§19.3).
+    row: Obligation
+    state: ObligationState
+    limits: object
 
-    Nothing opened while the agency did not have the module, whatever the stored rows say: a due time
-    after the return opens with it, and one before it was never owed (EQC-17).
+    @property
+    def opened_at(self):
+        return self.state.obligation.early_at
+
+
+def item_states(organization_id, asset_id, rows, at, breaks, change=None):
+    """[ItemState] of these obligations at ``at``, without what was not owed then.
+
+    ``change`` is one that nobody has made yet; see ``cya.equipment_maintenance.changes.Change``.
     """
-    organization_id, asset_id = str(organization_id), str(asset_id)
-    at = timezone.now() if at is None else at
-    # A later break was not known yet: what is due in it was still to come.
-    breaks = [each for each in module_breaks() if each[0] <= at]
-    if since is None:
-        not_open = Q()
-        for ended, resumed in breaks:
-            inside = Q(early_at__gte=ended, early_at__lt=resumed)
-            not_open |= inside if at < resumed else inside & Q(due_at__lt=resumed)
-        since = (
-            Obligation.all_subjects.filter(
-                Exists(
-                    ObligationSelection.all_subjects.filter(
-                        selected_obligation_id=OuterRef("pk"), recorded_at__lte=at
-                    )
-                ),
-                organization_id=organization_id,
-                asset_id=asset_id,
-                early_at__lte=at,
-            )
-            .exclude(not_open)
-            .order_by("-early_at", "-due_at")
-            .values_list("due_at", flat=True)
-            .first()
-        )
-    rows = _tails(organization_id, asset_id, at, since, until)
     opened = {row.pk: opening(row.early_at, row.due_at, breaks) for row in rows}
     rows = [row for row in rows if opened[row.pk] is not None]
+    if not rows:
+        return []
     obligations = {row.pk: row for row in rows}
     determinations = [
         DeterminationEvidence(
@@ -260,21 +249,27 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
         .order_by("recorded_at", "determination_id")
         .values_list("check_record_id", "determination__obligation_id", "determination_id")
     }
-    limits = registered_hooks("ASSET_PROBLEMS")["limits"](organization_id, rows) if rows else {}
+    limits = registered_hooks("ASSET_PROBLEMS")["limits"](organization_id, rows, change=change)
     before = made_before(organization_id, rows, limits, at=at)
+    checks = _checks(organization_id, asset_id, obligations, before, supports, at)
+    checked = {check.obligation_id for check in checks}
+    if any(limits[pk].replaced_at for pk in checked):
+        limits = registered_hooks("ASSET_PROBLEMS")["limits"](
+            organization_id, rows, checked=checked, change=change
+        )
     evidence = {
         "determinations": determinations,
-        "checks": _checks(organization_id, asset_id, obligations, before, supports, at),
+        "checks": checks,
         "suspensions": _suspensions(organization_id, asset_id, rows, at),
     }
     of = {name: defaultdict(list) for name in evidence}
     for name, found in evidence.items():
         for row in found:
             of[name][row.obligation_id].append(row)
-    states = defaultdict(dict)
+    found = []
     for row in rows:
         pk = str(row.pk)
-        missed_at, ended_at = limits[pk]
+        limit = limits[pk]
         state = evaluate_obligation(
             ObligationEvidence(
                 pk,
@@ -290,15 +285,134 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
                 row.due_at,
                 row.grace_at,
                 asset_id=asset_id,
-                missed_at=missed_at,
-                ended_at=ended_at,
+                missed_at=limit.missed_at,
+                ended_at=limit.ended_at,
+                replaced_at=limit.replaced_at,
             ),
             at,
-            **{name: found[pk] for name, found in of.items()},
+            **{name: found_of[pk] for name, found_of in of.items()},
         )
-        if state.state != State.NO_LONGER_OWED:
-            states[row.due_at][str(row.asset_item_id)] = state
+        found.append(ItemState(row, state, limit))
+    done = already_checked(found)
+    return [
+        each
+        for each in found
+        if each.state.state != State.NO_LONGER_OWED
+        and (
+            each.state.state == State.SATISFIED
+            or not is_done(done, each.row.asset_item_id, each.limits)
+        )
+    ]
+
+
+def already_checked(states):
+    """{(item id, date): the revision} for which the item was checked on that date (EQC-9).
+
+    A due time of a later schedule on the same date is not owed then. It is as long as the check
+    counts: the calculation is made each time, and nothing of it is stored.
+    """
+    found = {}
+    for each in states:
+        if each.state.state == State.SATISFIED or each.limits.kept:
+            key = str(each.row.asset_item_id), each.limits.date
+            found[key] = min(each.limits.revision, found.get(key, each.limits.revision))
+    return found
+
+
+def is_done(done, item_id, due):
+    """Whether the item was checked for the date of ``due`` under an earlier schedule."""
+    return due.revision > done.get((str(item_id), due.date), due.revision)
+
+
+def _opened(organization_id, asset_id, at, breaks, item_id=None):
+    """The due times whose window had opened, the newest window first."""
+    not_open = Q()
+    for ended, resumed in breaks:
+        inside = Q(early_at__gte=ended, early_at__lt=resumed)
+        not_open |= inside if at < resumed else inside & Q(due_at__lt=resumed)
+    rows = Obligation.all_subjects.filter(
+        Exists(
+            ObligationSelection.all_subjects.filter(
+                selected_obligation_id=OuterRef("pk"), recorded_at__lte=at
+            )
+        ),
+        organization_id=organization_id,
+        asset_id=asset_id,
+        early_at__lte=at,
+    ).exclude(not_open)
+    if item_id is not None:
+        rows = rows.filter(asset_item_id=item_id)
+    return rows.order_by("-early_at", "-due_at").values_list("early_at", "due_at").distinct()
+
+
+def _known_breaks(at):
+    """A later break was not known yet: what is due in it was still to come."""
+    return [each for each in module_breaks() if each[0] <= at]
+
+
+def newest_states(organization_id, asset_id, at, *, until=None, item_id=None):
+    """[ItemState] from the newest due time that was open and owed or done, or all if none was.
+
+    With it comes everything else that was due on the same date: after a change of schedule, some
+    items were checked under the old one and others are owed under the new one.
+    """
+    breaks = _known_breaks(at)
+    count = 4
+    while True:
+        moments = list(_opened(organization_id, asset_id, at, breaks, item_id)[:count])
+        since = min(due_at for _early_at, due_at in moments) - SAME_DATE if moments else None
+        rows = tails(
+            organization_id, asset_id, at, since, until and until + SAME_DATE, item_id=item_id
+        )
+        found = item_states(organization_id, asset_id, rows, at, breaks)
+        opened = [each for each in found if each.opened_at <= at]
+        # What was replaced or already checked is passed over, however often that happened.
+        if opened or len(moments) < count:
+            break
+        count *= 4
+    if not opened:
+        return found
+    newest = max(opened, key=lambda each: (each.opened_at, each.row.due_at))
+    first = min(each.row.due_at for each in opened if each.limits.date == newest.limits.date)
+    return [each for each in found if each.row.due_at >= first]
+
+
+def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
+    """[DueTime] of what the asset owed at ``at``, for due times from ``since`` to ``until``.
+
+    Without ``since`` it starts with the newest due time whose window had opened. What was no
+    longer owed is left out. Only what was recorded by ``at`` counts (§19.3).
+
+    Nothing opened while the agency did not have the module, whatever the stored rows say: a due time
+    after the return opens with it, and one before it was never owed (EQC-17).
+    """
+    organization_id, asset_id = str(organization_id), str(asset_id)
+    at = timezone.now() if at is None else at
+    if since is None:
+        found = newest_states(organization_id, asset_id, at, until=until)
+    else:
+        rows = tails(organization_id, asset_id, at, since - SAME_DATE, until and until + SAME_DATE)
+        found = item_states(organization_id, asset_id, rows, at, _known_breaks(at))
+    states = defaultdict(dict)
+    for each in found:
+        due_at = each.row.due_at
+        if (since is None or due_at >= since) and (until is None or due_at <= until):
+            states[due_at][str(each.row.asset_item_id)] = each.state
     return [DueTime(due_at, items) for due_at, items in states.items()]
+
+
+def open_state(organization_id, asset_id, item_id, now):
+    """The ItemState of the newest window that is open for the item, or None once it closed."""
+    found = [
+        each
+        for each in newest_states(organization_id, asset_id, now, item_id=item_id)
+        if each.opened_at <= now
+    ]
+    if not found:
+        return None
+    newest = max(found, key=lambda each: (each.opened_at, each.row.due_at))
+    closed_at = newest.limits.closed_at
+    return newest if closed_at is None or now < closed_at else None
 
 
 def _owed_at(state, instant):
@@ -327,13 +441,10 @@ def session_items(organization_id, session_id, at=None):
     if session is None:
         return {}
     opened = [
-        (due, {i: s for i, s in due.states.items() if s.obligation.early_at <= at})
+        {i: s for i, s in due.states.items() if s.obligation.early_at <= at}
         for due in due_times(organization_id, session.asset_id, at)
     ]
-    newest = {}
-    for due, states in opened:
-        for item_id, state in states.items():
-            newest[item_id] = (due, state)
+    newest = {item_id: state for states in opened for item_id, state in states.items()}
     checked = {
         str(pk)
         for pk in CheckRecord.all_subjects.filter(
@@ -355,14 +466,14 @@ def session_items(organization_id, session_id, at=None):
     }
 
     def done(item_id):
-        due, state = newest.get(item_id, (None, None))
+        state = newest.get(item_id)
         if state is not None and state.state in LEFT:
             return False
         if state is not None and state.state == State.SATISFIED:
             shown_from = max(session.opened_at, state.completed_at)
             if shown_from <= state.obligation.grace_at or any(
                 _owed_at(other, shown_from)
-                for other_id, other in due.states.items()
+                for other_id, other in newest.items()
                 if other_id != item_id
             ):
                 return True
@@ -371,7 +482,4 @@ def session_items(organization_id, session_id, at=None):
     pinned = registered_hooks("ASSET_PROBLEMS")["pinned_items"](
         organization_id, session.equipment_version_id
     )
-    return {
-        item_id: SessionItem(done(item_id), newest.get(item_id, (None, None))[1])
-        for item_id in pinned
-    }
+    return {item_id: SessionItem(done(item_id), newest.get(item_id)) for item_id in pinned}

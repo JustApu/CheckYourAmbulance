@@ -23,6 +23,7 @@ from cya.deficiencies.models import DeficiencyEvidence
 from cya.equipment_maintenance import checklist_commands
 from cya.maintenance import assets
 from cya.maintenance.tests.test_asset_session_database import AssetSessionDatabaseCase
+from cya.testing.equipment_checks import confirm
 
 ITEMS = (
     {"kind": "condition"},
@@ -100,7 +101,8 @@ class AssetCheckDatabaseCase(AssetSessionDatabaseCase):
         )
 
     def end_checklist(self):
-        checklist_commands.end_checklist(
+        confirm(
+            checklist_commands.end_checklist,
             user=self.admin,
             asset_id=self.asset_id,
             checklist_id=str(self.subject(self.monitor)["equipment_checklist_id"]),

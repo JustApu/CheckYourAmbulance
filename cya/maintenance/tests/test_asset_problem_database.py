@@ -40,6 +40,7 @@ from cya.equipment_maintenance.models import EquipmentChecklistVersionItem
 from cya.maintenance import assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agency_modules
+from cya.testing.equipment_checks import confirm
 
 RULES = importlib.import_module("cya.deficiencies.migrations.0005_asset_problem_rules")
 LINKS = importlib.import_module("cya.module_links.migrations.0010_asset_problems")
@@ -132,7 +133,8 @@ class AssetProblemDatabaseCase(InventoryAuditCleanup, ChecklistCase):
 
     def publish_asset(self, asset_id):
         draft = checklist_commands.EquipmentChecklistDraft.objects.get(asset_id=asset_id)
-        return checklist_commands.publish_checklist_draft(
+        return confirm(
+            checklist_commands.publish_checklist_draft,
             user=self.admin,
             asset_id=asset_id,
             expected_draft_id=str(draft.pk),

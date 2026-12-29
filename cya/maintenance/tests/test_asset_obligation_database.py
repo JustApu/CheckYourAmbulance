@@ -26,6 +26,7 @@ from cya.equipment_maintenance.models import EquipmentCheckSchedule
 from cya.equipment_maintenance.problem_subject import lock
 from cya.maintenance.tests.test_asset_check_database import AssetCheckDatabaseCase
 from cya.obligations.models import Obligation, ObligationSelection
+from cya.testing.equipment_checks import confirm
 from tools.command_identity import worker_operation_id
 
 WORKER = "worker.probe"
@@ -52,7 +53,8 @@ class AssetObligationDatabaseCase(AssetCheckDatabaseCase):
 
     def set_schedule(self, hours, revision=0):
         with patch("django.utils.timezone.now", return_value=self.hour(hours)):
-            schedules.set_check_schedule(
+            confirm(
+                schedules.set_check_schedule,
                 user=self.admin,
                 asset_id=self.asset_id,
                 checklist_id=self.checklist_id,
@@ -68,7 +70,8 @@ class AssetObligationDatabaseCase(AssetCheckDatabaseCase):
 
     def end_schedule(self, hours):
         with patch("django.utils.timezone.now", return_value=self.hour(hours)):
-            schedules.end_check_schedule(
+            confirm(
+                schedules.end_check_schedule,
                 user=self.admin,
                 asset_id=self.asset_id,
                 checklist_id=self.checklist_id,

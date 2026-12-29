@@ -1,12 +1,13 @@
-"""What an asset's schedule owes, created ahead of time (SPEC §11.12 EQC-9, EQC-17, issue #838).
+"""What an asset's schedule owes, created ahead of time (SPEC §11.12 EQC-9, EQC-17, #838, #839).
 
 The unit of work is one asset. As for a vehicle (cya.obligations.generation), the plan is made
 without a lock, then made again under the lock on the asset and its checklist, and only the same
 plan is written, in one audited worker command. A run with nothing to do writes nothing.
 
 An obligation whose window has not opened follows the schedule and the checklist: it is replaced or
-retired when they change. One whose window has opened is left alone here; what a change of schedule
-does to it is issue #839. The one exception is a break in the agency's subscription to the module:
+retired when they change. One whose window has opened is left alone here: whether it is still owed is
+worked out from the history, each time (``asset_due``). It is replaced only when the new schedule has
+the same due time. The other exception is a break in the agency's subscription to the module:
 nothing that opened in the break and was due before its end is owed (EQC-17).
 """
 
@@ -27,6 +28,7 @@ from cya.core.audit_commands import Actor, CommandDenied, run_command
 from cya.core.audit_commands import Plan as CommandPlan
 from cya.deficiencies import subjects
 from cya.maintenance.check_gate import equipment_checks_open
+from cya.obligations.asset_due import SAME_DATE, already_checked, is_done, item_states
 from cya.obligations.generation import (
     MAX_ATTEMPTS,
     MAX_HORIZON_HOURS,
@@ -55,8 +57,9 @@ logger = logging.getLogger(__name__)
 
 COMMAND_TYPE = "ASSET_OBLIGATIONS_RECONCILE"
 REASONS = {
-    "CHANGED": "Superseded before anyone could check it: the schedule or the checklist changed.",
+    "CHANGED": "Superseded before anyone checked it: the schedule or the checklist changed.",
     "NO_LONGER_OWED": "Retired before its window opened: the schedule no longer owes it.",
+    "ALREADY_CHECKED": "Retired: under the schedule before, the item was checked for this date.",
     "MODULE_BREAK": "Retired: due while the agency did not have Equipment maintenance (EQC-17).",
 }
 
@@ -119,26 +122,29 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, break
     """What to write so that the stored selections say what the asset owes; reads only."""
     start = look_back(now - timedelta(hours=lookback), breaks)
     end = now + timedelta(hours=horizon)
-    wanted = {
-        (row.item_id, row.due_at): row
-        for row in registered_hooks("ASSET_PROBLEMS")["owed"](
-            organization_id,
-            asset_id,
-            now=now,
-            start=start,
-            end=end,
-            opening=lambda opens_at, due_at: opening(opens_at, due_at, breaks),
-        )
-    }
-    tails = _tails(organization_id, asset_id, start, breaks)
+    wanted = {}
+    for row in registered_hooks("ASSET_PROBLEMS")["owed"](
+        organization_id,
+        asset_id,
+        now=now,
+        start=start,
+        end=end,
+        opening=lambda opens_at, due_at: opening(opens_at, due_at, breaks),
+    ):
+        # A schedule that applies later takes over a due time which both have when it applies.
+        wanted.setdefault((row.item_id, row.due_at), row)
+    tails = _tails(organization_id, asset_id, start - SAME_DATE, breaks)
+    applying = [tail.selected_obligation for tail in tails.values() if tail.selected_obligation]
+    schedules = {str(row.check_schedule_id) for row in applying}
+    done = {}
+    if len(schedules | {row.schedule_id for row in wanted.values()}) > 1:
+        done = already_checked(item_states(organization_id, asset_id, applying, now, breaks))
+    already = {key for key, row in wanted.items() if is_done(done, key[0], row)}
+    wanted = {key: row for key, row in wanted.items() if key not in already}
     checked = set(
         CheckObligationLink.objects.filter(
             organization_id=organization_id,
-            obligation_id__in=[
-                tail.selected_obligation_id
-                for tail in tails.values()
-                if tail.selected_obligation_id
-            ],
+            obligation_id__in=[row.pk for row in applying],
         ).values_list("obligation_id", flat=True)
     )
 
@@ -151,6 +157,11 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, break
         old = tail.selected_obligation
         if old is None:
             actions.append(Action("REPLACE", *key, row, str(tail.pk), tail.sequence))
+        elif old.early_at <= now and str(old.check_schedule_id) != row.schedule_id:
+            # Open and not checked, and the new schedule has the same due time.
+            actions.append(
+                Action("REPLACE", *key, row, str(tail.pk), tail.sequence, str(old.pk), "CHANGED")
+            )
         # One that opened in the break is owed from the return on, under what is in force then.
         elif (
             old.early_at > now or (break_at(old.early_at, breaks) and old.pk not in checked)
@@ -168,7 +179,7 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, break
             continue
         in_break = break_at(old.early_at, breaks)
         if now < old.early_at <= end:
-            ended.append((key, tail, "NO_LONGER_OWED"))
+            ended.append((key, tail, "ALREADY_CHECKED" if key in already else "NO_LONGER_OWED"))
         elif in_break and old.due_at < in_break[1]:
             ended.append((key, tail, "MODULE_BREAK"))
     actions += [

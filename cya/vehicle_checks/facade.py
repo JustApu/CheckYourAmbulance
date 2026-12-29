@@ -364,6 +364,13 @@ def asset_schedule_changed(organization_id, asset_id, *, horizon=None):
     keep_up_to_date(organization_id, asset_id, horizon=horizon)
 
 
+def asset_change_effect(organization_id, asset_id, change, now):
+    """What a change of the asset's schedule or checklist would do to what is owed (CFG-6)."""
+    from cya.obligations.asset_effect import change_effect
+
+    return change_effect(organization_id, asset_id, change, now)
+
+
 def asset_problem_step_fields(step):
     from cya.inspections import asset_problems
 

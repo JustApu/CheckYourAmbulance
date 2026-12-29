@@ -784,7 +784,7 @@ def correct_asset_check(
             now,
         )
 
-    return _run(
+    result = _run(
         build,
         subject=check_id,
         command_type=CORRECTION_COMMAND_TYPE,
@@ -805,6 +805,13 @@ def correct_asset_check(
         operation_id=operation_id,
         **context,
     )
+    _owed_after(organization_id, check_id)
+    return result
+
+
+def _owed_after(organization_id, check_id):
+    """What a later schedule owes for the same date depends on whether this check counts (EQC-9)."""
+    keep_up_to_date(organization_id, _checks(organization_id).get(pk=check_id).asset_id)
 
 
 def _corrected(item, tip, given):
@@ -930,7 +937,7 @@ def invalidate_asset_check(*, check_id, explanation, organization_id, operation_
             },
         )
 
-    return _run(
+    result = _run(
         build,
         subject=check_id,
         command_type=INVALIDATION_COMMAND_TYPE,
@@ -940,3 +947,5 @@ def invalidate_asset_check(*, check_id, explanation, organization_id, operation_
         operation_id=operation_id,
         **context,
     )
+    _owed_after(organization_id, check_id)
+    return result

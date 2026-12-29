@@ -25,7 +25,7 @@ from cya.maintenance.check_schedule import DAY, HOUR
 from cya.routing import schema
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, test_agency_modules
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup, other_agency
-from cya.testing.equipment_checks import open_equipment_checks
+from cya.testing.equipment_checks import confirm, open_equipment_checks
 
 DAILY = {
     "repeat": "daily",
@@ -72,7 +72,7 @@ class ScheduleCase(InventoryAuditCleanup, AgencyCase):
         ids = admin_pages.context_ids(user)
         if operation_id:
             ids["operation_id"] = operation_id
-        return command(user=user, **values, **ids)
+        return confirm(command, user=user, **values, **ids)
 
     def publish(self, asset_id, user=None):
         user = user or self.admin

@@ -120,14 +120,6 @@ class CheckSubjectTests(SimpleTestCase):
                     "ObligationSelection.filter",
                     "which obligation of an asset applies; the filter names the asset",
                 ),
-                (
-                    "ObligationSelection.filter",
-                    "which obligation of an asset applies; the filter names the asset",
-                ),
-                (
-                    "Obligation.filter",
-                    "the open obligation of an asset; the filter names the asset",
-                ),
             ),
             "cya/conditions/asset_uti.py": (
                 (

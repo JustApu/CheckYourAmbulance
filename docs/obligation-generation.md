@@ -260,7 +260,15 @@ from `cya/equipment_maintenance/owed.py`.
   and for the completion of an *Unable to Inspect*. Applying a checklist template creates, for each asset, only what
   opens within 2 hours; the hourly job creates the rest before it opens.
 - **Changes:** an obligation whose window has not opened is replaced or retired when the schedule or
-  checklist changes. One whose window has opened is left alone (its change is issue #839).
+  checklist changes. One whose window has opened keeps its row. Whether it is still owed is [worked
+  out from the history](obligation-state.md#an-assets-obligation-issue-838) at every read, so a
+  change for later holds from its time on without a run. A check that is due at the very moment when
+  a schedule takes effect belongs to that schedule, and no longer to the one before. Only when the
+  new schedule has the very same due time, for example after a change of the grace, is the open row
+  replaced; until that run it stands for the new one.
+- **Checked for the same date (EQC-9, issue #839):** nothing is created for an item and a date for
+  which the item was checked under an earlier schedule, and a row that had been created is retired
+  before it opens. When that check is invalidated, the due time is owed again with its true opening.
 - **Without the module (EQC-17):** nothing runs. After the return, a due time from that moment on is
   owed also if its window opened in between. One that opened and was due in between is not owed, and
   is retired if it had been created before. One created before the break that is still owed keeps the

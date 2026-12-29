@@ -3,6 +3,8 @@
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
+from django.utils import timezone
+
 from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id, load_state
@@ -10,6 +12,7 @@ from cya.authorization.locking import locked_identities
 from cya.authorization.persistence import DatabaseRoleBackend, digest
 from cya.authorization.policy import Role
 from cya.core.audit_commands import Actor, CommandDenied, CommandRefused, Plan, run_command
+from cya.equipment_maintenance.changes import Change, effect_of, refuse_other_effect
 from cya.equipment_maintenance.models import (
     MAX_CHECKLIST_ITEMS,
     MAX_ITEM_INSTRUCTIONS,
@@ -92,14 +95,20 @@ def _execute(
     return result
 
 
-def _lock_asset(organization_id, asset_id, *, allow_closed=False):
-    rows = assets.asset_subjects(organization_id, [asset_id], lock=True)
+def _lock_asset(organization_id, asset_id, *, allow_closed=False, lock=True):
+    """The asset; without ``lock`` only its checks, for a preview."""
+    rows = assets.asset_subjects(organization_id, [asset_id], lock=lock)
     if not rows:
         raise CommandRefused("ASSET_NOT_FOUND")
     asset = rows[0]
     if not asset.active and not allow_closed:
         raise CommandRefused("ASSET_RETIRED")
     return asset
+
+
+def _first(model, lock, **named):
+    rows = model.objects.filter(**named)
+    return (rows.select_for_update() if lock else rows).first()
 
 
 def _latest(organization_id, checklist_id):
@@ -495,9 +504,20 @@ def write_version(
 
 
 def publish_checklist_draft(
-    *, asset_id, expected_revision, expected_draft_id=None, effective_at=None, **context
+    *,
+    asset_id,
+    expected_revision,
+    expected_draft_id=None,
+    effective_at=None,
+    effect=None,
+    preview=False,
+    **context,
 ):
-    """Publish a nonempty draft as an immutable, ordered version, with the schedule it brings."""
+    """Publish a nonempty draft as an immutable, ordered version, with the schedule it brings.
+
+    ``preview`` changes nothing and answers the effect on what is owed, or None for a first version;
+    ``effect`` is the digest of the one shown (CFG-6).
+    """
     org = str(context["organization_id"])
     effective_key = effective_at.isoformat() if isinstance(effective_at, datetime) else effective_at
     intent = {
@@ -505,9 +525,11 @@ def publish_checklist_draft(
         "expected_revision": expected_revision,
         "expected_draft_id": expected_draft_id,
         "effective_at": effective_key,
+        "effect": effect,
     }
 
-    def build(actor):
+    def found(*, lock):
+        """(draft, checklist id, latest version, change from a time on), or a refusal."""
         nonlocal asset_id, expected_draft_id
         try:
             asset_id = canonical_id(asset_id)
@@ -520,12 +542,8 @@ def publish_checklist_draft(
             not isinstance(effective_at, datetime) or effective_at.utcoffset() is None
         ):
             raise CommandRefused("INVALID_EFFECTIVE_TIME")
-        _lock_asset(org, asset_id)
-        draft = (
-            EquipmentChecklistDraft.objects.select_for_update()
-            .filter(organization_id=org, asset_id=asset_id)
-            .first()
-        )
+        _lock_asset(org, asset_id, lock=lock)
+        draft = _first(EquipmentChecklistDraft, lock, organization_id=org, asset_id=asset_id)
         if (
             draft is None
             or draft.revision != expected_revision
@@ -534,11 +552,7 @@ def publish_checklist_draft(
             raise CommandRefused("STALE_CHECKLIST_DRAFT")
         if not draft.items:
             raise CommandRefused("CHECKLIST_NEEDS_ITEMS")
-        opened = (
-            EquipmentChecklistOpen.objects.select_for_update()
-            .filter(organization_id=org, asset_id=asset_id)
-            .first()
-        )
+        opened = _first(EquipmentChecklistOpen, lock, organization_id=org, asset_id=asset_id)
         if draft.checklist_id:
             checklist_id = str(draft.checklist_id)
             if opened is None or str(opened.checklist_id) != checklist_id:
@@ -551,9 +565,6 @@ def publish_checklist_draft(
                 raise CommandRefused("CHECKLIST_EXISTS")
             latest = None
             checklist_id = None
-        published_effective = effective_at
-        version_id = new_id()
-        new_checklist_id = checklist_id or new_id()
         item_ids = (
             {
                 str(row.item_id)
@@ -567,16 +578,43 @@ def publish_checklist_draft(
         for item in draft.items:
             if item.get("item_id") and item["item_id"] not in item_ids:
                 raise CommandRefused("INVALID_CHECKLIST_ITEM_ID")
+
+        def at(now):
+            effective = effective_at or now
+            if effective < now:
+                raise CommandRefused("EFFECTIVE_TIME_IN_PAST")
+            if latest is not None and effective <= latest.effective_at:
+                raise CommandRefused("SCHEDULED_VERSION_BLOCKS_EARLIER")
+            if latest is None:
+                return effective, None
+            # A new item gets its own id only when it is written; the draft's is the same each time.
+            items = tuple(item.get("item_id") or item["draft_item_id"] for item in draft.items)
+            asked = {
+                "draft_id": str(draft.id),
+                "draft_revision": draft.revision,
+                "effective_at": effective_at and effective_at.isoformat(),
+            }
+            return effective, Change(asset_id, checklist_id, effective, items=items, asked=asked)
+
+        return draft, checklist_id, latest, at
+
+    if preview:
+        now = timezone.now()
+        _effective, change = found(lock=False)[-1](now)
+        return change and effect_of(org, change, now)
+
+    def build(actor):
+        draft, checklist_id, latest, at = found(lock=True)
+        version_id = new_id()
+        new_checklist_id = checklist_id or new_id()
         revision = (latest.revision if latest else 0) + 1
         schedule = schedule_from_json(draft.schedule) if draft.schedule else None
         zone = agency_zone(org)
 
         def apply(receipt, current_actor):
-            effective = published_effective or receipt.recorded_at
-            if effective < receipt.recorded_at:
-                raise CommandRefused("EFFECTIVE_TIME_IN_PAST")
-            if latest is not None and effective <= latest.effective_at:
-                raise CommandRefused("SCHEDULED_VERSION_BLOCKS_EARLIER")
+            effective, change = at(receipt.recorded_at)
+            if change is not None:
+                refuse_other_effect(org, change, receipt.recorded_at, effect)
             write_version(
                 asset_id=asset_id,
                 checklist_id=new_checklist_id,
@@ -684,32 +722,49 @@ def discard_checklist_draft(
     )
 
 
-def end_checklist(*, asset_id, checklist_id, reason, **context):
-    """End the active checklist once, retaining its immutable reason and history."""
-    org = str(context["organization_id"])
-    intent = {"asset_id": asset_id, "checklist_id": checklist_id, "reason": reason}
+def end_checklist(*, asset_id, checklist_id, reason, effect=None, preview=False, **context):
+    """End the active checklist once, retaining its immutable reason and history.
 
-    def build(actor):
+    ``effect`` and ``preview`` are as for ``publish_checklist_draft``.
+    """
+    org = str(context["organization_id"])
+    intent = {
+        "asset_id": asset_id,
+        "checklist_id": checklist_id,
+        "reason": reason,
+        "effect": effect,
+    }
+
+    def found(*, lock):
         nonlocal asset_id, checklist_id, reason
         try:
             asset_id, checklist_id = canonical_id(asset_id), canonical_id(checklist_id)
         except (TypeError, ValueError):
             raise CommandRefused("INVALID_CHECKLIST_REFERENCE") from None
         reason = _text(reason, "reason", 2_000, required=True)
-        _lock_asset(org, asset_id, allow_closed=True)
-        opened = (
-            EquipmentChecklistOpen.objects.select_for_update()
-            .filter(organization_id=org, asset_id=asset_id, checklist_id=checklist_id)
-            .first()
-        )
+        _lock_asset(org, asset_id, allow_closed=True, lock=lock)
+        named = {"organization_id": org, "asset_id": asset_id, "checklist_id": checklist_id}
+        opened = _first(EquipmentChecklistOpen, lock, **named)
         if opened is None:
             raise CommandRefused("CHECKLIST_ENDED_OR_CHANGED")
         if EquipmentChecklistEnd.objects.filter(
             organization_id=org, checklist_id=checklist_id
         ).exists():
             raise CommandRefused("CHECKLIST_ALREADY_ENDED")
+        return opened
+
+    if preview:
+        found(lock=False)
+        now = timezone.now()
+        return effect_of(org, Change(asset_id, checklist_id, now, asked={"reason": reason}), now)
+
+    def build(actor):
+        opened = found(lock=True)
 
         def apply(receipt, current_actor):
+            at = receipt.recorded_at
+            change = Change(asset_id, checklist_id, at, asked={"reason": reason})
+            refuse_other_effect(org, change, at, effect)
             EquipmentChecklistEnd.objects.create(
                 checklist_id=checklist_id,
                 organization_id=org,

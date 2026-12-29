@@ -15,6 +15,12 @@ from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
 from cya.equipment_maintenance import schedules
+from cya.equipment_maintenance.change_pages import (
+    STALE_EFFECT,
+    Confirmation,
+    confirm_page,
+    item_names,
+)
 from cya.equipment_maintenance.checklist_pages import _asset, sees_module
 from cya.equipment_maintenance.models import (
     FIRST_DATES,
@@ -23,7 +29,7 @@ from cya.equipment_maintenance.models import (
     EquipmentChecklistEnd,
     EquipmentChecklistOpen,
 )
-from cya.equipment_maintenance.schedule_words import DAY_NAMES, schedule_words
+from cya.equipment_maintenance.schedule_words import DAY_NAMES, schedule_text, schedule_words
 from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.check_schedule import DAY, HOUR, starting_window
@@ -82,6 +88,7 @@ REFUSALS = {
     ),
     "NO_CHANGE": "This is already the schedule. Nothing would change.",
     "NO_CHECK_SCHEDULE": f"This checklist has no schedule to end. {RELOAD}",
+    "STALE_EFFECT": STALE_EFFECT,
 }
 CONFLICTS = {
     "CHECKLIST_ENDED_OR_CHANGED",
@@ -89,6 +96,7 @@ CONFLICTS = {
     "NO_CHECK_SCHEDULE",
     "SCHEDULED_CHANGE_BLOCKS_EARLIER",
     "STALE_CHECK_SCHEDULE",
+    "STALE_EFFECT",
 }
 # After these the page has to be loaded again; every other refusal can be corrected in place.
 STALE = {"CHECKLIST_ENDED_OR_CHANGED", "NO_CHECK_SCHEDULE", "STALE_CHECK_SCHEDULE"}
@@ -105,7 +113,7 @@ SET_FIELDS = (
 )
 END_FIELDS = ("reason", "end_effective_at")
 REFERENCES = ("checklist_id", "expected_revision")
-SENT_WITH_EVERY_FORM = {"csrfmiddlewaretoken", "operation_id", *REFERENCES}
+SENT_WITH_EVERY_FORM = {"csrfmiddlewaretoken", "operation_id", "effect", *REFERENCES}
 WHOLE = re.compile(r"[0-9]{1,9}", re.ASCII)
 NOTICES = {"set": "Schedule saved.", "ended": "Schedule ended."}
 
@@ -314,31 +322,79 @@ def _failed(refusal):
     return (409 if code in CONFLICTS else 400), message, field, code in STALE
 
 
-def _run(request, command, *, refused=_failed, **values):
-    """None when the command ran, or what the page shows for its refusal.
-
-    ``refused`` words a refusal; without it, one of a schedule.
-    """
+def _answer(request, command, refused, values):
+    """(what the command answers, None), or (None, what the page shows for its refusal)."""
     operation_id = admin_pages.operation_id_from(request)
     if operation_id is None:
-        return 400, RELOAD, None, True
+        return None, (400, RELOAD, None, True)
     context = {
         **admin_pages.context_ids(request.cya_user),
         "user": request.cya_user,
         "operation_id": operation_id,
     }
     try:
-        result = command(**values, **context)
+        return command(**values, **context), None
     except CommandDenied:
-        return 403, "Not permitted.", None, False
+        return None, (403, "Not permitted.", None, False)
     except CommandRefused as refusal:
-        return refused(refusal)
+        return None, refused(refusal)
     except OperationConflict:
-        return 409, RELOAD, None, True
+        return None, (409, RELOAD, None, True)
     except admin_pages.UNAVAILABLE as error:
         logger.error("equipment check schedule change unavailable (%s)", type(error).__name__)
-        return 503, UNCONFIRMED, None, True
+        return None, (503, UNCONFIRMED, None, True)
+
+
+def _run(request, command, *, refused=_failed, **values):
+    """None when the command ran, or what the page shows for its refusal.
+
+    ``refused`` words a refusal; without it, one of a schedule.
+    """
+    result, failed = _answer(request, command, refused, values)
+    if failed:
+        return failed
     return (409, RELOAD, None, True) if result.operation_reused else None
+
+
+def _change(request, asset_id, command, values, confirmation, result):
+    """(the response, None), or (None, what the page shows for a refusal).
+
+    The response is the step that shows the effect, or when that was confirmed, the page with the
+    change made. ``confirmation(row)`` words the revision that the change adds.
+    """
+    access = request._equipment_check_access
+    stale = False
+    # Someone who may not change it gets the command's own refusal, which is recorded.
+    if "effect" in request.POST or not access.may("set_up_equipment_checks"):
+        failed = _run(request, command, **values, effect=request.POST.get("effect"))
+        if failed is None:
+            return _done(asset_id, result), None
+        stale = failed[1] == STALE_EFFECT
+        if not stale:
+            return None, failed
+    effect, failed = _answer(request, command, _failed, {**values, "preview": True})
+    if failed:
+        # The command refuses it too, and records that. No effect has this digest.
+        return None, _run(request, command, **values, effect="") or failed
+    organization_id = str(request.cya_user.organization_id)
+    checklist_id = effect.change.checklist_id
+    page = confirm_page(
+        request,
+        access,
+        confirmation(effect.change.schedule),
+        effect,
+        names=item_names(organization_id, checklist_id),
+        stale=stale,
+    )
+    return page, None
+
+
+def _words(request, asset_id, **values):
+    return Confirmation(
+        title=f"Check schedule · {request._equipment_check_asset.name}",
+        back=reverse("equipment-check-schedule", args=[asset_id]),
+        **values,
+    )
 
 
 def _references(request, asset_id, allowed):
@@ -382,12 +438,31 @@ def set_schedule(request, asset_id):
         except CommandRefused as refusal:
             failed = _failed(refusal)
         else:
-            failed = _run(request, schedules.set_check_schedule, **references, **values)
+
+            def words(row):
+                changed = row.revision > 1
+                return _words(
+                    request,
+                    asset_id,
+                    heading="Change to this schedule" if changed else "Set this schedule",
+                    summary=(schedule_text(row),),
+                    button="Change the schedule" if changed else "Set the schedule",
+                    after="Later checks are due under this schedule only.",
+                )
+
+            response, failed = _change(
+                request,
+                asset_id,
+                schedules.set_check_schedule,
+                {**references, **values},
+                words,
+                "set",
+            )
     if failed:
         form = {name: request.POST.get(name, "") for name in SET_FIELDS}
         form["weekdays"] = tuple(request.POST.getlist("weekdays"))
         return _page(request, asset_id, failed=failed, form=form)
-    return _done(asset_id, "set")
+    return response
 
 
 @never_cache
@@ -405,13 +480,21 @@ def end_schedule(request, asset_id):
         except _Unreadable as unreadable:
             failed = (400, FIELD_MESSAGES[unreadable.field], unreadable.field, False)
         else:
-            failed = _run(
-                request,
-                schedules.end_check_schedule,
-                **references,
-                reason=end["reason"],
-                effective_at=effective_at,
+
+            def words(row):
+                return _words(
+                    request,
+                    asset_id,
+                    heading="End the schedule",
+                    summary=(f"Reason: {row.reason}",),
+                    button="End the schedule",
+                    after="No later check is due. The asset can still be checked at any time.",
+                )
+
+            values = {**references, "reason": end["reason"], "effective_at": effective_at}
+            response, failed = _change(
+                request, asset_id, schedules.end_check_schedule, values, words, "ended"
             )
     if failed:
         return _page(request, asset_id, failed=failed, end=end)
-    return _done(asset_id, "ended")
+    return response
