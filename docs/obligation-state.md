@@ -120,8 +120,8 @@ The asset's own history of statuses decides, whoever changed it: Equipment maint
 - **After an exempt due time** a check has no link, and an *Unable to Inspect* is not completed for it.
 - **Due before it was taken out:** the state is still `OVERDUE`, and a late check still counts until the
   next window opens. `DueTime.paused` tells a list to leave it out meanwhile.
-- **Retired or written off:** this sets `ended_at`. What was due by then is `MISSED`, for good; what falls
-  before the restoration is not owed. A due time after the restoration is owed again.
+- **Retired or written off:** this sets `ended_at`. What was due before then is `MISSED`, for good; what
+  falls from then until the restoration is not owed. A due time from the restoration on is owed again.
 - What another schedule replaced, or what ended by D, is not owed and therefore not exempt.
 
 `cya/obligations/asset_due.py` reads them for one asset, from the records and without a projection:
