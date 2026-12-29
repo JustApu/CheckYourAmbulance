@@ -83,6 +83,31 @@ class AssetSessionDatabaseCase(AssetProblemDatabaseCase):
             **stamp,
         )
 
+    def waits(self, call):
+        """Another connection makes this call while ours holds the lock on the asset.
+
+        A call that would be refused anyway shows the order: it waits, so it took the lock before
+        it looked at anything.
+        """
+        found = []
+
+        def other():
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET SESSION innodb_lock_wait_timeout=1")
+                call()
+                found.append("accepted")
+            except DatabaseError as error:
+                found.append(str(error))
+            finally:
+                connection.close()
+
+        thread = Thread(target=other)
+        thread.start()
+        thread.join(30)
+        self.assertEqual(len(found), 1)
+        self.assertIn("Lock wait timeout", found[0])
+
     def end(self, session, at=None):
         with transaction.atomic():
             self.step(session, "END_INCOMPLETE", self.stamped("SESSION_END", at))
@@ -179,7 +204,8 @@ class SessionSubjectTests(AssetSessionDatabaseCase):
             **admin_pages.context_ids(self.admin),
         )
 
-    def test_a_retired_asset_opens_and_reopens_nothing(self):
+    def test_a_retired_asset_opens_nothing_but_an_ended_session_reopens(self):
+        """Its checks may still be corrected, which needs their session open (EQC-13)."""
         subject = self.subject(self.monitor)
         session = self.start(**subject)
         self.end(session)
@@ -191,7 +217,7 @@ class SessionSubjectTests(AssetSessionDatabaseCase):
             reason="Synthetic retirement",
             **admin_pages.context_ids(self.admin),
         )
-        self.refuses(reopen, "session asset is not in use")
+        self.takes(reopen)
         self.refuses(lambda: self.start(**subject), "session asset is not in use")
 
 
@@ -231,25 +257,18 @@ class OneSessionInProgressTests(AssetSessionDatabaseCase):
 
     def test_two_starts_at_once_wait_for_each_other(self):
         subject = self.subject(self.monitor)
-        found = []
-
-        def other():
-            try:
-                with connection.cursor() as cursor:
-                    cursor.execute("SET SESSION innodb_lock_wait_timeout=1")
-                self.start(**subject)
-                found.append(None)
-            except DatabaseError as error:
-                found.append(str(error))
-            finally:
-                connection.close()
-
         with transaction.atomic():
             self.start(**subject)
-            thread = Thread(target=other)
-            thread.start()
-            thread.join(30)
-        self.assertEqual(len(found), 1)
-        self.assertIn("Lock wait timeout", str(found[0]))
+            self.waits(lambda: self.start(**subject))
         self.refuses(lambda: self.start(**subject), IN_PROGRESS)
         self.assertEqual(InspectionSession.all_subjects.count(), 1)
+
+    def test_a_start_waits_before_it_looks_at_the_checklist(self):
+        """So it never misses a version or an end that is being saved."""
+        old = self.subject(self.monitor)
+        self.edited(*self.monitor)
+        start = lambda: self.start(**old)  # noqa: E731
+        self.refuses(start, "session version is not in force at open")
+        with transaction.atomic():
+            assets.asset_subjects(self.org.pk, [old["asset_id"]], lock=True)
+            self.waits(start)

@@ -43,6 +43,7 @@ from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agen
 
 RULES = importlib.import_module("cya.deficiencies.migrations.0005_asset_problem_rules")
 LINKS = importlib.import_module("cya.module_links.migrations.0010_asset_problems")
+VERIFICATION = importlib.import_module("cya.deficiencies.migrations.0006_asset_verification")
 MODULES = frozenset({EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS})
 NOBODY = ["EMT"]  # The role of a plain report; only the events of EMT_MAY accept it for a vehicle.
 # For these a vehicle's rule accepts crew, so the actor without the right role is an officer whose
@@ -204,6 +205,28 @@ class AssetProblemDatabaseCase(InventoryAuditCleanup, ChecklistCase):
             **fields,
             **stamp,
         )
+
+    def correct(self, *rows, header=None):
+        """Start work and record a correction whose scope is `rows`."""
+        header = header or self.header_row
+        self.event(
+            header, self.stamp("DEFICIENCY_START_WORK"), "WORK_STARTED", "OPEN", "IN_PROGRESS"
+        )
+        stamp = self.stamp("DEFICIENCY_CORRECTION_RECORDED")
+        event = self.event(
+            header, stamp, "CORRECTION_RECORDED", "IN_PROGRESS", "PENDING_VERIFICATION"
+        )
+        for row in rows:
+            VerificationScopeRow.objects.create(
+                deficiency=header,
+                correction_event=event,
+                instance_key=NO_INSTANCE,
+                required_after=stamp["recorded_at"],
+                scope_revision=1,
+                **row,
+                **stamp,
+            )
+        return event
 
     def attempt(self, function):
         """None if the database takes everything `function` writes, else its refusal."""
@@ -444,21 +467,6 @@ class EventTests(AssetProblemDatabaseCase):
                         "only an administrator may close or reopen",
                     )
 
-    def test_an_event_of_a_vehicles_check_is_refused_by_name(self):
-        for event_type in (
-            "VERIFICATION_CLOSED",
-            "VERIFICATION_FAILED",
-            "VERIFICATION_REOPENED",
-            "REPORTED_IN_ERROR",
-            "CORRECTION_NOTICE",
-            "REOPENED",
-        ):
-            with self.subTest(event_type):
-                self.refuses(
-                    self.write(self.asset_problem, ("CHECK_RECORD", event_type, "OPEN", {})),
-                    "a problem on an asset has no checks of a vehicle",
-                )
-
     def test_the_assignee_is_an_active_user_of_the_agency_whatever_the_role(self):
         """MAZ-6. The command checks the group; the database knows no group of the past."""
         plain = self.make_user("plain")
@@ -557,28 +565,6 @@ class ScopeAndSuspensionTests(AssetProblemDatabaseCase):
         self.takes(lambda: self.end(start, self.power))
         self.refuses(lambda: self.end(start, self.leads))
 
-    def correct(self, *rows, header=None):
-        """Start work and record a correction whose scope is `rows`."""
-        header = header or self.header_row
-        self.event(
-            header, self.stamp("DEFICIENCY_START_WORK"), "WORK_STARTED", "OPEN", "IN_PROGRESS"
-        )
-        stamp = self.stamp("DEFICIENCY_CORRECTION_RECORDED")
-        event = self.event(
-            header, stamp, "CORRECTION_RECORDED", "IN_PROGRESS", "PENDING_VERIFICATION"
-        )
-        for row in rows:
-            VerificationScopeRow.objects.create(
-                deficiency=header,
-                correction_event=event,
-                instance_key=NO_INSTANCE,
-                required_after=stamp["recorded_at"],
-                scope_revision=1,
-                **row,
-                **stamp,
-            )
-        return event
-
     def test_a_scope_holds_the_problems_own_items(self):
         self.takes(lambda: self.correct(self.power))
         self.refuses(lambda: self.correct(self.leads))
@@ -638,7 +624,9 @@ class InstalledRuleTests(AssetProblemDatabaseCase):
                     rules.refuse_reverse_with_rows(None, editor)
 
     def test_each_changed_trigger_is_the_one_installed(self):
-        changed = {**RULES.CHANGED, **{name: new for name, (_old, new) in LINKS.CHANGED.items()}}
+        changed = dict(RULES.CHANGED)
+        for later in (LINKS, VERIFICATION):
+            changed.update({name: new for name, (_old, new) in later.CHANGED.items()})
         with connection.cursor() as cursor:
             for name, text in changed.items():
                 with self.subTest(name):

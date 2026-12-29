@@ -2,6 +2,11 @@
 
 They are triggers of their own, beside those that cya_inspections installs for both kinds, because
 they read tables of Equipment maintenance and of Inventory. The same holds for cya_checks.
+
+Every session, session event and check of an asset takes the lock on the asset first, before any trigger
+reads what the session holds. So a check and the end of its session, or two starts, wait for each
+other also when they do not come from the commands. The connections use READ COMMITTED, so what is
+read after the wait is what the other one committed.
 """
 
 import importlib
@@ -88,7 +93,7 @@ RESULT = f"""NOT (CASE
   AND NEW.observed_date IS NULL
   AND NEW.outcome<=>IF(NEW.quantity=v_expected,'PASSED','FAILED')
  WHEN v_kind='measurement' THEN NEW.measurement_value IS NOT NULL AND NEW.quantity IS NULL
-  AND NEW.observed_date IS NULL AND NEW.measurement_unit<=>v_unit
+  AND NEW.observed_date IS NULL AND BINARY NEW.measurement_unit<=>BINARY v_unit
   AND ((v_lowest IS NULL AND v_highest IS NULL) OR NEW.outcome<=>IF(
    NEW.measurement_value<COALESCE(v_lowest,NEW.measurement_value)
    OR NEW.measurement_value>COALESCE(v_highest,NEW.measurement_value),'FAILED','PASSED'))
@@ -99,7 +104,10 @@ TRIGGERS = {
     "cya_inspection_session_asset_bi": (
         "CREATE TRIGGER cya_inspection_session_asset_bi BEFORE INSERT ON inspection_session\n"
         "FOR EACH ROW BEGIN\n"
+        "DECLARE v_locked CHAR(36) CHARACTER SET ascii COLLATE ascii_bin;\n"
         "IF NEW.asset_id IS NOT NULL THEN\n"
+        "SELECT a.id INTO v_locked FROM property_asset a\n"
+        " WHERE a.id=NEW.asset_id AND a.organization_id=NEW.organization_id FOR UPDATE;\n"
         + _refuse(
             _not_in_force("equipment_version_id", "opened_at"),
             "session version is not in force at open",
@@ -112,22 +120,22 @@ TRIGGERS = {
         )
         + "END IF;\nEND"
     ),
-    # The lock makes two starts wait for each other, also when they do not come from the command.
+    # An ended session of a retired asset may be reopened: its checks may still be corrected (EQC-13).
     "cya_session_event_asset_bi": (
         "CREATE TRIGGER cya_session_event_asset_bi BEFORE INSERT ON session_event\n"
-        "FOR EACH ROW BEGIN\n"
+        "FOR EACH ROW PRECEDES cya_session_event_bi BEGIN\n"
         "DECLARE v_asset CHAR(36) CHARACTER SET ascii COLLATE ascii_bin DEFAULT\n"
         " (SELECT s.asset_id FROM inspection_session s WHERE s.id=NEW.session_id);\n"
         "DECLARE v_status VARCHAR(20);\n"
-        "IF NEW.event_type IN ('OPEN','REOPEN') AND v_asset IS NOT NULL THEN\n"
+        "IF v_asset IS NOT NULL THEN\n"
         "SELECT a.status INTO v_status FROM property_asset a\n"
         " WHERE a.id=v_asset AND a.organization_id=NEW.organization_id FOR UPDATE;\n"
         + _refuse(
-            "v_status IS NULL OR v_status IN ('RETIRED','WRITTEN_OFF')",
+            "NEW.event_type='OPEN' AND (v_status IS NULL OR v_status IN ('RETIRED','WRITTEN_OFF'))",
             "session asset is not in use",
         )
         + _refuse(
-            "EXISTS (SELECT 1 FROM inspection_session me\n"
+            "NEW.event_type IN ('OPEN','REOPEN') AND EXISTS (SELECT 1 FROM inspection_session me\n"
             " JOIN inspection_session o ON o.organization_id=me.organization_id\n"
             "  AND o.equipment_checklist_id=me.equipment_checklist_id AND o.id<>me.id\n"
             " WHERE me.id=NEW.session_id AND me.organization_id=NEW.organization_id\n"
@@ -141,13 +149,18 @@ TRIGGERS = {
     # retirement, the end of the checklist or the removal of the item (EQC-5, EQC-13).
     "cya_check_record_asset_bi": (
         "CREATE TRIGGER cya_check_record_asset_bi BEFORE INSERT ON check_record\n"
-        "FOR EACH ROW BEGIN\n"
+        "FOR EACH ROW PRECEDES cya_check_record_bi BEGIN\n"
         "DECLARE v_kind, v_status VARCHAR(20);\n"
         "DECLARE v_unit VARCHAR(40);\n"
         "DECLARE v_expected INT UNSIGNED;\n"
         "DECLARE v_lowest, v_highest DECIMAL(12,3);\n"
         "DECLARE v_same_place BOOLEAN;\n"
         "IF NEW.asset_id IS NOT NULL THEN\n"
+        "SELECT a.status, a.place_kind<=>NEW.place_kind AND a.location_id<=>NEW.place_location_id\n"
+        " AND a.place_vehicle_id<=>NEW.place_vehicle_id\n"
+        " AND BINARY a.place_name<=>BINARY NEW.place_name\n"
+        " INTO v_status, v_same_place FROM property_asset a\n"
+        " WHERE a.id=NEW.asset_id AND a.organization_id=NEW.organization_id FOR UPDATE;\n"
         "SELECT i.kind, i.expected_count, i.measurement_unit, i.measurement_min, i.measurement_max\n"
         " INTO v_kind, v_expected, v_unit, v_lowest, v_highest\n"
         " FROM equipment_checklist_version_item i WHERE i.organization_id=NEW.organization_id\n"
@@ -156,10 +169,6 @@ TRIGGERS = {
         + _refuse("v_kind IS NULL", "check item is not in the version")
         + _refuse(RESULT, "check result does not fit the item")
         + "IF NEW.predecessor_check_id IS NULL THEN\n"
-        "SELECT a.status, a.place_kind<=>NEW.place_kind AND a.location_id<=>NEW.place_location_id\n"
-        " AND a.place_vehicle_id<=>NEW.place_vehicle_id AND a.place_name<=>NEW.place_name\n"
-        " INTO v_status, v_same_place FROM property_asset a\n"
-        " WHERE a.id=NEW.asset_id AND a.organization_id=NEW.organization_id FOR UPDATE;\n"
         + _refuse(
             "v_status IS NULL OR v_status IN ('RETIRED','WRITTEN_OFF')",
             "checked asset is not in use",

@@ -19,6 +19,7 @@ from django.utils import timezone
 from cya.accounts.fields import new_ordered_id
 from cya.checks.models import CheckEvent, CheckRecord
 from cya.core import admin_pages
+from cya.deficiencies.models import DeficiencyEvidence
 from cya.equipment_maintenance import checklist_commands
 from cya.maintenance import assets
 from cya.maintenance.tests.test_asset_session_database import AssetSessionDatabaseCase
@@ -45,11 +46,13 @@ class AssetCheckDatabaseCase(AssetSessionDatabaseCase):
         self.asset_id, self.pins = self.monitor
         self.power, self.leads = self.pins
 
-    def check(self, pin, at=None, before=None, actor=None, **fields):
+    def check(self, pin, at=None, before=None, actor=None, stamp=None, **fields):
         """One check row with its receipt; `before` is the check that it corrects."""
         row = {"outcome": "PASSED", "purpose": "ROUTINE", **NO_PLACE, **pin, **fields}
         with transaction.atomic():
-            stamp = self.stamped("CHECK_CORRECTION" if before else "CHECK_RECORD", at, actor)
+            stamp = stamp or self.stamped(
+                "CHECK_CORRECTION" if before else "CHECK_RECORD", at, actor
+            )
             pk = new_ordered_id()
             return CheckRecord.all_subjects.create(
                 pk=pk,
@@ -169,7 +172,12 @@ class CheckSubjectTests(AssetCheckDatabaseCase):
         )
         there = {"place_kind": "NAMED", "place_name": "Synthetic boat house"}
         self.takes(lambda: self.check(self.power, **there))
-        for wrong in ({}, {**there, "place_name": "Elsewhere"}):
+        for wrong in (
+            {},
+            {**there, "place_name": "Elsewhere"},
+            {**there, "place_name": "Synthetic Boat House"},
+            {**there, "place_name": "Synthetic boat house "},
+        ):
             with self.subTest(wrong=wrong):
                 self.refuses(
                     lambda wrong=wrong: self.check(self.power, **wrong),
@@ -217,6 +225,7 @@ class CheckResultTests(AssetCheckDatabaseCase):
             (limited, "FAILED", value("2000.5", psi)),
             (limited, "PASSED", value("499.9999", psi)),
             (limited, "PASSED", value("600", hours)),
+            (limited, "PASSED", value("600", {"measurement_unit": "PSI"})),
             (free, "PASSED", {"quantity": 1}),
             (expires, "PASSED", {}),
             (expires, "FAILED", {"quantity": 1}),
@@ -258,6 +267,15 @@ class CheckChainTests(AssetCheckDatabaseCase):
             **admin_pages.context_ids(self.admin),
         )
         self.takes(lambda: self.check(self.power, before=first, outcome="FAILED"))
+        there = {"place_kind": "NAMED", "place_name": "Synthetic boat house"}
+        second = self.check(self.power, **there)
+        self.takes(lambda: self.check(self.power, before=second, outcome="FAILED", **there))
+        self.refuses(
+            lambda: self.check(
+                self.power, before=second, **{**there, "place_name": "Synthetic Boat House"}
+            ),
+            "check predecessor scope mismatch",
+        )
         self.edited(*self.monitor)
         self.end_checklist()
         self.takes(lambda: self.check(self.power, before=first, outcome="FAILED"))
@@ -304,7 +322,116 @@ class CheckChainTests(AssetCheckDatabaseCase):
             lambda: self.check(self.leads, at=next_day, session=session), "resume deadline"
         )
 
+    def test_a_check_waits_for_the_end_of_its_session(self):
+        """It must not be saved beside an end that is not committed yet."""
+        ended = self.start(**self.subject(self.monitor))
+        self.end(ended)
+        session = self.start(**self.subject(self.monitor))
+        late = lambda: self.check(self.power, session=ended)  # noqa: E731
+        self.refuses(late, "check session is not open")
+        with transaction.atomic():
+            self.end(session)
+            self.waits(late)
+            self.waits(lambda: self.check(self.power, session=session))
+        self.refuses(lambda: self.check(self.power, session=session), "check session is not open")
+
     def test_a_vehicles_reader_never_sees_it(self):
         check = self.check(self.power)
         self.assertEqual(CheckRecord.objects.count(), 0)
         self.assertEqual(CheckRecord.all_subjects.get().pk, check.pk)
+
+
+class ProblemTests(AssetCheckDatabaseCase):
+    def setUp(self):
+        super().setUp()
+        self.header_row = self.problem([self.power, self.leads], **self.pin(self.asset_id))
+
+    def verify(self, pin, passed=True, event=None, **fields):
+        """A verification with the event that follows from it, if any."""
+        with transaction.atomic():
+            stamp = self.stamp("CHECK_RECORD")
+            check = self.check(
+                pin,
+                stamp=stamp,
+                outcome="PASSED" if passed else "FAILED",
+                purpose="VERIFICATION",
+                verification_for_deficiency=self.header_row,
+                **{"verification_scope_revision": 1, **fields},
+            )
+            if event:
+                after = "CLOSED_VERIFIED" if event == "VERIFICATION_CLOSED" else "IN_PROGRESS"
+                self.event(
+                    self.header_row,
+                    stamp,
+                    event,
+                    "PENDING_VERIFICATION",
+                    after,
+                    verification_check=check,
+                )
+        return check
+
+    def test_a_failed_check_of_the_same_asset_is_evidence(self):
+        def support(pin, **fields):
+            stamp = self.stamp("CHECK_RECORD")
+            check = self.check(pin, stamp=stamp, **fields)
+            DeficiencyEvidence.objects.create(
+                deficiency=self.header_row, check_record=check, **stamp
+            )
+
+        refusal = "evidence check does not support the deficiency"
+        self.takes(lambda: support(self.power, outcome="FAILED"))
+        self.refuses(lambda: support(self.power), refusal)
+        self.refuses(lambda: support(self.pump[1][0], outcome="FAILED"), refusal)
+
+    def test_a_verification_is_for_a_scope_item_of_a_pending_problem(self):
+        refusal = "verification check is not for a pending scope item"
+        self.refuses(lambda: self.verify(self.power), refusal)
+        with transaction.atomic():
+            self.correct(self.power)
+        self.takes(lambda: self.verify(self.power))
+        self.refuses(lambda: self.verify(self.leads), refusal)
+        self.refuses(lambda: self.verify(self.pump[1][0]), refusal)
+        self.refuses(lambda: self.verify(self.power, verification_scope_revision=2), refusal)
+        # EQC-5: the item keeps its identity in a newer version of the checklist.
+        newer = self.edited(*self.monitor)
+        self.takes(lambda: self.verify(newer[0]))
+
+    def test_every_scope_item_passes_before_the_problem_closes(self):
+        with transaction.atomic():
+            self.correct(self.power, self.leads)
+        self.takes(lambda: self.verify(self.power))
+        self.refuses(
+            lambda: self.verify(self.power, event="VERIFICATION_CLOSED"),
+            "verification closure needs every scope row satisfied",
+        )
+        self.takes(lambda: self.verify(self.power, passed=False, event="VERIFICATION_FAILED"))
+        self.verify(self.power)
+        self.takes(lambda: self.verify(self.leads, event="VERIFICATION_CLOSED"))
+
+    def test_an_invalidated_verification_reopens_the_problem(self):
+        with transaction.atomic():
+            self.correct(self.power)
+        check = self.verify(self.power, event="VERIFICATION_CLOSED")
+
+        def reopen(invalidated=True):
+            stamp = self.stamp("CHECK_INVALIDATION", self.admin, ["ADMINISTRATOR"])
+            if invalidated:
+                CheckEvent.objects.create(
+                    root_check=check,
+                    selected_check=check,
+                    event_type="INVALIDATION",
+                    explanation="Synthetic invalidation",
+                    **stamp,
+                )
+            self.event(
+                self.header_row,
+                stamp,
+                "VERIFICATION_REOPENED",
+                "CLOSED_VERIFIED",
+                "OPEN",
+                verification_check=check,
+                explanation="Synthetic invalidation",
+            )
+
+        self.takes(reopen)
+        self.refuses(lambda: reopen(invalidated=False), "needs a lost Pass")

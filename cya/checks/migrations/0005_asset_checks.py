@@ -23,7 +23,7 @@ IDS = (
     "place_location_id",
     "place_vehicle_id",
 )
-# What a check of an asset keeps through its corrections.
+# What a check of an asset keeps through its corrections, a name to the letter.
 PINNED = (*IDS, "place_kind", "place_name")
 _CONTENT = (
     "IF NEW.item_def_id IS NOT NULL THEN\nIF NOT EXISTS (SELECT 1 FROM checklist_item_def d "
@@ -70,7 +70,7 @@ CHANGED = _changed(
     (
         " AND p.vehicle_id=NEW.vehicle_id AND p.item_id=NEW.item_id\n",
         " AND p.vehicle_id<=>NEW.vehicle_id AND p.item_id<=>NEW.item_id\n"
-        + "".join(f" AND p.{column}<=>NEW.{column}\n" for column in PINNED),
+        + "".join(f" AND BINARY p.{column}<=>BINARY NEW.{column}\n" for column in PINNED),
         1,
     ),
     (
