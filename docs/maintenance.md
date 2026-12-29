@@ -320,6 +320,20 @@ schedule of an asset's checklist (SPEC §11.12 EQC-8). What it owes is in
 - **Migrations.** `0003_check_schedule` adds the table and `0004_check_schedule_rules` its keys and
   triggers. They cannot be reversed while the table holds a row.
 
+## An asset in or out of service
+
+An asset has one status, on the shared record (SPEC EQC-12 to EQC-14, issue #841).
+`assets.set_equipment_asset_status` (`EQUIPMENT_ASSET_STATUS`) puts it out of service or back in
+service. It needs *manage checks* and a reason, and works under the locks of the agency and the asset.
+It is refused for an asset in Inventory while the agency has Inventory (`ASSET_IN_INVENTORY`), for a
+permanently issued one (`ASSET_PERMANENTLY_ISSUED`) and for a retired or written-off one
+(`ASSET_CLOSED`). Nothing else changes the status: no failed check, problem or overdue check does.
+
+The asset page shows, to who may see equipment checks, the status, what was exempt in the last 31
+days, the next due time and the history of the status. A reason is shown only of a change made here,
+because that of a permanent issue can say to whom. What the status does to the checks that are owed
+is in [obligation state](obligation-state.md#out-of-service-issued-and-retired-issue-841).
+
 ## Checklist templates and copies
 
 [Issue #835](https://github.com/JustApu/CheckYourAmbulance/issues/835) starts checklists from a

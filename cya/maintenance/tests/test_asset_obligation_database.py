@@ -24,6 +24,7 @@ from cya.core.audit_repository import append_receipt
 from cya.equipment_maintenance import checklist_commands, schedules
 from cya.equipment_maintenance.models import EquipmentCheckSchedule
 from cya.equipment_maintenance.problem_subject import lock
+from cya.maintenance import assets
 from cya.maintenance.tests.test_asset_check_database import AssetCheckDatabaseCase
 from cya.obligations.models import Obligation, ObligationSelection
 from cya.testing.equipment_checks import confirm
@@ -473,6 +474,29 @@ class LinkTests(AssetObligationDatabaseCase):
                 rows["leads"], 2, self.leads, before=first, session=session, outcome="FAILED"
             )
         )
+
+    def test_nothing_from_before_a_restoration_is_satisfied_afterwards(self):
+        """SPEC EQC-13, issue #841: the link, and the completion of a check without one."""
+        row, _ = self.owed()
+        before = self.check(self.leads, at=self.hour(11), **self.UNABLE)
+        for hours, command in (
+            (15, assets.retire_equipment_asset),
+            (16, assets.restore_equipment_asset),
+        ):
+            [record] = assets.asset_contexts(self.admin, [self.asset_id]).values()
+            with patch("django.utils.timezone.now", return_value=self.hour(hours)):
+                command(
+                    asset_id=self.asset_id,
+                    revision=record.revision,
+                    reason="Synthetic",
+                    **admin_pages.context_ids(self.admin),
+                )
+        after = self.check(self.leads, at=self.hour(17), **self.UNABLE)
+        refusal = "check is for a due time from before the asset was restored"
+        self.refuses(lambda: self.linked(row, 17), refusal)
+        unlinked, _ = self.owed(self.leads, hours=40)
+        self.refuses(lambda: self.complete(unlinked, after, hours=50), refusal)
+        self.takes(lambda: self.complete(unlinked, before, hours=50))
 
     def test_a_correction_counts_where_its_first_check_did(self):
         row, _ = self.owed()

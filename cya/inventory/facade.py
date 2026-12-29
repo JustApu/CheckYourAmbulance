@@ -221,6 +221,21 @@ def move_equipment_asset(
     )
 
 
+def asset_status_history(organization_id, asset_id):
+    """When an asset's status changed; nothing about whom it is issued to (EQC-14)."""
+    from cya.inventory import shared_assets
+
+    return shared_assets.status_history(organization_id, asset_id)
+
+
+def set_equipment_asset_status(*, asset_id, revision, status, reason, **context):
+    from cya.inventory import shared_assets
+
+    return shared_assets.set_equipment_asset_status(
+        asset_id=asset_id, revision=revision, status=status, reason=reason, **context
+    )
+
+
 def retire_equipment_asset(*, asset_id, revision, reason, **context):
     from cya.inventory import shared_assets
 

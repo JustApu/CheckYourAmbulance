@@ -33,6 +33,11 @@ def recorded_place(organization_id, asset_id):
     return _hook("recorded_place")(organization_id, asset_id)
 
 
+def status_history(organization_id, asset_id):
+    """[(id, recorded_at, status, reason)] each time the asset's status changed, from its first one on."""
+    return _hook("status_history")(organization_id, asset_id)
+
+
 def asset_options(user, *, active_only=True, limit=100, offset=0):
     return _hook("options")(user, active_only=active_only, limit=limit, offset=offset)
 
@@ -97,6 +102,12 @@ def move_equipment_asset(
         place_name=place_name,
         note=note,
         **context,
+    )
+
+
+def set_equipment_asset_status(*, asset_id, revision, status, reason, **context):
+    return _hook("set_status")(
+        asset_id=asset_id, revision=revision, status=status, reason=reason, **context
     )
 
 

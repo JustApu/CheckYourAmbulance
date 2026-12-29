@@ -1,0 +1,403 @@
+"""An asset's status and its scheduled checks (SPEC EQC-12 to EQC-14, AC-76, AC-77, issue #841)."""
+
+# ruff: noqa: E402
+from cya.testing.installed import require_module_for_tests
+
+require_module_for_tests("equipment_maintenance")
+
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from django.test import RequestFactory, SimpleTestCase
+from django.utils import timezone
+
+from cya.checks.models import CheckObligationLink
+from cya.conditions import asset_uti
+from cya.conditions.uti import UnableCompletionError
+from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
+from cya.core.models import AuditEvent
+from cya.equipment_maintenance import asset_pages
+from cya.maintenance import asset_status, assets
+from cya.maintenance.tests.test_asset_obligation_commands import AssetOwedCase
+from cya.obligations import asset_due
+from cya.obligations.models import ObligationSelection
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agency_modules
+from cya.testing.agency_case import other_agency
+from cya.testing.equipment_checks import open_equipment_checks
+
+OUT, IN = "OUT_OF_SERVICE", "IN_SERVICE"
+
+
+def changes(*rows):
+    start = datetime(2026, 1, 1, tzinfo=ZoneInfo("UTC"))
+    return [
+        SimpleNamespace(id=str(hour), recorded_at=start + timedelta(hours=hour), status=status)
+        for hour, status in rows
+    ], (lambda hour: start + timedelta(hours=hour))
+
+
+class HistoryTests(SimpleTestCase):
+    def test_a_pause_begins_when_the_asset_was_last_in_service(self):
+        rows, at = changes(
+            (0, IN),
+            (1, OUT),
+            (2, "PERMANENTLY_ISSUED"),
+            (3, "RETIRED"),
+            (4, OUT),
+            (5, IN),
+            (6, OUT),
+        )
+        found = asset_status.pauses(rows)
+        self.assertEqual(
+            [(p.recorded_at, p.ended_at, p.began_at) for p in found],
+            [
+                (at(1), at(2), at(1)),
+                (at(2), at(3), at(1)),
+                (at(4), at(5), at(1)),
+                (at(6), None, at(6)),
+            ],
+        )
+        for hour, status in ((0, None), (1, OUT), (2, "PERMANENTLY_ISSUED"), (3, None), (5, None)):
+            pause = asset_status.paused_at(rows, at(hour))
+            self.assertEqual(pause and pause.status, status)
+
+    def test_what_a_retirement_ends(self):
+        rows, at = changes((0, IN), (2, "RETIRED"), (4, IN), (6, "WRITTEN_OFF"))
+        for due, as_of, ended in (
+            (1, None, 2),
+            (3, None, 2),
+            (4, None, 6),  # due as it is restored: owed again, until the next retirement
+            (4, 5, None),
+            (5, 3, 2),  # nobody knows yet that it will be restored
+            (5, 5, None),
+            (1, 1.5, None),
+            (7, None, 6),
+        ):
+            with self.subTest(due=due, as_of=as_of):
+                self.assertEqual(
+                    asset_status.closed_at(rows, at(due), as_of and at(as_of)), ended and at(ended)
+                )
+
+
+class StatusCase(AssetOwedCase):
+    """The monitor is due every day at 07:00, an hour each side."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_schedule(0)
+
+    def record_now(self):
+        return assets.asset_contexts(self.admin, [self.asset_id])[self.asset_id]
+
+    def change(self, command, *when, actor=None, reason="Synthetic", **values):
+        revision = self.record_now().revision
+        with self.at(*when):
+            return command(
+                **{"asset_id": self.asset_id, "revision": revision, "reason": reason, **values},
+                **self.context(actor or self.admin),
+            )
+
+    def out(self, *when, **values):
+        return self.change(assets.set_equipment_asset_status, *when, status=OUT, **values)
+
+    def back(self, *when, **values):
+        return self.change(assets.set_equipment_asset_status, *when, status=IN, **values)
+
+    def retired(self, *when):
+        return self.change(assets.retire_equipment_asset, *when)
+
+    def restored(self, *when):
+        return self.change(assets.restore_equipment_asset, *when)
+
+    def passed(self, *when, pin=None):
+        with self.at(*when):
+            return self.passes(pin)
+
+    def states(self, due, *when):
+        """{item: state} at that moment of what is due at 07:00 on that day; {} if nothing is."""
+        due_at = self.when(due, 7)
+        found = asset_due.due_times(
+            self.org.pk, self.asset_id, self.when(*when), since=due_at, until=due_at
+        )
+        return {i: state for each in found for i, state in each.states.items()}
+
+    def state(self, due, *when, pin=None):
+        found = self.states(due, *when).get(str((pin or self.power)["asset_item_id"]))
+        return found and str(found.state)
+
+    def refused(self, code, call):
+        before = self.record_now()
+        with self.assertRaises(CommandRefused) as caught:
+            call()
+        self.assertEqual(caught.exception.reason_code, code)
+        self.assertEqual(self.record_now(), before)
+
+
+class ExemptTests(StatusCase):
+    def test_a_due_time_while_it_is_out_is_exempt_and_stays_so(self):
+        self.out(0, 5)
+        for when in ((0, 5, 30), (0, 6, 30), (0, 7), (0, 9), (1, 6, 30)):
+            self.assertEqual(self.state(0, *when), "EXEMPT", when)
+        self.back(1, 5)
+        self.assertEqual(self.state(0, 1, 5, 30), "EXEMPT")
+        self.assertEqual(self.state(1, 1, 7), "DUE")
+        [due] = asset_due.due_times(
+            self.org.pk, self.asset_id, self.when(0, 9), since=self.when(0), until=self.when(0, 9)
+        )
+        self.assertEqual((len(due.exempt), due.left, due.missed, due.checked), (2, (), (), False))
+        self.assertTrue(due.paused)
+        text = next(iter(due.states.values())).display_text
+        self.assertEqual(text, "Exempt — out of service")
+
+    def test_the_status_at_the_due_time_decides(self):
+        self.out(0, 6)
+        self.back(0, 7)  # back at the due time itself
+        self.assertEqual(self.state(0, 0, 6, 30), "EXEMPT")
+        self.assertEqual(self.state(0, 0, 7), "DUE")
+        self.out(1, 7)  # out at the due time itself
+        self.assertEqual(self.state(1, 1, 8), "EXEMPT")
+
+    def test_one_satisfied_before_stays_satisfied(self):
+        self.passed(0, 6, 10)
+        self.out(0, 6, 30)
+        self.assertEqual(self.state(0, 0, 9), "SATISFIED")
+        self.assertEqual(self.state(0, 0, 9, pin=self.leads), "EXEMPT")
+
+    def test_a_check_while_it_is_out_counts_only_if_it_is_back_by_the_due_time(self):
+        self.out(0, 5)
+        self.passed(0, 6, 10)
+        self.assertEqual(self.state(0, 0, 6, 20), "EXEMPT")
+        self.back(0, 6, 30)
+        self.assertEqual(self.state(0, 0, 9), "SATISFIED")
+        self.out(1, 5)
+        self.passed(1, 6, 10)
+        self.back(1, 7, 10)
+        self.assertEqual(self.state(1, 1, 9), "EXEMPT")
+
+    def test_a_check_after_an_exempt_due_time_stands_on_its_own(self):
+        self.out(0, 5)
+        self.passed(0, 7, 10)
+        self.back(0, 7, 20)
+        self.passed(0, 7, 30, pin=self.leads)
+        self.assertFalse(CheckObligationLink.objects.exists())
+        self.assertEqual(self.state(0, 0, 9), "EXEMPT")
+        self.assertEqual(self.state(0, 0, 9, pin=self.leads), "EXEMPT")
+
+    def test_one_already_due_can_still_be_done_late(self):
+        self.out(0, 7, 30)
+        self.assertEqual(self.state(0, 0, 9), "OVERDUE")
+        due = asset_due.due_times(self.org.pk, self.asset_id, self.when(0, 9))[0]
+        self.assertTrue(due.paused)
+        self.assertEqual(len(due.left), 2)
+        self.passed(0, 9)
+        self.assertEqual(self.state(0, 0, 10), "SATISFIED")
+        # The next window ends it, though that one is exempt itself (EQC-9).
+        self.assertEqual(self.state(0, 1, 6, pin=self.leads), "MISSED")
+        self.assertEqual(self.state(1, 1, 8, pin=self.leads), "EXEMPT")
+
+    def test_going_back_creates_nothing(self):
+        self.out(0, 5)
+        rows = ObligationSelection.all_subjects.count()
+        self.back(0, 9)
+        self.assertEqual(ObligationSelection.all_subjects.count(), rows)
+
+    def test_an_exempt_due_time_is_not_completed_by_a_manager(self):
+        self.out(0, 5)
+        with self.at(0, 6, 10):
+            check = self.record(outcome="UNABLE_TO_INSPECT", explanation="Locked")["check_id"]
+        obligation = self.row(0, 7).pk
+
+        def complete(*when):
+            with self.at(*when):
+                asset_uti.complete_unable_asset_obligation(
+                    obligation_id=str(obligation),
+                    check_id=check,
+                    explanation="Synthetic",
+                    **self.context(self.admin),
+                )
+
+        with self.assertRaisesRegex(UnableCompletionError, "INELIGIBLE_OBLIGATION"):
+            complete(0, 7, 10)
+        self.assertEqual(self.state(0, 0, 9), "EXEMPT")
+
+    def test_a_replaced_or_ended_due_time_is_not_exempt(self):
+        self.out(0, 5)
+        with self.at(0, 6, 30):
+            self.end_checklist()
+        self.assertEqual(self.states(0, 0, 9), {})
+
+    def test_another_agency_and_the_past_see_their_own(self):
+        self.out(0, 6, 30)
+        self.assertEqual(self.state(0, 0, 6, 20), "CURRENT")
+        self.assertEqual(assets.status_history(str(uuid4()), self.asset_id), ())
+
+
+class RetiredTests(StatusCase):
+    def test_due_and_undone_is_missed_and_later_ones_are_not_owed(self):
+        self.passed(0, 6, 10)
+        self.retired(0, 7, 30)
+        self.assertEqual(self.state(0, 0, 8), "SATISFIED")
+        self.assertEqual(self.state(0, 0, 8, pin=self.leads), "MISSED")
+        self.assertEqual(self.states(1, 1, 8), {})
+
+    def test_not_yet_due_is_not_owed_and_applies_again_when_restored_in_time(self):
+        self.retired(0, 6, 20)
+        self.assertEqual(self.states(0, 0, 6, 30), {})
+        self.restored(0, 6, 40)
+        self.assertEqual(self.states(0, 0, 6, 30), {})
+        self.assertEqual(self.state(0, 0, 6, 50), "CURRENT")
+        self.passed(0, 6, 50)
+        self.assertEqual(self.state(0, 0, 9), "SATISFIED")
+
+    def test_nothing_is_owed_for_the_time_between(self):
+        self.retired(0, 6, 20)
+        self.reconcile(0, 12)
+        self.restored(2, 5)
+        self.reconcile(2, 5)
+        for day in (0, 1):
+            self.assertEqual(self.states(day, 2, 5, 30), {})
+        self.assertEqual(self.state(2, 2, 7), "DUE")
+
+    def test_what_the_retirement_ended_takes_no_late_check(self):
+        self.retired(0, 7, 30)
+        self.restored(0, 7, 40)
+        self.assertEqual(self.state(0, 0, 7, 50), "MISSED")
+        self.passed(0, 7, 50)
+        self.assertFalse(CheckObligationLink.objects.exists())
+        self.assertEqual(self.state(0, 0, 9), "MISSED")
+
+    def test_an_exempt_one_stays_exempt(self):
+        self.out(0, 5)
+        self.retired(0, 8)
+        self.assertEqual(self.state(0, 0, 9), "EXEMPT")
+
+
+class CommandTests(StatusCase):
+    def test_manage_checks_changes_it_with_a_reason_and_one_event(self):
+        result = self.out(0, 5, reason=" Battery  fault ")
+        event = assets.status_history(str(self.org.pk), self.asset_id)[-1]
+        self.assertEqual(
+            (self.record_now().status, event.status, event.reason), (OUT, OUT, "Battery fault")
+        )
+        self.assertEqual(event.recorded_at, self.when(0, 5))
+        self.assertEqual(result.body["status"], OUT)
+
+    def test_it_is_refused(self):
+        self.refused("REASON_REQUIRED", lambda: self.out(0, 5, reason=" "))
+        self.refused("INVALID_REASON", lambda: self.out(0, 5, reason="x" * 2001))
+        self.refused("NO_CHANGE", lambda: self.back(0, 5))
+        self.refused("STALE_REVISION", lambda: self.out(0, 5, revision=99))
+        self.refused("ASSET_NOT_FOUND", lambda: self.out(0, 5, asset_id=str(uuid4())))
+        for status in ("RETIRED", "PERMANENTLY_ISSUED", "", None):
+            self.refused(
+                "STATUS_NOT_AVAILABLE",
+                lambda status=status: self.change(
+                    assets.set_equipment_asset_status, 0, 5, status=status
+                ),
+            )
+        self.retired(0, 5)
+        self.refused("ASSET_CLOSED", lambda: self.out(0, 6))
+
+    def test_who_may_only_check_is_denied_and_it_is_audited(self):
+        for closed in (False, True):
+            if closed:
+                self.enterContext(open_equipment_checks(False))
+            before = AuditEvent.objects.filter(outcome="DENIED").count()
+            with self.assertRaises(CommandDenied):
+                self.out(0, 5, actor=self.admin if closed else self.crew)
+            self.assertEqual(AuditEvent.objects.filter(outcome="DENIED").count(), before + 1)
+
+    def test_a_repeated_operation_changes_it_once(self):
+        context = self.context(self.admin)
+        revision = self.record_now().revision
+        values = {"asset_id": self.asset_id, "revision": revision, "status": OUT}
+        first = assets.set_equipment_asset_status(**values, reason="Synthetic", **context)
+        again = assets.set_equipment_asset_status(**values, reason="Synthetic", **context)
+        self.assertEqual(first.body, again.body)
+        self.assertEqual(len(assets.status_history(str(self.org.pk), self.asset_id)), 2)
+        with self.assertRaises(OperationConflict):
+            assets.set_equipment_asset_status(**values, reason="Another", **context)
+
+    def test_without_the_module_it_is_refused(self):
+        with test_agency_modules({VEHICLE_CHECKS}):
+            self.refused("MODULE_UNAVAILABLE", lambda: self.out(0, 5))
+
+    def test_another_agency_does_not_find_it(self):
+        with test_agency_modules({EQUIPMENT_MAINTENANCE}), other_agency() as other:
+            self.assertEqual(assets.status_history(str(other.pk), self.asset_id), ())
+
+    def test_a_check_and_the_change_at_once(self):
+        """The check is wholly before or after the change, and both are kept."""
+
+        def out():
+            try:
+                return assets.set_equipment_asset_status(
+                    asset_id=self.asset_id,
+                    revision=revision,
+                    status=OUT,
+                    reason="Synthetic",
+                    **self.context(self.admin),
+                ).body["status"]
+            except CommandRefused as refusal:
+                return refusal.reason_code
+
+        revision = self.record_now().revision
+        check, status, second = self.at_once(self.passes, out, out)
+        self.assertIn("check_id", check)
+        self.assertEqual({status, second}, {OUT, "STALE_REVISION"})
+
+
+class PageTests(StatusCase):
+    def page(self, *when, user=None, **post):
+        factory, url = RequestFactory(), "/equipment-maintenance/assets/x/"
+        request = factory.post(url, post) if post else factory.get(url)
+        request.cya_user = user or self.admin
+        with self.at(*when), timezone.override(ZoneInfo("UTC")):
+            return asset_pages.asset_detail(request, self.asset_id)
+
+    def form(self, status=OUT, **values):
+        return {
+            "action": "set_status",
+            "operation_id": str(uuid4()),
+            "revision": str(self.record_now().revision),
+            "status": status,
+            "reason": "Stored <b>away</b>",
+            **values,
+        }
+
+    def test_it_is_changed_and_the_page_says_what_was_exempt(self):
+        self.assertIn("Mark out of service", self.page(0, 5).content.decode())
+        self.assertEqual(self.page(0, 5, **self.form()).status_code, 302)
+        page = self.page(0, 9).content.decode()
+        for words in (
+            "Put back in service",
+            "Exempt — out of service (2 items)",
+            "still out of service then",
+            "Stored &lt;b&gt;away&lt;/b&gt;",
+        ):
+            self.assertIn(words, page)
+        self.assertEqual(self.page(0, 9, **self.form(IN)).status_code, 302)
+        page = self.page(0, 10).content.decode()
+        self.assertIn("This asset is in service.", page)
+        self.assertIn("Exempt — out of service (2 items)", page)
+        self.assertNotIn("then.", page.split("Next due:")[1].split("</p>")[0])
+
+    def test_a_refusal_keeps_what_was_entered(self):
+        page = self.page(0, 5, **self.form(revision="99", reason="Battery"))
+        self.assertEqual(page.status_code, 409)
+        self.assertIn('value="Battery"', page.content.decode())
+        self.assertEqual(self.page(0, 5, **self.form(reason="")).status_code, 400)
+
+    def test_who_may_only_check_reads_it(self):
+        page = self.page(0, 5, user=self.crew)
+        self.assertIn("This asset is in service.", page.content.decode())
+        self.assertNotIn("Mark out of service", page.content.decode())
+        self.assertEqual(self.page(0, 5, user=self.crew, **self.form()).status_code, 403)
+
+    def test_while_checks_are_closed_nothing_of_it_is_there(self):
+        self.enterContext(open_equipment_checks(False))
+        self.assertNotIn("service-status", self.page(0, 5).content.decode())
+        self.assertEqual(self.page(0, 5, **self.form()).status_code, 400)
+        self.assertEqual(self.record_now().status, IN)

@@ -364,6 +364,13 @@ def asset_schedule_changed(organization_id, asset_id, *, horizon=None):
     keep_up_to_date(organization_id, asset_id, horizon=horizon)
 
 
+def asset_due_times(organization_id, asset_id, at, *, since, until):
+    """What the asset owed for these due times, with what was exempt (EQC-12)."""
+    from cya.obligations.asset_due import due_times
+
+    return due_times(organization_id, asset_id, at, since=since, until=until)
+
+
 def asset_change_effect(organization_id, asset_id, change, now):
     """What a change of the asset's schedule or checklist would do to what is owed (CFG-6)."""
     from cya.obligations.asset_effect import change_effect

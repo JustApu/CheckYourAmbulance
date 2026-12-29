@@ -246,6 +246,21 @@ class SuspensionEvidence:
 
 
 @dataclass(frozen=True)
+class PauseEvidence:
+    """A time in which an asset was out of service or permanently issued (SPEC EQC-12, EQC-14).
+
+    began_at is when it was last taken out of service, at or before recorded_at. ended_at is None
+    while the pause lasts.
+    """
+
+    id: str
+    status: str
+    recorded_at: datetime
+    ended_at: datetime | None
+    began_at: datetime
+
+
+@dataclass(frozen=True)
 class SelectionEvidence:
     vehicle_id: str
     item_id: str
@@ -268,6 +283,13 @@ class State(StrEnum):
     # Only an asset's obligation (SPEC EQC-9).
     MISSED = "MISSED"
     NO_LONGER_OWED = "NO_LONGER_OWED"
+
+
+# Only an asset's state says why it is exempt (SPEC EQC-12, EQC-14).
+EXEMPT_TEXTS = {
+    "OUT_OF_SERVICE": "Exempt — out of service",
+    "PERMANENTLY_ISSUED": "Exempt — permanently issued",
+}
 
 
 @dataclass(frozen=True)
@@ -295,6 +317,8 @@ class ObligationState:
             return "Completed by supervisor — unable to inspect"
         if self.state == State.SUSPENDED:
             return "Known Problem — Check Suspended"  # SPEC SUS-1, AC-18
+        if self.state == State.EXEMPT and self.outcome is not None:
+            return EXEMPT_TEXTS[self.outcome]
         return self.outcome or self.state.value
 
 
@@ -472,6 +496,29 @@ def _replaced(obligation, instant):
     return obligation.replaced_at is not None and obligation.replaced_at <= instant
 
 
+def _asset_exempt(obligation, pauses, satisfaction, instant):
+    """The exemption of an asset's obligation at min(D, T), or None (SPEC EQC-12, EQC-14).
+
+    What was satisfied before the asset was taken out of service stays satisfied. A check made
+    while it was out counts for a due time only if the asset is back by then. What another schedule
+    replaced, or what ended by its due time, is not owed and so not exempt.
+    """
+    moment = min(obligation.due_at, instant)
+    if (
+        not obligation.routine
+        or _replaced(obligation, instant)
+        or (obligation.ended_at is not None and obligation.ended_at <= moment)
+    ):
+        return None
+    for pause in pauses:
+        aware(pause.recorded_at)
+        if pause.recorded_at <= moment and (pause.ended_at is None or moment < pause.ended_at):
+            if satisfaction is not None and satisfaction.completed_at < pause.began_at:
+                return None
+            return ObligationState(obligation, State.EXEMPT, pause.id, pause.status)
+    return None
+
+
 def _missed_before(obligation, ended):
     return obligation.missed_at is not None and obligation.missed_at <= ended
 
@@ -487,6 +534,7 @@ def evaluate_obligation(
     seal_substitutions=(),
     seal_inspections=(),
     activity_events=(),
+    asset_pauses=(),
 ):
     """Derive state from evidence known by T, without querying or reading the clock.
 
@@ -504,6 +552,7 @@ def evaluate_obligation(
         and not seal_substitutions
         and not seal_inspections
         and not activity_events
+        and not asset_pauses
     ):
         return _unmet(obligation, instant)
     status = _status_for(obligation, status_events, instant)
@@ -597,6 +646,9 @@ def evaluate_obligation(
                 first.qualifying_at,
                 max(0, (first.qualifying_at - obligation.grace_at).total_seconds()),
             )
+    exempt = _asset_exempt(obligation, asset_pauses, satisfaction, instant)
+    if exempt is not None:
+        return exempt
     suspension = _suspension_for(obligation, suspensions, instant)
     # A suspension never revokes an obligation already satisfied when it started (owner decision):
     # it covers only an obligation still unsatisfied at its start.

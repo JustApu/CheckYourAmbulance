@@ -2,17 +2,21 @@
 
 import logging
 import uuid
+from datetime import timedelta
 
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
-from cya.maintenance import asset_problems, assets
+from cya.equipment_maintenance import schedules
+from cya.equipment_maintenance.models import EquipmentChecklistOpen
+from cya.maintenance import asset_problems, asset_status, assets
 from cya.maintenance.access import user_groups
 from cya.maintenance.check_gate import equipment_checks_open
 from cya.maintenance.check_policy import check_access
@@ -20,15 +24,18 @@ from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 from cya.shell import navigation
 from cya.shell.views import deny_section
+from cya.vehicle_checks.facade import asset_due_times
 
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 50
+EXEMPT_DAYS = 31
 INVALID = "The change could not be confirmed. Reload the page before trying again."
 REFUSALS = {
     "ASSET_TAG_EXISTS": "Another asset already has that asset ID.",
     "ASSET_NOT_FOUND": "That asset was not found.",
     "ASSET_IN_INVENTORY": "Manage this asset in Inventory while Inventory is enabled.",
     "ASSET_CLOSED": "Retired or written-off assets cannot be changed this way.",
+    "ASSET_PERMANENTLY_ISSUED": "A permanently issued asset does not change its status here.",
     "ASSET_NOT_RETIRED": "That asset is not retired.",
     "ASSET_RESTORE_UNAVAILABLE": "This asset does not have a restorable prior status.",
     "DUPLICATE_SERIAL_CONFIRMATION_REQUIRED": "Confirm that this serial number is already in use.",
@@ -42,7 +49,7 @@ REFUSALS = {
     "INVALID_ASSET_MODEL_NAME": "Enter a model of up to 100 characters.",
     "INVALID_CONFIRMATION": "The duplicate confirmation was not valid.",
     "INVALID_REASON": "Enter a reason of up to 2,000 characters.",
-    "REASON_REQUIRED": "Give a reason for retiring the asset.",
+    "REASON_REQUIRED": "Give a reason for the change.",
     "INVALID_PLACE": "Choose a valid place for the asset.",
     "LOCATION_INVALID": "Choose a storage location available to you.",
     "VEHICLE_NOT_FOUND": "Choose an active vehicle in this agency.",
@@ -139,7 +146,7 @@ def _page(request, template, context, *, status=200):
     groups = context.pop("groups", ())
     operation_ids = {
         name: new_operation_id()
-        for name in ("update", "move", "retire", "restore", "add_to_inventory")
+        for name in ("update", "move", "set_status", "retire", "restore", "add_to_inventory")
     }
     return render(
         request,
@@ -240,6 +247,47 @@ def asset_new(request):
     )
 
 
+def _service(user, record, managed_in_inventory):
+    """Whether the asset is in service, and what that does to its checks (EQC-12 to EQC-14)."""
+    access = check_access(user)
+    if not access.may("see_equipment_checks"):
+        return None
+    organization_id, now = str(user.organization_id), timezone.now()
+    changes = asset_status.history(organization_id, record.id)
+    opened = EquipmentChecklistOpen.objects.filter(
+        organization_id=organization_id, asset_id=record.id
+    ).first()
+    upcoming = []
+    if opened is not None and record.active:
+        rows = schedules.revisions(organization_id, opened.checklist_id)
+        upcoming = schedules.next_due_times(rows, now, 1)
+    due_times = asset_due_times(
+        organization_id, record.id, now, since=now - timedelta(days=EXEMPT_DAYS), until=now
+    )
+    exempt = [
+        {
+            "due_at": due.due_at,
+            "text": due.states[due.exempt[0]].display_text,
+            "items": len(due.exempt),
+        }
+        for due in reversed(due_times)
+        if due.exempt
+    ]
+    changeable = record.status in ("IN_SERVICE", "OUT_OF_SERVICE") and not managed_in_inventory
+    return {
+        "history": [
+            {**change._asdict(), "label": STATUS_LABELS[change.status]}
+            for change in reversed(changes)
+        ],
+        "paused": record.status in asset_status.PAUSED,
+        "next": upcoming[0] if upcoming else None,
+        "exempt": exempt,
+        "exempt_days": EXEMPT_DAYS,
+        "may_change": changeable and access.may("set_equipment_service_status"),
+        "target": "IN_SERVICE" if record.status == "OUT_OF_SERVICE" else "OUT_OF_SERVICE",
+    }
+
+
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
 def asset_detail(request, asset_id):
@@ -289,6 +337,16 @@ def asset_detail(request, asset_id):
             except ValueError:
                 kwargs = None
             command = assets.move_equipment_asset
+        elif action == "set_status" and equipment_checks_open():
+            command, kwargs = (
+                assets.set_equipment_asset_status,
+                {
+                    "asset_id": asset_id,
+                    "revision": revision,
+                    "status": request.POST.get("status", ""),
+                    "reason": request.POST.get("reason", ""),
+                },
+            )
         elif action == "retire":
             command, kwargs = (
                 assets.retire_equipment_asset,
@@ -348,6 +406,7 @@ def asset_detail(request, asset_id):
             "history": history,
             "custody": custody,
             "status_label": STATUS_LABELS.get(record.status, record.status),
+            "service": _service(user, record, record.in_inventory and inventory_options["enabled"]),
             "inventory_options": inventory_options,
             "equipment_editable": not (
                 inventory_options["enabled"]

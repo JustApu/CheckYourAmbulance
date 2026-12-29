@@ -107,6 +107,23 @@ or an invalidation changes the answer at once.
 
 A vehicle's evidence never has these times, so these two states never occur for a vehicle.
 
+### Out of service, issued and retired (issue #841)
+
+The asset's own history of statuses decides, whoever changed it: Equipment maintenance or Inventory
+(EQC-12 to EQC-14). `cya/maintenance/asset_status.py` reads it; nothing is stored with the obligations.
+
+- **Exempt:** the asset was out of service or permanently issued at `min(D, T)`, as for a vehicle. A
+  change at the very moment of D counts for D. `display_text` says which of the two it was.
+- **What was satisfied before** the asset was taken out stays `SATISFIED`. A check made while it is out
+  counts only if the asset is back by D. Going from out of service to permanently issued, or through a
+  retirement, does not end that time; only being in service does.
+- **After an exempt due time** a check has no link, and an *Unable to Inspect* is not completed for it.
+- **Due before it was taken out:** the state is still `OVERDUE`, and a late check still counts until the
+  next window opens. `DueTime.paused` tells a list to leave it out meanwhile.
+- **Retired or written off:** this sets `ended_at`. What was due by then is `MISSED`, for good; what falls
+  before the restoration is not owed. A due time after the restoration is owed again.
+- What another schedule replaced, or what ended by D, is not owed and therefore not exempt.
+
 `cya/obligations/asset_due.py` reads them for one asset, from the records and without a projection:
 `due_times` gives each due time with the state of its items and what is left, missed, suspended or
 completed as *Unable to Inspect*; `session_items` says which items are done in a session (EQC-7).

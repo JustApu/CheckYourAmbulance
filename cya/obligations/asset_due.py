@@ -23,6 +23,7 @@ from cya.checks.state import CheckDecision, CheckSnapshot, effective_checks
 from cya.conditions.models import ObligationDetermination
 from cya.deficiencies.models import CheckSuspension
 from cya.inspections.models import InspectionSession
+from cya.maintenance import asset_status
 from cya.obligations.models import Obligation, ObligationSelection
 from cya.obligations.module_breaks import module_breaks, opening
 from cya.obligations.state import (
@@ -30,6 +31,7 @@ from cya.obligations.state import (
     DeterminationEvidence,
     ObligationEvidence,
     ObligationState,
+    PauseEvidence,
     State,
     SuspensionEvidence,
     evaluate_obligation,
@@ -43,10 +45,16 @@ LEFT = frozenset({State.UPCOMING, State.CURRENT, State.DUE, State.OVERDUE})
 
 @dataclass(frozen=True)
 class DueTime:
-    """One due time of an asset with the state of each item that owes it."""
+    """One due time of an asset with the state of each item that owes it.
+
+    ``paused``: the asset is out of service or permanently issued at the moment asked for. What was
+    due before that and is ``left`` can still be done late, and is not listed as due or overdue
+    meanwhile (EQC-12).
+    """
 
     due_at: datetime
     states: dict[str, ObligationState]  # by item id
+    paused: bool = False
 
     def _items(self, wanted):
         return tuple(item for item, state in self.states.items() if wanted(state))
@@ -61,6 +69,11 @@ class DueTime:
         return self._items(lambda state: state.state == State.MISSED)
 
     @property
+    def exempt(self):
+        """Items that are never Passed for it: the asset was out of service or issued (EQC-12)."""
+        return self._items(lambda state: state.state == State.EXEMPT)
+
+    @property
     def suspended(self):
         return self._items(lambda state: state.state == State.SUSPENDED)
 
@@ -72,7 +85,7 @@ class DueTime:
     @property
     def checked(self):
         """Every item that owes it has been checked (EQC-9, PRN-1)."""
-        return not self.left and not self.missed
+        return not self.left and not self.missed and not self.exempt
 
 
 @dataclass(frozen=True)
@@ -249,13 +262,15 @@ def item_states(organization_id, asset_id, rows, at, breaks, change=None):
         .order_by("recorded_at", "determination_id")
         .values_list("check_record_id", "determination__obligation_id", "determination_id")
     }
-    limits = registered_hooks("ASSET_PROBLEMS")["limits"](organization_id, rows, change=change)
+    limits = registered_hooks("ASSET_PROBLEMS")["limits"](
+        organization_id, rows, change=change, at=at
+    )
     before = made_before(organization_id, rows, limits, at=at)
     checks = _checks(organization_id, asset_id, obligations, before, supports, at)
     checked = {check.obligation_id for check in checks}
     if any(limits[pk].replaced_at for pk in checked):
         limits = registered_hooks("ASSET_PROBLEMS")["limits"](
-            organization_id, rows, checked=checked, change=change
+            organization_id, rows, checked=checked, change=change, at=at
         )
     evidence = {
         "determinations": determinations,
@@ -266,6 +281,10 @@ def item_states(organization_id, asset_id, rows, at, breaks, change=None):
     for name, found in evidence.items():
         for row in found:
             of[name][row.obligation_id].append(row)
+    pauses = [
+        PauseEvidence(each.id, each.status, each.recorded_at, each.ended_at, each.began_at)
+        for each in asset_status.pauses(asset_status.history(organization_id, asset_id))
+    ]
     found = []
     for row in rows:
         pk = str(row.pk)
@@ -290,6 +309,7 @@ def item_states(organization_id, asset_id, rows, at, breaks, change=None):
                 replaced_at=limit.replaced_at,
             ),
             at,
+            asset_pauses=pauses,
             **{name: found_of[pk] for name, found_of in of.items()},
         )
         found.append(ItemState(row, state, limit))
@@ -398,7 +418,9 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
         due_at = each.row.due_at
         if (since is None or due_at >= since) and (until is None or due_at <= until):
             states[due_at][str(each.row.asset_item_id)] = each.state
-    return [DueTime(due_at, items) for due_at, items in states.items()]
+    changes = asset_status.history(organization_id, asset_id) if states else ()
+    paused = asset_status.paused_at(changes, at) is not None
+    return [DueTime(due_at, items, paused) for due_at, items in states.items()]
 
 
 def open_state(organization_id, asset_id, item_id, now):
