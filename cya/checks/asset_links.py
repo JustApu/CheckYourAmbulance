@@ -1,7 +1,7 @@
 """Which due time a check of an asset counts for (SPEC §11.12 EQC-9, issue #838).
 
 A check counts for at most one, because the windows of one schedule never overlap: that of the
-newest window which is open. The caller holds the lock on the asset, and cya_module_links
+newest window which is open. The caller holds the lock on the asset, and cya_module_links 0012
 refuses a link that does not follow these rules.
 """
 

@@ -219,7 +219,7 @@ class ItemState:
 def item_states(organization_id, asset_id, rows, at, breaks, change=None):
     """[ItemState] of these obligations at ``at``, without what was not owed then.
 
-    ``change`` is one that nobody has made yet; see ``cya.equipment_maintenance.owed.Change``.
+    ``change`` is one that nobody has made yet; see ``cya.equipment_maintenance.changes.Change``.
     """
     opened = {row.pk: opening(row.early_at, row.due_at, breaks) for row in rows}
     rows = [row for row in rows if opened[row.pk] is not None]
