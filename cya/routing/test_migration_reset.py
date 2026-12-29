@@ -102,6 +102,17 @@ class InitialOnlyTests(TestCase):
             "place_vehicle_id",
         ):
             live["check_record"].discard(column)
+        # Obligations 0004 (#838) adds the asset that an obligation is about.
+        for column in (
+            "asset_id",
+            "asset_item_id",
+            "asset_item_version_id",
+            "check_schedule_id",
+            "next_opens_at",
+        ):
+            live["obligation"].discard(column)
+        for column in ("asset_id", "asset_item_id"):
+            live["obligation_selection"].discard(column)
         with mock.patch.object(migration_reset, "_live_columns", return_value=live):
             self.assertIsNone(switch_record(connection))
         self.assertEqual(recorded(), INITIAL_ONLY)

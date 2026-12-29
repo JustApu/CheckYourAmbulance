@@ -241,6 +241,29 @@ local/venv/bin/python manage.py generate_obligations --organization <org-uuid>
 slot, an inactive or foreign vehicle/template, and any effective instant in the past or not after the previous
 revision. It reconciles the vehicle afterwards (logged, not fatal, on failure).
 
+## What an asset owes (issue #838)
+
+An asset of Equipment maintenance with a schedule on its checklist owes one check per item and due
+time (SPEC EQC-8, EQC-9). `cya/obligations/asset_obligations.py` creates these; what is owed comes
+from `cya/equipment_maintenance/owed.py`.
+
+- **The unit is one asset**, in its own worker command (`ASSET_OBLIGATIONS_RECONCILE`) under the lock
+  on the asset and its checklist. As above, a plan is made first, made again under the lock, and only
+  the same plan is written. A run with nothing to do writes nothing.
+- **The horizon counts to the opening of the window**, not to the due time, so a window of days or
+  weeks is created in time too. The version in force when the window opens decides the items.
+- **When it runs:** in `generate_obligations`, right after a schedule or checklist is changed, and
+  before a check of the asset is recorded. A failure in the last two is logged and does not stop the
+  command; the next run repairs it.
+- **Changes:** an obligation whose window has not opened is replaced or retired when the schedule or
+  checklist changes. One whose window has opened is left alone (its change is issue #839).
+- **Without the module (EQC-17):** nothing runs. After the return, a due time from that moment on is
+  owed also if its window opened in between. One that opened and was due in between is not owed, and
+  is retired if it had been created before.
+- `generate_obligations` does this only for an agency that has Equipment maintenance and only while
+  equipment checks are open (issue #845). `--vehicle` leaves assets out. For an asset, the printed
+  line starts with the id of the asset and the time of the run.
+
 ## Reading
 
 `cya.obligations.queries` returns what is effective: `effective_selection`, `effective_obligations` and

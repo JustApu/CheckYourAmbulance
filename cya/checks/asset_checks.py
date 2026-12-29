@@ -6,7 +6,7 @@ a verification and what a check does to problems.
 
 The server judges the result by the version that the session shows, or by the version in force
 (EQC-3). The commands lock the asset first, then the problems, and take the instant of the check
-only then. Nothing here links a check to a due time (issue #838) or shows it (issue #840).
+only then. A check counts for the due time that is open (issue #838). Nothing here is shown (#840).
 """
 
 from dataclasses import dataclass
@@ -22,6 +22,7 @@ from django.utils import timezone
 from cya.accounts.fields import new_id, new_ordered_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
+from cya.checks.asset_links import link_for, linked_obligation, open_obligation, persist_link
 from cya.checks.commands import (
     COMMAND_TYPE,
     CORRECTION_COMMAND_TYPE,
@@ -47,6 +48,7 @@ from cya.checks.commands import (
 )
 from cya.checks.conflicts import CheckConflict
 from cya.checks.models import CheckEvent, CheckRecord
+from cya.conditions import check_effects as completion_effects
 from cya.core.audit_commands import CommandDenied, Plan, run_command
 from cya.deficiencies import effects as deficiency_effects
 from cya.deficiencies import service as deficiency_service
@@ -57,6 +59,7 @@ from cya.deficiencies.service import AssetScopeRow, DeficiencyError
 from cya.deficiencies.transitions import PENDING_VERIFICATION
 from cya.inspections.models import InspectionSession, SessionParticipant
 from cya.inspections.projections import current_state, rebuild_session_projection
+from cya.obligations.asset_obligations import keep_up_to_date
 
 PASSED, FAILED, UNABLE = "PASSED", "FAILED", "UNABLE_TO_INSPECT"
 RESULTS = (PASSED, FAILED, UNABLE)
@@ -215,7 +218,7 @@ def newest_checks(organization_id, asset_id):
     return {str(row.asset_item_id): row for row in rows}
 
 
-def _refuse_conflict(organization_id, asset_id, item_id, *, actor, shown):
+def _refuse_conflict(organization_id, asset_id, item_id, *, actor, shown, now):
     """Warn when someone else checked the item after the check the person saw (CON-3, EQC-7).
 
     ``shown`` holds the ids of the check on the page and of the one the person chose to pass.
@@ -227,6 +230,10 @@ def _refuse_conflict(organization_id, asset_id, item_id, *, actor, shown):
         .first()
     )
     if newest is None or newest.actor_user_id == actor.user.pk or str(newest.pk) in shown:
+        return
+    # While a due time is open, a check from before its window says nothing about it.
+    due = open_obligation(organization_id, asset_id, item_id, now)
+    if due is not None and newest.recorded_at < due.early_at:
         return
     raise CheckConflict(newest, None)
 
@@ -452,6 +459,7 @@ def record_asset_check(
             item_id,
             actor=actor,
             shown=(basis_check_id, acknowledges_check_id),
+            now=now,
         )
         # The problems are locked before the instant is taken, so that a check which waited for a
         # correction is never dated before it, and is judged by the day it is dated.
@@ -488,6 +496,7 @@ def record_asset_check(
                 organization_id, problem[1]["severity"], now, path="deficiency.create.severity"
             )
         place = subjects.recorded_place(organization_id, asset_id)
+        obligation_id = link_for(organization_id, asset_id, item_id, now)
         check_id = new_ordered_id()
         reported_event_id = new_id() if category is not None else None
         problem_id = None
@@ -515,6 +524,7 @@ def record_asset_check(
                 **place,
                 **stamp,
             )
+            persist_link(check_id, obligation_id, stamp)
             if category is not None:
                 pinned = AssetScopeRow(item_id, asset_id, version_id)
                 deficiency_service.insert_deficiency(
@@ -550,6 +560,7 @@ def record_asset_check(
             "code": "CHECK_RECORDED",
             "check_id": check_id,
             "outcome": outcome,
+            "obligation_id": obligation_id,
             "deficiency_ids": [problem_id] if problem_id else [],
             "event_ids": event_ids,
         }
@@ -576,6 +587,8 @@ def record_asset_check(
             }
         return _audited(body, apply, organization_id, values, now)
 
+    # So that a late job never makes a check miss the due time it is made for.
+    keep_up_to_date(organization_id, asset_id)
     creates = selection is not None and selection[0] == "create"
     return _run(
         build,
@@ -696,6 +709,10 @@ def correct_asset_check(
                 organization_id,
                 root.pk,
             )
+        # The chain counts for the due time that its first check counted for, or for none.
+        obligation_id = linked_obligation(organization_id, tip.pk)
+        # A Passed or Failed result takes the place of a completion as Unable (UTI-3).
+        completions = completion_effects.plan_check_effects(organization_id, root.pk)
         replacement_id, event_id = new_ordered_id(), new_id()
 
         def apply(receipt, current):
@@ -718,6 +735,7 @@ def correct_asset_check(
                 **{name: getattr(root, name) for name in PLACE},
                 **stamp,
             )
+            persist_link(replacement_id, obligation_id, stamp)
             CheckEvent.objects.create(
                 id=event_id,
                 root_check=root,
@@ -726,6 +744,14 @@ def correct_asset_check(
                 replacement_check=row,
                 explanation=explanation,
                 **stamp,
+            )
+            completion_effects.append_check_effects(
+                completions,
+                receipt,
+                current,
+                root_id=root.pk,
+                event_id=event_id,
+                determination_type="SUPERSEDED",
             )
             _append_effects(effects, receipt, current, organization_id, root)
             if root.session_id is not None:
@@ -753,6 +779,7 @@ def correct_asset_check(
                 "replacement_check_id": replacement_id,
                 "outcome": new_outcome,
                 "deficiency_event_ids": [effect.event_id for effect in effects],
+                "superseded_determination_ids": [str(effect.prior.pk) for effect in completions],
             },
             now,
         )
@@ -862,6 +889,7 @@ def invalidate_asset_check(*, check_id, explanation, organization_id, operation_
             )
         tip = _chain_tip(root)
         effects = _planned(deficiency_effects.plan_invalidation_effects, organization_id, root)
+        completions = completion_effects.plan_check_effects(organization_id, root.pk)
         event_id = new_id()
 
         def apply(receipt, current):
@@ -872,6 +900,14 @@ def invalidate_asset_check(*, check_id, explanation, organization_id, operation_
                 event_type="INVALIDATION",
                 explanation=explanation,
                 **_stamp(receipt, current, organization_id),
+            )
+            completion_effects.append_check_effects(
+                completions,
+                receipt,
+                current,
+                root_id=root.pk,
+                event_id=event_id,
+                determination_type="INVALIDATED",
             )
             _append_effects(effects, receipt, current, organization_id, root)
 
@@ -890,6 +926,7 @@ def invalidate_asset_check(*, check_id, explanation, organization_id, operation_
                 "root_check_id": str(root.pk),
                 "selected_check_id": str(tip.pk),
                 "reopened_deficiency_ids": reopened,
+                "voided_determination_ids": [str(effect.prior.pk) for effect in completions],
             },
         )
 

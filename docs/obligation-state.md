@@ -86,6 +86,24 @@ The earliest valid qualifying check governs satisfaction. Before-E and future
 checks do not qualify. A late check needs an explicitly eligible SCH-2 link; the
 evaluator does not decide competing-window link allocation. Lateness is preserved.
 
+## An asset's obligation (issue #838)
+
+The same evaluator serves an asset's obligation (SPEC EQC-9). Its evidence names `asset_id` in place of
+the vehicle and carries two times, both computed from the history of the schedule and checklist:
+
+- `missed_at`, when the next window opens. An unmet obligation is `OVERDUE` after its grace and
+  `MISSED` from this time on. SCH-2's agency-wide late limit does not apply.
+- `ended_at`, when the schedule or checklist ended or the item was removed. One that was due by then is
+  `MISSED`; one that was not is `NO_LONGER_OWED` and is shown nowhere.
+
+A vehicle's evidence never has either, so these two states never occur for a vehicle.
+
+`cya/obligations/asset_due.py` reads them for one asset, from the records and without a projection:
+`due_times` gives each due time with the state of its items and what is left, missed, suspended or
+completed as *Unable to Inspect*; `session_items` says which items are done in a session (EQC-7).
+`cya/conditions/asset_uti.py` completes an *Unable to Inspect* with *manage checks*, and an
+Administrator takes it back (UTI-2, UTI-3, MAZ-6).
+
 ## Check and suspension adapters
 
 The default projection reads stored check/link and determination-check evidence,

@@ -362,7 +362,8 @@ JOB_MODULES = MappingProxyType(
         "archive_deficiency_photos": CORE,
         "cleanup_purged_deficiency_photo_copies": CORE,
         "export_deficiency_photo_purges": CORE,
-        "generate_obligations": VEHICLE_CHECKS,
+        # What the schedules of vehicles owe, and of assets once equipment checks are open.
+        "generate_obligations": CHECK_SETTINGS,
         # Sessions about vehicles, and about assets once equipment checks are open.
         "close_inactive_sessions": CHECK_SETTINGS,
         "notify_check_due": VEHICLE_CHECKS,
@@ -498,9 +499,16 @@ def current_modules():
 def resumed_at(agency_id, module_key):
     """When the agency subscribed to the module again after ending it, or None when it has had
     the module without a break, or does not have it now (SPEC TEN-7, OQ-98)."""
+    found = last_break(agency_id, module_key)
+    return found[1] if found else None
+
+
+def last_break(agency_id, module_key):
+    """(when the agency ended the module, when it had it again) for the last such break; None
+    when it has had the module without one, or does not have it now."""
     from cya.routing.models import AgencyModuleChange
 
-    since, ended = None, False
+    since = ended = None
     rows = (
         AgencyModuleChange.objects.using(ROUTING_ALIAS)
         .filter(agency_id=str(agency_id), module=module_key)
@@ -509,10 +517,10 @@ def resumed_at(agency_id, module_key):
     )
     for subscribed, recorded_at in rows:
         if not subscribed:
-            since, ended = None, True
-        elif ended:
-            since, ended = recorded_at, False
-    return None if ended else since
+            since, ended = None, ended if ended and since is None else recorded_at
+        elif ended and since is None:
+            since = recorded_at
+    return (ended, since) if ended and since else None
 
 
 def current_resumed_at(module_key):
@@ -523,6 +531,14 @@ def current_resumed_at(module_key):
     if selection is None or _is_test_agency(selection):
         return None
     return resumed_at(selection.agency_id, module_key)
+
+
+def current_break(module_key):
+    """last_break for the selected agency; None for the test agency or with no agency."""
+    selection = selected()
+    if selection is None or _is_test_agency(selection):
+        return None
+    return last_break(selection.agency_id, module_key)
 
 
 def has_module(modules, module_key):

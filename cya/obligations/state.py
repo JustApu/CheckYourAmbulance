@@ -67,6 +67,13 @@ class ObligationEvidence:
     # (kit_key NO_KIT), the item requirement its pinned row maps to (immutable map row), so a
     # replayed transition link is checked against the exact requirement the check names.
     mapped_requirement_id: str | None = None
+    # SPEC EQC-9: an asset's obligation has no vehicle; item_id is then an item of its checklist.
+    # Its late limit is not pinned, because the history of its schedule decides it: missed_at is
+    # when the next window opens, ended_at when nothing owed it any more (the schedule or the
+    # checklist ended, the item was removed, the asset was retired).
+    asset_id: str | None = None
+    missed_at: datetime | None = None
+    ended_at: datetime | None = None
 
     @property
     def unit_key(self):
@@ -76,8 +83,16 @@ class ObligationEvidence:
     def __post_init__(self):
         for field in ("recorded_at", "early_at", "due_at", "grace_at"):
             aware(getattr(self, field), field)
-        if not self.early_at <= self.due_at <= self.grace_at:
+        # A clock change can end the grace of an asset's obligation before it is due.
+        if not self.early_at <= self.due_at or (
+            self.asset_id is None and self.due_at > self.grace_at
+        ):
             raise ValueError("obligation window must satisfy E <= D <= G")
+        for field in ("missed_at", "ended_at"):
+            if getattr(self, field) is not None:
+                aware(getattr(self, field), field)
+                if self.asset_id is None:
+                    raise ValueError("only an asset's obligation can be missed or end")
         if self.late_limit_at is not None:
             aware(self.late_limit_at, "late_limit_at")
             if self.late_limit_at < self.grace_at:
@@ -138,6 +153,7 @@ class CheckEvidence:
     # qualifying time for windows, completion time and lateness; recorded_at (the server entry
     # instant) still decides whether the check is known at an instant (19.3, 19.6).
     performed_at: datetime | None = None
+    asset_id: str | None = None
 
     @property
     def qualifying_at(self):
@@ -247,6 +263,9 @@ class State(StrEnum):
     EXEMPT = "EXEMPT"
     WAIVED = "WAIVED"
     SUSPENDED = "SUSPENDED"
+    # Only an asset's obligation (SPEC EQC-9).
+    MISSED = "MISSED"
+    NO_LONGER_OWED = "NO_LONGER_OWED"
 
 
 @dataclass(frozen=True)
@@ -287,10 +306,17 @@ def _checks_for(obligation, checks, instant):
             aware(check.voided_at)
         qualifying = check.qualifying_at
         if (
-            (check.organization_id, check.vehicle_id, check.item_id, check.obligation_id)
+            (
+                check.organization_id,
+                check.vehicle_id,
+                check.asset_id,
+                check.item_id,
+                check.obligation_id,
+            )
             != (
                 obligation.organization_id,
                 obligation.vehicle_id,
+                obligation.asset_id,
                 obligation.item_id,
                 obligation.id,
             )
@@ -416,6 +442,29 @@ def _satisfaction(obligation, linked, determination):
     return None
 
 
+def _unmet(obligation, instant):
+    """The state of an obligation that nothing satisfied, exempted, waived or suspended by T."""
+    ended = obligation.ended_at
+    if ended is not None and ended <= instant and not _missed_before(obligation, ended):
+        # What was due already can no longer be done; what was still to come is not owed (EQC-9).
+        state = State.MISSED if obligation.due_at <= ended else State.NO_LONGER_OWED
+    elif obligation.missed_at is not None and obligation.missed_at <= instant:
+        state = State.MISSED
+    elif instant < obligation.early_at:
+        state = State.UPCOMING
+    elif instant < obligation.due_at:
+        state = State.CURRENT
+    elif instant <= obligation.grace_at:
+        state = State.DUE
+    else:
+        state = State.OVERDUE
+    return ObligationState(obligation, state)
+
+
+def _missed_before(obligation, ended):
+    return obligation.missed_at is not None and obligation.missed_at <= ended
+
+
 def evaluate_obligation(
     obligation,
     instant,
@@ -445,15 +494,7 @@ def evaluate_obligation(
         and not seal_inspections
         and not activity_events
     ):
-        if instant < obligation.early_at:
-            state = State.UPCOMING
-        elif instant < obligation.due_at:
-            state = State.CURRENT
-        elif instant <= obligation.grace_at:
-            state = State.DUE
-        else:
-            state = State.OVERDUE
-        return ObligationState(obligation, state)
+        return _unmet(obligation, instant)
     status = _status_for(obligation, status_events, instant)
     if obligation.routine and status is not None and status.status == "OUT_OF_SERVICE":
         return ObligationState(obligation, State.EXEMPT, status.id)
@@ -560,15 +601,7 @@ def evaluate_obligation(
         )
     if satisfaction is not None:
         return satisfaction
-    if instant < obligation.early_at:
-        state = State.UPCOMING
-    elif instant < obligation.due_at:
-        state = State.CURRENT
-    elif instant <= obligation.grace_at:
-        state = State.DUE
-    else:
-        state = State.OVERDUE
-    return ObligationState(obligation, state)
+    return _unmet(obligation, instant)
 
 
 @dataclass(frozen=True)

@@ -4,14 +4,22 @@ from django.core.management.base import BaseCommand, CommandError
 
 from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
+from cya.maintenance.check_gate import equipment_checks_open
+from cya.obligations.asset_obligations import run_asset_generation
 from cya.obligations.generation import (
     MAX_HORIZON_HOURS,
     MAX_LOOKBACK_HOURS,
+    RunSummary,
     horizon_hours,
     lookback_hours,
     run_generation,
 )
-from cya.routing.modules import VEHICLE_CHECKS, current_resumed_at
+from cya.routing.modules import (
+    EQUIPMENT_MAINTENANCE,
+    VEHICLE_CHECKS,
+    current_resumed_at,
+    module_is_subscribed,
+)
 
 
 class Command(BaseCommand):
@@ -38,7 +46,9 @@ class Command(BaseCommand):
             "(default %(default)s)",
         )
         parser.add_argument(
-            "--vehicle", action="append", help="Limit to this vehicle UUID (repeatable)"
+            "--vehicle",
+            action="append",
+            help="Limit to this vehicle UUID (repeatable); leaves out what assets owe",
         )
         parser.add_argument(
             "--dry-run",
@@ -51,14 +61,24 @@ class Command(BaseCommand):
             for vehicle_id in options["vehicle"] or []:
                 canonical_id(vehicle_id)
             org = Organization.objects.get(pk=organization, active=True)
-            summary = run_generation(
-                str(org.pk),
-                vehicle_ids=options["vehicle"],
-                horizon=options["horizon_hours"],
-                lookback=options["lookback_hours"],
-                dry_run=dry_run,
-                not_before=current_resumed_at(VEHICLE_CHECKS),
-            )
+            hours = {"horizon": options["horizon_hours"], "lookback": options["lookback_hours"]}
+            summary = RunSummary()
+            if module_is_subscribed(VEHICLE_CHECKS):
+                summary = run_generation(
+                    str(org.pk),
+                    vehicle_ids=options["vehicle"],
+                    dry_run=dry_run,
+                    not_before=current_resumed_at(VEHICLE_CHECKS),
+                    **hours,
+                )
+            if (
+                not options["vehicle"]
+                and module_is_subscribed(EQUIPMENT_MAINTENANCE)
+                and equipment_checks_open()
+            ):
+                assets = run_asset_generation(str(org.pk), dry_run=dry_run, **hours)
+                summary.results += assets.results
+                summary.failures += assets.failures
         except (Organization.DoesNotExist, ValueError) as exc:
             raise CommandError(f"Invalid organization or option: {exc}") from exc
         verb = "Would write" if dry_run else "Wrote"
@@ -67,7 +87,7 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"{result.vehicle_id} {result.due_at.isoformat()}: {verb.lower()} "
                 f"{c['selected']} selected, {c['replaced']} replaced, {c['retired']} retired, "
-                f"{c['odometer']} odometer"
+                f"{c.get('odometer', 0)} odometer"
             )
         unchanged = sum(r.status in ("UNCHANGED", "REPLAYED") for r in summary.results)
         self.stdout.write(

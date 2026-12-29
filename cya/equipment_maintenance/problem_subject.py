@@ -133,6 +133,14 @@ def pinned_item(organization_id, version_id, item_id):
     ).first()
 
 
+def pinned_items(organization_id, version_id):
+    """The ids of the items of that version, in its order."""
+    rows = EquipmentChecklistVersionItem.objects.filter(
+        organization_id=organization_id, version_id=version_id
+    ).order_by("position")
+    return [str(item_id) for item_id in rows.values_list("item_id", flat=True)]
+
+
 def items(organization_id, asset_id, now):
     """{item id: version id} an asset can be checked for now; nothing for a retired asset."""
     held = checklist(organization_id, asset_id, now)

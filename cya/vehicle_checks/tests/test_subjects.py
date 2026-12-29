@@ -107,6 +107,78 @@ class CheckSubjectTests(SimpleTestCase):
                     "the chain of a check that the command of its own kind has locked",
                 ),
             ),
+            "cya/checks/asset_links.py": (
+                (
+                    "ObligationSelection.filter",
+                    "which obligation of an asset applies; the filter names the asset",
+                ),
+                (
+                    "ObligationSelection.filter",
+                    "which obligation of an asset applies; the filter names the asset",
+                ),
+                (
+                    "Obligation.filter",
+                    "the open obligation of an asset; the filter names the asset",
+                ),
+            ),
+            "cya/conditions/asset_uti.py": (
+                (
+                    "Obligation.filter",
+                    "an asset's obligation; the filter leaves out vehicles'",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "whether a check of an asset was corrected",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "a check of the asset that the obligation is about",
+                ),
+            ),
+            "cya/obligations/asset_due.py": (
+                (
+                    "ObligationSelection.filter",
+                    "which obligations of an asset applied; the filter names the asset",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "the checks linked to them; the filter names the asset",
+                ),
+                (
+                    "Obligation.filter",
+                    "the newest due time of an asset; the filter names the asset",
+                ),
+                (
+                    "ObligationSelection.filter",
+                    "whether it was selected, asked of a query about one asset",
+                ),
+                (
+                    "InspectionSession.filter",
+                    "a session about an asset; the filter leaves out vehicles'",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "the checks of that session; the filter names the asset",
+                ),
+            ),
+            "cya/obligations/asset_obligations.py": (
+                (
+                    "ObligationSelection.filter",
+                    "what applies for an asset; the filter names the asset",
+                ),
+                (
+                    "Obligation.filter",
+                    "the rows an asset has; the filter names the asset",
+                ),
+                (
+                    "Obligation.bulk_create",
+                    "the new obligations of an asset",
+                ),
+                (
+                    "ObligationSelection.bulk_create",
+                    "the new selections of an asset",
+                ),
+            ),
             "cya/deficiencies/acknowledgement.py": (
                 (
                     "DeficiencyProjection.filter",
