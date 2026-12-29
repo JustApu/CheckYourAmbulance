@@ -21,6 +21,7 @@ from cya.equipment_maintenance.models import (
     EquipmentCheckTemplate,
 )
 from cya.equipment_maintenance.tests.test_templates import TemplateCase
+from cya.maintenance.check_schedule import DAY
 from cya.testing.equipment_checks import open_equipment_checks
 
 SETUP = "/equipment-maintenance/setup/checklist-templates/"
@@ -331,6 +332,22 @@ class ApplyPageTests(PageCase):
                 self.assertContains(page, text, status_code=400)
         self.assertEqual(EquipmentChecklistOpen.objects.count(), 1)
 
+    def test_an_overlap_from_the_chosen_first_date_is_placed_there(self):
+        close = {"every": "3", "window_amount": "45", "window_unit": "days"}
+        close |= {"grace_amount": "44", "grace_unit": "days"}
+        self.new(CASE, **{**MONTHLY, **close})
+        self.template_row = self.newest()
+        for stage, values in (("preview", {}), ("apply", {"revision": "1"})):
+            with self.subTest(stage):
+                page = self.send(stage, [self.first], first_date="2027-02-01", **values)
+                self.assertContains(page, "Counted from this first date", status_code=400)
+                self.assertContains(
+                    page, 'required aria-invalid="true" aria-describedby', status_code=400
+                )
+        self.assertEqual(
+            self.send("preview", [self.first], first_date="2027-01-01").status_code, 200
+        )
+
     def test_a_template_changed_after_the_preview_is_not_applied(self):
         self.change(self.template_row, CASE)
         page = self.confirm([self.first])
@@ -425,6 +442,21 @@ class CopyPageTests(PageCase):
             self.assertEqual(self.references(page), references)
             self.assertContains(page, 'name="keep_schedule" value="1" checked', status_code=409)
         self.assertFalse(EquipmentChecklistDraft.objects.exists())
+
+    def test_an_overlap_from_the_new_first_date_is_placed_there(self):
+        self.set(
+            revision=1,
+            repeat="months",
+            every=3,
+            window_seconds=45 * DAY,
+            grace_seconds=44 * DAY,
+        )
+        references = self.references(self.page(source=self.asset_id))
+        page = self.send(references, keep_schedule="1", first_date="2027-02-01")
+        self.assertContains(page, "Counted from this first date", status_code=400)
+        self.assertContains(page, 'name="first_date" value="2027-02-01"', status_code=400)
+        saved = self.send(references, keep_schedule="1", first_date="2027-01-01")
+        self.assertEqual(saved.status_code, 302)
 
     def test_an_asset_that_cannot_start_one_says_so(self):
         self.assertContains(self.page(self.asset_id), "already has a checklist or a draft")

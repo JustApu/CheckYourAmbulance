@@ -104,6 +104,10 @@ REFUSALS = {
     "CHECKLIST_EXISTS": (409, CHECKLIST_REFUSALS["CHECKLIST_EXISTS"], None, True),
 }
 NOT_THIS_FORM = REFUSALS["INVALID_TEMPLATE_REFERENCE"]
+OVERLAP = (
+    "Counted from this first date, the time after one check would reach the time before the next "
+    "one. Choose another first date, or change the schedule first."
+)
 NOTICES = {
     "saved": "Template saved.",
     "applied": "Each of the chosen assets now has its own checklist from this template.",
@@ -115,12 +119,19 @@ def _refused(refusal):
     return REFUSALS.get(refusal.reason_code) or schedule_forms._failed(refusal)
 
 
+def _refused_date(refusal):
+    """The same where only the first date is chosen, so an overlap is placed there."""
+    if refusal.reason_code == "SCHEDULE_OVERLAP":
+        return 400, OVERLAP, "first_date", False
+    return _refused(refusal)
+
+
 def _unreadable(error):
     return 400, schedule_forms.FIELD_MESSAGES[error.field], error.field, False
 
 
-def _run(request, command, **values):
-    return schedule_forms._run(request, command, refused=_refused, **values)
+def _run(request, command, *, refused=_refused, **values):
+    return schedule_forms._run(request, command, refused=refused, **values)
 
 
 def _render(request, name, access, context, *, failed=None, current="checklist-templates"):
@@ -442,13 +453,14 @@ def template_apply(request, template_id):
     except schedule_forms._Unreadable as error:
         return _choose_page(request, access, row, failed=_unreadable(error))
     except CommandRefused as refusal:
-        return _choose_page(request, access, row, failed=_refused(refusal))
+        return _choose_page(request, access, row, failed=_refused_date(refusal))
 
     if stage == "apply":
         skipped = dict(value.partition(":")[::2] for value in post.getlist("skipped"))
         failed = _run(
             request,
             check_templates.apply_template,
+            refused=_refused_date,
             template_id=str(template_id),
             expected_revision=_whole(post.get("revision", "")),
             asset_ids=chosen,
@@ -567,6 +579,7 @@ def checklist_copy(request, asset_id):
     failed = failed or _run(
         request,
         checklist_copies.copy_checklist,
+        refused=_refused_date,
         asset_id=asset_id,
         source_asset_id=post.get("source", ""),
         source_version_id=post.get("source_version_id", ""),
