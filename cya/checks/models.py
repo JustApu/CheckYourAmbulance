@@ -26,14 +26,43 @@ from cya.vehicle_checks.subjects import AllSubjectsManager, VehicleOnlyManager
 
 OUTCOMES = ("PASSED", "FAILED", "UNABLE_TO_INSPECT", "NOT_APPLICABLE")
 PURPOSES = ("ROUTINE", "VERIFICATION")
+# A row is about a vehicle's item or about an asset's item (SPEC EQC-1, issue #837).
+ASSET_ITEM = ("asset_id", "asset_item_id", "asset_item_version_id", "place_kind")
+ASSET_ONLY = (*ASSET_ITEM, "place_location_id", "place_vehicle_id", "place_name", "observed_date")
+VEHICLE_ONLY = (
+    "item",
+    "item_def",
+    "kit_definition_item",
+    "kit_requirement",
+    "checklist_version",
+    "item_requirement_version",
+    "kit",
+    "kit_assignment_event",
+    "paper_entry_batch",
+    "performed_at",
+)
+
+
+def _null(value, *fields):
+    return models.Q(**{f"{field}__isnull": value for field in fields})
 
 
 class CheckRecord(Evidence):
     id = IdentityIDField(primary_key=True, default=new_ordered_id, editable=False)
     organization = organization_fk()
     operation_id = IdentityIDField()
-    vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="+")
-    item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="+")
+    vehicle = models.ForeignKey(Vehicle, null=True, on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(Item, null=True, on_delete=models.PROTECT, related_name="+")
+    # An asset's item instead, with the published version that the check is judged by. Then the
+    # place of the asset as recorded when the check was saved (EQC-10); a correction repeats it.
+    # cya_module_links holds the keys to the other modules' tables.
+    asset_id = IdentityIDField(null=True)
+    asset_item_id = IdentityIDField(null=True)
+    asset_item_version_id = IdentityIDField(null=True)
+    place_kind = models.CharField(max_length=12, null=True)  # noqa: DJ001
+    place_location_id = IdentityIDField(null=True)
+    place_vehicle_id = IdentityIDField(null=True)
+    place_name = models.CharField(max_length=200, null=True)  # noqa: DJ001
     # Exactly one content source: a checklist item definition, or the content entry of a kit
     # definition placed by the checklist (SPEC 4.6 KDEF-4, KDEF-7; issue #129).
     item_def = models.ForeignKey(
@@ -87,6 +116,8 @@ class CheckRecord(Evidence):
     quantity = models.PositiveIntegerField(null=True)
     measurement_value = models.DecimalField(max_digits=30, decimal_places=10, null=True)
     measurement_unit = models.CharField(max_length=40, null=True)  # noqa: DJ001
+    # The date read from an asset's expiration date item; null when it was missing (EQC-3).
+    observed_date = models.DateField(null=True)
     explanation = models.CharField(max_length=MAX_TEXT, null=True)  # noqa: DJ001
     # What the client claims it observed; informational only, never used for compliance.
     client_observed_at = models.DateTimeField(null=True)
@@ -136,7 +167,8 @@ class CheckRecord(Evidence):
             ),
             models.CheckConstraint(condition=models.Q(outcome__in=OUTCOMES), name="check_outcome"),
             models.CheckConstraint(
-                condition=models.Q(checklist_version__isnull=False)
+                condition=models.Q(asset_id__isnull=False)
+                | models.Q(checklist_version__isnull=False)
                 | models.Q(
                     checklist_version__isnull=True,
                     kit_requirement__isnull=False,
@@ -147,7 +179,8 @@ class CheckRecord(Evidence):
             ),
             models.CheckConstraint(
                 condition=(
-                    models.Q(
+                    models.Q(asset_id__isnull=False)
+                    | models.Q(
                         item_def__isnull=False,
                         kit_definition_item__isnull=True,
                         kit_requirement__isnull=True,
@@ -232,12 +265,26 @@ class CheckRecord(Evidence):
                 ),
                 name="check_root_shape",
             ),
+            models.CheckConstraint(
+                condition=(_null(False, "vehicle", "item") & _null(True, *ASSET_ONLY))
+                | (
+                    _null(False, *ASSET_ITEM)
+                    & _null(True, "vehicle", *VEHICLE_ONLY)
+                    & models.Q(kit_presence=False)
+                    & ~models.Q(outcome="NOT_APPLICABLE")
+                ),
+                name="check_one_subject",
+            ),
         ]
         indexes = [
             # The checklist and dashboard read only recent checks of each vehicle item (issue #63).
             models.Index(
                 fields=["organization", "vehicle", "item", "kit", "recorded_at"],
                 name="check_vehicle_item_time",
+            ),
+            models.Index(
+                fields=["organization", "asset_id", "asset_item_id", "recorded_at"],
+                name="check_asset_item_time",
             ),
         ]
 
