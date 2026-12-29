@@ -204,10 +204,8 @@ class DueReportTests(ReportCase):
         ]
 
     def name(self, pin):
-        [name] = check_reports.item_names(
-            self.org.pk, {(pin["asset_item_version_id"], pin["asset_item_id"])}
-        ).values()
-        return name
+        key = str(pin["asset_item_version_id"]), str(pin["asset_item_id"])
+        return check_reports.item_names(self.org.pk, {key})[key]
 
     def states(self, *when, **values):
         """{day due: state} of the power check."""
