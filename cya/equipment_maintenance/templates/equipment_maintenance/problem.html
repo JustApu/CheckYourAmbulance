@@ -6,7 +6,7 @@
 {% if saved_notice %}<p id="saved-notice" class="notice" role="status" tabindex="-1" data-focus-on-load>Saved: {{ saved_notice }}. Current status: {{ status }}.</p>{% endif %}
 {% if error %}<div class="banner banner-error" role="alert" id="form-error" tabindex="-1" data-focus-on-load><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><p>{{ error }}</p><p><a href="{% url 'equipment-maintenance-problem' problem.pk %}">Reload this page</a></p></div></div>{% endif %}
 <section class="panel deficiency-overview" aria-labelledby="problem-title">
-<h2 id="problem-title">{{ problem.summary }}</h2>
+<h2 id="problem-title">Details</h2>
 <p class="deficiency-state"><strong>{{ status }}</strong> · {{ severity.label }} · {{ problem.category_version.label }}</p>
 <p>{{ asset.display_name|default:"Asset not shown" }}{% if asset and not asset.active %} (retired or written off){% endif %}</p>
 <p>{{ problem.description|linebreaksbr }}</p>

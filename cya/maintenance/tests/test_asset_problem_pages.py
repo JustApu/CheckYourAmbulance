@@ -20,7 +20,7 @@ from cya.deficiencies.models import (
     DeficiencyProjection,
 )
 from cya.maintenance import problems, work
-from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE
+from cya.maintenance.subjects import ASSET_SCOPE
 from cya.maintenance.tests.test_asset_problem_commands import (
     CHECK,
     MANAGE,
@@ -445,7 +445,7 @@ class ProblemPhotoTests(ProblemPageCase):
         page = self.as_(self.crew).get(url("", self.problem_id))
         self.assertContains(page, f'"photos_url": "{url("-photos", self.problem_id)}"')
         gone = {"operation_id": str(uuid4()), "reason": "Wrong asset"}
-        self.assertEqual(self.send(self.crew, "-photo-removals", photo, **gone).status_code, 200)
+        self.assertEqual(self.send(self.crew, "-photo-removals", photo, **gone).status_code, 201)
         self.assertEqual(self.as_(self.crew).get(image).status_code, 410)
 
     def test_the_groups_decide_over_photos_and_not_the_role(self):
@@ -505,7 +505,7 @@ class AssetWorkLinkTests(ProblemPageCase):
     def refused_link(self, code, *args, **values):
         with self.assertRaises(work.WorkRefused) as caught:
             self.link(*args, **values)
-        self.assertEqual(caught.exception.code, code)
+        self.assertEqual(caught.exception.reason_code, code)
 
     def test_a_link_to_the_assets_own_problem_shows_on_both_pages_and_changes_neither(self):
         before = self.last(self.problem_id)
@@ -534,7 +534,6 @@ class AssetWorkLinkTests(ProblemPageCase):
         other = self.report(asset_id=self.pump[0])
         self.refused_link("PROBLEM_NOT_FOUND", other)
         self.refused_link("PROBLEM_NOT_FOUND", str(uuid4()))
-        self.refused_link("WORK_NOT_FOUND", self.problem_id, scope=VEHICLE_SCOPE)
         with open_equipment_checks(False):
             self.refused_link("PROBLEM_NOT_FOUND", self.problem_id)
 

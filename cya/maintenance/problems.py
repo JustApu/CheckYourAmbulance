@@ -82,7 +82,7 @@ def open_problems_for_asset_work(user, asset_id):
 def _work_linked(organization_id, problem_id, scope):
     linked = _linked(organization_id, problem_id=problem_id).values("work_id")
     return list(
-        scope.only(newest_versions(organization_id), "work__")
+        newest_versions(organization_id, scope)
         .filter(work_id__in=linked)
         .order_by("-performed_at", "-work_id")
     )
@@ -139,7 +139,7 @@ def _change(command_type, code, *, linking, work_id, problem_id, scope, context)
         # One answer for a problem of another subject or agency, and for one that does not exist.
         if not _may_link(scope, actor.user, organization_id, work, problem_id):
             raise WorkRefused("PROBLEM_NOT_FOUND", "problem")
-        if linking and current_work(organization_id, work_id).event == "VOIDED":
+        if linking and current_work(organization_id, work_id, scope).event == "VOIDED":
             raise WorkRefused("WORK_VOIDED")
         last = (
             MaintenanceProblemLink.objects.filter(
