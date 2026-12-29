@@ -96,7 +96,11 @@ def _result(outcome, quantity, measurement, observed_date):
         try:
             if not isinstance(observed_date, str):
                 raise ValueError
-            observed_date = date.fromisoformat(observed_date)
+            found = date.fromisoformat(observed_date)
+            # It also reads forms such as 20300615 and 2030-W24-6.
+            if found.isoformat() != observed_date:
+                raise ValueError
+            observed_date = found
         except ValueError:
             raise CheckError(
                 "INVALID_OBSERVATION", "the date must be YYYY-MM-DD", path="observed_date"

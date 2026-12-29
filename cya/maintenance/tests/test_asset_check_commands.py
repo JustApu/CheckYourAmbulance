@@ -119,7 +119,7 @@ class JudgeTests(SimpleTestCase):
         # Missing or unreadable: the person says Failed, and no date is kept.
         self.assertEqual(self.judge(item, "FAILED"), "FAILED")
         self.assertEqual(self.judge(item, "PASSED"), "INVALID_OBSERVATION")
-        for wrong in ("06/15/2030", "2030-02-30", 20300615):
+        for wrong in ("06/15/2030", "2030-02-30", 20300615, "20300615", "2030-W24-6"):
             self.assertEqual(self.judge(item, observed_date=wrong), "INVALID_OBSERVATION")
 
     def test_nothing_is_measured_when_it_could_not_be_inspected(self):
