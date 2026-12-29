@@ -76,14 +76,8 @@ def _user(request):
 
 
 def sees_module(access):
-    """Whether the asset's page and the module's menu are there: both need view (MAZ-1)."""
+    """Whether the asset's page opens: check equipment and manage checks bring no view (MAZ-1)."""
     return "view" in access.groups
-
-
-def module_menu(access, current):
-    return (
-        module_nav(EQUIPMENT_MAINTENANCE, access.groups, current) if sees_module(access) else None
-    )
 
 
 def _asset(request, asset_id):
@@ -286,7 +280,7 @@ def _page(
         ),
         "leave_out_schedule": request.POST.get("leave_out_schedule") == "1",
         "sees_module": sees_module(access),
-        "cya_module_nav": module_menu(access, "assets"),
+        "cya_module_nav": module_nav(EQUIPMENT_MAINTENANCE, access.groups, "assets"),
     }
     return render(request, "equipment_maintenance/checklist_setup.html", context, status=status)
 

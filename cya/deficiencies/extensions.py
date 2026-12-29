@@ -20,7 +20,7 @@ from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
 from cya.authorization.policy import ResourceContext
 from cya.core.audit_commands import Plan, run_command
-from cya.deficiencies import deadlines, service
+from cya.deficiencies import deadlines, service, subjects
 from cya.deficiencies.commands import (
     _authorizer,
     _lock_for_change,
@@ -68,20 +68,30 @@ def _run(
     operation_id,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
     deficiency_id,
     expected_event_id,
     request_digest,
     check,
 ):
     """Shared transaction: lock, stale check, the command's own rules, then the one event."""
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
 
     def build(actor):
         projection, last = _lock_for_change(
-            actor, action, organization_id, actor_id, deficiency_id, expected_event_id
+            actor,
+            action,
+            organization_id,
+            actor_id,
+            deficiency_id,
+            expected_event_id,
+            asset_id,
         )
         service.require_active(projection)
         now = timezone.now()
-        _newest, events = service.deadline_events(organization_id, deficiency_id)
+        _newest, events = service.deadline_events(
+            organization_id, deficiency_id, about_asset=about_asset
+        )
         fields, snapshot = check(service.replay_deadlines(events), now)
         event_id = new_id()
 
@@ -128,8 +138,10 @@ def _run(
         request_digest=digest(request_digest),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(organization_id, actor_id, action, context=context),
-        prepare=build,
+        authorize=_authorizer(
+            organization_id, actor_id, action, context=context, asset_id=asset_id
+        ),
+        prepare=subjects.owned(build, asset_id),
     )
 
 
@@ -144,6 +156,7 @@ def request_extension(
     operation_id,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
 ):
     """Ask for more time on a deficiency that has a deadline (DEF-5); extensions are unlimited."""
     for value in (organization_id, actor_id):
@@ -180,6 +193,7 @@ def request_extension(
         operation_id=operation_id,
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
+        about_asset=about_asset,
         deficiency_id=deficiency_id,
         expected_event_id=expected_event_id,
         request_digest={
@@ -204,6 +218,7 @@ def decide_extension(
     operation_id,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
     deadline=None,
 ):
     """Approve, deny or change the date of one pending request, with an explanation (DEF-5).
@@ -273,6 +288,7 @@ def decide_extension(
         operation_id=operation_id,
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
+        about_asset=about_asset,
         deficiency_id=deficiency_id,
         expected_event_id=expected_event_id,
         request_digest={

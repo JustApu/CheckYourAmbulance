@@ -62,6 +62,7 @@ MANIFEST = {
             "inspections": (
                 "cya.inspections",
                 "cya.attention",
+                "cya.maintenance.tests.test_asset_problem_pages",
                 "cya.operations",
                 "cya.seals",
                 "cya.shell",  # Home includes inspection.css (issue #194)
@@ -122,6 +123,10 @@ MANIFEST = {
         "cya.authorization.test_custom_roles",
         "cya.live_updates.test_groups",
         "cya.live_updates.tests",
+        "cya.maintenance.tests.test_asset_problem_commands",
+        "cya.maintenance.tests.test_asset_problem_database",
+        "cya.maintenance.tests.test_asset_problem_migration",
+        "cya.maintenance.tests.test_asset_problem_pages",
         "cya.maintenance.tests.test_problems",
         "cya.maintenance.tests.test_readings",
         "cya.maintenance.tests.test_rule_pages",

@@ -207,11 +207,18 @@ NOTIFICATION_MODULES = MappingProxyType(
 )
 
 
+# Events about checks and problems of assets, which no agency has until they open (SPEC §2.1d).
+EQUIPMENT_CHECK_EVENTS = ("equipment_problem.",)
+
+
 def notification_events(agency_id):
     """Visible event types for an agency; unknown event types are always hidden."""
     modules = agency_modules(agency_id)
     return frozenset(
-        event for event, module in NOTIFICATION_MODULES.items() if has_module(modules, module)
+        event
+        for event, module in NOTIFICATION_MODULES.items()
+        if has_module(modules, module)
+        and (not event.startswith(EQUIPMENT_CHECK_EVENTS) or _equipment_checks_open())
     )
 
 
@@ -359,7 +366,8 @@ JOB_MODULES = MappingProxyType(
         "close_inactive_sessions": VEHICLE_CHECKS,
         "notify_check_due": VEHICLE_CHECKS,
         "notify_expiration_warnings": VEHICLE_CHECKS,
-        "notify_overdue": VEHICLE_CHECKS,
+        # Overdue problems of vehicles, and of assets once equipment checks are open.
+        "notify_overdue": CHECK_SETTINGS,
         "select_kit_audits": VEHICLE_CHECKS,
         "prune_closed_deficiency_photo_copies": CORE,
         "restore_open_deficiency_photo_copies": CORE,

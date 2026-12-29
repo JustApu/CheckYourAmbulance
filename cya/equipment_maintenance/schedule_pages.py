@@ -15,7 +15,7 @@ from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
 from cya.equipment_maintenance import schedules
-from cya.equipment_maintenance.checklist_pages import _asset, module_menu, sees_module
+from cya.equipment_maintenance.checklist_pages import _asset, sees_module
 from cya.equipment_maintenance.models import (
     FIRST_DATES,
     MAX_EVERY,
@@ -27,6 +27,8 @@ from cya.equipment_maintenance.schedule_words import DAY_NAMES, schedule_words
 from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.check_schedule import DAY, HOUR, starting_window
+from cya.maintenance.rule_pages import module_nav
+from cya.routing.modules import EQUIPMENT_MAINTENANCE
 from cya.shell import navigation
 from cya.shell.views import deny_section
 
@@ -297,7 +299,7 @@ def _page(request, asset_id, *, failed=None, form=None, end=None):
         "notice": NOTICES.get(request.GET.get("result")) if request.method == "GET" else None,
         "operation_ids": {name: admin_pages.new_operation_id() for name in ("set", "end")},
         "sees_module": sees_module(access),
-        "cya_module_nav": module_menu(access, "assets"),
+        "cya_module_nav": module_nav(EQUIPMENT_MAINTENANCE, access.groups, "assets"),
     }
     return render(request, "equipment_maintenance/check_schedule.html", context, status=status)
 

@@ -73,11 +73,23 @@ class CheckSubjectTests(SimpleTestCase):
             ),
             "cya/deficiencies/closure.py": (
                 (
+                    "Deficiency.select_related",
+                    "read by id after the parent lock settled the kind of problem",
+                ),
+                (
                     "DeficiencyProjection.filter",
                     "update by id after parent lock, avoiding the projection join",
                 ),
             ),
             "cya/deficiencies/commands.py": (
+                (
+                    "Deficiency.values_list",
+                    "an asset's problem has no vehicle page to tell, so this publishes nothing",
+                ),
+                (
+                    "Deficiency.select_related",
+                    "read by id after the parent lock settled the kind of problem",
+                ),
                 (
                     "DeficiencyProjection.filter",
                     "update by id after parent lock, avoiding the projection join",
@@ -93,6 +105,32 @@ class CheckSubjectTests(SimpleTestCase):
                 (
                     "DeficiencyProjection.filter",
                     "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/deficiencies/notices.py": (
+                (
+                    "Deficiency.only",
+                    "read by id within the command that causes the notice",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "read by id within the command that causes the notice",
+                ),
+            ),
+            "cya/deficiencies/overdue.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "one pass is about one kind of problem, which the filter names",
+                ),
+            ),
+            "cya/deficiencies/photo_commands.py": (
+                (
+                    "Deficiency",
+                    "only when the asset route asks",
+                ),
+                (
+                    "DeficiencyProjection",
+                    "only when the asset route asks",
                 ),
             ),
             "cya/deficiencies/photo_lifecycle.py": (
@@ -121,7 +159,29 @@ class CheckSubjectTests(SimpleTestCase):
                     "organization-wide restore job must include photos for every check subject",
                 ),
             ),
+            "cya/deficiencies/photos_api.py": (
+                (
+                    "Deficiency.filter",
+                    "the asset route asks for problems about assets only",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "read by id after the route found the problem of its own kind",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "read by id after the route found the problem of its own kind",
+                ),
+            ),
             "cya/deficiencies/service.py": (
+                (
+                    "Deficiency",
+                    "only when the caller decides by subject",
+                ),
+                (
+                    "DeficiencyProjection",
+                    "only when the caller decides by subject",
+                ),
                 (
                     "DeficiencyProjection.create",
                     "create within the authorized deficiency command",
@@ -142,8 +202,22 @@ class CheckSubjectTests(SimpleTestCase):
                     "DeficiencyProjection.filter",
                     "update resolved deficiencies within the current command",
                 ),
+                (
+                    "Deficiency.filter",
+                    "the reader of an asset's page asks for problems about assets only",
+                ),
+            ),
+            "cya/deficiencies/subjects.py": (
+                (
+                    "Deficiency.filter",
+                    "tells an asset's problem from a vehicle's for the caller to decide",
+                ),
             ),
             "cya/deficiencies/suspension.py": (
+                (
+                    "Deficiency.get",
+                    "read by id after the parent lock settled the kind of problem",
+                ),
                 (
                     "DeficiencyProjection.filter",
                     "update by id after parent lock, avoiding the projection join",
@@ -151,6 +225,16 @@ class CheckSubjectTests(SimpleTestCase):
                 (
                     "DeficiencyProjection.filter",
                     "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/inspections/asset_problems.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "the pages of assets' problems; the filter leaves out vehicles'",
+                ),
+                (
+                    "Deficiency.filter",
+                    "the page of an asset's problem; the filter leaves out vehicles'",
                 ),
             ),
             "cya/inspections/projections.py": (
@@ -159,14 +243,21 @@ class CheckSubjectTests(SimpleTestCase):
                     "rebuild by scoped session id without locking its parent through a join",
                 ),
             ),
+            "cya/inspections/workflows.py": (
+                (
+                    "Deficiency",
+                    "linked problems of both kinds, only when the caller shows them by policy",
+                ),
+            ),
         }
         found = {}
-        pattern = re.compile(r"\b([A-Z][A-Za-z0-9_]*)\.all_subjects\.(\w+)\b")
+        # A use without a call, such as `X.all_subjects if asked else X.objects`, counts too.
+        pattern = re.compile(r"\b([A-Z][A-Za-z0-9_]*)\.all_subjects\b(?:\.(\w+))?")
         for path in (root / "cya").rglob("*.py"):
             if "tests" in path.parts:
                 continue
             matches = tuple(
-                f"{model}.{method}"
+                f"{model}.{method}" if method else model
                 for model, method in pattern.findall(path.read_text(encoding="utf-8"))
             )
             if matches:

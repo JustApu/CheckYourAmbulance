@@ -225,9 +225,11 @@ def append_audit(
         if target_type == "ORGANIZATION":
             valid_target = target_id == str(organization.pk)
         else:
+            # Every row of the agency counts, also one that a model's own manager leaves out, such
+            # as a problem about an asset (issue #836).
             valid_target = (
                 targets[target_type]
-                .objects.filter(pk=target_id, organization=organization)
+                ._base_manager.filter(pk=target_id, organization=organization)
                 .exists()
             )
         if not valid_target:

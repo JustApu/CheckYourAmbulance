@@ -80,8 +80,10 @@ def report_options(organization_id, instant):
     }
 
 
-def deficiency_history(deficiency):
+def deficiency_history(deficiency, *, all_subjects=False):
+    """(events, linked problems). A linked problem about an asset is left out unless asked for."""
     org = deficiency.organization_id
+    headers = Deficiency.all_subjects if all_subjects else Deficiency.objects
     events = bounded(
         DeficiencyEvent.objects.filter(
             organization_id=org,
@@ -104,7 +106,7 @@ def deficiency_history(deficiency):
         other = event.upper_id if event.lower_id == deficiency.pk else event.lower_id
         current[str(other)] = event.link_type == "ADD"
     related = list(
-        Deficiency.objects.filter(
+        headers.filter(
             organization_id=org,
             pk__in=[pk for pk, linked in current.items() if linked],
         ).order_by("reported_at", "id")

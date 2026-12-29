@@ -8,6 +8,9 @@ a later pass sends it once the acknowledgement has expired, if the deficiency is
 new governing deadline (a revision or an extension decision) is a new notice when it passes in
 turn. There is no escalation beyond this single notice until the owner decides OQ-20.
 
+Problems about assets take a pass of their own (about_asset, issue #836) with the notice and people
+of Equipment maintenance. A retired asset's problem is not escalated (EQC-13).
+
 Each notice is a worker command (service worker.deficiency_overdue, command
 DEFICIENCY_OVERDUE_NOTICE, job key ["<deficiency id>","<governing event id>"]). Its operation id is
 derived from that key, so a deficiency already notified for its governing deadline replays
@@ -29,10 +32,10 @@ from cya.accounts.models import Organization
 from cya.authorization.persistence import digest
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
 from cya.core.models import CommandReceipt
-from cya.deficiencies import service
+from cya.deficiencies import service, subjects
 from cya.deficiencies.acknowledgement import acknowledgement_state
 from cya.deficiencies.models import DeficiencyEvent, DeficiencyProjection
-from cya.deficiencies.notices import deficiency_link, people
+from cya.deficiencies.notices import people, subject_of_notice
 from cya.deficiencies.service import DeficiencyError
 from cya.deficiencies.transitions import ACTIVE_STATUSES
 from cya.notifications.recipients import notify
@@ -42,6 +45,7 @@ logger = logging.getLogger(__name__)
 SERVICE = "worker.deficiency_overdue"
 COMMAND = "DEFICIENCY_OVERDUE_NOTICE"
 EVENT = "deficiency.deadline_overdue"
+ASSET_EVENT = "equipment_problem.deadline_overdue"
 SOURCE = "deficiency_overdue"
 PAGE = 200
 
@@ -68,20 +72,22 @@ def _operation(organization_id, key):
     return str(worker_operation_id(str(organization_id), SERVICE, COMMAND, key))
 
 
-def _due(organization_id, deficiency_id, now):
+def _due(organization_id, deficiency_id, now, about_asset):
     """(governing event id, governing deadline) if overdue and not acknowledged, else a reason."""
-    state = service.extension_state(organization_id, deficiency_id, now=now)
+    state = service.extension_state(
+        organization_id, deficiency_id, now=now, about_asset=about_asset
+    )
     if not state["overdue"]:
         return None, "not_overdue"
-    acknowledged = acknowledgement_state(organization_id, deficiency_id, as_of=now)[
-        "acknowledgement"
-    ]
+    acknowledged = acknowledgement_state(
+        organization_id, deficiency_id, as_of=now, about_asset=about_asset
+    )["acknowledgement"]
     if acknowledged is not None and acknowledged["active"]:
         return None, "suppressed"
     return (state["governing_event_id"], state["governing_deadline"]), None
 
 
-def _notify_one(organization_id, deficiency_id, governing_event_id, now):
+def _notify_one(organization_id, deficiency_id, governing_event_id, now, about_asset):
     key = _key(deficiency_id, governing_event_id)
     correlation = str(uuid4())
 
@@ -91,28 +97,34 @@ def _notify_one(organization_id, deficiency_id, governing_event_id, now):
             raise CommandDenied()
         return Actor(service_identity=SERVICE, job_key=key)
 
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
+
     def prepare(actor):
-        service.lock_deficiencies(organization_id, [deficiency_id])
-        due, _reason = _due(organization_id, deficiency_id, now)
+        if asset_id is not None and not subjects.lock_asset(organization_id, asset_id):
+            raise NotDue(deficiency_id)
+        service.lock_deficiencies(organization_id, [deficiency_id], all_subjects=about_asset)
+        due, _reason = _due(organization_id, deficiency_id, now, about_asset)
         if due is None or due[0] != governing_event_id:
             raise NotDue(deficiency_id)
         deadline = due[1]
 
         def apply(receipt, current):
-            assignee, reporter, vehicle = people(organization_id, deficiency_id)
+            assignee, reporter, vehicle, asset = people(organization_id, deficiency_id)
+            subject, subject_ids = subject_of_notice(organization_id, deficiency_id, vehicle, asset)
             notify(
                 receipt,
-                event_type=EVENT,
+                event_type=EVENT if asset is None else ASSET_EVENT,
                 source_event_type=SOURCE,
                 source_event_id=governing_event_id,
-                deep_link=deficiency_link(deficiency_id),
                 payload={
                     "deficiency_id": str(deficiency_id),
-                    "vehicle_id": str(vehicle),
+                    **subject_ids,
                     "governing_deadline": deadline.isoformat(),
                 },
                 assignee_id=assignee,
                 reporter_id=reporter,
+                **({} if asset is None else {"allowed": subject["allowed"]}),
+                deep_link=subject["deep_link"],
             )
 
         return Plan(
@@ -143,11 +155,11 @@ def _notify_one(organization_id, deficiency_id, governing_event_id, now):
         correlation_id=correlation,
         request_attempt_id=correlation,
         authorize=authorize,
-        prepare=prepare,
+        prepare=subjects.owned(prepare, asset_id),
     )
 
 
-def candidates(organization_id, now):
+def candidates(organization_id, now, *, about_asset=False):
     """Active deficiencies whose governing deadline has passed, annotated with it.
 
     The governing deadline is the deadline of the newest event that carries one: a report or
@@ -161,9 +173,9 @@ def candidates(organization_id, now):
         deadline__isnull=False,
     ).order_by("-sequence")
     return (
-        DeficiencyProjection.objects.filter(
+        DeficiencyProjection.all_subjects.filter(
             organization_id=organization_id,
-            deficiency__vehicle_id__isnull=False,
+            deficiency__asset_id__isnull=not about_asset,
             status__in=ACTIVE_STATUSES,
         )
         .annotate(
@@ -174,9 +186,11 @@ def candidates(organization_id, now):
     )
 
 
-def _pages(organization_id, now, not_before=None):
+def _pages(organization_id, now, not_before=None, about_asset=False):
     """Candidates oldest governing deadline first, PAGE rows per query (keyset, no offset)."""
-    query = candidates(organization_id, now).order_by("governing", "deficiency_id")
+    query = candidates(organization_id, now, about_asset=about_asset).order_by(
+        "governing", "deficiency_id"
+    )
     if not_before is not None:
         query = query.filter(governing__gte=not_before)
     after = None
@@ -195,7 +209,7 @@ def _pages(organization_id, now, not_before=None):
         after = (rows[-1][1], rows[-1][0])
 
 
-def notify_overdue(organization_id, *, now=None, limit=50, not_before=None):
+def notify_overdue(organization_id, *, now=None, limit=50, not_before=None, about_asset=False):
     """One pass: notify at most `limit` newly overdue deficiencies; returns a report.
 
     Candidates are active deficiencies whose governing deadline has passed, oldest first, read in
@@ -209,7 +223,7 @@ def notify_overdue(organization_id, *, now=None, limit=50, not_before=None):
         raise ValueError("limit must be an integer from 1 to 500")
     now = now or timezone.now()
     report = OverdueReport()
-    for rows in _pages(organization_id, now, not_before):
+    for rows in _pages(organization_id, now, not_before, about_asset):
         operations = {row[0]: _operation(organization_id, _key(row[0], row[2])) for row in rows}
         done = {
             str(operation)
@@ -225,7 +239,7 @@ def notify_overdue(organization_id, *, now=None, limit=50, not_before=None):
                 continue
             deficiency_id = str(deficiency_id)
             try:
-                due, reason = _due(organization_id, deficiency_id, now)
+                due, reason = _due(organization_id, deficiency_id, now, about_asset)
                 if due is None:
                     if reason == "suppressed":
                         report.suppressed += 1
@@ -236,7 +250,7 @@ def notify_overdue(organization_id, *, now=None, limit=50, not_before=None):
                 ).exists():
                     report.already += 1
                     continue
-                result = _notify_one(organization_id, deficiency_id, due[0], now)
+                result = _notify_one(organization_id, deficiency_id, due[0], now, about_asset)
             except NotDue:
                 report.skipped += 1
                 continue

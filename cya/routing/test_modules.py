@@ -38,6 +38,7 @@ from cya.routing.names import database_name
 from cya.routing.tests import RoutingAuditCleanup
 from cya.shell import navigation
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
+from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.installed import requires_full_install, requires_module
 from cya.view_as.context import ViewAsContext
 from cya.view_as.middleware import ViewAsMiddleware
@@ -122,7 +123,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
                     modules.INVENTORY
                     if event.startswith("inventory.")
                     else modules.EQUIPMENT_MAINTENANCE
-                    if event.startswith("maintenance.equipment_")
+                    if event.startswith(("maintenance.equipment_", "equipment_problem."))
                     else modules.VEHICLE_MAINTENANCE
                     if event.startswith("maintenance.")
                     else modules.VEHICLE_CHECKS
@@ -626,8 +627,14 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
     def test_recurring_jobs_skip_an_agency_without_their_module(self):
         run, out = self.run_job("notify_overdue")
         run.assert_not_called()
-        self.assertIn("skipped, it does not have vehicle_checks", out)
+        self.assertIn("skipped, it does not have check-settings", out)
         run, _out = self.run_job("notify_overdue", have=(modules.VEHICLE_CHECKS,))
+        run.assert_called_once()
+        # Equipment maintenance has overdue problems of its own once equipment checks are open (#836).
+        run, _out = self.run_job("notify_overdue", have=(modules.EQUIPMENT_MAINTENANCE,))
+        run.assert_not_called()
+        with open_equipment_checks():
+            run, _out = self.run_job("notify_overdue", have=(modules.EQUIPMENT_MAINTENANCE,))
         run.assert_called_once()
 
         # The one maintenance worker runs if either subject module is subscribed.

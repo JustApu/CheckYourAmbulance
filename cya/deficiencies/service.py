@@ -26,7 +26,7 @@ from cya.checklists.overlay import (
     resolve_checklist,
 )
 from cya.core.json_api import ApiError
-from cya.deficiencies import deadlines, notices
+from cya.deficiencies import deadlines, notices, subjects
 from cya.deficiencies.models import (
     CheckSuspension,
     Deficiency,
@@ -160,14 +160,30 @@ def resolve_category(organization_id, stable_category_id, now):
     return category
 
 
-def lock_deficiencies(organization_id, deficiency_ids):
+def asset_subject(organization_id, deficiency_id, about_asset):
+    """The asset of the problem a command changes; None when the caller is about a vehicle.
+
+    Only a caller of Equipment maintenance is ``about_asset``. A problem of the other kind looks
+    absent to each, as one of another agency does.
+    """
+    if not about_asset:
+        return None
+    asset_id = subjects.asset_of(organization_id, deficiency_id)
+    if asset_id is None:
+        raise DeficiencyError("NOT_FOUND", "deficiency was not found", status=404)
+    return asset_id
+
+
+def lock_deficiencies(organization_id, deficiency_ids, *, all_subjects=False):
     """Lock each named deficiency (sorted by id) and return {id: projection}.
 
     A deficiency of another organization looks the same as one that does not exist (404). A
     deficiency without its lock row or projection is a configuration failure, never created
-    lazily. Current Vehicle checks callers reach this through vehicle-scoped parent lookups; the
-    default projection manager is retained here until a subject-aware command passes asset policy.
+    lazily. A problem about an asset looks absent too, unless a caller that decides by subject asks
+    for ``all_subjects``.
     """
+    headers = Deficiency.all_subjects if all_subjects else Deficiency.objects
+    states = DeficiencyProjection.all_subjects if all_subjects else DeficiencyProjection.objects
     ids = sorted(set(deficiency_ids))
     locked = {
         str(row)
@@ -177,7 +193,7 @@ def lock_deficiencies(organization_id, deficiency_ids):
         .values_list("deficiency_id", flat=True)
     }
     for deficiency_id in ids:
-        exists = Deficiency.objects.filter(organization_id=organization_id, pk=deficiency_id)
+        exists = headers.filter(organization_id=organization_id, pk=deficiency_id)
         if deficiency_id not in locked:
             if exists.exists():
                 raise DeficiencyError(
@@ -186,11 +202,13 @@ def lock_deficiencies(organization_id, deficiency_ids):
             raise DeficiencyError("NOT_FOUND", "deficiency was not found", status=404)
     projections = {
         str(p.deficiency_id): p
-        for p in DeficiencyProjection.objects.filter(
-            organization_id=organization_id, deficiency_id__in=ids
-        )
+        for p in states.filter(organization_id=organization_id, deficiency_id__in=ids)
     }
-    if set(projections) != set(ids):
+    missing = set(ids) - set(projections)
+    if missing:
+        known = headers.filter(organization_id=organization_id, pk__in=missing).count()
+        if known < len(missing):  # one of them is about an asset, and the caller is not
+            raise DeficiencyError("NOT_FOUND", "deficiency was not found", status=404)
         raise DeficiencyError(
             "CONFIGURATION_UNAVAILABLE", "deficiency state is unavailable", status=503
         )
@@ -236,13 +254,16 @@ def insert_deficiency(
     deadline=None,
     operation_ordinal=0,
     item_requirement_version_id=None,
+    asset_id=None,
+    asset_item=None,
 ):
     """Create the header, its lock, scope snapshot, initial Open event and projection.
 
     affected is a list of (item_id, definition_id) pairs, or (item_id, definition_id,
     item_requirement_version_id) triples for rows outside a kit that name their place (SPEC 6.0.0
-    8.1). item_requirement_version_id is the place of an item target outside a kit. Returns the
-    header. The projection is written last because it points at the event it summarizes.
+    8.1). item_requirement_version_id is the place of an item target outside a kit. For an asset,
+    vehicle_id is None, affected is a list of AssetScopeRow and asset_item is the one the problem
+    names, if any. Returns the header. The projection is written last because it points at the event it summarizes.
     """
     validate_transition(None, OPEN)
     fields_of_command = stamp(receipt, current)
@@ -262,10 +283,22 @@ def insert_deficiency(
         kit_id=kit_id,
         compartment_id=compartment_id,
         item_requirement_version_id=item_requirement_version_id,
+        asset_id=asset_id,
+        asset_item_id=asset_item.item_id if asset_item else None,
+        asset_item_version_id=asset_item.version_id if asset_item else None,
         **fields_of_command,
     )
     DeficiencyLock.objects.create(organization_id=organization_id, deficiency=header)
-    for scope_item_id, definition_id, *place in affected:
+    for row in affected if asset_id is not None else ():
+        DeficiencyAffectedItem.objects.create(
+            organization_id=organization_id,
+            deficiency=header,
+            asset_id=row.asset_id,
+            asset_item_id=row.item_id,
+            asset_item_version_id=row.version_id,
+            **fields_of_command,
+        )
+    for scope_item_id, definition_id, *place in affected if asset_id is None else ():
         DeficiencyAffectedItem.objects.create(
             organization_id=organization_id,
             deficiency=header,
@@ -667,6 +700,66 @@ class ScopeRow(NamedTuple):
     def instance_key(self):
         return self.unit or NO_KIT_KEY
 
+    @property
+    def columns(self):
+        """What a scope row, an expansion or a suspension of this item stores."""
+        return {
+            "item_id": self.item_id,
+            **content_columns(self.definition_id),
+            "kit_instance_id": self.kit_id,
+            "item_requirement_version_id": self.item_requirement_version_id,
+            "instance_key": self.instance_key,
+        }
+
+
+class AssetScopeRow(NamedTuple):
+    """One item of an asset's checklist, with the version that holds it (EQC-11, issue #836)."""
+
+    item_id: str
+    asset_id: str
+    version_id: str
+    # An asset's checklist has no kits and no places (EQC-1).
+    kit_id: None = None
+    item_requirement_id: None = None
+    unit: None = None
+
+    @property
+    def instance_key(self):
+        return NO_KIT_KEY
+
+    @property
+    def columns(self):
+        return {
+            "asset_id": self.asset_id,
+            "asset_item_id": self.item_id,
+            "asset_item_version_id": self.version_id,
+            "instance_key": self.instance_key,
+        }
+
+
+STORED_COLUMNS = (
+    "item_id",
+    "asset_id",
+    "asset_item_id",
+    "asset_item_version_id",
+    "definition_id",
+    "kit_definition_item_id",
+    "kit_requirement_id",
+    "kit_instance_id",
+    "item_requirement_version_id",
+    "instance_key",
+)
+
+
+def stored_columns(row):
+    """The columns of a stored row that name its item, for a row that repeats it."""
+    return {column: getattr(row, column) for column in STORED_COLUMNS}
+
+
+def stored_item(row):
+    """The item a stored row is about: the vehicle's, or the asset's."""
+    return str(row.item_id or row.asset_item_id)
+
 
 def _row_of(entry, kit_id=None):
     """The ScopeRow of a resolved checklist entry, in one kit instance or outside a kit."""
@@ -691,7 +784,12 @@ def correction_scope(organization_id, deficiency, now):
     target outside a kit is the item requirement it concerns, at its place today (a moved stock
     stays the same stock); without one (reported before the cutover, no place recorded) it is the
     item's first entry, keyed per item as before (SPEC 6.0.0 VER-3).
+
+    An asset's problem takes the item it names, else the items named in its report, and the added
+    ones, as far as the asset's checklist holds them now, each once (EQC-11).
     """
+    if deficiency.asset_id:
+        return _asset_scope(organization_id, deficiency, now)
     current = _effective_items(organization_id, str(deficiency.vehicle_id), now)
     placed = _effective_placed(organization_id, str(deficiency.vehicle_id), now)
     selected = []
@@ -834,6 +932,34 @@ def correction_scope(organization_id, deficiency, now):
             rows[(row.item_id, row.definition_id, row.unit)] = row
             present.add((row.item_id, row.unit))
     return sorted(rows.values(), key=lambda row: (row.item_id, row.definition_id, row.unit or ""))
+
+
+def _asset_scope(organization_id, deficiency, now):
+    if deficiency.asset_item_id:
+        named = [str(deficiency.asset_item_id)]
+    else:
+        named = _asset_items(DeficiencyAffectedItem, organization_id, deficiency.pk)
+    named += _asset_items(DeficiencyScopeExpansion, organization_id, deficiency.pk)
+    asset_id = str(deficiency.asset_id)
+    held = subjects.items_in_force(organization_id, asset_id, now)
+    return [
+        AssetScopeRow(item_id, asset_id, held[item_id])
+        for item_id in dict.fromkeys(named)
+        if item_id in held
+    ]
+
+
+def _asset_items(model, organization_id, deficiency_id):
+    rows = list(
+        model.objects.filter(organization_id=organization_id, deficiency_id=deficiency_id)
+        .order_by("recorded_at", "pk")
+        .values_list("asset_item_id", flat=True)[: MAX_EXPANSIONS + 1]
+    )
+    if len(rows) > MAX_EXPANSIONS:
+        raise DeficiencyError(
+            "CONFIGURATION_UNAVAILABLE", "the scope is too large to use", status=503
+        )
+    return [str(item_id) for item_id in rows]
 
 
 def placed_entry(placed, item_id, kit_id):
@@ -1032,13 +1158,7 @@ def end_suspensions(receipt, current, *, organization_id, event):
             organization_id=organization_id,
             deficiency_id=start.deficiency_id,
             vehicle_id=start.vehicle_id,
-            item_id=start.item_id,
-            definition_id=start.definition_id,
-            kit_definition_item_id=start.kit_definition_item_id,
-            kit_requirement_id=start.kit_requirement_id,
-            kit_instance_id=start.kit_instance_id,
-            item_requirement_version_id=start.item_requirement_version_id,
-            instance_key=start.instance_key,
+            **stored_columns(start),
             action="END",
             deficiency_event=event,
             prior_suspension=start,
@@ -1255,14 +1375,26 @@ DEADLINE_EVENT_TYPES = (
 DEPENDENCY_EVENT_TYPES = ("DEPENDENCY_ENTERED", "DEPENDENCY_REVISED", "DEPENDENCY_ENDED")
 
 
-def deadline_events(organization_id, deficiency_id, as_of=None):
+def _headers(about_asset):
+    """The problems a reader may find: an asset's only for a caller that is about one."""
+    if about_asset:
+        return Deficiency.all_subjects.filter(asset_id__isnull=False)
+    return Deficiency.objects
+
+
+def deadline_events(organization_id, deficiency_id, as_of=None, *, about_asset=False):
     """The newest event and the deadline-bearing and extension events up to as_of, oldest first."""
     return _events(
-        organization_id, deficiency_id, as_of, MAX_DEADLINE_EVENTS, types=DEADLINE_EVENT_TYPES
+        organization_id,
+        deficiency_id,
+        as_of,
+        MAX_DEADLINE_EVENTS,
+        types=DEADLINE_EVENT_TYPES,
+        about_asset=about_asset,
     )
 
 
-def extension_state(organization_id, deficiency_id, as_of=None, now=None):
+def extension_state(organization_id, deficiency_id, as_of=None, now=None, *, about_asset=False):
     """Deadline, extensions, overdue state and age of one deficiency, replayed (DEF-5, DEF-6).
 
     as_of (an aware instant) answers for that moment, from the events recorded by then; without it
@@ -1270,9 +1402,9 @@ def extension_state(organization_id, deficiency_id, as_of=None, now=None):
     last_event_id is what a lifecycle command must name as expected. Bounded: past the cap the
     answer is refused, never truncated.
     """
-    newest, events = deadline_events(organization_id, deficiency_id, as_of)
+    newest, events = deadline_events(organization_id, deficiency_id, as_of, about_asset=about_asset)
     at = as_of if as_of is not None else (now or timezone.now())
-    header = Deficiency.objects.get(organization_id=organization_id, pk=deficiency_id)
+    header = _headers(about_asset).get(organization_id=organization_id, pk=deficiency_id)
     state = replay_deadlines(events)
     age_seconds = deadlines.age_seconds(header.reported_at, at)
     rule = age_rule_at(organization_id, at)
@@ -1311,9 +1443,9 @@ def entering_event(deficiency_id):
     )
 
 
-def _events(organization_id, deficiency_id, as_of, cap, types=None):
+def _events(organization_id, deficiency_id, as_of, cap, types=None, *, about_asset=False):
     """The deficiency's events up to as_of, oldest first, refused (503) past cap, never cut."""
-    header = Deficiency.objects.filter(organization_id=organization_id, pk=deficiency_id).first()
+    header = _headers(about_asset).filter(organization_id=organization_id, pk=deficiency_id).first()
     if header is None or (as_of is not None and header.reported_at > as_of):
         raise DeficiencyError("NOT_FOUND", "deficiency was not found", status=404)
     events = DeficiencyEvent.objects.filter(
@@ -1386,7 +1518,7 @@ def replay_dependency(events):
     return record, history
 
 
-def dependency_state(organization_id, deficiency_id, as_of=None):
+def dependency_state(organization_id, deficiency_id, as_of=None, *, about_asset=False):
     """The current Awaiting External Dependency record and its history, replayed (SPEC 8.5).
 
     The record is the entering event as revised by the later DEPENDENCY_REVISED events, and exists
@@ -1402,6 +1534,7 @@ def dependency_state(organization_id, deficiency_id, as_of=None):
         as_of,
         MAX_DEPENDENCY_EVENTS,
         types=DEPENDENCY_EVENT_TYPES,
+        about_asset=about_asset,
     )
     record, history = replay_dependency(events)
     return {
@@ -1415,14 +1548,19 @@ def dependency_state(organization_id, deficiency_id, as_of=None):
     }
 
 
-def progress_notes(organization_id, deficiency_id, as_of=None):
+def progress_notes(organization_id, deficiency_id, as_of=None, *, about_asset=False):
     """Every progress note of one deficiency, oldest first, with who wrote it and when (SPEC 8.1).
 
     Notes are append-only events; none is edited or removed. as_of answers for that moment.
     Bounded: past the cap the answer is refused, never truncated.
     """
     newest, events = _events(
-        organization_id, deficiency_id, as_of, MAX_PROGRESS_NOTES, types=("PROGRESS_NOTE",)
+        organization_id,
+        deficiency_id,
+        as_of,
+        MAX_PROGRESS_NOTES,
+        types=("PROGRESS_NOTE",),
+        about_asset=about_asset,
     )
     return {
         "deficiency_status": newest.to_status,
@@ -1439,7 +1577,7 @@ def progress_notes(organization_id, deficiency_id, as_of=None):
     }
 
 
-def assignment_state(organization_id, deficiency_id, as_of=None):
+def assignment_state(organization_id, deficiency_id, as_of=None, *, about_asset=False):
     """Assignee, deadline and status of one deficiency, replayed from its events (DEF-4, AC-27).
 
     The creation event may carry the first assignee and deadline; each ASSIGNED and DEADLINE_SET
@@ -1450,7 +1588,7 @@ def assignment_state(organization_id, deficiency_id, as_of=None):
     concurrent append can only make it older than the history, never newer. Bounded: past the cap
     the answer is refused, never truncated. An unassigned deficiency reports null, never a guess.
     """
-    header = Deficiency.objects.filter(organization_id=organization_id, pk=deficiency_id).first()
+    header = _headers(about_asset).filter(organization_id=organization_id, pk=deficiency_id).first()
     if header is None or (as_of is not None and header.reported_at > as_of):
         raise DeficiencyError("NOT_FOUND", "deficiency was not found", status=404)
     events = DeficiencyEvent.objects.filter(
@@ -1529,7 +1667,7 @@ def severity_level(row):
     }
 
 
-def severity_history(organization_id, deficiency_id):
+def severity_history(organization_id, deficiency_id, *, about_asset=False):
     """The current level and every grade of one deficiency, replayed from its events (DEF-8).
 
     The first entry is the grade it was reported under; each re-grade follows with the level it
@@ -1540,7 +1678,8 @@ def severity_history(organization_id, deficiency_id):
     is then refused as stale), never newer.
     """
     header = (
-        Deficiency.objects.filter(organization_id=organization_id, pk=deficiency_id)
+        _headers(about_asset)
+        .filter(organization_id=organization_id, pk=deficiency_id)
         .select_related("severity_version")
         .first()
     )

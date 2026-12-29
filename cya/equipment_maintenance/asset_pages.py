@@ -12,7 +12,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
-from cya.maintenance import assets
+from cya.maintenance import asset_problems, assets
 from cya.maintenance.access import user_groups
 from cya.maintenance.check_gate import equipment_checks_open
 from cya.maintenance.check_policy import check_access
@@ -362,6 +362,9 @@ def asset_detail(request, asset_id):
                 and not (record.in_inventory and inventory_options["enabled"])
                 and bool(inventory_options["homes"] and inventory_options["items"])
             ),
+            "show_problems": equipment_checks_open(),
+            "open_problems": asset_problems.shown(user, asset_id=asset_id),
+            "may_report_problem": record.active and "check_equipment" in groups,
             "groups": groups,
             "error": error,
             "form": request.POST if request.method == "POST" else {},

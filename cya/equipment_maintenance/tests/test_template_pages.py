@@ -550,7 +550,7 @@ class AccessTests(PageCase):
         views = self.views()
         self.without_view()
         allowed = re.compile(
-            r"/equipment-maintenance/(setup/checklist-templates/|assets/[^/]+/checklist/)"
+            r"/equipment-maintenance/(problems/$|setup/checklist-templates/|assets/[^/]+/checklist/)"
         )
         for view, *args in (*views, (checklist_pages.checklist_settings, self.pumps(1)[0])):
             with self.subTest(view.__name__):

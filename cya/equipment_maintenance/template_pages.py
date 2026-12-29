@@ -23,7 +23,6 @@ from cya.equipment_maintenance.checklist_pages import (
     _posted_display_rows,
     _posted_items,
     _user,
-    module_menu,
     sees_module,
 )
 from cya.equipment_maintenance.models import (
@@ -41,6 +40,8 @@ from cya.equipment_maintenance.schedule_values import (
 from cya.equipment_maintenance.schedule_words import schedule_text
 from cya.maintenance import assets
 from cya.maintenance.check_gate import equipment_checks_page
+from cya.maintenance.rule_pages import module_nav
+from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
 LIST = "equipment-maintenance-checklist-templates"
 TEMPLATE = "equipment-maintenance-checklist-template"
@@ -141,7 +142,7 @@ def _render(request, name, access, context, *, failed=None, current="checklist-t
         "error_field": field,
         "reload_required": stale,
         "operation_id": admin_pages.new_operation_id(),
-        "cya_module_nav": module_menu(access, current),
+        "cya_module_nav": module_nav(EQUIPMENT_MAINTENANCE, access.groups, current),
         **context,
     }
     return render(request, f"equipment_maintenance/{name}.html", context, status=status)

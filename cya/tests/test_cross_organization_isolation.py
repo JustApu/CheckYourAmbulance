@@ -46,6 +46,7 @@ from cya.routing.modules import test_agency_modules
 from cya.routing.registries import registered_objects
 from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.agency_case import other_agency
+from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.installed import installed
 from cya.testing.role_http import real_collaborator_settings
 
@@ -70,6 +71,7 @@ READ_ONLY_MAINTENANCE = {
     "vehicle-maintenance-file",
     "equipment-maintenance-asset",
     "equipment-maintenance-file",
+    "equipment-maintenance-problem-photo-image",
     *(
         f"{module}-maintenance-contract{page}"
         for module in ("vehicle", "equipment")
@@ -87,7 +89,7 @@ WRITE_ONLY_MAINTENANCE = {
         "contract-file-add",
         "contract-file-change",
     )
-}
+} | {f"equipment-maintenance-problem-photo-{page}" for page in ("removals", "purges")}
 
 # Path parameters that name a format, a kind or a static asset, not an organization's object.
 LITERAL_PARAMETERS = {"fmt", "kind", "meter", "name", "action"}
@@ -345,7 +347,11 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         deficiency_id = (
             failed.body["deficiency_ids"][0] if failed.body.get("deficiency_ids") else None
         )
-        photo_id = self.agency_a_photo(deficiency_id) if deficiency_id else None
+        photo_id = (
+            self.agency_a_photo(f"/api/v1/deficiencies/{deficiency_id}/photos")
+            if deficiency_id
+            else None
+        )
         definition = create_kit_definition(
             key="isolation-kit", label="Synthetic isolation kit", **self.context()
         ).body["definition_id"]
@@ -369,7 +375,7 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         }
         return {name: str(value) for name, value in found.items() if value is not None}
 
-    def agency_a_photo(self, deficiency_id):
+    def agency_a_photo(self, path):
         """Create a real agency-A photo id for the foreign-organization route sweep."""
         jpeg = b"\xff\xd8\xffsynthetic isolation photo\xff\xd9"
         with tempfile.TemporaryDirectory() as store_root:
@@ -381,7 +387,7 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                 ),
             ):
                 response = self.client.post(
-                    f"/api/v1/deficiencies/{deficiency_id}/photos",
+                    path,
                     data={
                         "operation_id": str(uuid4()),
                         "photo": SimpleUploadedFile("photo.jpg", b"synthetic source"),
@@ -442,11 +448,12 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         return {**self.inventory_route_objects_of_a(), **self.maintenance_records}
 
     def maintenance_objects_of_a(self, inventory):
-        """A template, rule, work record, file, draft and contract of each maintenance module, by
-        route."""
+        """A template, rule, work record, file, draft and contract of each maintenance module, and a
+        problem with a photo about an asset, by route."""
         self.maintenance_records = {}
         if not installed("vehicle_maintenance"):
             return {}
+        from cya.equipment_maintenance.check_templates import save_template
         from cya.maintenance import assets, contract_files, contracts, files, rules, work
         from cya.maintenance.bootstrap import bootstrap_maintenance_access
         from cya.maintenance.subjects import scope_for_module
@@ -458,6 +465,7 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         with (
             test_agency_modules(MAINTENANCE_MODULES),
             test_agency_modules(MAINTENANCE_MODULES, agency_id=str(self.org.pk)),
+            open_equipment_checks(),
         ):
             for module in sorted(MAINTENANCE_MODULES):
                 bootstrap_maintenance_access(str(self.org.pk), module)
@@ -529,8 +537,41 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                         if (name or "").startswith(prefix)
                     }
                 )
+            problem = self.agency_a_asset_problem(asset["asset_id"])
+            check_template = run(
+                save_template,
+                user=self.admin,
+                name="Isolation checklist",
+                items=[{"name": "Isolation item", "kind": "condition"}],
+            )
+        for name, records in self.maintenance_records.items():
+            if name.startswith("equipment-maintenance-problem"):
+                self.maintenance_records[name] = {**records, **problem}
+            elif name.startswith("equipment-maintenance-checklist-template"):
+                template_id = check_template["template_id"]
+                self.maintenance_records[name] = {**records, "template_id": template_id}
         records = self.maintenance_records["vehicle-maintenance"]
-        return {name: records[name] for name in ("rule_id", "work_id", "draft_id", "contract_id")}
+        return {
+            **{name: records[name] for name in ("rule_id", "work_id", "draft_id", "contract_id")},
+            "problem_id": problem["problem_id"],
+        }
+
+    def agency_a_asset_problem(self, asset_id):
+        """A problem about an asset, with a photo (issue #836)."""
+        from cya.deficiencies.asset_report import report_asset_problem
+        from cya.deficiencies.models import DeficiencyCategory, DeficiencySeverity
+
+        category = DeficiencyCategory.objects.filter(organization=self.org).first()
+        problem_id = report_asset_problem(
+            asset_id=asset_id,
+            category_id=str(category.stable_category_id),
+            severity=DeficiencySeverity.objects.filter(organization=self.org).first().code,
+            summary="Isolation problem",
+            description="Synthetic isolation problem.",
+            **self.context(self.admin),
+        ).body["deficiency_id"]
+        photo_id = self.agency_a_photo(f"/equipment-maintenance/problems/{problem_id}/photos")
+        return {"problem_id": problem_id, "photo_id": photo_id}
 
     def agency_a_audit_selection(self):
         """One recorded kit audit selection (#608): a sealed kit and a RANDOM program."""
@@ -703,6 +744,7 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         with (
             test_agency_modules(MAINTENANCE_MODULES),
             test_agency_modules(MAINTENANCE_MODULES, agency_id=organization_id),
+            open_equipment_checks(),
         ):
             for module in sorted(MAINTENANCE_MODULES):
                 bootstrap_maintenance_access(organization_id, module)
@@ -719,9 +761,17 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                     if name not in READ_ONLY_MAINTENANCE:
                         data = {"csrfmiddlewaretoken": self.foreign_token}
                         self.assertEqual(self.foreign.post(path, data).status_code, 404)
-            # Two of them are checklist templates of assets, closed to every agency until issue
-            # #845; the module's own tests try them open, with another agency's template.
-            self.assertEqual(visited, 44)
+            self.assertEqual(visited, 49)
+            problems = self.foreign.get("/equipment-maintenance/problems/", {"status": "all"})
+            self.assertContains(problems, "No problems match")
+            self.assertNotContains(problems, "Isolation")
+            templates = self.foreign.get("/equipment-maintenance/setup/checklist-templates/")
+            self.assertContains(templates, "No checklist templates yet.")
+            asset_id = self.maintenance_records["equipment-maintenance"]["subject_id"]
+            report = "/equipment-maintenance/problems/new/"
+            self.assertEqual(self.foreign.get(report, {"asset": asset_id}).status_code, 404)
+            data = {"csrfmiddlewaretoken": self.foreign_token, "asset": asset_id}
+            self.assertEqual(self.foreign.post(report, data).status_code, 404)
             for module in ("vehicle", "equipment"):
                 page = self.foreign.get(f"/{module}-maintenance/")
                 self.assertNotContains(page, "Isolation service")

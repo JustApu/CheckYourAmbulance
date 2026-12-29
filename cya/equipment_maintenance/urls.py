@@ -5,6 +5,7 @@ from django.urls import path
 from cya.equipment_maintenance import (
     asset_pages,
     checklist_pages,
+    problem_pages,
     schedule_pages,
     template_pages,
     views,
@@ -23,7 +24,40 @@ from cya.routing.modules import EQUIPMENT_MAINTENANCE
 MODULE = {"module": EQUIPMENT_MAINTENANCE}
 SETUP = "equipment-maintenance/setup/"
 
+PROBLEM = "equipment-maintenance/problems/<str:problem_id>/"
+
 urlpatterns = [
+    path(
+        "equipment-maintenance/problems/",
+        problem_pages.problem_list,
+        name="equipment-maintenance-problems",
+    ),
+    path(
+        "equipment-maintenance/problems/new/",
+        problem_pages.problem_new,
+        name="equipment-maintenance-problem-new",
+    ),
+    path(PROBLEM, problem_pages.problem, name="equipment-maintenance-problem"),
+    path(
+        f"{PROBLEM}photos",
+        problem_pages.problem_photos,
+        name="equipment-maintenance-problem-photos",
+    ),
+    path(
+        f"{PROBLEM}photos/<str:photo_id>/image",
+        problem_pages.problem_photo_image,
+        name="equipment-maintenance-problem-photo-image",
+    ),
+    path(
+        f"{PROBLEM}photos/<str:photo_id>/removals",
+        problem_pages.problem_photo_removals,
+        name="equipment-maintenance-problem-photo-removals",
+    ),
+    path(
+        f"{PROBLEM}photos/<str:photo_id>/purges",
+        problem_pages.problem_photo_purges,
+        name="equipment-maintenance-problem-photo-purges",
+    ),
     path(
         "equipment-maintenance/assets/<str:asset_id>/checklist/",
         checklist_pages.checklist_settings,

@@ -44,6 +44,7 @@ from cya.checklists.models import (
 )
 from cya.checklists.tests.support import ids as command_ids
 from cya.checks.commands import record_check
+from cya.deficiencies.asset_report import report_asset_problem
 from cya.deficiencies.commands import record_correction, start_work
 from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent
 from cya.deficiencies.severity import ensure_default_severities
@@ -196,7 +197,7 @@ def _route_path(name, pattern, route_values=None):
         # Their rules, templates and records are not the other modules' (issues #807 and #808).
         module = name.split("-")[0]
         own = {"rule_id", "template_id", "work_id", "draft_id", "reading_id", "file_id", "meter"}
-        own |= {"subject_id", "contract_id"}
+        own |= {"subject_id", "contract_id", "problem_id"}
         for key in own & set(kwargs):
             kwargs[key] = route_values.get(f"{module}_maintenance_{key}", kwargs[key])
         if "contract_id" in kwargs and "file_id" in kwargs:
@@ -606,6 +607,16 @@ class ReadableRouteViewAsTests(ScopeCase):
                     about=scope.kind,
                     **upload(),
                 )["file_id"]
+            if not scope.has_readings:
+                # The category and severity are those of the vehicle's problem (issue #836).
+                values["problem_id"] = run(
+                    report_asset_problem,
+                    asset_id=subject_id,
+                    category_id=self.route_values["category_id"],
+                    severity="HIGH",
+                    summary="Synthetic route problem",
+                    description="Synthetic route fixture evidence.",
+                )["deficiency_id"]
             if scope.has_readings:
                 values.update(reading_id=posted["entries"]["hours"], meter="hours")
             found.update({f"{scope.module}_{key}": value for key, value in values.items()})
@@ -840,6 +851,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             "session_id": str(session_id),
             "batch_id": str(batch_id),
             "deficiency_id": str(deficiency_id),
+            "category_id": str(category.stable_category_id),
             "selection_id": str(selection_id),
             "subject_id": str(kit_instance_id),
             "as_of": timezone.now().isoformat(),

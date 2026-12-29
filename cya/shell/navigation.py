@@ -14,7 +14,7 @@ and sees no sections (fail closed).
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from django.conf import settings
 from django.urls import reverse
@@ -108,15 +108,21 @@ MAX_TABS = 5
 
 
 def maintenance_tabs(user):
-    """The maintenance modules the user may open; none when that cannot be read."""
+    """The maintenance modules the user may open; none when that cannot be read.
+
+    Someone who may only check equipment is led to its problems (MAZ-6, issue #836).
+    """
     from cya.maintenance.access import user_groups
 
     try:
-        return [
-            tab
-            for tab in MAINTENANCE_TABS
-            if route_available(tab.url_name) and "view" in user_groups(user, tab.key)
-        ]
+        tabs = []
+        for tab in MAINTENANCE_TABS:
+            groups = user_groups(user, tab.key) if route_available(tab.url_name) else ()
+            if "view" in groups:
+                tabs.append(tab)
+            elif "check_equipment" in groups:
+                tabs.append(replace(tab, url_name="equipment-maintenance-problems"))
+        return tabs
     except Exception as exc:
         logger.error("maintenance navigation unavailable (%s)", type(exc).__name__)
         return []
