@@ -43,7 +43,14 @@ class Change:
 
 
 def effect_of(organization_id, change, now):
-    """What the change would do to what the asset owes."""
+    """What the change would do to what the asset owes.
+
+    It is asked for under the schedule that is known now: the page shows the next due times of it.
+    """
+    revision = EquipmentCheckSchedule.objects.filter(
+        organization_id=organization_id, checklist_id=change.checklist_id
+    ).count()
+    change = replace(change, asked={**change.asked, "schedule_revision": revision})
     return asset_change_effect(organization_id, change.asset_id, change, now)
 
 

@@ -59,7 +59,11 @@ class Effect:
 
     @property
     def digest(self):
-        """Of the change that was asked for and what it does. The next due times follow from both."""
+        """Of the change that was asked for and what it does.
+
+        The next due times follow from it too: ``asked`` holds the new values and the revision of
+        the schedule that was in force.
+        """
         return digest(
             [
                 [self.change.asset_id, self.change.checklist_id, self.change.asked],

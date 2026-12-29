@@ -181,6 +181,16 @@ class StepTests(StepCase):
         self.assertEqual(page.status_code, 302)
         self.assertEqual(self.open_now(0, 7, 50, pin=self.leads), {7: "MISSED"})
 
+    def test_another_schedule_in_between_shows_the_next_version_again(self):
+        """The page of the version showed the next due times of the schedule before."""
+        self.draft("Filter")
+        _text, fields = self.text(self.post("publish", 0, 3))
+        _text, schedule = self.text(self.post("set", 0, 3))
+        self.assertEqual(self.post("set", 0, 3, effect=schedule["effect"]).status_code, 302)
+        page = self.post("publish", 0, 3, effect=fields["effect"])
+        self.assertEqual(page.status_code, 409)
+        self.assertIn(self.stamp(0, 12), self.text(page)[0])
+
     def test_many_items_are_counted_and_can_be_opened(self):
         self.draft(*[f"Item {number}" for number in range(8)])
         with self.at(0, 1), patch.object(checklist_commands, "refuse_other_effect"):
