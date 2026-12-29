@@ -124,6 +124,7 @@ async function formActionRegression() {
   const stored = new Map();
   const window = {
     location: {protocol: "https:", host: "example.invalid", href: "https://example.invalid/check/", reload() {}, assign() {}},
+    crypto: {randomUUID() { return "retry-operation"; }},
     cyaShell: {},
     addEventListener() {}, setTimeout() {},
   };
@@ -144,7 +145,17 @@ async function formActionRegression() {
     window, document, FormData: BrowserFormData, URL,
     fetch(url, options) {
       posted.push({url, payload: JSON.parse(options.body)});
-      return Promise.resolve({ok: false, status: 409, json: () => Promise.resolve({status: "REJECTED", code: "NOT_ACCEPTED"})});
+      return Promise.resolve({
+        ok: false,
+        status: 409,
+        json: () => Promise.resolve({
+          status: "CONFLICT",
+          newest: {
+            check_id: "check-2", outcome: "PASSED", station_recorded_at: "2026-12-29 14:00",
+            actor: {display_name: "Synthetic crew"},
+          },
+        }),
+      });
     },
     sessionStorage: {
       get length() { return stored.size; },
@@ -158,14 +169,82 @@ async function formActionRegression() {
   vm.runInContext(fs.readFileSync(path.join(root, "cya/shell/templates/shell/command_flow.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(script, "utf8"), context);
   listeners.submit({preventDefault() {}, submitter: fields[4]});
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(posted.length, 1);
   assert.equal(posted[0].url, "/assets/check/", "a form field named action must not replace the form's URL");
   assert.equal("csrfmiddlewaretoken" in posted[0].payload, false, "the retry payload does not retain a CSRF token");
+  assert.ok(line.textContent.includes("2026-12-29 14:00"), "conflict time uses the server's station-zone format");
 }
 
 formActionRegression().then(() => console.log("Equipment check form action regression passed."), error => {
+  console.error(error);
+  process.exitCode = 1;
+});
+
+async function refusalRegression() {
+  const line = {textContent: "", setAttribute() {}, appendChild() {}};
+  const details = {open: false};
+  const fields = [
+    {name: "action", value: "record", type: "hidden", disabled: false},
+    {name: "operation_id", value: "operation-2", type: "hidden", disabled: false},
+    {name: "outcome", value: "FAILED", type: "submit", disabled: false},
+  ];
+  const listeners = {};
+  const form = {
+    action: fields[0], dataset: {},
+    getAttribute(name) { return name === "action" ? "/assets/check/" : null; },
+    querySelector(selector) {
+      if (selector === "[data-save-message]") { return line; }
+      if (selector === "details") { return details; }
+      const match = selector.match(/^\[name="?([^\]"]+)/);
+      return match ? fields.find(field => field.name === match[1]) || null : null;
+    },
+    querySelectorAll() { return fields; },
+    addEventListener(name, callback) { listeners[name] = callback; },
+    closest() { return null; },
+  };
+  class BrowserFormData {
+    constructor(_form, submitter) { this.values = fields.filter(field => field.type !== "submit" || field === submitter); }
+    forEach(callback) { this.values.forEach(field => callback(field.value, field.name)); }
+  }
+  const window = {
+    location: {protocol: "https:", host: "example.invalid", href: "https://example.invalid/check/", reload() {}, assign() {}},
+    crypto: {randomUUID() { return "retry-operation"; }},
+    cyaShell: {}, addEventListener() {}, setTimeout() {},
+  };
+  const document = {
+    hidden: false,
+    getElementById() { return null; },
+    querySelector() { return null; },
+    querySelectorAll(selector) { return selector === "form[method=post]" ? [form] : []; },
+    addEventListener() {},
+    createElement() { return {dataset: {}, setAttribute() {}, appendChild() {}, addEventListener() {}}; },
+    createTextNode() { return {}; },
+  };
+  const context = {
+    window, document, FormData: BrowserFormData, URL,
+    fetch() {
+      return Promise.resolve({
+        ok: false, status: 400,
+        json: () => Promise.resolve({
+          status: "REJECTED", code: "MALFORMED_REQUEST", path: "deficiency.existing_id",
+          message: "Choose an existing problem that is still open, or report a new problem.",
+        }),
+      });
+    },
+    sessionStorage: {get length() { return 0; }, key() { return null; }, getItem() { return null; }, setItem() {}, removeItem() {}},
+  };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(root, "cya/shell/templates/shell/command_flow.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(script, "utf8"), context);
+  listeners.submit({preventDefault() {}, submitter: fields[2]});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(details.open, true, "a problem-field refusal opens the problem details");
+  assert.ok(line.textContent.includes("Choose an existing problem"), "the server explanation reaches the form");
+  assert.ok(line.textContent.includes("Your entries are still here"), "the form confirms values remain available");
+}
+
+refusalRegression().then(() => console.log("Equipment check refusal regression passed."), error => {
   console.error(error);
   process.exitCode = 1;
 });

@@ -351,6 +351,56 @@ def asset_place_history(user, asset_id):
     return list(reversed(history))
 
 
+def asset_check_place_labels(user, asset_id, checks):
+    """Display check-time places under the same per-place policy as place history."""
+    rows = list(checks)
+    if not rows:
+        return {}
+    organization_id = str(user.organization_id)
+    asset = (
+        PropertyAsset.objects.filter(organization_id=organization_id, pk=asset_id)
+        .only("item_id", "home_location_id")
+        .first()
+    )
+    inventory_enabled = has_module(agency_modules(organization_id), INVENTORY)
+    access = property_assets.Access(user) if inventory_enabled else None
+    vehicle_ids = {row.get("place_vehicle_id") for row in rows if row.get("place_vehicle_id")}
+    location_ids = {row.get("place_location_id") for row in rows if row.get("place_location_id")}
+    vehicle_records = _vehicle_records(organization_id, vehicle_ids) if vehicle_ids else []
+    vehicle_names = {str(row.pk): row.display_name for row in (vehicle_records or [])}
+    from cya.inventory.models import StorageLocation
+
+    storage_names = {
+        str(row.pk): row.name
+        for row in StorageLocation.objects.filter(
+            organization_id=organization_id, pk__in=location_ids
+        )
+    }
+    labels = {}
+    for check in rows:
+        check_id = str(check.get("id", ""))
+        kind = check.get("place_kind")
+        location_id = check.get("place_location_id")
+        if not _place_visible(
+            access, asset, kind, location_id, inventory_enabled=inventory_enabled
+        ):
+            label = {
+                "VEHICLE": "a vehicle",
+                "STORAGE": "a storage location",
+                "NAMED": "a place",
+            }.get(kind, "not recorded")
+        elif kind == "STORAGE":
+            label = storage_names.get(str(location_id), "a storage location")
+        elif kind == "VEHICLE":
+            label = vehicle_names.get(str(check.get("place_vehicle_id")), "a vehicle")
+        elif kind == "NAMED":
+            label = check.get("place_name") or "a place"
+        else:
+            label = "not recorded"
+        labels[check_id] = label
+    return labels
+
+
 def inventory_add_options(user):
     """Choices the caller may use to add an asset to Inventory at a permitted home."""
     organization_id = str(user.organization_id)

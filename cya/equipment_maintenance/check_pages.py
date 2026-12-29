@@ -13,7 +13,6 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
-from cya.checks.commands import CheckError
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
 from cya.equipment_maintenance.models import (
@@ -23,7 +22,6 @@ from cya.equipment_maintenance.models import (
     EquipmentChecklistVersionPublication,
 )
 from cya.equipment_maintenance.schedules import next_due_times, revisions
-from cya.inspections.commands import SessionError
 from cya.maintenance import asset_problems, assets
 from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
@@ -142,11 +140,25 @@ def asset_check(request, asset_id):
                     raise ValueError("request too large")
                 body = json.loads(request.body.decode("utf-8"))
             except (UnicodeDecodeError, ValueError, RecursionError):
-                return JsonResponse({"status": "REJECTED", "code": "MALFORMED_REQUEST"}, status=400)
+                return JsonResponse(
+                    {
+                        "status": "REJECTED",
+                        "code": "MALFORMED_REQUEST",
+                        "message": _refusal_message("MALFORMED_REQUEST"),
+                    },
+                    status=400,
+                )
             if not isinstance(body, dict) or any(
                 not isinstance(value, str) for value in body.values()
             ):
-                return JsonResponse({"status": "REJECTED", "code": "MALFORMED_REQUEST"}, status=400)
+                return JsonResponse(
+                    {
+                        "status": "REJECTED",
+                        "code": "MALFORMED_REQUEST",
+                        "message": _refusal_message("MALFORMED_REQUEST"),
+                    },
+                    status=400,
+                )
             from django.http import QueryDict
 
             posted = QueryDict("", mutable=True)
@@ -256,7 +268,12 @@ def asset_check(request, asset_id):
             if command is not None and not operation_id:
                 if is_json:
                     return JsonResponse(
-                        {"status": "REJECTED", "code": "MALFORMED_REQUEST"}, status=400
+                        {
+                            "status": "REJECTED",
+                            "code": "MALFORMED_REQUEST",
+                            "message": _refusal_message("MALFORMED_REQUEST"),
+                        },
+                        status=400,
                     )
                 error, status = "Reload the page and try again.", 400
             else:
@@ -329,20 +346,35 @@ def asset_check(request, asset_id):
             except CommandRefused as refused:
                 if is_json:
                     return JsonResponse(
-                        {"status": "REJECTED", "code": refused.reason_code}, status=409
+                        {
+                            "status": "REJECTED",
+                            "code": refused.reason_code,
+                            "message": _refusal_message(refused.reason_code),
+                        },
+                        status=409,
                     )
                 error, status = _refusal_message(refused.reason_code), 409
-            except CheckError as refused:
+            except vehicle_checks.CheckError as refused:
                 if is_json:
                     return JsonResponse(
-                        {"status": "REJECTED", "code": refused.code, "path": refused.path},
+                        {
+                            "status": "REJECTED",
+                            "code": refused.code,
+                            "path": refused.path,
+                            "message": _refusal_message(refused.code, refused.path),
+                        },
                         status=refused.status,
                     )
                 error, status = _refusal_message(refused.code, refused.path), refused.status
-            except SessionError as refused:
+            except vehicle_checks.SessionError as refused:
                 if is_json:
                     return JsonResponse(
-                        {"status": "REJECTED", "code": refused.code}, status=409
+                        {
+                            "status": "REJECTED",
+                            "code": refused.code,
+                            "message": _refusal_message(refused.code),
+                        },
+                        status=409,
                     )
                 error, status = _refusal_message(refused.code), 409
             except (OperationConflict, ValueError):
@@ -449,30 +481,16 @@ def asset_check(request, asset_id):
         history = vehicle_checks.asset_check_page_history(
             str(user.organization_id), asset_id, item_ids
         )
-        visible_place = record.place_kind != "NOT_VISIBLE"
-        vehicle_ids = {
-            check["place_vehicle_id"]
-            for rows in history.values()
-            for check in rows
-            if check["place_vehicle_id"]
-        }
-        vehicle_places = vehicle_checks.vehicle_contexts(str(user.organization_id), vehicle_ids)
-        place_options = assets.equipment_place_options(user) if visible_place else {}
-        storage_places = {
-            place["id"]: place["name"] for place in place_options.get("storage", ())
-        }
+        place_labels = assets.check_place_labels(
+            user,
+            asset_id,
+            [check for item_history in history.values() for check in item_history],
+        )
         for item_history in history.values():
             for check in item_history:
-                check["place_display"] = _history_place(
-                    check,
-                    visible=visible_place,
-                    vehicle_places=vehicle_places,
-                    storage_places=storage_places,
-                )
+                check["place_display"] = place_labels.get(check["id"], "not recorded")
                 if check["measurement"]:
-                    check["measurement"]["value"] = _short_decimal(
-                        check["measurement"]["value"]
-                    )
+                    check["measurement"]["value"] = _short_decimal(check["measurement"]["value"])
         for item_history in history.values():
             replaced = {
                 row["predecessor_check_id"] for row in item_history if row["predecessor_check_id"]
@@ -558,6 +576,14 @@ def asset_check(request, asset_id):
                 "reopen": admin_pages.new_operation_id(),
             },
             "error": error,
+            "open_problem_report": bool(
+                error
+                and posted
+                and posted.get("action") == "record"
+                and (posted.get("failure_outcome") or posted.get("outcome"))
+                in {"FAILED", "UNABLE_TO_INSPECT"}
+            ),
+            "error_item_id": posted.get("item_id", "") if posted else "",
             "saved": request.GET.get("saved") == "1",
             "result": request.GET.get("result", ""),
             "operation_id": admin_pages.new_operation_id(),
@@ -590,12 +616,17 @@ def _refusal_message(code, path=None):
             "observed_date": "Enter a valid date read from this item.",
         }.get(path, "Enter a valid count, measurement, or date for this item.")
     if code == "MALFORMED_REQUEST" and path == "deficiency.create.category_id":
-        return "Choose a problem category and complete the problem details before saving this result."
+        return (
+            "Choose a problem category and complete the problem details before saving this result."
+        )
+    if code == "MALFORMED_REQUEST" and path == "deficiency.existing_id":
+        return "Choose an existing problem that is still open, or report a new problem."
     return {
         "INVALID_OBSERVATION": "Enter a valid count, measurement, or date for this item.",
         "INVALID_OUTCOME": "Choose a result that matches the value recorded for this item.",
         "EXPLANATION_REQUIRED": "Add a reason before saving Unable to inspect.",
         "DEFICIENCY_REQUIRED": "Choose an existing problem or complete the new problem details.",
+        "MALFORMED_REQUEST": "The request could not be read. Review your entries and try again.",
         "DEFICIENCY_NOT_ALLOWED": "Problem details can only be saved with Failed or Unable to inspect.",
         "ASSET_RETIRED": "This asset is retired or written off, so no new check can be recorded.",
         "CHECKLIST_CHANGED": "The checklist changed. Review the current checklist before trying again.",
@@ -611,20 +642,3 @@ def _refusal_message(code, path=None):
 def _short_decimal(value):
     text = str(value)
     return text.rstrip("0").rstrip(".") if "." in text else text
-
-
-def _history_place(check, *, visible, vehicle_places, storage_places):
-    if not visible:
-        return {
-            "VEHICLE": "a vehicle",
-            "STORAGE": "a storage location",
-            "NAMED": "a place",
-        }.get(check["place_kind"], "not recorded")
-    if check["place_kind"] == "NAMED" and check["place_name"]:
-        return check["place_name"]
-    if check["place_kind"] == "VEHICLE":
-        place = vehicle_places.get(check["place_vehicle_id"])
-        return place.display_name if place else "a vehicle"
-    if check["place_kind"] == "STORAGE":
-        return storage_places.get(check["place_location_id"], "a storage location")
-    return "not recorded"

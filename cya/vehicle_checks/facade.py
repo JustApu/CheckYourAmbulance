@@ -7,6 +7,7 @@ from typing import NamedTuple
 
 from django.apps import apps
 
+from cya.checks.commands import CheckError  # noqa: F401
 from cya.checks.conflicts import CheckConflict  # noqa: F401
 from cya.deficiencies.transitions import (  # noqa: F401
     ACTIVE_STATUSES,
@@ -14,6 +15,7 @@ from cya.deficiencies.transitions import (  # noqa: F401
     CLOSED_UNVERIFIABLE,
     CLOSED_VERIFIED,
 )
+from cya.inspections.commands import SessionError  # noqa: F401
 from cya.routing.modules import VEHICLE_CHECKS, module_is_subscribed
 
 # Every service installs Ambulance checks. Only a scoped test install (cya.testing.scoped_settings,

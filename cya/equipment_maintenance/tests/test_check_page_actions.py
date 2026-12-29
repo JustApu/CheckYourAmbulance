@@ -106,7 +106,10 @@ class CheckPageActionTests(EquipmentCheckPageCase):
         response = check_pages.asset_check(request, self.asset_id)
         self.assertEqual(response.status_code, 400)
         self.assertContains(response, "Choose a problem category", status_code=400)
-        self.assertContains(response, 'name="summary" maxlength="200" value="Loose connector"')
+        self.assertContains(
+            response, 'name="summary" maxlength="200" value="Loose connector"', status_code=400
+        )
+        self.assertContains(response, "<details open>", status_code=400)
 
     def test_json_refusal_returns_the_specific_reason_code(self):
         session_id = self.committed("start")["session_id"]
@@ -117,6 +120,41 @@ class CheckPageActionTests(EquipmentCheckPageCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(json.loads(response.content)["code"], "MALFORMED_REQUEST")
         self.assertEqual(json.loads(response.content)["path"], "deficiency.create.category_id")
+        self.assertIn("Choose a problem category", json.loads(response.content)["message"])
+
+    def test_json_refusal_for_a_missing_existing_problem_is_specific(self):
+        session_id = self.committed("start")["session_id"]
+        response = self.send(
+            "record",
+            **self.record(
+                session_id,
+                outcome="FAILED",
+                existing_deficiency_id=str(uuid4()),
+            ),
+        )
+        self.assertEqual(response.status_code, 400)
+        answer = json.loads(response.content)
+        self.assertEqual(answer["path"], "deficiency.existing_id")
+        self.assertIn("existing problem", answer["message"])
+
+    def test_check_history_names_a_visible_storage_place_even_without_inventory(self):
+        from cya.inventory.models import StorageLocation
+        from cya.maintenance import assets
+
+        location = StorageLocation.objects.create(organization=self.org, name="North cabinet")
+        labels = assets.check_place_labels(
+            self.crew,
+            self.asset_id,
+            [
+                {
+                    "id": "check-1",
+                    "place_kind": "STORAGE",
+                    "place_location_id": str(location.pk),
+                    "place_vehicle_id": None,
+                }
+            ],
+        )
+        self.assertEqual(labels, {"check-1": "North cabinet"})
 
     def test_json_invalid_count_returns_the_real_observation_code_and_path(self):
         publication = self.publish_checklist(
@@ -131,7 +169,7 @@ class CheckPageActionTests(EquipmentCheckPageCase):
                 }
             ],
             previous=self.publication,
-            expected_revision=1,
+            expected_revision=0,
         )
         session_id = self.committed("start")["session_id"]
         count_item_id = str(
@@ -166,7 +204,7 @@ class CheckPageActionTests(EquipmentCheckPageCase):
                 }
             ],
             previous=self.publication,
-            expected_revision=1,
+            expected_revision=0,
         )
         session_id = self.committed("start")["session_id"]
         count_item_id = str(
@@ -181,7 +219,7 @@ class CheckPageActionTests(EquipmentCheckPageCase):
                 session_id,
                 equipment_version_id=publication.body["version_id"],
                 item_id=count_item_id,
-                quantity=1,
+                quantity="1",
             ),
         )
         self.assertEqual(response.status_code, 422)
@@ -233,7 +271,7 @@ class CheckPageActionTests(EquipmentCheckPageCase):
                 }
             ],
             previous=self.publication,
-            expected_revision=1,
+            expected_revision=0,
         )
         session_id = self.committed("start")["session_id"]
         page = self.get(
