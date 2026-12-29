@@ -143,7 +143,9 @@ def exempt_when_due(obligation, now):
     """Whether the asset was out of service or issued at its due time: nothing satisfies it then."""
     if obligation.due_at > now:
         return False
-    changes = asset_status.history(str(obligation.organization_id), str(obligation.asset_id))
+    changes = asset_status.history(
+        str(obligation.organization_id), str(obligation.asset_id), obligation.due_at
+    )
     return asset_status.paused_at(changes, obligation.due_at) is not None
 
 

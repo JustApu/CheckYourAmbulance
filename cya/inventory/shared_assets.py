@@ -28,6 +28,7 @@ from cya.routing.registries import registered_hooks
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 PLACE_CHOICE_LIMIT = 1000
+STATUS_ROWS = 10000  # as MAX_ROWS of the calculations for vehicles
 
 
 class AssetRecord(NamedTuple):
@@ -162,24 +163,68 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
     ]
 
 
-def status_history(organization_id, asset_id):
-    """Each change of the asset's status, from its first status on, whoever made it.
-
-    For Equipment maintenance, which has checked its own permission. The reason of a change made in
-    Inventory is left out: that of a permanent issue can say to whom (EQC-14).
-    """
+def _status_events(organization_id, asset_id):
+    """The asset's first event and its changes of status; the database lets no other event change it."""
     if not _available(organization_id):
-        return ()
-    found = []
-    for pk, recorded_at, status, reason, command_type in (
-        PropertyAssetEvent.objects.filter(organization_id=organization_id, asset_id=asset_id)
-        .order_by("sequence")
-        .values_list("pk", "recorded_at", "status", "reason", "command__command_type")
-    ):
-        if not found or found[-1].status != status:
-            here = command_type.startswith("EQUIPMENT_ASSET_")
-            found.append(StatusChange(str(pk), recorded_at, status, reason if here else ""))
-    return tuple(found)
+        return PropertyAssetEvent.objects.none()
+    return PropertyAssetEvent.objects.filter(
+        Q(sequence=1) | Q(event_type="STATUS_CHANGED"),
+        organization_id=organization_id,
+        asset_id=asset_id,
+    )
+
+
+def _status_changes(rows):
+    """The reason of a change made in Inventory is left out: that of an issue can say to whom (EQC-14)."""
+    return tuple(
+        StatusChange(
+            str(pk),
+            recorded_at,
+            status,
+            reason if command_type.startswith("EQUIPMENT_ASSET_") else "",
+        )
+        for pk, recorded_at, status, reason, command_type in rows.values_list(
+            "pk", "recorded_at", "status", "reason", "command__command_type"
+        )
+    )
+
+
+def status_history(organization_id, asset_id, since):
+    """The changes of the asset's status that matter from ``since`` on, whoever made them, in order.
+
+    It starts where the asset was last in service at or before ``since``: nothing earlier has a
+    part in what it owes from then on. More than STATUS_ROWS is refused, because an answer without
+    some of the changes could be wrong. For Equipment maintenance, which has checked its own permission.
+    """
+    events = _status_events(organization_id, asset_id)
+    first = (
+        events.filter(status="IN_SERVICE", recorded_at__lte=since)
+        .order_by("-sequence")
+        .values_list("sequence", flat=True)
+        .first()
+    )
+    changes = _status_changes(
+        events.filter(sequence__gte=first or 1).order_by("sequence")[: STATUS_ROWS + 1]
+    )
+    if len(changes) > STATUS_ROWS:
+        raise RuntimeError("an asset has too many changes of status to calculate what it owes")
+    return changes
+
+
+def status_page(organization_id, asset_id, offset, limit):
+    """At most ``limit`` changes of the asset's status, the newest first."""
+    events = _status_events(organization_id, asset_id).order_by("-sequence")
+    return _status_changes(events[offset : offset + limit])
+
+
+def status_until(organization_id, asset_id, statuses, before):
+    """The last moment up to ``before`` at which the asset had one of these statuses, or None."""
+    events = _status_events(organization_id, asset_id).order_by("sequence")
+    last = events.filter(status__in=statuses, recorded_at__lte=before).last()
+    if last is None:
+        return None
+    after = events.filter(sequence__gt=last.sequence).first()
+    return before if after is None else min(before, after.recorded_at)
 
 
 def recorded_place(organization_id, asset_id):

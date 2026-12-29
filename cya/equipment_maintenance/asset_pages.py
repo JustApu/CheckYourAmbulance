@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import render
@@ -250,30 +250,23 @@ def asset_new(request):
 
 
 def _instant(text):
-    """An aware time from a link of the page, or None."""
+    """A time with its zone from a link of the page, in UTC, or None."""
     try:
         found = parse_datetime(text)
-    except ValueError:
+        return found.astimezone(UTC) if found and timezone.is_aware(found) else None
+    except (ValueError, OverflowError):
         return None
-    return found if found is not None and timezone.is_aware(found) else None
 
 
-def _exempt(organization_id, asset_id, changes, now, query):
+def _exempt(organization_id, asset_id, now, query):
     """One period of exempt due times and the end of the one before it, or None if there is none.
 
     Every exempt due time is in one of the periods (EQC-12), and each is short (NFR-6). A period ends
     in or at the end of a time in which the asset was out of service, so the time between those,
     however long, is passed over. The first one shows the newest.
     """
-    pauses = asset_status.pauses(changes)
-
-    def last_end(before):
-        """The last moment up to ``before`` that a pause reaches."""
-        ends = [min(before, p.ended_at or before) for p in pauses if p.recorded_at <= before]
-        return max(ends, default=None)
-
     asked = _instant(query.get("exempt", ""))
-    end = last_end(min(asked, now) if asked else now)
+    end = asset_status.paused_until(organization_id, asset_id, min(asked, now) if asked else now)
     if end is None:
         return None
     start = end - timedelta(days=EXEMPT_DAYS)
@@ -286,7 +279,7 @@ def _exempt(organization_id, asset_id, changes, now, query):
         for due in reversed(asset_due_times(organization_id, asset_id, now, since=start, until=end))
         if due.exempt and due.due_at > start
     ]
-    earlier = last_end(start)
+    earlier = asset_status.paused_until(organization_id, asset_id, start)
     if not (found or earlier or asked):
         return None
     return {
@@ -307,7 +300,6 @@ def _service(user, record, managed_in_inventory, query):
     if not access.may("see_equipment_checks"):
         return None
     organization_id, now = str(user.organization_id), timezone.now()
-    changes = asset_status.history(organization_id, record.id)
     opened = EquipmentChecklistOpen.objects.filter(
         organization_id=organization_id, asset_id=record.id
     ).first()
@@ -315,12 +307,12 @@ def _service(user, record, managed_in_inventory, query):
     if opened is not None and record.active:
         rows = schedules.revisions(organization_id, opened.checklist_id)
         upcoming = schedules.next_due_times(rows, now, 1)
-    exempt = _exempt(organization_id, record.id, changes, now, query)
+    exempt = _exempt(organization_id, record.id, now, query)
     try:
-        offset = max(0, min(int(query.get("history", "0")), len(changes) - 1))
+        offset = max(0, min(int(query.get("history", "0")), 1_000_000))
     except ValueError:
         offset = 0
-    newest_first = changes[::-1]
+    changes = assets.status_page(organization_id, record.id, offset=offset, limit=HISTORY_SIZE + 1)
 
     def link(**values):
         """A link to this page with another part of one list; the rest of the query stays."""
@@ -339,10 +331,10 @@ def _service(user, record, managed_in_inventory, query):
     return {
         "history": [
             {**change._asdict(), "label": STATUS_LABELS[change.status]}
-            for change in newest_first[offset : offset + HISTORY_SIZE]
+            for change in changes[:HISTORY_SIZE]
         ],
         "first_number": offset + 1,
-        "older_link": offset + HISTORY_SIZE < len(changes) and link(history=offset + HISTORY_SIZE),
+        "older_link": len(changes) > HISTORY_SIZE and link(history=offset + HISTORY_SIZE),
         "newer_link": offset > 0 and link(history=max(0, offset - HISTORY_SIZE)),
         "paused": record.status in asset_status.PAUSED,
         "next": upcoming[0] if upcoming else None,

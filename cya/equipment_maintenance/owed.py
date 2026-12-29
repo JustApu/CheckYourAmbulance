@@ -101,9 +101,14 @@ def owed(organization_id, asset_id, *, now, start, end, opening, change=None):
         return []
     starts = [effective_at for effective_at, _version, _items in history.versions]
     schedules = {str(row.pk): row for row in history.schedules}
-    statuses = asset_status.history(organization_id, asset_id)
+    due_windows = list(windows(history.schedules, start, end))
+    if not due_windows:
+        return []
+    statuses = asset_status.history(
+        organization_id, asset_id, min(window.due.due_at for window in due_windows)
+    )
     found = []
-    for window in windows(history.schedules, start, end):
+    for window in due_windows:
         if window.until is not None and window.until <= now:
             continue
         if asset_status.closed_at(statuses, window.due.due_at) is not None:
@@ -166,9 +171,13 @@ def limits(organization_id, rows, *, checked=(), change=None, at=None):
     knows which due times still come after that (EQC-13).
     """
     rows = list(rows)
+    since = {}
+    for row in rows:
+        asset_id = str(row.asset_id)
+        since[asset_id] = min(since.get(asset_id, row.due_at), row.due_at, at or row.due_at)
     statuses = {
-        str(asset_id): asset_status.history(organization_id, asset_id)
-        for asset_id in {row.asset_id for row in rows}
+        asset_id: asset_status.history(organization_id, asset_id, first)
+        for asset_id, first in since.items()
     }
     checklist_of = {
         str(pk): str(checklist_id)

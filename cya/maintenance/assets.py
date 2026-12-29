@@ -33,9 +33,19 @@ def recorded_place(organization_id, asset_id):
     return _hook("recorded_place")(organization_id, asset_id)
 
 
-def status_history(organization_id, asset_id):
-    """[(id, recorded_at, status, reason)] each time the asset's status changed, from its first one on."""
-    return _hook("status_history")(organization_id, asset_id)
+def status_history(organization_id, asset_id, since):
+    """[(id, recorded_at, status, reason)] in order, from the last time in service before ``since``."""
+    return _hook("status_history")(organization_id, asset_id, since)
+
+
+def status_page(organization_id, asset_id, *, offset, limit):
+    """At most ``limit`` of them, the newest first."""
+    return _hook("status_page")(organization_id, asset_id, offset, limit)
+
+
+def status_until(organization_id, asset_id, statuses, before):
+    """The last moment up to ``before`` at which the asset had one of these statuses, or None."""
+    return _hook("status_until")(organization_id, asset_id, statuses, before)
 
 
 def asset_options(user, *, active_only=True, limit=100, offset=0):

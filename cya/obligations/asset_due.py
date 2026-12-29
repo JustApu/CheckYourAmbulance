@@ -281,9 +281,10 @@ def item_states(organization_id, asset_id, rows, at, breaks, change=None):
     for name, found in evidence.items():
         for row in found:
             of[name][row.obligation_id].append(row)
+    statuses = asset_status.history(organization_id, asset_id, min(at, *(r.due_at for r in rows)))
     pauses = [
         PauseEvidence(each.id, each.status, each.recorded_at, each.ended_at, each.began_at)
-        for each in asset_status.pauses(asset_status.history(organization_id, asset_id))
+        for each in asset_status.pauses(statuses)
     ]
     found = []
     for row in rows:
@@ -418,7 +419,7 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
         due_at = each.row.due_at
         if (since is None or due_at >= since) and (until is None or due_at <= until):
             states[due_at][str(each.row.asset_item_id)] = each.state
-    changes = asset_status.history(organization_id, asset_id) if states else ()
+    changes = asset_status.history(organization_id, asset_id, at) if states else ()
     paused = asset_status.paused_at(changes, at) is not None
     return [DueTime(due_at, items, paused) for due_at, items in states.items()]
 

@@ -79,5 +79,11 @@ def closed_at(changes, due_at, at=None):
     return start
 
 
-def history(organization_id, asset_id):
-    return assets.status_history(organization_id, asset_id)
+def history(organization_id, asset_id, since):
+    """The changes that decide about due times, and moments, from ``since`` on (NFR-6)."""
+    return assets.status_history(organization_id, asset_id, since)
+
+
+def paused_until(organization_id, asset_id, before):
+    """The last moment up to ``before`` at which the asset was paused, or None if it never was."""
+    return assets.status_until(organization_id, asset_id, PAUSED, before)
