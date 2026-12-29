@@ -186,7 +186,7 @@ def _limits(row, history, checked):
     removed = (
         effective_at
         for effective_at, _version, items in history.versions
-        if effective_at > row.early_at and str(row.asset_item_id) not in items
+        if effective_at >= row.early_at and str(row.asset_item_id) not in items
     )
     ended = [
         history.ended_at,

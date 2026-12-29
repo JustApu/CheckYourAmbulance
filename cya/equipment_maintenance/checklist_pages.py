@@ -340,12 +340,13 @@ def _run(request, command, **values):
     return result.body, None
 
 
-def _change(request, asset_id, command, values, words, result):
+def _change(request, asset_id, command, values, words, result, new_names=None):
     """(the response, None), or (None, (status, text)) for a refusal.
 
     The response is the step that shows the effect on what is owed, or when that was confirmed, the
-    page with the change made. ``words(change)`` words the step. A first version changes nothing
-    that is owed, so it has no such step.
+    page with the change made. ``words(change)`` words the step, and ``new_names`` has the names of
+    items that no version has yet. A first version changes nothing that is owed, so it has no such
+    step.
     """
     stale = False
     if "effect" in request.POST:
@@ -371,7 +372,7 @@ def _change(request, asset_id, command, values, words, result):
         access,
         words(effect.change),
         effect,
-        names=item_names(organization_id, checklist_id),
+        names=item_names(organization_id, checklist_id) | (new_names or {}),
         stale=stale,
     )
     return page, None
@@ -689,6 +690,11 @@ def publish_draft(request, asset_id):
         },
         _version_words(request, asset_id, draft),
         "published",
+        {
+            item["draft_item_id"]: item["name"]
+            for item in (draft.items if draft else ())
+            if not item.get("item_id")
+        },
     )
     if failure:
         return _page(

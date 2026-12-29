@@ -587,7 +587,8 @@ def publish_checklist_draft(
                 raise CommandRefused("SCHEDULED_VERSION_BLOCKS_EARLIER")
             if latest is None:
                 return effective, None
-            items = tuple(item.get("item_id") or new_id() for item in draft.items)
+            # A new item gets its own id only when it is written; the draft's is the same each time.
+            items = tuple(item.get("item_id") or item["draft_item_id"] for item in draft.items)
             asked = {
                 "draft_id": str(draft.id),
                 "draft_revision": draft.revision,

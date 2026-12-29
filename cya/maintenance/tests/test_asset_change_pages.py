@@ -184,6 +184,15 @@ class StepTests(StepCase):
         self.assertEqual(page.status_code, 302)
         self.assertEqual(self.open_now(0, 7, 50, pin=self.leads), {7: "MISSED"})
 
+    def test_a_new_item_from_the_moment_that_a_window_opens(self):
+        """It is owed then, and the confirmation of that is the same each time."""
+        self.draft("Filter", keep=[self.power["asset_item_id"]])
+        when = {"effective_at": f"{self.first_day + timedelta(days=1)}T06:00"}
+        text, fields = self.text(self.post("publish", 0, 1, **when))
+        self.assertIn(f"Due {self.stamp(1, 7)}: 1 item (Filter) is owed from then on.", text)
+        page = self.post("publish", 0, 1, 10, **when, effect=fields["effect"])
+        self.assertEqual(page.status_code, 302)
+
     def test_another_schedule_in_between_shows_the_next_version_again(self):
         """The page of the version showed the next due times of the schedule before."""
         self.draft("Filter")
