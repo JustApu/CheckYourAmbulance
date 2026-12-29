@@ -330,6 +330,11 @@ class EquipmentCheckPageTests(EquipmentCheckPageCase):
             response = check_pages.asset_check(request, self.asset_id)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
-            json.loads(response.content), {"status": "REJECTED", "code": "MALFORMED_REQUEST"}
+            json.loads(response.content),
+            {
+                "status": "REJECTED",
+                "code": "MALFORMED_REQUEST",
+                "message": "The request could not be read. Review your entries and try again.",
+            },
         )
         command.assert_not_called()

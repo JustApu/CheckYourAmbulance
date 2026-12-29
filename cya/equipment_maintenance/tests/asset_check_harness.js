@@ -225,10 +225,10 @@ async function refusalRegression() {
     window, document, FormData: BrowserFormData, URL,
     fetch() {
       return Promise.resolve({
-        ok: false, status: 400,
+        ok: false, status: 404,
         json: () => Promise.resolve({
-          status: "REJECTED", code: "MALFORMED_REQUEST", path: "deficiency.existing_id",
-          message: "Choose an existing problem that is still open, or report a new problem.",
+          status: "REJECTED", code: "NOT_FOUND", path: "deficiency.existing_id",
+          message: "That problem is no longer available. Choose another one or report a new problem.",
         }),
       });
     },
@@ -240,7 +240,7 @@ async function refusalRegression() {
   listeners.submit({preventDefault() {}, submitter: fields[2]});
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(details.open, true, "a problem-field refusal opens the problem details");
-  assert.ok(line.textContent.includes("Choose an existing problem"), "the server explanation reaches the form");
+  assert.ok(line.textContent.includes("That problem is no longer available"), "the server explanation reaches the form");
   assert.ok(line.textContent.includes("Your entries are still here"), "the form confirms values remain available");
 }
 

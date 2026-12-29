@@ -355,28 +355,41 @@ def asset_check(request, asset_id):
                     )
                 error, status = _refusal_message(refused.reason_code), 409
             except vehicle_checks.CheckError as refused:
+                path = refused.path
+                if (
+                    path is None
+                    and action == "record"
+                    and posted.get("existing_deficiency_id", "").strip()
+                ):
+                    path = "deficiency.existing_id"
                 if is_json:
                     return JsonResponse(
                         {
                             "status": "REJECTED",
                             "code": refused.code,
-                            "path": refused.path,
-                            "message": _refusal_message(refused.code, refused.path),
+                            "path": path,
+                            "message": _refusal_message(refused.code, path),
                         },
                         status=refused.status,
                     )
-                error, status = _refusal_message(refused.code, refused.path), refused.status
+                error, status = _refusal_message(refused.code, path), refused.status
             except vehicle_checks.SessionError as refused:
+                path = (
+                    "deficiency.existing_id"
+                    if action == "record" and posted.get("existing_deficiency_id", "").strip()
+                    else None
+                )
                 if is_json:
                     return JsonResponse(
                         {
                             "status": "REJECTED",
                             "code": refused.code,
-                            "message": _refusal_message(refused.code),
+                            "path": path,
+                            "message": _refusal_message(refused.code, path),
                         },
                         status=409,
                     )
-                error, status = _refusal_message(refused.code), 409
+                error, status = _refusal_message(refused.code, path), 409
             except (OperationConflict, ValueError):
                 if is_json:
                     return JsonResponse({"status": "REJECTED", "code": "NOT_ACCEPTED"}, status=409)
@@ -609,6 +622,8 @@ def asset_check(request, asset_id):
 
 
 def _refusal_message(code, path=None):
+    if code == "NOT_FOUND" and path == "deficiency.existing_id":
+        return "That problem is no longer available. Choose another one or report a new problem."
     if code == "INVALID_OBSERVATION":
         return {
             "quantity": "Enter a whole-number count for this item.",

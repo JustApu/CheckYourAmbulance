@@ -1271,6 +1271,33 @@ class PropertyPageTests(PropertyCase):
 class SharedAssetRecordTests(PropertyCase):
     """Issue #811: shared hooks expose identity/place without Inventory-only fields."""
 
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_check_history_names_a_visible_storage_place_when_inventory_is_off(self):
+        location = StorageLocation.objects.get(pk=self.station)
+        asset = record_asset(
+            organization=self.org,
+            user=self.admin,
+            asset_tag="EQA-CHECK-PLACE",
+            name="Synthetic monitor",
+            category="Monitoring",
+            item=None,
+            home_location=None,
+            location=location,
+            place_kind="STORAGE",
+        )
+        check = {
+            "id": "check-1",
+            "place_kind": "STORAGE",
+            "place_location_id": str(location.pk),
+            "place_vehicle_id": None,
+        }
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
+            labels = equipment_assets.check_place_labels(self.admin, str(asset.pk), [check])
+        self.assertEqual(labels, {"check-1": location.name})
+
     def allow_equipment_management_for_supervisor(self):
         bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
         grants = current_grants(str(self.org.pk), EQUIPMENT_MAINTENANCE)

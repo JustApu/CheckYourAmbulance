@@ -132,29 +132,11 @@ class CheckPageActionTests(EquipmentCheckPageCase):
                 existing_deficiency_id=str(uuid4()),
             ),
         )
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 404)
         answer = json.loads(response.content)
+        self.assertEqual(answer["code"], "NOT_FOUND")
         self.assertEqual(answer["path"], "deficiency.existing_id")
-        self.assertIn("existing problem", answer["message"])
-
-    def test_check_history_names_a_visible_storage_place_even_without_inventory(self):
-        from cya.inventory.models import StorageLocation
-        from cya.maintenance import assets
-
-        location = StorageLocation.objects.create(organization=self.org, name="North cabinet")
-        labels = assets.check_place_labels(
-            self.crew,
-            self.asset_id,
-            [
-                {
-                    "id": "check-1",
-                    "place_kind": "STORAGE",
-                    "place_location_id": str(location.pk),
-                    "place_vehicle_id": None,
-                }
-            ],
-        )
-        self.assertEqual(labels, {"check-1": "North cabinet"})
+        self.assertIn("That problem is no longer available", answer["message"])
 
     def test_json_invalid_count_returns_the_real_observation_code_and_path(self):
         publication = self.publish_checklist(

@@ -277,15 +277,15 @@
         problemDetails.open = true;
       }
       var refusalWords = {
-        FORBIDDEN: "You are no longer permitted to save this change. Your entries are still here.",
-        EXPLANATION_REQUIRED: "Add a reason before saving Unable to inspect. Your entries are still here.",
-        DEFICIENCY_REQUIRED: "Choose an existing problem or complete the new problem details. Your entries are still here.",
-        INVALID_OBSERVATION: "Enter a valid count, measurement, or date for this item. Your entries are still here.",
-        INVALID_OUTCOME: "Choose a result that matches the value recorded for this item. Your entries are still here.",
-        MALFORMED_REQUEST: "The request could not be read. Review your entries and try again. Your entries are still here.",
-        DEFICIENCY_NOT_ALLOWED: "Problem details can only be saved with Failed or Unable to inspect. Your entries are still here.",
-        ASSET_RETIRED: "This asset is retired or written off, so no new check can be recorded. Your entries are still here.",
-        CHECKLIST_CHANGED: "The checklist changed. Review the current checklist before trying again. Your entries are still here."
+        FORBIDDEN: "You are no longer permitted to save this change.",
+        EXPLANATION_REQUIRED: "Add a reason before saving Unable to inspect.",
+        DEFICIENCY_REQUIRED: "Choose an existing problem or complete the new problem details.",
+        INVALID_OBSERVATION: "Enter a valid count, measurement, or date for this item.",
+        INVALID_OUTCOME: "Choose a result that matches the value recorded for this item.",
+        MALFORMED_REQUEST: "The request could not be read. Review your entries and try again.",
+        DEFICIENCY_NOT_ALLOWED: "Problem details can only be saved with Failed or Unable to inspect.",
+        ASSET_RETIRED: "This asset is retired or written off, so no new check can be recorded.",
+        CHECKLIST_CHANGED: "The checklist changed. Review the current checklist before trying again."
       };
       line.textContent = (refusal.message || refusalWords[refusal.code] ||
         "The change was not accepted. Review the values and try again.") + " Your entries are still here.";
