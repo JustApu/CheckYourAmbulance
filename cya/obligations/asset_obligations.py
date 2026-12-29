@@ -46,7 +46,7 @@ from cya.obligations.generation import (
     lookback_hours,
 )
 from cya.obligations.models import Obligation, ObligationSelection
-from cya.obligations.module_breaks import break_of, module_breaks
+from cya.obligations.module_breaks import break_at, look_back, module_breaks, opening
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, module_is_subscribed
 from cya.routing.registries import registered_hooks
 from tools.command_identity import worker_operation_id
@@ -117,12 +117,17 @@ def _tails(organization_id, asset_id, start, breaks):
 
 def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, breaks=()):
     """What to write so that the stored selections say what the asset owes; reads only."""
-    start, end = now - timedelta(hours=lookback), now + timedelta(hours=horizon)
-    since = breaks[-1][1] if breaks else None
+    start = look_back(now - timedelta(hours=lookback), breaks)
+    end = now + timedelta(hours=horizon)
     wanted = {
         (row.item_id, row.due_at): row
         for row in registered_hooks("ASSET_PROBLEMS")["owed"](
-            organization_id, asset_id, now=now, start=start, end=end, since=since
+            organization_id,
+            asset_id,
+            now=now,
+            start=start,
+            end=end,
+            opening=lambda opens_at, due_at: opening(opens_at, due_at, breaks),
         )
     }
     tails = _tails(organization_id, asset_id, start, breaks)
@@ -147,7 +152,9 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, break
         if old is None:
             actions.append(Action("REPLACE", *key, row, str(tail.pk), tail.sequence))
         # One that opened in the break is owed from the return on, under what is in force then.
-        elif (old.early_at > now or (break_of(old, breaks) and old.pk not in checked)) and (
+        elif (
+            old.early_at > now or (break_at(old.early_at, breaks) and old.pk not in checked)
+        ) and (
             str(old.asset_item_version_id),
             str(old.check_schedule_id),
         ) != (row.version_id, row.schedule_id):
@@ -159,7 +166,7 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, break
         old = tail.selected_obligation
         if key in wanted or old is None:
             continue
-        in_break = break_of(old, breaks)
+        in_break = break_at(old.early_at, breaks)
         if now < old.early_at <= end:
             ended.append((key, tail, "NO_LONGER_OWED"))
         elif in_break and old.due_at < in_break[1]:

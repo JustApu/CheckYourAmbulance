@@ -23,7 +23,7 @@ from cya.conditions.models import ObligationDetermination
 from cya.deficiencies.models import CheckSuspension
 from cya.inspections.models import InspectionSession
 from cya.obligations.models import Obligation, ObligationSelection
-from cya.obligations.module_breaks import module_breaks, opens_at
+from cya.obligations.module_breaks import module_breaks, opening
 from cya.obligations.state import (
     CheckEvidence,
     DeterminationEvidence,
@@ -209,8 +209,8 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
     if since is None:
         not_open = Q()
         for ended, resumed in breaks:
-            opened = Q(early_at__gte=ended, early_at__lt=resumed)
-            not_open |= opened if at < resumed else opened & Q(due_at__lt=resumed)
+            inside = Q(early_at__gte=ended, early_at__lt=resumed)
+            not_open |= inside if at < resumed else inside & Q(due_at__lt=resumed)
         since = (
             Obligation.all_subjects.filter(
                 Exists(
@@ -228,8 +228,8 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
             .first()
         )
     rows = _tails(organization_id, asset_id, at, since, until)
-    opening = {row.pk: opens_at(row, breaks) for row in rows}
-    rows = [row for row in rows if opening[row.pk] is not None]
+    opened = {row.pk: opening(row.early_at, row.due_at, breaks) for row in rows}
+    rows = [row for row in rows if opened[row.pk] is not None]
     obligations = {row.pk: row for row in rows}
     determinations = [
         DeterminationEvidence(
@@ -279,7 +279,7 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
                 None,
                 None,
                 row.recorded_at,
-                opening[row.pk],
+                opened[row.pk],
                 row.due_at,
                 row.grace_at,
                 asset_id=asset_id,

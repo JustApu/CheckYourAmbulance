@@ -39,25 +39,25 @@ def scheduled_assets(organization_id):
     return {str(pk) for pk in rows.values_list("asset_id", flat=True).distinct()}
 
 
-def owed(organization_id, asset_id, *, now, start, end, since=None):
+def owed(organization_id, asset_id, *, now, start, end, opening):
     """Every item's checks that are due at ``start`` or later and open at ``end`` or earlier.
 
-    ``since`` is when the agency had the module again after a break: nothing due before it is
-    owed, and a window that opened in the break opens then. The version in force when a window
-    opens decides its items (EQC-5). Empty for a retired asset or an ended checklist.
+    ``opening(opens_at, due_at)`` says when a window opened for the agency, or None when it did not
+    because the agency was without the module (EQC-17). The version in force then decides the items
+    (EQC-5). Empty for a retired asset or an ended checklist.
     """
     held = checklist(organization_id, asset_id, now)
     if held is None:
         return []
     versions = _versions(organization_id, held[0])
     starts = [effective_at for effective_at, _version, _items in versions]
-    if since is not None:
-        start = max(start, since)
     found = []
     for window in windows(revisions(organization_id, held[0]), start, end):
         if not window.owed:
             continue
-        opens_at = window.opens_at if since is None else max(window.opens_at, since)
+        opens_at = opening(window.opens_at, window.due.due_at)
+        if opens_at is None:
+            continue
         position = bisect_right(starts, opens_at)
         if not position:
             continue

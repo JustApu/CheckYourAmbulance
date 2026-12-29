@@ -292,6 +292,26 @@ class ModuleBreakTests(AssetOwedCase):
             state = opened.states[self.power["asset_item_id"]]
             self.assertEqual(state.obligation.early_at, self.when(0, 5))
 
+    def never_run(self):
+        """The first run is still to come: setting the schedule created nothing."""
+        return patch.object(checklist_commands, "asset_schedule_changed")
+
+    def test_a_missed_run_between_two_breaks_loses_nothing(self):
+        with self.never_run():
+            self.set_schedule(0)
+        with self.broken((0, 1), (0, 5), (0, 8), (0, 12)):
+            self.reconcile(0, 12)
+        self.assertEqual(self.effective(), [(0, 7, 0), (1, 7, 0), (2, 7, 0)])
+        self.assertEqual(self.row(0, 7).early_at, self.when(0, 6))
+
+    def test_a_break_longer_than_the_lookback_hides_nothing_that_is_still_owed(self):
+        with self.never_run():
+            self.set_schedule(0, repeat="days", every=10)
+        # The run looks 7 days back.
+        with self.broken((0, 8), (9, 8)):
+            self.reconcile(9, 9)
+        self.assertEqual(self.effective(), [(0, 7, 0), (10, 7, 0)])
+
     def test_a_check_never_counts_for_a_due_time_in_the_break(self):
         """The run before the check failed, so the due time is still stored as owed."""
         self.set_schedule(0)

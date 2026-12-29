@@ -262,7 +262,9 @@ from `cya/equipment_maintenance/owed.py`.
   is retired if it had been created before. One created before the break that is still owed keeps the
   opening of its schedule, unless another version or schedule is in force at the return; then it is
   replaced. `due_times` takes the return as its opening, also for a past moment inside a break.
-  Every break counts, not only the last one, so a run missed between two breaks loses nothing. A check
+  Every break counts, not only the last one, so a run missed between two breaks loses nothing: what
+  opened while the agency had the module is created afterwards, also when it was due before the last
+  return. The lookback does not count the time without the module. A check
   never counts for a due time inside a break, also while no run has retired it.
 - `generate_obligations` does this only for an agency that has Equipment maintenance and only while
   equipment checks are open (issue #845). `--vehicle` leaves assets out. For an asset, the printed

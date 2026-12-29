@@ -12,17 +12,26 @@ def module_breaks():
     return current_breaks(EQUIPMENT_MAINTENANCE)
 
 
-def break_of(obligation, breaks):
-    """The break in which the obligation's window opened, or None."""
-    return next((each for each in breaks if each[0] <= obligation.early_at < each[1]), None)
+def break_at(instant, breaks):
+    """The break that the instant is in, or None."""
+    return next((each for each in breaks if each[0] <= instant < each[1]), None)
 
 
-def opens_at(obligation, breaks):
-    """When the window opened for the agency: with the return, if that was in a break.
+def opening(opens_at, due_at, breaks):
+    """When a window opened for the agency: with the return, if it opened in a break.
 
     None when it was also due before the return. Then it was never owed.
     """
-    found = break_of(obligation, breaks)
+    found = break_at(opens_at, breaks)
     if found is None:
-        return obligation.early_at
-    return found[1] if obligation.due_at >= found[1] else None
+        return opens_at
+    return found[1] if due_at >= found[1] else None
+
+
+def look_back(start, breaks):
+    """``start``, earlier by the time that the module was off since then: no job ran in it."""
+    for ended, resumed in reversed(breaks):
+        if start >= resumed:
+            break
+        start -= resumed - ended
+    return start
