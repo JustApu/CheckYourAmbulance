@@ -15,6 +15,7 @@ from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConf
 from cya.maintenance import assets
 from cya.maintenance.access import user_groups
 from cya.maintenance.check_gate import equipment_checks_open
+from cya.maintenance.check_policy import check_access
 from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 from cya.shell import navigation
@@ -150,6 +151,9 @@ def _page(request, template, context, *, status=200):
             "operation_ids": operation_ids,
             "can_manage_equipment": "manage_equipment" in groups,
             "show_checklist_setup": equipment_checks_open() and "manage_checks" in groups,
+            # The rule of the page itself (schedule_pages).
+            "show_check_schedule": template == "asset_detail"
+            and check_access(request.cya_user).may("see_equipment_checks"),
             "cya_module_nav": module_nav(
                 EQUIPMENT_MAINTENANCE, groups, "assets", top=template == "asset_list"
             ),

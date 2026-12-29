@@ -266,6 +266,19 @@ checklist, open pointer and draft to `property_asset`. Published versions can be
 scheduled only after publication and a new revision cannot be scheduled at or before the latest
 revision's effective instant.
 
+#### Equipment check schedules (issue #834, SPEC §11.12 EQC-8)
+
+`equipment_check_schedule` is a versioned table: one line of revisions for each checklist, numbered
+from 1, each with the one before it (`prior_id`) and an `effective_at` later than that one's. The
+event is `SET` or `ENDED`. A set schedule has a repetition (`daily`, `days_of_week`, `days` or
+`months`), its first date, local due time, window and grace in seconds, and the agency's zone; only
+`days_of_week` has `weekdays` (a bit for each day, Monday the lowest) and only `days` and `months`
+have `every`. An end has a reason and none of these. CHECKs hold these rules. The insert trigger
+holds the order, refuses a revision of an ended checklist, and ties each row to the receipt of its
+own command (`EQUIPMENT_CHECK_SCHEDULE_SET`, `EQUIPMENT_CHECK_SCHEDULE_END`). No row is updated or
+deleted. Composite keys with `organization_id` tie a row to its checklist and asset, and to the
+revision before it.
+
 ### Obligations, sessions and readings
 
 [issue #59](https://github.com/JustApu/CheckYourAmbulance-archive/issues/59) implemented `requirement_version`, `obligation`, `obligation_selection` and `odometer_obligation`; [where the physical schema completes or differs from the rows below](obligation-generation.md#where-the-schema-completes-or-differs-from-the-contract-text) is recorded there. The `requirement_binding` table row was added by [issue #168](https://github.com/JustApu/CheckYourAmbulance/issues/168).

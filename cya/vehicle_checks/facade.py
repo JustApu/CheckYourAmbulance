@@ -34,13 +34,6 @@ def equipment_check_subject(asset_id):
     return CheckSubject.asset(asset_id)
 
 
-def resolve_equipment_local_time(day, wall_time, zone):
-    """Resolve a checklist publication time using the shared DST-safe rule (TIME-3)."""
-    from cya.schedules.engine import resolve_local
-
-    return resolve_local(day, wall_time, zone)
-
-
 # Re-exported for the shared stored-file code (issue #737), which reaches Ambulance checks only here.
 if INSTALLED:
     from cya.deficiencies.models import (

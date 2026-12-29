@@ -75,6 +75,7 @@ MODULE_FULL_USES = {
         # A key test reads the links of the full install to the shared asset record.
         "cya/module_links/migrations/0009_equipment_checklists.py",
         "cya/testing/agency_case.py",
+        "cya/testing/equipment_checks.py",
         "cya/testing/installed.py",
     ),
     "inventory": (

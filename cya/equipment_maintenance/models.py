@@ -1,15 +1,34 @@
-"""Asset-owned checklists, their drafts and immutable versions (SPEC §11.12 EQC-2 to EQC-5)."""
+"""Asset-owned checklists, their drafts, versions and schedules (SPEC §11.12 EQC-2 to EQC-8)."""
+
+from datetime import date
 
 from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
 from cya.core.fields import non_blank
+from cya.maintenance.check_schedule import MAX_SECONDS
+from cya.maintenance.models import MAX_TIME_AMOUNT
 
 ITEM_KINDS = ("condition", "count", "measurement", "expiration_date")
 MAX_CHECKLIST_ITEMS = 100
 MAX_ITEM_NAME = 200
 MAX_ITEM_INSTRUCTIONS = 2_000
 MAX_UNIT_LENGTH = 40
+# The same limits as a maintenance rule's interval and dates.
+MAX_EVERY = {unit: MAX_TIME_AMOUNT[unit] for unit in ("days", "months")}
+FIRST_DATES = (date(1900, 1, 1), date(2199, 12, 31))
+ALL_WEEKDAYS = 127
+# What a revision says; all of it is empty when the schedule has ended.
+SCHEDULE_FIELDS = (
+    "repeat",
+    "weekdays",
+    "every",
+    "first_date",
+    "due_time",
+    "window_seconds",
+    "grace_seconds",
+    "zone",
+)
 
 
 class EquipmentChecklist(models.Model):
@@ -296,6 +315,103 @@ class EquipmentChecklistVersionItem(models.Model):
                     )
                 ),
                 name="eq_chk_vi_kind_fields",
+            ),
+        ]
+
+    def __str__(self):
+        return str(self.pk)
+
+
+def _schedule_fields():
+    """An ended schedule keeps nothing; a set one has exactly its own repetition's fields."""
+    q = models.Q
+    empty = {f"{name}__isnull": True for name in SCHEDULE_FIELDS}
+    common = {
+        f"{name}__isnull": False
+        for name in ("first_date", "due_time", "window_seconds", "grace_seconds", "zone")
+    }
+    no_days, no_number = {"weekdays__isnull": True}, {"every__isnull": True}
+
+    def number(most):
+        return {"every__isnull": False, "every__gte": 1, "every__lte": most, **no_days}
+
+    repeats = (
+        q(repeat="daily", **no_days, **no_number)
+        | q(
+            repeat="days_of_week",
+            weekdays__isnull=False,
+            weekdays__gte=1,
+            weekdays__lte=ALL_WEEKDAYS,
+            **no_number,
+        )
+        | q(repeat="days", **number(MAX_EVERY["days"]))
+        | q(repeat="months", **number(MAX_EVERY["months"]))
+    )
+    limits = q(
+        first_date__gte=FIRST_DATES[0],
+        first_date__lte=FIRST_DATES[1],
+        window_seconds__lte=MAX_SECONDS,
+        grace_seconds__lte=MAX_SECONDS,
+    )
+    is_set = q(event="SET", repeat__isnull=False, reason__isnull=True, **common)
+    return (is_set & repeats & limits) | q(event="ENDED", reason__isnull=False, **empty)
+
+
+class EquipmentCheckSchedule(models.Model):
+    """One revision of the schedule of an asset's checklist (EQC-8): set, or ended.
+
+    A checklist has one line of revisions, each in force from ``effective_at`` until the next one.
+    ``zone`` is the agency's when the revision was written: its due times keep that local time.
+    ``weekdays`` has a bit for each day, Monday the lowest.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey("cya_accounts.Organization", on_delete=models.PROTECT)
+    checklist_id = IdentityIDField()
+    asset_id = IdentityIDField()
+    revision = models.PositiveIntegerField()
+    prior_id = IdentityIDField(null=True)
+    event = models.CharField(max_length=10)
+    repeat = models.CharField(max_length=20, null=True)  # noqa: DJ001 (none when ended)
+    weekdays = models.PositiveSmallIntegerField(null=True)
+    every = models.PositiveIntegerField(null=True)
+    first_date = models.DateField(null=True)
+    due_time = models.TimeField(null=True)
+    window_seconds = models.PositiveIntegerField(null=True)
+    grace_seconds = models.PositiveIntegerField(null=True)
+    zone = models.CharField(max_length=100, null=True)  # noqa: DJ001 (none when ended)
+    effective_at = models.DateTimeField()
+    reason = models.CharField(max_length=2_000, null=True)  # noqa: DJ001 (none when set)
+    recorded_at = models.DateTimeField()
+    command = models.ForeignKey("cya_core.CommandReceipt", on_delete=models.PROTECT)
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        db_table = "equipment_check_schedule"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("organization", "checklist_id", "revision"), name="eq_sch_revision"
+            ),
+            # A later record pins a revision of its own asset and checklist (issue #838).
+            models.UniqueConstraint(
+                fields=("organization", "id", "asset_id"), name="eq_sch_asset_pin"
+            ),
+            models.UniqueConstraint(
+                fields=("organization", "id", "checklist_id"), name="eq_sch_checklist_pin"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revision=1, prior_id__isnull=True, event="SET")
+                | models.Q(revision__gt=1, prior_id__isnull=False),
+                name="eq_sch_order",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(effective_at__gte=models.F("recorded_at")),
+                name="eq_sch_effective",
+            ),
+            models.CheckConstraint(condition=_schedule_fields(), name="eq_sch_fields"),
+            models.CheckConstraint(
+                condition=models.Q(reason__isnull=True) | non_blank("reason"),
+                name="eq_sch_reason",
             ),
         ]
 
