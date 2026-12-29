@@ -6,6 +6,7 @@ from cya.testing.installed import require_module_for_tests
 require_module_for_tests("equipment_maintenance")
 
 import json
+from unittest import mock
 from uuid import uuid4
 
 from django.test import RequestFactory
@@ -137,6 +138,26 @@ class CheckPageActionTests(EquipmentCheckPageCase):
         self.assertEqual(answer["code"], "NOT_FOUND")
         self.assertEqual(answer["path"], "deficiency.existing_id")
         self.assertIn("That problem is no longer available", answer["message"])
+
+    def test_json_session_refusal_does_not_point_to_the_selected_problem(self):
+        session_id = self.committed("start")["session_id"]
+        with mock.patch.object(
+            vehicle_checks,
+            "record_asset_check_for_page",
+            side_effect=vehicle_checks.SessionError("session is no longer open"),
+        ):
+            response = self.send(
+                "record",
+                **self.record(
+                    session_id,
+                    outcome="FAILED",
+                    existing_deficiency_id=str(uuid4()),
+                ),
+            )
+        self.assertEqual(response.status_code, 409)
+        answer = json.loads(response.content)
+        self.assertEqual(answer["code"], "SESSION_UNAVAILABLE")
+        self.assertIsNone(answer["path"])
 
     def test_json_invalid_count_returns_the_real_observation_code_and_path(self):
         publication = self.publish_checklist(

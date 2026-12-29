@@ -357,6 +357,8 @@ def asset_check(request, asset_id):
             except vehicle_checks.CheckError as refused:
                 path = refused.path
                 if (
+                    refused.code == "NOT_FOUND"
+                    and
                     path is None
                     and action == "record"
                     and posted.get("existing_deficiency_id", "").strip()
@@ -374,22 +376,17 @@ def asset_check(request, asset_id):
                     )
                 error, status = _refusal_message(refused.code, path), refused.status
             except vehicle_checks.SessionError as refused:
-                path = (
-                    "deficiency.existing_id"
-                    if action == "record" and posted.get("existing_deficiency_id", "").strip()
-                    else None
-                )
                 if is_json:
                     return JsonResponse(
                         {
                             "status": "REJECTED",
                             "code": refused.code,
-                            "path": path,
-                            "message": _refusal_message(refused.code, path),
+                            "path": None,
+                            "message": _refusal_message(refused.code),
                         },
                         status=409,
                     )
-                error, status = _refusal_message(refused.code, path), 409
+                error, status = _refusal_message(refused.code), 409
             except (OperationConflict, ValueError):
                 if is_json:
                     return JsonResponse({"status": "REJECTED", "code": "NOT_ACCEPTED"}, status=409)
