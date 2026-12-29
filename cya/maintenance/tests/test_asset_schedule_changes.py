@@ -434,6 +434,23 @@ class EffectTests(ChangeCase):
         effect = self.shown(0, 7, 10, due=time(12))
         self.refuses_as_stale(lambda: self.do_shown(effect.digest, 0, 7, 10, due=time(8)))
 
+    def test_what_was_confirmed_is_what_was_shown_also_when_nothing_is_open(self):
+        """Two changes with the same effect, none, have different digests (CFG-6)."""
+        shown = self.shown(0, 5, due=time(12))
+        self.assertFalse(shown.changes)
+        for other in (
+            {"due": time(13)},
+            {"due": time(12), "grace_seconds": 60},
+            {"due": time(12), "from_": (0, 5, 30)},
+            {},
+        ):
+            with self.subTest(**other):
+                self.assertFalse(self.shown(0, 5, **other).changes)
+                self.refuses_as_stale(
+                    lambda other=other: self.do_shown(shown.digest, 0, 5, **other)
+                )
+        self.do_shown(shown.digest, 0, 5, due=time(12))
+
     def test_without_an_effect_it_goes_through_only_when_nothing_open_changes(self):
         self.refuses_as_stale(lambda: self.do_shown(None, 0, 7, 10, due=time(12)))
         self.do_shown(None, 0, 5, due=time(12))

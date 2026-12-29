@@ -146,7 +146,7 @@ class StepTests(StepCase):
         self.assertEqual(page.status_code, 409)
         text, again = self.text(page)
         self.assertIn("Nothing was changed.", text)
-        self.assertIn("What this change does is different now", text)
+        self.assertIn("This is not what the page showed", text)
         self.assertNotEqual(again["effect"], fields["effect"])
         self.assertEqual(EquipmentCheckSchedule.objects.count(), 1)
         self.assertEqual(self.post("set", 0, 7, 45, effect=again["effect"]).status_code, 302)
@@ -194,6 +194,21 @@ class StepTests(StepCase):
             )
         page = self.post("end", 0, 7, 30)
         self.assertContains(page, "<summary>Show the 8 items</summary>")
+
+    def test_a_value_that_changed_after_the_step_is_shown_again(self):
+        for kind, values in (
+            ("set", {"due_time": "13:00"}),
+            ("end", {"reason": "Another one"}),
+            ("end checklist", {"reason": "Another one"}),
+        ):
+            with self.subTest(kind):
+                _text, fields = self.text(self.post(kind, 0, 3))
+                page = self.post(kind, 0, 3, **values, effect=fields["effect"])
+                self.assertEqual(page.status_code, 409)
+                text, _fields = self.text(page)
+                self.assertIn(values.get("reason") or values["due_time"], text)
+        self.assertEqual(EquipmentCheckSchedule.objects.count(), 1)
+        self.assertEqual(EquipmentChecklistEnd.objects.count(), 0)
 
     def test_a_refusal_comes_before_the_step(self):
         for kind, values, status in (

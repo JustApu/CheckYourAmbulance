@@ -1,6 +1,6 @@
 """A change of a schedule or checklist that nobody has made yet, and its effect (CFG-6, EQC-9)."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from cya.core.audit_commands import CommandRefused
@@ -19,17 +19,18 @@ class History:
 
 @dataclass(frozen=True)
 class Change:
-    """The next schedule, the items of the next version, or without both the checklist's end."""
+    """The next schedule, the items of the next version, or without both the checklist's end.
+
+    ``asked`` is what the person asked for, in JSON's types: the digest of the effect covers it, so
+    a confirmation makes the very change that was shown (CFG-6).
+    """
 
     asset_id: str
     checklist_id: str
     effective_at: datetime
     schedule: EquipmentCheckSchedule | None = None  # not saved
     items: tuple[str, ...] | None = None  # a new item has an id that nothing else has
-
-    @classmethod
-    def of_schedule(cls, row):
-        return cls(str(row.asset_id), str(row.checklist_id), row.effective_at, schedule=row)
+    asked: dict = field(default_factory=dict)
 
     def of(self, history):
         """The history as it would be after this change."""

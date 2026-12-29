@@ -124,6 +124,16 @@ class _Revision:
             **self.columns,
         )
 
+    def change(self, row):
+        """The Change that this row makes, whenever it is that the command runs."""
+        asked = {
+            "event": self.event,
+            "revision": self.number,
+            "effective_at": self.effective and self.effective.isoformat(),
+            **_snapshot(self.columns),
+        }
+        return Change(self.asset_id, self.checklist_id, row.effective_at, schedule=row, asked=asked)
+
 
 def _next_revision(
     organization_id, asset_id, checklist_id, expected_revision, effective_at, row, *, lock
@@ -166,7 +176,8 @@ def _change(
     if preview:
         found = _next_revision(organization_id, *values, lock=False)
         now = timezone.now()
-        return effect_of(organization_id, Change.of_schedule(found.at(now, context["user"])), now)
+        change = found.change(found.at(now, context["user"]))
+        return effect_of(organization_id, change, now)
 
     def build(_actor):
         found = _next_revision(organization_id, *values, lock=True)
@@ -176,9 +187,7 @@ def _change(
 
         def apply(receipt, actor):
             new = found.at(receipt.recorded_at, actor.user)
-            refuse_other_effect(
-                organization_id, Change.of_schedule(new), receipt.recorded_at, effect
-            )
+            refuse_other_effect(organization_id, found.change(new), receipt.recorded_at, effect)
             new.command = receipt
             new.save(force_insert=True)
 

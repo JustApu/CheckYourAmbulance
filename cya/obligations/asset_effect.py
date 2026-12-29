@@ -59,8 +59,10 @@ class Effect:
 
     @property
     def digest(self):
+        """Of the change that was asked for and what it does. The next due times follow from both."""
         return digest(
             [
+                [self.change.asset_id, self.change.checklist_id, self.change.asked],
                 [
                     [each.due_at.isoformat(), each.kind, each.until and each.until.isoformat()]
                     + sorted(each.items)

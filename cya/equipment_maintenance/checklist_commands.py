@@ -588,7 +588,12 @@ def publish_checklist_draft(
             if latest is None:
                 return effective, None
             items = tuple(item.get("item_id") or new_id() for item in draft.items)
-            return effective, Change(asset_id, checklist_id, effective, items=items)
+            asked = {
+                "draft_id": str(draft.id),
+                "draft_revision": draft.revision,
+                "effective_at": effective_at and effective_at.isoformat(),
+            }
+            return effective, Change(asset_id, checklist_id, effective, items=items, asked=asked)
 
         return draft, checklist_id, latest, at
 
@@ -750,14 +755,15 @@ def end_checklist(*, asset_id, checklist_id, reason, effect=None, preview=False,
     if preview:
         found(lock=False)
         now = timezone.now()
-        return effect_of(org, Change(asset_id, checklist_id, now), now)
+        return effect_of(org, Change(asset_id, checklist_id, now, asked={"reason": reason}), now)
 
     def build(actor):
         opened = found(lock=True)
 
         def apply(receipt, current_actor):
-            change = Change(asset_id, checklist_id, receipt.recorded_at)
-            refuse_other_effect(org, change, receipt.recorded_at, effect)
+            at = receipt.recorded_at
+            change = Change(asset_id, checklist_id, at, asked={"reason": reason})
+            refuse_other_effect(org, change, at, effect)
             EquipmentChecklistEnd.objects.create(
                 checklist_id=checklist_id,
                 organization_id=org,

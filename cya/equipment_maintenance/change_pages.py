@@ -20,8 +20,8 @@ from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
 STALE_EFFECT = (
-    "What this change does is different now, because a check was recorded or a due time has passed. "
-    "Look at it again."
+    "This is not what the page showed: a check was recorded, a due time has passed or a value of the "
+    "change is different. Look at it again."
 )
 NOT_SENT_AGAIN = {"csrfmiddlewaretoken", "operation_id", "effect"}
 SHOWN_DUE_TIMES = 3
