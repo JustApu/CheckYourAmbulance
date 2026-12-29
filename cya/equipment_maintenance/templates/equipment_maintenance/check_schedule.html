@@ -17,12 +17,13 @@
 <dt>First date</dt><dd>{{ current.first_date }}</dd>
 <dt>Due at</dt><dd>{{ current.due_time }}</dd>
 <dt>On time</dt><dd>From {{ current.window }} before to {{ current.grace }} after</dd>
-<dt>Applies since</dt><dd>{{ current.effective_at|station_time }}</dd>
+<dt>Applies from</dt><dd>{{ current.effective_at|station_time }}</dd>
 </dl>
+{% elif not checklist_in_use or not record.active %}<p>No schedule applies now.</p>
 {% elif starts_later %}<p>No schedule applies yet. Nothing is due before the one below takes effect, and the asset can be checked at any time.</p>
-{% elif checklist_in_use %}<p>No schedule is set. The asset can be checked at any time, and no check is ever due, overdue or missed.</p>
-{% else %}<p>No schedule applies now.</p>{% endif %}
-{% for change in waiting %}<div class="banner" role="note"><div><p>{% if change.ended %}The schedule ends {{ change.effective_at|station_time }}. Reason: {{ change.reason }}{% else %}From {{ change.effective_at|station_time }}: {{ change.repetition }} at {{ change.due_time }}, first date {{ change.first_date }}, on time from {{ change.window }} before to {{ change.grace }} after.{% endif %}</p><p>Any other change has to apply after that time.</p></div></div>{% endfor %}
+{% else %}<p>No schedule is set. The asset can be checked at any time, and no check is ever due, overdue or missed.</p>
+{% endif %}
+{% for change in waiting %}<div class="banner" role="note"><div><p>{% if change.ended %}The schedule ends {{ change.effective_at|station_time }}. Reason: {{ change.reason }}{% else %}From {{ change.effective_at|station_time }}: {{ change.repetition }} at {{ change.due_time }}, first date {{ change.first_date }}, on time from {{ change.window }} before to {{ change.grace }} after.{% endif %}</p>{% if can_change and record.active %}<p>Any other change has to apply after that time.</p>{% endif %}</div></div>{% endfor %}
 {% if due_times %}
 <h3 id="due-heading">Next due</h3>
 <div class="table-scroll"><table aria-labelledby="due-heading">
@@ -83,7 +84,7 @@
 {% if history %}
 <section aria-labelledby="history-heading">
 <h2 id="history-heading">History</h2>
-<ul>{% for change in history %}<li>{% if change.waits %}From{% else %}Since{% endif %} {{ change.effective_at|station_time }}: {% if change.ended %}no schedule. Reason: {{ change.reason }}{% else %}{{ change.repetition }} at {{ change.due_time }}, first date {{ change.first_date }}, on time from {{ change.window }} before to {{ change.grace }} after.{% endif %}</li>{% endfor %}</ul>
+<ul>{% for change in history %}<li>From {{ change.effective_at|station_time }}{% if change.never %} (never applied, because the checklist ended first){% endif %}: {% if change.ended %}no schedule. Reason: {{ change.reason }}{% else %}{{ change.repetition }} at {{ change.due_time }}, first date {{ change.first_date }}, on time from {{ change.window }} before to {{ change.grace }} after.{% endif %}</li>{% endfor %}</ul>
 </section>
 {% endif %}
 {% endblock %}

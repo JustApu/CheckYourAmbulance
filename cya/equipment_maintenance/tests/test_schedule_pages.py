@@ -175,6 +175,42 @@ class SchedulePageTests(ScheduleCase):
         self.post_end(end_effective_at=(starts + timedelta(days=60)).strftime("%Y-%m-%dT%H:%M"))
         self.assertNotContains(self.page(), never)
 
+    def test_the_page_never_contradicts_the_state_of_the_asset(self):
+        """Every sentence about being due or checked, for each state and kind of schedule."""
+        any_time = "can be checked at any time"
+        never = "ever due, overdue or missed"
+        not_before = "Nothing is due before the one below takes effect"
+        blocked = "Any other change has to apply after that time"
+        waits = (timezone.now() + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M")
+        shown_by_schedule = {
+            "none": {any_time, never},
+            "in force": set(),
+            "waiting": {any_time, not_before, blocked},
+        }
+        for state in ("in use", "retired", "ended"):
+            for name, active in shown_by_schedule.items():
+                with self.subTest(state, schedule=name):
+                    self.asset_id = self.new_asset(uuid4().hex[:8], "Suction pump")
+                    self.checklist_id = self.publish(self.asset_id)
+                    if name != "none":
+                        applies = waits if name == "waiting" else ""
+                        self.assertEqual(self.post_set(effective_at=applies).status_code, 302)
+                    asset = {"asset_id": self.asset_id, "reason": "No longer used"}
+                    if state == "retired":
+                        self.run_as(self.admin, assets.retire_equipment_asset, revision=1, **asset)
+                    elif state == "ended":
+                        asset["checklist_id"] = self.checklist_id
+                        self.run_as(self.admin, checklist_commands.end_checklist, **asset)
+                    page = self.page().content.decode()
+                    expected = active if state == "in use" else set()
+                    found = {
+                        text for text in (any_time, never, not_before, blocked) if text in page
+                    }
+                    self.assertEqual(found, expected)
+                    self.assertEqual("Next due" in page, state == "in use" and name != "none")
+                    self.assertEqual("never applied" in page, (state, name) == ("ended", "waiting"))
+                    self.assertEqual("Every month at 08:00" in page, name != "none")
+
     def test_the_form_opens_with_the_schedule_that_was_set(self):
         self.set(**KINDS["chosen days"], effective_at=None)
         shown = self.page().content.decode()

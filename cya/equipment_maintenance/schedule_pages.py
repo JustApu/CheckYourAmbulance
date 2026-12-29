@@ -141,11 +141,11 @@ def repetition_text(row):
     return f"Every {row.every} {row.repeat}" if row.every > 1 else f"Every {row.repeat[:-1]}"
 
 
-def _described(row, now):
+def _described(row, ended=None):
     values = {
         "revision": row.revision,
         "effective_at": row.effective_at,
-        "waits": row.effective_at > now,
+        "never": ended is not None and row.effective_at > ended.recorded_at,
         "ended": row.event == "ENDED",
         "reason": row.reason,
     }
@@ -300,10 +300,10 @@ def _page(request, asset_id, *, failed=None, form=None, end=None):
         "checklist_in_use": in_use,
         "checklist_ended": ended,
         "can_change": access.may("set_up_equipment_checks"),
-        "current": _described(current, now) if current else None,
-        "waiting": [_described(row, now) for row in rows if row.effective_at > now],
+        "current": _described(current) if current else None,
+        "waiting": [_described(row) for row in rows if in_use and row.effective_at > now],
         "starts_later": in_use and any(r.event == "SET" and r.effective_at > now for r in rows),
-        "history": [_described(row, now) for row in reversed(rows)],
+        "history": [_described(row, ended) for row in reversed(rows)],
         "due_times": (
             schedules.next_due_times(rows, now, SHOWN_DUE_TIMES) if in_use and record.active else []
         ),
