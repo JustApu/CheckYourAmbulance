@@ -33,6 +33,7 @@ from cya.equipment_maintenance.models import (
 )
 from cya.equipment_maintenance.tests.test_schedules import DAILY, KINDS, ScheduleCase
 from cya.maintenance import assets
+from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.check_schedule import DAY, HOUR
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, test_agency_modules
 from cya.testing.agency_case import other_agency
@@ -625,9 +626,7 @@ class RightsTests(TemplateCase):
     def test_nothing_of_another_agency_is_used(self):
         org, user = other_agency()
         self.enterContext(test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(org.pk)))
-        importlib.import_module("cya.maintenance.bootstrap").bootstrap_maintenance_access(
-            str(org.pk), EQUIPMENT_MAINTENANCE
-        )
+        bootstrap_maintenance_access(str(org.pk), EQUIPMENT_MAINTENANCE)
         theirs = self.new_asset("THEIRS", "Their pump", user=user)
         their_source = self.new_asset("THEIRS-2", "Their monitor", user=user)
         self.publish(their_source, user=user)
