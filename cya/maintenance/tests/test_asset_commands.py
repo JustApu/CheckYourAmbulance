@@ -387,7 +387,7 @@ class ModuleBoundaryTests(AssetCase):
                 self.assertTrue(other.operation_reused)
                 self.assertFalse(command(scope=ASSET_SCOPE, **repeat).operation_reused)
 
-    def test_an_asset_has_no_problems_to_link(self):
+    def test_the_vehicles_module_does_not_find_an_assets_work_to_link(self):
         self.fails(
             "WORK_NOT_FOUND",
             problems.link_problem,

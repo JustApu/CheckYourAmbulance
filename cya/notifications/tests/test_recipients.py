@@ -41,6 +41,17 @@ class DefaultsTests(NotificationCase):
             "vehicle.expiration_warning": ["VEHICLE_CREW", "SUPERVISORS"],
             "maintenance.vehicle_rule_due": [],
             "maintenance.equipment_rule_due": [],
+            # SPEC 19.0.0 MAL-1 (issue #813).
+            "maintenance.vehicle_contract_expiry": [],
+            "maintenance.equipment_contract_expiry": [],
+            # SPEC 22.0.0 EQC-11 and MAZ-6 (issue #836): those of a vehicle's problem, without a crew.
+            "equipment_problem.reported": ["SUPERVISORS"],
+            "equipment_problem.assigned": ["ASSIGNEE"],
+            "equipment_problem.extension_requested": ["SUPERVISORS"],
+            "equipment_problem.extension_decided": ["REQUESTER", "ASSIGNEE"],
+            "equipment_problem.deadline_overdue": ["ASSIGNEE", "SUPERVISORS"],
+            "equipment_problem.administrator_closed": ["ASSIGNEE", "REPORTER"],
+            "equipment_problem.reopened_by_administrator": ["ASSIGNEE", "REPORTER"],
             "vehicle_assignment.changed": ["PERSON"],
             "vehicle_assignment.moved_off": [],
             # SPEC 18.0.0 KAUD-9 (issue #608).

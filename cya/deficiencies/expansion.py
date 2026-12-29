@@ -27,7 +27,7 @@ from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
 from cya.checklists.models import Vehicle
 from cya.core.audit_commands import Plan, run_command
-from cya.deficiencies import notices, service
+from cya.deficiencies import notices, service, subjects
 from cya.deficiencies.commands import _authorizer, _lock_for_change, _operation_id, publish_changed
 from cya.deficiencies.effects import MAX_SCOPE_ROWS
 from cya.deficiencies.models import (
@@ -45,7 +45,6 @@ from cya.deficiencies.transitions import (
     TransitionRejected,
     validate_transition,
 )
-from cya.kits.placements import content_columns
 from cya.operations.models import MAX_TEXT
 
 EXPAND_ACTION = "expand_verification"
@@ -102,6 +101,23 @@ def item_body(row):
     return body
 
 
+def resolve_asset_items(organization_id, asset_id, items, now):
+    """A service.AssetScopeRow for each named item of the asset's checklist version in force."""
+    held = subjects.items_in_force(organization_id, asset_id, now)
+    resolved = []
+    for index, (item_id, kit_id, place) in enumerate(items):
+        if kit_id is not None or place is not None:
+            raise service.malformed(f"items[{index}]", "an asset's item has no kit and no place")
+        if item_id not in held:
+            raise DeficiencyError(
+                "ITEM_NOT_IN_CHECKLIST",
+                "the item is not on the asset's current checklist",
+                path=f"items[{index}].item_id",
+            )
+        resolved.append(service.AssetScopeRow(item_id, asset_id, held[item_id]))
+    return resolved
+
+
 def resolve_items(organization_id, vehicle_id, items, now):
     """A service.ScopeRow for each named item, checked against today's checklist.
 
@@ -152,8 +168,25 @@ def resolve_items(organization_id, vehicle_id, items, now):
     return resolved
 
 
-def _lock(actor, organization_id, actor_id, deficiency_id, expected_event_id, action=EXPAND_ACTION):
-    """Vehicle, checklist templates, then the deficiency: the correction command's order."""
+def resolve_subject_items(organization_id, vehicle_id, asset_id, items, now):
+    if asset_id is not None:
+        return resolve_asset_items(organization_id, asset_id, items, now)
+    return resolve_items(organization_id, vehicle_id, items, now)
+
+
+def _lock(
+    actor,
+    organization_id,
+    actor_id,
+    deficiency_id,
+    expected_event_id,
+    action=EXPAND_ACTION,
+    asset_id=None,
+):
+    """Vehicle, checklist templates, then the deficiency: the correction command's order.
+
+    The vehicle id is None for a problem about an asset, whose own locks _lock_for_change takes.
+    """
     vehicle_id = (
         Deficiency.objects.filter(organization_id=organization_id, pk=deficiency_id)
         .values_list("vehicle_id", flat=True)
@@ -171,9 +204,9 @@ def _lock(actor, organization_id, actor_id, deficiency_id, expected_event_id, ac
             )
         service.lock_checklist_templates(organization_id)
     projection, last = _lock_for_change(
-        actor, action, organization_id, actor_id, deficiency_id, expected_event_id
+        actor, action, organization_id, actor_id, deficiency_id, expected_event_id, asset_id
     )
-    return str(vehicle_id), projection, last
+    return None if vehicle_id is None else str(vehicle_id), projection, last
 
 
 def _require(status, wanted, target, message):
@@ -204,7 +237,7 @@ def _newest_rows(organization_id, deficiency_id):
 def _expanded_revision(organization_id, deficiency_id, resolved):
     """(next revision, newest rows to repeat), refusing an item already in the newest revision."""
     previous, carried = _newest_rows(organization_id, deficiency_id)
-    present = {(str(r.item_id), r.instance_key) for r in carried}
+    present = {(service.stored_item(r), r.instance_key) for r in carried}
     for index, row in enumerate(resolved):
         if (row.item_id, row.instance_key) in present:
             raise DeficiencyError(
@@ -226,11 +259,7 @@ def _expansion_rows(resolved, *, organization_id, deficiency_id, event, receipt,
             organization_id=organization_id,
             deficiency_id=deficiency_id,
             event=event,
-            item_id=row.item_id,
-            **content_columns(row.definition_id),
-            kit_instance_id=row.kit_id,
-            item_requirement_version_id=row.item_requirement_version_id,
-            instance_key=row.instance_key,
+            **row.columns,
             **service.stamp(receipt, current),
         )
         for row in resolved
@@ -244,30 +273,8 @@ def _append_revision(
 ):
     """The newest revision's rows with their own instants, then the added rows (now)."""
     correction_event_id = carried[0].correction_event_id
-    specs = [
-        (
-            str(r.item_id),
-            (
-                str(r.definition_id or r.kit_definition_item_id or r.kit_requirement_id)
-                if r.definition_id or r.kit_definition_item_id or r.kit_requirement_id
-                else None
-            ),
-            r.kit_instance_id,
-            r.item_requirement_version_id,
-            r.instance_key,
-            r.required_after,
-        )
-        for r in carried
-    ] + [
-        (
-            row.item_id,
-            row.definition_id,
-            row.kit_id,
-            row.item_requirement_version_id,
-            row.instance_key,
-            receipt.recorded_at,
-        )
-        for row in resolved
+    specs = [(service.stored_columns(row), row.required_after) for row in carried] + [
+        (row.columns, receipt.recorded_at) for row in resolved
     ]
     VerificationScopeRow.objects.bulk_create(
         VerificationScopeRow(
@@ -275,23 +282,12 @@ def _append_revision(
             organization_id=organization_id,
             deficiency_id=deficiency_id,
             correction_event_id=correction_event_id,
-            item_id=item_id,
-            **content_columns(definition_id),
-            kit_instance_id=kit_id,
-            item_requirement_version_id=version_id,
-            instance_key=instance_key,
             required_after=required_after,
             scope_revision=revision,
+            **columns,
             **service.stamp(receipt, current),
         )
-        for scope_id, (
-            item_id,
-            definition_id,
-            kit_id,
-            version_id,
-            instance_key,
-            required_after,
-        ) in zip(scope_ids, specs, strict=True)
+        for scope_id, (columns, required_after) in zip(scope_ids, specs, strict=True)
     )
 
 
@@ -339,6 +335,7 @@ def _run(
     operation_id,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
 ):
     for value in (organization_id, actor_id):
         canonical_id(value)
@@ -348,10 +345,11 @@ def _run(
     explanation = service.text(explanation, "explanation", MAX_TEXT)
     items = parse_items(items)
     expanding = event_type == "SCOPE_EXPANDED"
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
 
     def build(actor):
         vehicle_id, projection, last = _lock(
-            actor, organization_id, actor_id, deficiency_id, expected_event_id
+            actor, organization_id, actor_id, deficiency_id, expected_event_id, asset_id=asset_id
         )
         now = timezone.now()
         if expanding:
@@ -372,7 +370,7 @@ def _run(
                 raise DeficiencyError(
                     "INVALID_DEADLINE", "the deadline must be in the future", path="deadline"
                 )
-        resolved = resolve_items(organization_id, vehicle_id, items, now)
+        resolved = resolve_subject_items(organization_id, vehicle_id, asset_id, items, now)
         revision, carried = (
             _expanded_revision(organization_id, deficiency_id, resolved)
             if expanding
@@ -418,7 +416,7 @@ def _run(
                 changes = {"last_applied_event": event}
             else:
                 changes = {"status": OPEN, "deadline": deadline, "last_applied_event": event}
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(**changes)
             notices.notify_event(receipt, event)  # VERIFICATION_ADDED: current assignee (AC-17)
@@ -473,6 +471,6 @@ def _run(
         ),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(organization_id, actor_id, EXPAND_ACTION),
-        prepare=build,
+        authorize=_authorizer(organization_id, actor_id, EXPAND_ACTION, asset_id=asset_id),
+        prepare=subjects.owned(build, asset_id),
     )

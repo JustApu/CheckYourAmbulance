@@ -1,0 +1,292 @@
+import re
+from dataclasses import FrozenInstanceError
+from pathlib import Path
+
+from django.test import SimpleTestCase
+
+from cya.checks.models import CheckRecord
+from cya.deficiencies.models import Deficiency, DeficiencyProjection
+from cya.inspections.models import InspectionSession, SessionProjection
+from cya.obligations.models import Obligation, ObligationProjection
+from cya.vehicle_checks import facade
+from cya.vehicle_checks.subjects import CheckSubject
+
+
+class CheckSubjectTests(SimpleTestCase):
+    def test_subjects_are_immutable_and_keep_the_kind_from_the_trusted_caller(self):
+        vehicle_id = "07a1fcad-2710-4dc2-9a2a-45a3579e8301"
+        asset_id = "04b27c27-e278-4871-93d7-8b880b21f993"
+
+        vehicle = CheckSubject.vehicle(vehicle_id)
+        asset = CheckSubject.asset(asset_id)
+
+        self.assertEqual(facade.vehicle_check_subject(vehicle_id), vehicle)
+        self.assertEqual(facade.equipment_check_subject(asset_id), asset)
+        with self.assertRaises(FrozenInstanceError):
+            vehicle.kind = "asset"
+
+    def test_subject_refuses_malformed_and_noncanonical_ids(self):
+        for value in (
+            "not-a-uuid",
+            "07A1FCAD-2710-4DC2-9A2A-45A3579E8301",
+            "x07a1fcad-2710-4dc2-9a2a-45a3579e8301",
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                CheckSubject("vehicle", value)
+
+        with self.assertRaises(ValueError):
+            CheckSubject("organization", "07a1fcad-2710-4dc2-9a2a-45a3579e8301")
+
+    def test_default_shared_record_managers_hide_asset_rows(self):
+        models_and_paths = (
+            CheckRecord,
+            Deficiency,
+            DeficiencyProjection,
+            InspectionSession,
+            SessionProjection,
+            Obligation,
+            ObligationProjection,
+        )
+        for model in models_and_paths:
+            with self.subTest(model=model.__name__):
+                self.assertRegex(
+                    str(model.objects.all().query), r"[`\"]vehicle_id[`\"] IS NOT NULL"
+                )
+                self.assertNotRegex(
+                    str(model.all_subjects.all().query), r"[`\"]vehicle_id[`\"] IS NOT NULL"
+                )
+
+    def test_all_subjects_queries_are_explicitly_allowlisted(self):
+        root = Path(__file__).resolve().parents[3]
+        allowlisted = {
+            "cya/checks/commands.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "update after deficiency authorization, avoiding its projection join",
+                ),
+            ),
+            "cya/deficiencies/acknowledgement.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/deficiencies/closure.py": (
+                (
+                    "Deficiency.select_related",
+                    "read by id after the parent lock settled the kind of problem",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/deficiencies/commands.py": (
+                (
+                    "Deficiency.values_list",
+                    "an asset's problem has no vehicle page to tell, so this publishes nothing",
+                ),
+                (
+                    "Deficiency.select_related",
+                    "read by id after the parent lock settled the kind of problem",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/deficiencies/effects.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/deficiencies/expansion.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/deficiencies/notices.py": (
+                (
+                    "Deficiency.only",
+                    "read by id within the command that causes the notice",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "read by id within the command that causes the notice",
+                ),
+            ),
+            "cya/deficiencies/overdue.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "one pass is about one kind of problem, which the filter names",
+                ),
+            ),
+            "cya/deficiencies/photo_commands.py": (
+                (
+                    "Deficiency",
+                    "only when the asset route asks",
+                ),
+                (
+                    "DeficiencyProjection",
+                    "only when the asset route asks",
+                ),
+            ),
+            "cya/deficiencies/photo_lifecycle.py": (
+                (
+                    "DeficiencyProjection.select_for_update",
+                    "lock by projection id without re-locking deficiency through a join",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "organization-wide retention job must include photos for every check subject",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "organization-wide retention job must include photos for every check subject",
+                ),
+                (
+                    "DeficiencyProjection.select_for_update",
+                    "lock by projection id without re-locking deficiency through a join",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "organization-wide restore job must include photos for every check subject",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "organization-wide restore job must include photos for every check subject",
+                ),
+            ),
+            "cya/deficiencies/photos_api.py": (
+                (
+                    "Deficiency.filter",
+                    "the asset route asks for problems about assets only",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "read by id after the route found the problem of its own kind",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "read by id after the route found the problem of its own kind",
+                ),
+            ),
+            "cya/deficiencies/service.py": (
+                (
+                    "Deficiency",
+                    "only when the caller decides by subject",
+                ),
+                (
+                    "DeficiencyProjection",
+                    "only when the caller decides by subject",
+                ),
+                (
+                    "DeficiencyProjection.create",
+                    "create within the authorized deficiency command",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update resolved deficiencies within the current command",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update resolved deficiencies within the current command",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update resolved deficiencies within the current command",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update resolved deficiencies within the current command",
+                ),
+                (
+                    "Deficiency.filter",
+                    "the reader of an asset's page asks for problems about assets only",
+                ),
+            ),
+            "cya/deficiencies/subjects.py": (
+                (
+                    "Deficiency.filter",
+                    "tells an asset's problem from a vehicle's for the caller to decide",
+                ),
+            ),
+            "cya/deficiencies/suspension.py": (
+                (
+                    "Deficiency.get",
+                    "read by id after the parent lock settled the kind of problem",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/inspections/asset_problems.py": (
+                (
+                    "DeficiencyProjection.filter",
+                    "the pages of assets' problems; the filter leaves out vehicles'",
+                ),
+                (
+                    "Deficiency.filter",
+                    "the page of an asset's problem; the filter leaves out vehicles'",
+                ),
+            ),
+            "cya/inspections/projections.py": (
+                (
+                    "SessionProjection.update_or_create",
+                    "rebuild by scoped session id without locking its parent through a join",
+                ),
+            ),
+            "cya/inspections/workflows.py": (
+                (
+                    "Deficiency",
+                    "linked problems of both kinds, only when the caller shows them by policy",
+                ),
+            ),
+        }
+        found = {}
+        # A use without a call, such as `X.all_subjects if asked else X.objects`, counts too.
+        pattern = re.compile(r"\b([A-Z][A-Za-z0-9_]*)\.all_subjects\b(?:\.(\w+))?")
+        for path in (root / "cya").rglob("*.py"):
+            if "tests" in path.parts:
+                continue
+            matches = tuple(
+                f"{model}.{method}" if method else model
+                for model, method in pattern.findall(path.read_text(encoding="utf-8"))
+            )
+            if matches:
+                found[path.relative_to(root).as_posix()] = matches
+        expected = {
+            path: tuple(call for call, _reason in entries) for path, entries in allowlisted.items()
+        }
+        self.assertEqual(found, expected)
+        self.assertTrue(
+            all(reason.strip() for entries in allowlisted.values() for _, reason in entries)
+        )
+
+    def test_shared_models_do_not_bypass_the_default_manager(self):
+        root = Path(__file__).resolve().parents[3]
+        shared_models = (
+            "CheckRecord",
+            "Deficiency",
+            "DeficiencyProjection",
+            "InspectionSession",
+            "SessionProjection",
+            "Obligation",
+            "ObligationProjection",
+        )
+        model_names = "|".join(shared_models)
+        pattern = re.compile(rf"\b(?:{model_names})\s*\.\s*_(?:base|default)_manager\b")
+        bypasses = []
+        for path in (root / "cya").rglob("*.py"):
+            if "tests" in path.parts:
+                continue
+            if pattern.search(path.read_text(encoding="utf-8")):
+                bypasses.append(path.relative_to(root).as_posix())
+        self.assertEqual(bypasses, [])

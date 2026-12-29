@@ -388,6 +388,15 @@ def still_visible(row, user):
 def still_visible_many(rows, user):
     """Check a digest chunk with one due-state query for all of its maintenance alerts."""
     rows = list(rows)
+    from cya.maintenance import contract_alerts
+
+    about_contracts = [row for row in rows if row.source_event_type == contract_alerts.SOURCE]
+    if about_contracts:
+        rows = [row for row in rows if row.source_event_type != contract_alerts.SOURCE]
+        return {
+            **contract_alerts.still_visible_many(about_contracts, user),
+            **(still_visible_many(rows, user) if rows else {}),
+        }
     result = {row.pk: False for row in rows}
     if not rows or not user.active or not user.organization.active:
         return result

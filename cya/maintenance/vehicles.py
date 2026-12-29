@@ -57,13 +57,16 @@ def current_readings(organization_id, root_ids):
     return registered_hooks("VEHICLE_RECORDS")["current_readings"](organization_id, root_ids)
 
 
-def problems(organization_id, *, vehicle_id=None, problem_ids=None):
-    """A vehicle's problems that are not closed, or those with these ids; newest first (MWK-7).
+def problems(organization_id, *, vehicle_id=None, problem_ids=None, every_vehicle=False):
+    """A vehicle's or every vehicle's open problems, or those with these ids; newest first (MWK-7).
 
     Every user of the agency may view them. There are none without Ambulance checks.
     """
     return registered_hooks("VEHICLE_RECORDS")["problems"](
-        organization_id, vehicle_id=vehicle_id, problem_ids=problem_ids
+        organization_id,
+        vehicle_id=vehicle_id,
+        problem_ids=problem_ids,
+        every_vehicle=every_vehicle,
     )
 
 

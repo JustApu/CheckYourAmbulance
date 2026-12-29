@@ -36,8 +36,11 @@ logger = logging.getLogger(__name__)
 MODULE = VEHICLE_MAINTENANCE
 FILTER_LABELS = {
     "vehicle": "Vehicle",
+    "asset": "Asset",
     "state": "State",
     "vendor": "Service vendor",
+    "search": "Search visible contract details",
+    "ended": "Include ended contracts",
     "from": "Performed on or after",
     "to": "Performed on or before",
     "place": "Place",
@@ -63,7 +66,7 @@ def _filter_rows(kind, values, scope):
         {
             "key": key,
             "label": reports.subject_label(scope) if key == scope.kind else FILTER_LABELS[key],
-            "value": values.get(key, ""),
+            "value": "1" if key == "ended" and values.get(key) == "1" else values.get(key, ""),
             "date": key in DATE_FILTERS,
         }
         for key in reports.filter_names(scope, kind)
@@ -149,6 +152,13 @@ def _context(user, scope, kind, values, *, result=None, error="", invalid_fields
         "vehicle_choices": subject_choices if scope == VEHICLE_SCOPE else (),
         "vendor_choices": vendor_choices,
         "place_choices": place_choices,
+        "contract_states": (
+            ("not_started", "Not started"),
+            ("active", "Active"),
+            ("expiring", "Expiring"),
+            ("expired", "Expired"),
+            ("ended", "Ended"),
+        ),
         "result": result,
         "display_rows": display_rows,
         "summaries": summaries,

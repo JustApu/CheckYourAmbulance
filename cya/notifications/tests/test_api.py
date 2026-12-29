@@ -306,7 +306,9 @@ class RecipientRuleEndpointTests(NotificationHttpCase):
         ):
             listing = admin.get(self.URL).json()
         defaults = recipients.defaults()
-        self.assertEqual([e["event_type"] for e in listing["events"]], sorted(defaults))
+        # Events of assets' problems are offered once equipment checks open (issue #836).
+        shown = [event for event in defaults if not event.startswith("equipment_problem.")]
+        self.assertEqual([e["event_type"] for e in listing["events"]], sorted(shown))
         assigned = self.event(listing, "deficiency.assigned")
         self.assertEqual(
             (assigned["default"], assigned["recipients"], assigned["overrides"]),

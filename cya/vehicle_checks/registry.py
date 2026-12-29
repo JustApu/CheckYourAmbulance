@@ -399,6 +399,7 @@ ACTIONS = frozenset(
         "rejoin_inspection_session",
         "end_inspection_session",
         "set_inspection_resume_limit",
+        "configure_problem_limits",
         "correct_check",
         "record_independent_check",
         "invalidate_others_check",
@@ -499,7 +500,6 @@ JOBS = MappingProxyType(
         "close_inactive_sessions": "vehicle_checks",
         "notify_check_due": "vehicle_checks",
         "notify_expiration_warnings": "vehicle_checks",
-        "notify_overdue": "vehicle_checks",
         "select_kit_audits": "vehicle_checks",
     }
 )

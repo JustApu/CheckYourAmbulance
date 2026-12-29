@@ -27,14 +27,20 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
 from cya.core.audit_commands import Plan, run_command
-from cya.deficiencies import service
+from cya.deficiencies import service, subjects
 from cya.deficiencies.commands import (
     _authorizer,
     _lock_for_change,
     _operation_id,
     publish_changed,
 )
-from cya.deficiencies.expansion import _lock, item_body, items_digest, parse_items, resolve_items
+from cya.deficiencies.expansion import (
+    _lock,
+    item_body,
+    items_digest,
+    parse_items,
+    resolve_subject_items,
+)
 from cya.deficiencies.models import (
     CheckSuspension,
     Deficiency,
@@ -42,7 +48,6 @@ from cya.deficiencies.models import (
     DeficiencyProjection,
 )
 from cya.deficiencies.service import DeficiencyError
-from cya.kits.placements import content_columns
 from cya.operations.models import MAX_TEXT
 
 SUSPEND_ACTION = "suspend_routine_checks"
@@ -53,7 +58,7 @@ MAX_SUSPENSION_ROWS = 5000  # START and END rows one history read will return
 
 def _not_suspended_yet(in_force, resolved):
     """Refuse an item and kit this deficiency already suspends; the refusal names the entry."""
-    held = {(str(row.item_id), row.instance_key) for row in in_force}
+    held = {(service.stored_item(row), row.instance_key) for row in in_force}
     for index, row in enumerate(resolved):
         if (row.item_id, row.instance_key) in held:
             raise DeficiencyError(
@@ -76,7 +81,7 @@ def _within_scope(organization_id, deficiency_id, resolved, now):
     target plus supervisor expansions, against today's checklist and kit placement. A suspension is
     for the known defect (SUS-1), so it names only checks that defect affects.
     """
-    deficiency = Deficiency.objects.get(organization_id=organization_id, pk=deficiency_id)
+    deficiency = Deficiency.all_subjects.get(organization_id=organization_id, pk=deficiency_id)
     scope = {
         (row.item_id, row.unit)
         for row in service.correction_scope(organization_id, deficiency, now)
@@ -101,11 +106,7 @@ def _start_rows(resolved, *, organization_id, deficiency_id, vehicle_id, event, 
             organization_id=organization_id,
             deficiency_id=deficiency_id,
             vehicle_id=vehicle_id,
-            item_id=row.item_id,
-            **content_columns(row.definition_id),
-            kit_instance_id=row.kit_id,
-            item_requirement_version_id=row.item_requirement_version_id,
-            instance_key=row.instance_key,
+            **row.columns,
             action="START",
             deficiency_event=event,
             **stamp,
@@ -126,6 +127,7 @@ def suspend_checks(
     operation_id,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
     explanation=None,
 ):
     """Suspend the routine checks of the named items for this deficiency (SUS-1, SUS-2).
@@ -144,14 +146,21 @@ def suspend_checks(
     if explanation is not None:
         explanation = service.text(explanation, "explanation", MAX_TEXT)
     items = parse_items(items)
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
 
     def build(actor):
         vehicle_id, projection, last = _lock(
-            actor, organization_id, actor_id, deficiency_id, expected_event_id, SUSPEND_ACTION
+            actor,
+            organization_id,
+            actor_id,
+            deficiency_id,
+            expected_event_id,
+            SUSPEND_ACTION,
+            asset_id=asset_id,
         )
         service.require_active(projection)
         now = timezone.now()
-        resolved = resolve_items(organization_id, vehicle_id, items, now)
+        resolved = resolve_subject_items(organization_id, vehicle_id, asset_id, items, now)
         _within_scope(organization_id, deficiency_id, resolved, now)
         _not_suspended_yet(service.suspensions_in_force(organization_id, deficiency_id), resolved)
         event_id = new_id()
@@ -181,7 +190,7 @@ def suspend_checks(
                 ids=suspension_ids,
                 stamp=stamp,
             )
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(last_applied_event=event)
             publish_changed(organization_id, deficiency_id, event_id)
@@ -227,8 +236,8 @@ def suspend_checks(
         ),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(organization_id, actor_id, SUSPEND_ACTION),
-        prepare=build,
+        authorize=_authorizer(organization_id, actor_id, SUSPEND_ACTION, asset_id=asset_id),
+        prepare=subjects.owned(build, asset_id),
     )
 
 
@@ -242,6 +251,7 @@ def end_suspension(
     operation_id,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
     explanation=None,
 ):
     """End one check suspension early while the deficiency is still open (SUS-5, issue #32).
@@ -262,10 +272,17 @@ def end_suspension(
     suspension_id = service.canonical(suspension_id, "suspension_id")
     if explanation is not None:
         explanation = service.text(explanation, "explanation", MAX_TEXT)
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
 
     def build(actor):
         projection, last = _lock_for_change(
-            actor, SUSPEND_ACTION, organization_id, actor_id, deficiency_id, expected_event_id
+            actor,
+            SUSPEND_ACTION,
+            organization_id,
+            actor_id,
+            deficiency_id,
+            expected_event_id,
+            asset_id,
         )
         service.require_active(projection)
         in_force = {
@@ -308,7 +325,7 @@ def end_suspension(
                 **service.stamp(receipt, current),
             )
             service.end_suspensions(receipt, current, organization_id=organization_id, event=event)
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(last_applied_event=event)
             publish_changed(organization_id, deficiency_id, event_id)
@@ -322,7 +339,7 @@ def end_suspension(
                 "suspensions_ended": [suspension_id],
                 "items": [
                     {
-                        "item_id": str(start.item_id),
+                        "item_id": service.stored_item(start),
                         "kit_instance_id": None
                         if start.kit_instance_id is None
                         else str(start.kit_instance_id),
@@ -344,7 +361,7 @@ def end_suspension(
                     "event_type": "SUSPENSION_ENDED",
                     "status": projection.status,
                     "suspensions_ended": [suspension_id],
-                    "item_ids": [str(start.item_id)],
+                    "item_ids": [service.stored_item(start)],
                 },
             },
             recorded_at=now,
@@ -364,12 +381,12 @@ def end_suspension(
         ),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(organization_id, actor_id, SUSPEND_ACTION),
-        prepare=build,
+        authorize=_authorizer(organization_id, actor_id, SUSPEND_ACTION, asset_id=asset_id),
+        prepare=subjects.owned(build, asset_id),
     )
 
 
-def suspension_state(organization_id, deficiency_id, as_of=None):
+def suspension_state(organization_id, deficiency_id, as_of=None, *, about_asset=False):
     """The deficiency's check suspensions, now or as of an instant (AC-26, AC-27).
 
     Each START is listed with its item and kit, who started it and when, and, once ended by then,
@@ -384,6 +401,7 @@ def suspension_state(organization_id, deficiency_id, as_of=None):
         as_of,
         service.MAX_ASSIGNMENT_EVENTS,
         types=("CHECKS_SUSPENDED",),
+        about_asset=about_asset,
     )
     explanations = {str(event.pk): event.explanation for event in starts}
     rows = CheckSuspension.objects.filter(
@@ -409,7 +427,7 @@ def suspension_state(organization_id, deficiency_id, as_of=None):
         suspensions.append(
             {
                 "suspension_id": str(row.pk),
-                "item_id": str(row.item_id),
+                "item_id": service.stored_item(row),
                 "kit_instance_id": None
                 if row.kit_instance_id is None
                 else str(row.kit_instance_id),

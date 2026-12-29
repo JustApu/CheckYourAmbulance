@@ -9,7 +9,7 @@ from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
 from cya.core.audit_commands import Plan, run_command
-from cya.deficiencies import service
+from cya.deficiencies import service, subjects
 from cya.deficiencies.commands import _authorizer, _lock_for_change, _operation_id, publish_changed
 from cya.deficiencies.models import (
     ACKNOWLEDGEMENT_EVENT_TYPES,
@@ -19,9 +19,10 @@ from cya.deficiencies.models import (
 )
 from cya.deficiencies.service import DeficiencyError
 from cya.operations.models import MAX_TEXT
+from cya.routing.modules import CHECK_SETTINGS
 
 ACK_ACTION = "acknowledge_escalation"
-CONFIGURE_ACTION = "configure_schedules_thresholds_notifications"
+CONFIGURE_ACTION = "configure_problem_limits"
 ACK_COMMAND = "DEFICIENCY_ESCALATION_ACKNOWLEDGE"
 RULE_COMMAND = "DEFICIENCY_ACKNOWLEDGEMENT_MAXIMUM_SET"
 MAX_RULES = 1000
@@ -109,6 +110,7 @@ def set_acknowledgement_maximum(
             },
         )
 
+    build.cya_module = CHECK_SETTINGS
     return run_command(
         organization_id=organization_id,
         operation_id=operation_id,
@@ -133,6 +135,7 @@ def acknowledge_escalation(
     operation_id,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
 ):
     """Append an acknowledgement or renewal, bounded by the current administrator setting."""
     for value in (organization_id, actor_id):
@@ -143,6 +146,7 @@ def acknowledge_escalation(
     explanation = service.text(explanation, "explanation", MAX_TEXT)
     action_plan = service.text(action_plan, "action_plan", MAX_TEXT)
     period_days = _positive_days(period_days, "period_days")
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
 
     def build(_actor):
         projection, last = _lock_for_change(
@@ -152,6 +156,7 @@ def acknowledge_escalation(
             actor_id,
             deficiency_id,
             expected_event_id,
+            asset_id,
         )
         service.require_active(projection)
         Organization.objects.select_for_update().get(pk=organization_id)
@@ -200,7 +205,7 @@ def acknowledge_escalation(
                 acknowledgement_until=until,
                 **service.stamp(receipt, current),
             )
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(last_applied_event=event)
             publish_changed(organization_id, deficiency_id, event_id)
@@ -243,8 +248,8 @@ def acknowledge_escalation(
         ),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(organization_id, actor_id, ACK_ACTION),
-        prepare=build,
+        authorize=_authorizer(organization_id, actor_id, ACK_ACTION, asset_id=asset_id),
+        prepare=subjects.owned(build, asset_id),
     )
 
 
@@ -268,7 +273,7 @@ def acknowledgement_status(current, at):
     return "ACTIVE" if current.acknowledgement_until > at else "EXPIRED"
 
 
-def acknowledgement_state(organization_id, deficiency_id, as_of=None):
+def acknowledgement_state(organization_id, deficiency_id, as_of=None, *, about_asset=False):
     at = as_of or timezone.now()
     newest, events = service._events(
         organization_id,
@@ -276,6 +281,7 @@ def acknowledgement_state(organization_id, deficiency_id, as_of=None):
         as_of,
         MAX_EVENTS,
         types=ACKNOWLEDGEMENT_EVENT_TYPES,
+        about_asset=about_asset,
     )
     current = events[-1] if events else None
     status = acknowledgement_status(current, at)

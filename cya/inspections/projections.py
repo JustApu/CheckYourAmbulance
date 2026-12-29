@@ -144,7 +144,7 @@ def rebuild_session_projection(session):
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError("session projection rebuild requires a transaction")
     state = current_state(session)
-    SessionProjection.objects.update_or_create(
+    SessionProjection.all_subjects.update_or_create(
         session=session,
         defaults={
             "organization_id": session.organization_id,

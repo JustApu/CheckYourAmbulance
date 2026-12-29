@@ -44,6 +44,7 @@ from cya.checklists.models import (
 )
 from cya.checklists.tests.support import ids as command_ids
 from cya.checks.commands import record_check
+from cya.deficiencies.asset_report import report_asset_problem
 from cya.deficiencies.commands import record_correction, start_work
 from cya.deficiencies.models import DeficiencyCategory, DeficiencyEvent
 from cya.deficiencies.severity import ensure_default_severities
@@ -196,9 +197,13 @@ def _route_path(name, pattern, route_values=None):
         # Their rules, templates and records are not the other modules' (issues #807 and #808).
         module = name.split("-")[0]
         own = {"rule_id", "template_id", "work_id", "draft_id", "reading_id", "file_id", "meter"}
-        own.add("subject_id")
+        own |= {"subject_id", "contract_id", "problem_id"}
         for key in own & set(kwargs):
             kwargs[key] = route_values.get(f"{module}_maintenance_{key}", kwargs[key])
+        if "contract_id" in kwargs and "file_id" in kwargs:
+            kwargs["file_id"] = route_values.get(
+                f"{module}_maintenance_contract_file_id", kwargs["file_id"]
+            )
     if name.startswith("purchasing") and "kind" in kwargs:
         kwargs["kind"] = "locations"
     path = reverse(name, kwargs=kwargs)
@@ -488,9 +493,12 @@ class ReadableRouteViewAsTests(ScopeCase):
             VEHICLE_CHECKS,
             test_agency_modules,
         )
+        from cya.testing.equipment_checks import open_equipment_checks
 
         modules = {VEHICLE_CHECKS, INVENTORY, PURCHASING, *STARTING_GRANTS}
         self.enterContext(test_agency_modules(modules))
+        # Pages behind the closed gate of issue #832 are registered as readable too.
+        self.enterContext(open_equipment_checks())
         from cya.authorization.inventory_bootstrap import (
             ensure_inventory_access_bootstrap,
         )
@@ -512,11 +520,9 @@ class ReadableRouteViewAsTests(ScopeCase):
         ensure_inventory_access_bootstrap(str(self.org.pk))
         for module in STARTING_GRANTS:
             bootstrap_maintenance_access(str(self.org.pk), module)
-        self.route_values = {
-            **self._seed_route_family_fixtures(),
-            **self._seed_maintenance_fixtures(),
-            **self._seed_purchasing_fixtures(),
-        }
+        self.route_values = self._seed_route_family_fixtures()
+        self.route_values |= self._seed_maintenance_fixtures()
+        self.route_values |= self._seed_purchasing_fixtures()
         self.routes = dict(_named_routes())
         if installed("inventory"):
             self.assertEqual(set(self.routes), URL_ROUTE_NAMES)
@@ -551,12 +557,22 @@ class ReadableRouteViewAsTests(ScopeCase):
         return {"value_id": value.body["value_id"]}
 
     def _seed_maintenance_fixtures(self):
-        """A rule, a template, posted work, a draft and its file of each maintenance module."""
-        from cya.maintenance import assets, files, rules, work
+        """A rule, template, work, draft, file and contract of each maintenance module."""
+        from cya.maintenance import assets, contract_files, contracts, files, rules, work
         from cya.maintenance.subjects import ASSET_SCOPE, VEHICLE_SCOPE
 
         text = rules.RuleText(name="Synthetic service", time_amount=1, time_unit="years")
         done = {"kind": "REPAIR", "description": "Synthetic repair", "performed_by": "Synthetic"}
+
+        def upload():
+            return {
+                "stored_file_id": str(uuid.uuid4()),
+                "kind": "PDF",
+                "original_sha256": "0" * 64,
+                "content_hash": "0" * 64,
+                "size_bytes": 1,
+                "invoice": False,
+            }
 
         def run(command, **values):
             return command(
@@ -587,17 +603,7 @@ class ReadableRouteViewAsTests(ScopeCase):
                 text=work.WorkText(**done, performed_at=timezone.now(), readings=readings),
             )
             draft = run(work.save_draft, **named, text=work.WorkText(**done))
-            file = run(
-                files.add_file,
-                scope=scope,
-                draft_id=draft["draft_id"],
-                stored_file_id=str(uuid.uuid4()),
-                kind="PDF",
-                original_sha256="0" * 64,
-                content_hash="0" * 64,
-                size_bytes=1,
-                invoice=False,
-            )
+            file = run(files.add_file, scope=scope, draft_id=draft["draft_id"], **upload())
             values = {
                 "subject_id": subject_id,
                 "work_id": posted["work_id"],
@@ -606,6 +612,31 @@ class ReadableRouteViewAsTests(ScopeCase):
                 "rule_id": rule["rules"][0]["rule_id"],
                 "template_id": template["template_id"],
             }
+            if vendor_id := self.route_values.get("supplier_id"):  # Suppliers are Inventory's.
+                values["contract_id"] = run(
+                    contracts.create_contract,
+                    scope=scope,
+                    text=contracts.ContractText("SERVICE", "Synthetic plan", vendor_id),
+                    terms=(contracts.TermChange(timezone.now().date()),),
+                    cover=(contracts.CoverChange(scope.kind, (subject_id,)),),
+                )["contract_id"]
+                values["contract_file_id"] = run(
+                    contract_files.add_contract_file,
+                    scope=scope,
+                    contract_id=values["contract_id"],
+                    about=scope.kind,
+                    **upload(),
+                )["file_id"]
+            if not scope.has_readings:
+                # The category and severity are those of the vehicle's problem (issue #836).
+                values["problem_id"] = run(
+                    report_asset_problem,
+                    asset_id=subject_id,
+                    category_id=self.route_values["category_id"],
+                    severity="HIGH",
+                    summary="Synthetic route problem",
+                    description="Synthetic route fixture evidence.",
+                )["deficiency_id"]
             if scope.has_readings:
                 values.update(reading_id=posted["entries"]["hours"], meter="hours")
             found.update({f"{scope.module}_{key}": value for key, value in values.items()})
@@ -831,6 +862,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             "session_id": str(session_id),
             "batch_id": str(batch_id),
             "deficiency_id": str(deficiency_id),
+            "category_id": str(category.stable_category_id),
             "selection_id": str(selection_id),
             "subject_id": str(kit_instance_id),
             "as_of": timezone.now().isoformat(),

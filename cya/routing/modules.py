@@ -16,6 +16,8 @@ missing its routes answer 404, its actions are denied and its commands are refus
 
 A record that several modules share (vehicles, meter readings, the supplier directory) has a mark
 of SHARED: available while the agency has at least one of the modules named there (issue #805).
+Check settings also use a SHARED mark, with a release gate for Equipment-only agencies (SPEC
+22.0.0 EQC-17, issues #831-#845).
 """
 
 import logging
@@ -58,6 +60,8 @@ SUPPLIER_DIRECTORY = "supplier-directory"
 ASSET_RECORDS = "asset-records"
 # What both maintenance modules use: the core-owned pages and records of cya.maintenance.
 MAINTENANCE = "maintenance"
+CHECK_SETTINGS = "check-settings"
+_check_settings_gate = None
 SHARED = MappingProxyType(
     {
         VEHICLE_RECORDS: frozenset({VEHICLE_CHECKS, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
@@ -65,6 +69,7 @@ SHARED = MappingProxyType(
         SUPPLIER_DIRECTORY: frozenset({INVENTORY, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
         ASSET_RECORDS: frozenset({INVENTORY, EQUIPMENT_MAINTENANCE}),
         MAINTENANCE: frozenset({VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
+        CHECK_SETTINGS: frozenset({VEHICLE_CHECKS, EQUIPMENT_MAINTENANCE}),
     }
 )
 MARKS = frozenset({CORE, *MODULE_KEYS, *COMBINED, *SHARED})
@@ -78,9 +83,24 @@ SHARED_ROUTES = MappingProxyType(
         "inventory-suppliers": SUPPLIER_DIRECTORY,
         "inventory-supplier": SUPPLIER_DIRECTORY,
         "maintenance-access": MAINTENANCE,
+        "deficiency-configuration": CHECK_SETTINGS,
+        "inspection-session-settings": CHECK_SETTINGS,
+        "api-deficiency-configuration": CHECK_SETTINGS,
+        "api-deficiency-category-configuration": CHECK_SETTINGS,
+        "api-deficiency-severity-configuration": CHECK_SETTINGS,
+        "api-deficiency-severity-reorder": CHECK_SETTINGS,
+        "api-deficiency-acknowledgement-maximum": CHECK_SETTINGS,
+        "api-deficiency-age-rule": CHECK_SETTINGS,
     }
 )
-SHARED_ACTIONS = MappingProxyType({"manage_vehicles": VEHICLE_RECORDS})
+SHARED_ACTIONS = MappingProxyType(
+    {
+        "manage_vehicles": VEHICLE_RECORDS,
+        "set_inspection_resume_limit": CHECK_SETTINGS,
+        "configure_deficiency_categories_severities": CHECK_SETTINGS,
+        "configure_problem_limits": CHECK_SETTINGS,
+    }
+)
 
 # Routes (URL names, and the one WebSocket route). The system-administration console and the
 # contact intake and the in-app contact form are core: they belong to no agency.
@@ -189,11 +209,18 @@ NOTIFICATION_MODULES = MappingProxyType(
 )
 
 
+# Events about checks and problems of assets, which no agency has until they open (SPEC §2.1d).
+EQUIPMENT_CHECK_EVENTS = ("equipment_problem.",)
+
+
 def notification_events(agency_id):
     """Visible event types for an agency; unknown event types are always hidden."""
     modules = agency_modules(agency_id)
     return frozenset(
-        event for event, module in NOTIFICATION_MODULES.items() if has_module(modules, module)
+        event
+        for event, module in NOTIFICATION_MODULES.items()
+        if has_module(modules, module)
+        and (not event.startswith(EQUIPMENT_CHECK_EVENTS) or _equipment_checks_open())
     )
 
 
@@ -213,8 +240,14 @@ CORE_ACTIONS = frozenset(
         "configure_notifications",
     }
 )
+REGISTERED_ACTIONS = registries.merged_set("ACTIONS")
 INVENTORY_ACTIONS = frozenset(
-    action for action, module in registries.merged_set("ACTIONS").items() if module == INVENTORY
+    action for action, module in REGISTERED_ACTIONS.items() if module == INVENTORY
+)
+MAINTENANCE_ACTIONS = frozenset(
+    action
+    for action, module in REGISTERED_ACTIONS.items()
+    if module in (VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE)
 )
 # §3.3a: "Map an inspection item to equivalent catalog items" needs both modules (INT-1).
 BOTH_ACTIONS = frozenset(
@@ -226,7 +259,6 @@ VEHICLE_CHECKS_ACTIONS = frozenset(
         "open_join_inspection_session",
         "rejoin_inspection_session",
         "end_inspection_session",
-        "set_inspection_resume_limit",
         "correct_check",
         "record_independent_check",
         "invalidate_others_check",
@@ -275,7 +307,6 @@ VEHICLE_CHECKS_ACTIONS = frozenset(
         "manage_vehicle_positions",
         "bind_unbind_template",
         "duplicate_configuration",
-        "configure_deficiency_categories_severities",
         "regrade_deficiency_severity",
         "record_deficiency_correction",
         "assign_own_vehicle",
@@ -337,7 +368,8 @@ JOB_MODULES = MappingProxyType(
         "close_inactive_sessions": VEHICLE_CHECKS,
         "notify_check_due": VEHICLE_CHECKS,
         "notify_expiration_warnings": VEHICLE_CHECKS,
-        "notify_overdue": VEHICLE_CHECKS,
+        # Overdue problems of vehicles, and of assets once equipment checks are open.
+        "notify_overdue": CHECK_SETTINGS,
         "select_kit_audits": VEHICLE_CHECKS,
         "prune_closed_deficiency_photo_copies": CORE,
         "restore_open_deficiency_photo_copies": CORE,
@@ -380,8 +412,8 @@ def action_module(action):
         return CORE
     if action in SHARED_ACTIONS:
         return SHARED_ACTIONS[action]
-    if action in INVENTORY_ACTIONS:
-        return INVENTORY
+    if action in INVENTORY_ACTIONS | MAINTENANCE_ACTIONS:
+        return REGISTERED_ACTIONS[action]
     if action in VEHICLE_CHECKS_ACTIONS:
         return VEHICLE_CHECKS
     if action in BOTH_ACTIONS:
@@ -505,8 +537,28 @@ def has_module(modules, module_key):
         return combined <= frozenset(modules)
     shared = SHARED.get(module_key)
     if shared is not None:
+        modules = frozenset(modules)
+        if module_key == CHECK_SETTINGS:
+            if VEHICLE_CHECKS in modules:
+                return True
+            if EQUIPMENT_MAINTENANCE not in modules:
+                return False
+            return _equipment_checks_open()
         return not shared.isdisjoint(modules)
     return module_key in MODULE_KEYS and module_key in modules
+
+
+def set_check_settings_gate(gate):
+    """Install the gate for Equipment-only shared settings; no callback means closed."""
+    if not callable(gate):
+        raise TypeError("the check-settings gate must be callable")
+    global _check_settings_gate
+    _check_settings_gate = gate
+
+
+def _equipment_checks_open():
+    """Read the one registered Equipment-checks release gate, failing closed by default."""
+    return bool(_check_settings_gate is not None and _check_settings_gate())
 
 
 def module_is_subscribed(module_key):

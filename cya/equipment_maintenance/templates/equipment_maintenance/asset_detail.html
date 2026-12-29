@@ -3,6 +3,8 @@
 {% block content %}
 <p><a href="{% url 'equipment-assets' %}">Back to equipment assets</a></p>
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}{% endif %}
+{% if show_checklist_setup %}<p><a class="button" href="{% url 'equipment-checklist' record.id %}">Manage equipment checklist</a></p>{% endif %}
+{% if show_check_schedule %}<p><a class="button" href="{% url 'equipment-check-schedule' record.id %}">Check schedule</a></p>{% endif %}
 {% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>{{ error }}</p></div></div>{% endif %}
 <dl>
 <dt>Asset ID</dt><dd>{{ record.asset_tag }}</dd>
@@ -15,6 +17,9 @@
 <dt>Status</dt><dd>{{ status_label }}</dd>
 </dl>
 <p><a class="button primary" href="{% url 'equipment-maintenance-asset' record.id %}">Maintenance of this asset</a></p>
+{% if show_problems %}<section aria-labelledby="asset-problems"><h2 id="asset-problems">Open problems</h2>
+{% if open_problems %}<ul>{% for row in open_problems %}<li><a href="{{ row.url }}">{{ row.summary }}</a> · {{ row.status }} · {{ row.severity }} · {{ row.reported_at|station_time }}</li>{% endfor %}</ul>{% else %}<p>This asset has no open problem.</p>{% endif %}
+{% if may_report_problem %}<p><a class="button" href="{% url 'equipment-maintenance-problem-new' %}?asset={{ record.id }}">Report a problem</a></p>{% endif %}</section>{% endif %}
 {% if record.in_inventory and inventory_options.enabled %}<p>This asset is linked to Inventory. Its identity, custody and Inventory details are managed there.</p>{% endif %}
 {% if record.status == "RETIRED" or record.status == "WRITTEN_OFF" %}{% if not inventory_options.enabled %}<p>This asset is {{ status_label|lower }}. You may update its identity or physical place while Inventory is off. Its status, custody, responsibility, assignment and Inventory home will not change.</p>{% elif not record.in_inventory %}<p>This equipment-only asset is {{ status_label|lower }}. While Inventory is enabled, its identity and physical place cannot be changed here.</p>{% endif %}{% endif %}
 {% if inventory_options.ambiguous %}<p class="notice" role="status">Some catalog choices are unavailable because their labels are indistinguishable. Ask a catalog manager to add a human-readable distinction before selecting them.</p>{% endif %}

@@ -6,21 +6,25 @@ the manage-rules group. Every view takes the module from its route, so both main
 
 import logging
 from functools import wraps
+from zoneinfo import ZoneInfo
 
 from django.core.paginator import Paginator
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
+from cya.maintenance import contracts as contract_commands
 from cya.maintenance import rule_forms as forms
 from cya.maintenance import rules
 from cya.maintenance.access import user_groups
 from cya.maintenance.assets import asset_contexts
+from cya.maintenance.check_gate import equipment_checks_open
 from cya.maintenance.due_list import STATES, due_items, rule_history, rule_items
 from cya.maintenance.grants import ACTION as ACCESS_ACTION
 from cya.maintenance.models import MaintenanceTemplate
@@ -76,6 +80,12 @@ def module_nav(module, groups, current="", *, top=False):
     ]
     if rules.GROUP in groups:
         pages.append(("setup", "Templates and warnings"))
+    if "contracts" in groups:
+        pages.append(("contracts", "Contracts"))
+    if kind == "asset" and equipment_checks_open():
+        problems = ("problems", "Problems")
+        # Someone who may only check equipment has no other page of the module (MAZ-6).
+        pages = [*pages[:2], problems, *pages[2:]] if "view" in groups else [problems]
     return {
         "label": MODULE_LABELS[module],
         "workspaces": [
@@ -96,6 +106,7 @@ def _page(request, template, module, groups, context, *, status=200, current="")
         "subject_kind": scope_for_module(module).kind,
         "cya_module_nav": module_nav(module, groups, current, top=context.get("top", False)),
         "can_manage_rules": rules.GROUP in groups,
+        "can_manage_contracts": "contracts" in groups,
         "can_record_work": "record_work" in groups,
         "saved": request.method == "GET" and request.GET.get("saved") == "1",
         **context,
@@ -286,6 +297,17 @@ def subject(request, module, subject_id):
         return refused
     found = _subject(user, scope, subject_id)
     items = subject_items(user.organization, scope, str(found.pk))
+    contract_rows = []
+    if "contracts" in groups:
+        day = timezone.now().astimezone(ZoneInfo(user.organization.station_zone)).date()
+        contract_rows = [
+            {
+                "name": one.name,
+                "kind": "Warranty" if one.kind == "WARRANTY" else "Service contract",
+                "url": _url(module, "contract", one.id),
+            }
+            for one in contract_commands.contracts_in_force(user, scope, str(found.pk), day)
+        ]
     context = {
         "title": found.display_name,
         "subject": found,
@@ -293,6 +315,8 @@ def subject(request, module, subject_id):
         "ended": [_item_row(item) for item in items if not item.version.active],
         "has_readings": scope.has_readings,
         "latest": _latest(str(user.organization_id), scope, [str(found.pk)])[str(found.pk)],
+        "contracts": contract_rows,
+        "contracts_url": _url(module, "contracts"),
     }
     return _page(request, "subject", module, groups, context, current=f"{scope.kind}s")
 

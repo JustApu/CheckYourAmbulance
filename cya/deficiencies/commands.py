@@ -20,7 +20,7 @@ from cya.authorization.persistence import DatabaseRoleBackend, digest
 from cya.authorization.policy import ResourceContext, Role, permitted
 from cya.checklists.models import Vehicle
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
-from cya.deficiencies import service
+from cya.deficiencies import service, subjects
 from cya.deficiencies.models import (
     Deficiency,
     DeficiencyEvent,
@@ -35,7 +35,6 @@ from cya.deficiencies.transitions import (
     TransitionRejected,
     validate_transition,
 )
-from cya.kits.placements import content_columns
 from cya.operations.models import MAX_TEXT
 
 REPORT_ACTION = "create_deficiency"
@@ -70,6 +69,8 @@ def _authorizer(
     context=None,
     lock_organization=False,
     share_organization=False,
+    asset_id=None,
+    vehicle_actions=(),
 ):
     """Lock the actor (and any assignee) in id order and require every named action.
 
@@ -78,7 +79,17 @@ def _authorizer(
     or an Administrator-only account, so nothing is revealed about users. context is passed to the
     permission check: the assignment commands pass the most permissive supply fact here and
     decide the real one from the deficiency's category once they hold its lock.
+
+    With asset_id the problem is about that asset. The groups of Equipment maintenance then decide
+    every action and who may be assigned, whatever the roles or the category (MAZ-6). They are read
+    under a shared lock on the organization, which a change of a grant takes for itself. What
+    such a command also does to a vehicle's problem, a link, it names in vehicle_actions; those
+    need today's policy as well.
     """
+    if asset_id is None:
+        vehicle_actions = actions
+    if asset_id is not None and not lock_organization:
+        share_organization = True
     backend = DatabaseRoleBackend()
     unavailable = DeficiencyError(
         "INVALID_ASSIGNEE", "the assignee is not available", path="assignee_id"
@@ -104,12 +115,20 @@ def _authorizer(
                 principal = Principal(
                     organization_id, actor_id, roles, user.active and current_org.active
                 )
+                if asset_id is not None:
+                    access = subjects.asset_access(user)
+                    if not principal.active or not all(access.may(action) for action in actions):
+                        raise CommandDenied(actor)
+                    if assignee_id is not None:
+                        assignee = users[assignee_id]
+                        if not subjects.asset_access(assignee).may("be_assigned_deficiency"):
+                            raise unavailable
                 try:
-                    for action in actions:
+                    for action in vehicle_actions:
                         require_permission(principal, organization_id, action, context=context)
                 except PermissionDenied:
                     raise CommandDenied(actor) from None
-                if assignee_id is not None:
+                if asset_id is None and assignee_id is not None:
                     assignee = users[assignee_id]
                     held = {
                         Role.CREW if r == Role.EMT else r
@@ -319,11 +338,22 @@ def report_deficiency(
     )
 
 
-def _change_link(link_type, command_type, *, deficiency_id, related_deficiency_id, **context):
+def _change_link(
+    link_type,
+    command_type,
+    *,
+    deficiency_id,
+    related_deficiency_id,
+    about_asset=False,
+    **context,
+):
     """Add or remove an informational link (DEF-2): the audited rows are the whole effect.
 
     Both deficiencies are locked sorted by id. A link never merges responsibility, moves an
     assignee or closes anything, so no status, projection or event of either side is written.
+
+    From an asset's problem the other one may be about any asset or a vehicle. The person needs the
+    right to link on each side (EQC-11).
     """
     organization_id, actor_id = context["organization_id"], context["actor_id"]
     for value in (organization_id, actor_id):
@@ -334,9 +364,11 @@ def _change_link(link_type, command_type, *, deficiency_id, related_deficiency_i
     second = service.canonical(related_deficiency_id, "related_deficiency_id")
     if first == second:
         raise DeficiencyError("SELF_LINK", "a deficiency cannot be linked to itself")
+    asset_id = service.asset_subject(organization_id, first, about_asset)
+    mixed = asset_id is not None and subjects.asset_of(organization_id, second) is None
 
     def build(actor):
-        service.lock_deficiencies(organization_id, [first, second])
+        service.lock_deficiencies(organization_id, [first, second], all_subjects=about_asset)
         service.check_link_change(organization_id, first, second, link_type)
         link_id = new_id()
         lower, upper = service.canonical_pair(first, second)
@@ -356,7 +388,7 @@ def _change_link(link_type, command_type, *, deficiency_id, related_deficiency_i
             ).values_list("vehicle_id", flat=True)
             from cya.live_updates.publish import publish_vehicle_update
 
-            for vehicle_id in sorted(set(vehicles)):
+            for vehicle_id in sorted(set(vehicles)):  # an asset's page listens for no hint
                 publish_vehicle_update(
                     organization_id=organization_id,
                     vehicle_id=str(vehicle_id),
@@ -393,8 +425,14 @@ def _change_link(link_type, command_type, *, deficiency_id, related_deficiency_i
         request_digest=digest({"deficiency_id": first, "related_deficiency_id": second}),
         correlation_id=context["correlation_id"],
         request_attempt_id=context["request_attempt_id"],
-        authorize=_authorizer(organization_id, actor_id, LINK_ACTION),
-        prepare=build,
+        authorize=_authorizer(
+            organization_id,
+            actor_id,
+            LINK_ACTION,
+            asset_id=asset_id,
+            vehicle_actions=(LINK_ACTION,) if mixed else (),
+        ),
+        prepare=subjects.owned(build, asset_id),
     )
 
 
@@ -431,6 +469,7 @@ def regrade_severity(
     operation_id,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
 ):
     """Re-grade a deficiency's severity as a logged, append-only event (SPEC DEF-8, issue 123 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/123)).
 
@@ -449,21 +488,18 @@ def regrade_severity(
     expected_event_id = service.canonical(expected_event_id, "expected_event_id")
     severity = service.severity_code(severity, "severity")
     explanation = service.text(explanation, "explanation", MAX_TEXT)
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
 
     def build(actor):
-        projection = service.lock_deficiencies(organization_id, [deficiency_id])[deficiency_id]
-        last = service.last_event(deficiency_id)
-        if projection.last_applied_event_id != last.pk:
-            raise DeficiencyError(
-                "CONFIGURATION_UNAVAILABLE", "deficiency state is unavailable", status=503
-            )
-        if str(last.pk) != expected_event_id:
-            raise DeficiencyError(
-                "DEFICIENCY_CHANGED",
-                "the deficiency changed since it was read; reload it and decide again",
-                status=409,
-                path="expected_event_id",
-            )
+        projection, last = _lock_for_change(
+            actor,
+            REGRADE_ACTION,
+            organization_id,
+            actor_id,
+            deficiency_id,
+            expected_event_id,
+            asset_id,
+        )
         service.require_active(projection)
         now = timezone.now()
         level = service.resolve_severity_level(organization_id, severity, now, path="severity")
@@ -487,18 +523,7 @@ def regrade_severity(
                 severity=level,
                 explanation=explanation,
             )
-            from cya.live_updates.publish import publish_vehicle_update
-
-            publish_vehicle_update(
-                organization_id=organization_id,
-                vehicle_id=str(
-                    Deficiency.objects.values_list("vehicle_id", flat=True).get(
-                        organization_id=organization_id, pk=deficiency_id
-                    )
-                ),
-                event_id=event_id,
-                kind="deficiency.changed",
-            )
+            publish_changed(organization_id, deficiency_id, event_id)
 
         return Plan(
             response_body={
@@ -538,12 +563,16 @@ def regrade_severity(
         ),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(organization_id, actor_id, REGRADE_ACTION, share_organization=True),
-        prepare=build,
+        authorize=_authorizer(
+            organization_id, actor_id, REGRADE_ACTION, share_organization=True, asset_id=asset_id
+        ),
+        prepare=subjects.owned(build, asset_id),
     )
 
 
-def _lock_for_change(actor, action, organization_id, actor_id, deficiency_id, expected_event_id):
+def _lock_for_change(
+    actor, action, organization_id, actor_id, deficiency_id, expected_event_id, asset_id=None
+):
     """Lock one deficiency for a lifecycle event and return its projection and newest event.
 
     The action's permission is decided here from the deficiency's own category revision, read from
@@ -552,7 +581,18 @@ def _lock_for_change(actor, action, organization_id, actor_id, deficiency_id, ex
     person who may act on only some deficiencies looks the same whether the deficiency is out of
     reach or absent. The caller then names the event it last saw: another appended since is 409
     DEFICIENCY_CHANGED.
+
+    asset_id is that of service.asset_subject. The asset and its checklist are then locked first,
+    and the groups of Equipment maintenance decide.
     """
+    if asset_id is not None:
+        if not subjects.asset_access(actor.user).may(action):
+            raise CommandDenied(actor)
+        subjects.lock_asset(organization_id, asset_id)
+        projection = service.lock_deficiencies(organization_id, [deficiency_id], all_subjects=True)[
+            deficiency_id
+        ]
+        return projection, _seen_event(projection, deficiency_id, expected_event_id)
     unconditional = permitted(
         action,
         actor_id,
@@ -574,6 +614,11 @@ def _lock_for_change(actor, action, organization_id, actor_id, deficiency_id, ex
     )
     if not permitted(action, actor_id, actor.roles, context=context):
         raise CommandDenied(actor)
+    return projection, _seen_event(projection, deficiency_id, expected_event_id)
+
+
+def _seen_event(projection, deficiency_id, expected_event_id):
+    """The newest event of the locked problem, if it is the one the caller last saw."""
     last = service.last_event(deficiency_id)
     if projection.last_applied_event_id != last.pk:
         raise DeficiencyError(
@@ -586,20 +631,24 @@ def _lock_for_change(actor, action, organization_id, actor_id, deficiency_id, ex
             status=409,
             path="expected_event_id",
         )
-    return projection, last
+    return last
 
 
 def publish_changed(organization_id, deficiency_id, event_id):
-    """Publish the identifier-only live hint once the event has committed."""
+    """Publish the identifier-only live hint once the event has committed.
+
+    Only a vehicle's pages listen for one, so an asset's problem publishes none.
+    """
     from cya.live_updates.publish import publish_vehicle_update
 
+    vehicle_id = Deficiency.all_subjects.values_list("vehicle_id", flat=True).get(
+        organization_id=organization_id, pk=deficiency_id
+    )
+    if vehicle_id is None:
+        return
     publish_vehicle_update(
         organization_id=organization_id,
-        vehicle_id=str(
-            Deficiency.objects.values_list("vehicle_id", flat=True).get(
-                organization_id=organization_id, pk=deficiency_id
-            )
-        ),
+        vehicle_id=str(vehicle_id),
         event_id=event_id,
         kind="deficiency.changed",
     )
@@ -618,6 +667,7 @@ def _lifecycle(
     request_attempt_id,
     assignee_id=None,
     deadline=None,
+    about_asset=False,
 ):
     """Assign, set a deadline or start work as one append-only event (SPEC DEF-4, 3.3, 8.2).
 
@@ -640,10 +690,17 @@ def _lifecycle(
         if deadline is None:
             raise service.malformed("deadline", "deadline is required")
         deadline = service.instant(deadline, "deadline")
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
 
     def build(actor):
         projection, last = _lock_for_change(
-            actor, ASSIGN_ACTION, organization_id, actor_id, deficiency_id, expected_event_id
+            actor,
+            ASSIGN_ACTION,
+            organization_id,
+            actor_id,
+            deficiency_id,
+            expected_event_id,
+            asset_id,
         )
         service.require_active(projection)
         now = timezone.now()
@@ -740,8 +797,9 @@ def _lifecycle(
             ASSIGN_ACTION,
             assignee_id=assignee_id,
             context=ResourceContext(supply_related=True, vehicle_related=True),
+            asset_id=asset_id,
         ),
-        prepare=build,
+        prepare=subjects.owned(build, asset_id),
     )
 
 
@@ -789,15 +847,18 @@ def start_work(*, deficiency_id, expected_event_id, **context):
 
 def record_correction(*, deficiency_id, expected_event_id, **context):
     """Record a repair and materialize the correction-time verification scope (VER-1/3/4)."""
+    about_asset = context.pop("about_asset", False)
     organization_id = canonical_id(context["organization_id"])
     actor_id = canonical_id(context["actor_id"])
     _operation_id(context["operation_id"])
     deficiency_id = service.canonical(deficiency_id, "deficiency_id")
     expected_event_id = service.canonical(expected_event_id, "expected_event_id")
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
 
     def build(actor):
         # Kit assignment and checklist publication commands serialize on the vehicle anchor;
         # acquire it before the deficiency anchor, matching the repository's global lock order.
+        # An asset and its checklist are locked by _lock_for_change.
         vehicle_id = (
             Deficiency.objects.filter(organization_id=organization_id, pk=deficiency_id)
             .values_list("vehicle_id", flat=True)
@@ -815,7 +876,13 @@ def record_correction(*, deficiency_id, expected_event_id, **context):
                 )
             service.lock_checklist_templates(organization_id)
         projection, last = _lock_for_change(
-            actor, CORRECT_ACTION, organization_id, actor_id, deficiency_id, expected_event_id
+            actor,
+            CORRECT_ACTION,
+            organization_id,
+            actor_id,
+            deficiency_id,
+            expected_event_id,
+            asset_id,
         )
         if projection.status != IN_PROGRESS:
             raise DeficiencyError(
@@ -830,7 +897,7 @@ def record_correction(*, deficiency_id, expected_event_id, **context):
                 "INVALID_TRANSITION", "the correction transition is unavailable"
             ) from None
         now = timezone.now()
-        deficiency = Deficiency.objects.select_related("vehicle").get(
+        deficiency = Deficiency.all_subjects.select_related("vehicle").get(
             organization_id=organization_id, pk=deficiency_id
         )
         scope = service.correction_scope(organization_id, deficiency, now)
@@ -872,18 +939,14 @@ def record_correction(*, deficiency_id, expected_event_id, **context):
                         organization_id=organization_id,
                         deficiency=deficiency,
                         correction_event=event,
-                        item_id=row.item_id,
-                        **content_columns(row.definition_id),
-                        kit_instance_id=row.kit_id,
-                        item_requirement_version_id=row.item_requirement_version_id,
-                        instance_key=row.instance_key,
+                        **row.columns,
                         required_after=receipt.recorded_at,
                         scope_revision=revision,
                         **service.stamp(receipt, current),
                     )
                 )
             VerificationScopeRow.objects.bulk_create(rows)
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(status=PENDING_VERIFICATION, last_applied_event=event)
             publish_changed(organization_id, deficiency_id, event_id)
@@ -929,6 +992,6 @@ def record_correction(*, deficiency_id, expected_event_id, **context):
         ),
         correlation_id=context["correlation_id"],
         request_attempt_id=context["request_attempt_id"],
-        authorize=_authorizer(organization_id, actor_id, CORRECT_ACTION),
-        prepare=build,
+        authorize=_authorizer(organization_id, actor_id, CORRECT_ACTION, asset_id=asset_id),
+        prepare=subjects.owned(build, asset_id),
     )

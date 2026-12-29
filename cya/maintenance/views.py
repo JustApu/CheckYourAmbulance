@@ -1,4 +1,4 @@
-"""The maintenance permissions page (SPEC 19.0.0 §11.2)."""
+"""The maintenance permissions page (SPEC 22.0.0 §11.2)."""
 
 import logging
 
@@ -11,7 +11,7 @@ from django.views.decorators.http import require_http_methods
 from cya.authorization.models import CustomRole
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
-from cya.maintenance.access import current_grants, module_groups
+from cya.maintenance.access import CHECK_GROUPS, current_grants, module_groups
 from cya.maintenance.grants import ACTION, set_role_groups
 from cya.maintenance.models import GRANT_MODULES
 from cya.routing.modules import module_is_subscribed
@@ -31,6 +31,16 @@ GROUP_LABELS = {
     "manage_equipment": (
         "Manage equipment",
         "Add equipment, update its details and place, add it to Inventory, and retire or restore it.",
+    ),
+    "check_equipment": (
+        "Check equipment",
+        "See equipment with its places, checklists, checks and problems. Record checks, and "
+        "report and repair problems.",
+    ),
+    "manage_checks": (
+        "Manage checks",
+        "Set up checklists and schedules, mark equipment out of service or back in service, and "
+        "decide on problems.",
     ),
 }
 ROLE_LABELS = (
@@ -92,6 +102,12 @@ def _access_page(request, user, *, status=200, error=None):
     context = {
         "title": "Maintenance permissions",
         "modules": modules,
+        "equipment_checks": any(
+            group["key"] in CHECK_GROUPS
+            for module in modules
+            for role in module["roles"]
+            for group in role["groups"]
+        ),
         "error": error,
         "saved": error is None and request.GET.get("saved") == "1",
     }

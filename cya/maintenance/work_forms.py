@@ -65,6 +65,7 @@ REFUSALS = {
     "STALE_DRAFT": "Someone else changed this draft. Reload the page to see it, then try again.",
     "WORK_NOT_FOUND": "This work record is no longer available.",
     "WORK_VOIDED": "This work record was voided, so it cannot be changed.",
+    "CONTRACT_NOT_FOUND": "Choose a contract visible in this module that was in force when the work was done.",
     "STALE_WORK": "Someone else changed this work. Reload the page to see it, then try again.",
     "WORK_HAS_READING": "The work now has a reading of this kind. Reload the page to see it.",
     "PROBLEM_NOT_FOUND": FIELD_ERRORS["problem"],

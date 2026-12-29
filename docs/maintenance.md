@@ -31,7 +31,7 @@ vehicles, Equipment maintenance with its assets.
   for, so a record of the other module is refused as an unknown id, also for someone with every
   permission in both. The scope is part of the request, so an operation id used in one module is not
   answered in the other.
-- An asset's rule counts time only, and its work has no readings and no problems (MRL-2).
+- An asset's rule counts time only, and its work has no readings (MRL-2).
 - Locks are taken in one order: the agency, then the vehicle or asset (several in the order of their
   ids), then the draft, work or rule. Assets come through the `ASSET_RECORDS` hook `subjects`,
   which needs no permission of Inventory and works without it.
@@ -92,7 +92,7 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
 | `MAINTENANCE_WORK_DRAFT_SAVE`, `MAINTENANCE_WORK_DRAFT_CANCEL` | Keep work that is not posted yet; it changes nothing |
 | `MAINTENANCE_WORK_POST` | Post the work, its readings and the rules it completes: all of it, or nothing |
 | `MAINTENANCE_WORK_CORRECT`, `MAINTENANCE_WORK_VOID` | A new version with a reason; the earlier ones stay |
-| `MAINTENANCE_WORK_PROBLEM_LINK`, `MAINTENANCE_WORK_PROBLEM_UNLINK` | Link the work to a problem of the same vehicle, or remove the link |
+| `MAINTENANCE_WORK_PROBLEM_LINK`, `MAINTENANCE_WORK_PROBLEM_UNLINK` | Link the work to a problem of the same vehicle or asset (an asset's work also to a vehicle's problem), or remove the link |
 
 - Each needs the **record work** group, checked again under lock, holds the row of the vehicle or asset, and
   is idempotent by operation id. There is no `--dry-run`.
@@ -101,8 +101,8 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
   replaces it in the same step.
 - Work that names a rule with a distance or engine hours, and has no such reading, is posted only
   after a warning. That part is Unknown until a correction adds the reading (MWK-5).
-- Problems exist only with Ambulance checks. Without that module nothing can be linked, and earlier
-  links are not shown. A link changes neither the problem nor the work (MWK-7).
+- A vehicle's problems exist only with Ambulance checks, and an asset's only while equipment checks
+  are open. Without them nothing can be linked, and earlier links are not shown. A link changes neither the problem nor the work (MWK-7).
 
 ## Costs and vendors
 
@@ -120,7 +120,8 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
   (MVN-1). The supplier directory is reached through the `VENDOR_RECORDS` hooks. A vendor that is no
   longer in use, or no longer marked, stays on its records and cannot be chosen for new ones; a draft
   that names one can be saved but not posted.
-- Everyone with a permission of either module sees the **Vendors** page with contact details. The
+- Everyone with **view** of either module sees the **Vendors** page with contact details. *Check
+  equipment* and *manage checks* do not bring view, so they show no vendor. The
   account number and the notes need catalog management (MAZ-5).
 
 ## Photos and documents
@@ -162,6 +163,57 @@ had it been entered so. Without such work a rule counts from its starting point.
 
 A usage part that cannot be computed is **Unknown**, and the page says what to enter (MDUE-4).
 
+## Warranties and service contracts
+
+SPEC 19.0.0 §11.8 ([issue #813](https://github.com/JustApu/CheckYourAmbulance/issues/813)). One
+contract may cover vehicles, assets or both, and belongs to neither module.
+
+| File in `cya/maintenance/` | What it holds |
+|---|---|
+| `contract_state.py` | The state on a day, terms that overlap, and when a detail was shared by both modules. It reads no database. |
+| `contracts.py` | What a person may see of a contract (`contract_view`, `contract_list`, `contract_history`, `contracts_in_force`), and the commands that change it. Pages, reports and emails read contracts only through these; the files and the alert job also read the tables for their own checks. |
+| `contract_files.py` | The files of a contract. |
+| `contract_links.py` | Contracts linked to work. |
+| `contract_alerts.py` | The daily emails. |
+| `contract_pages.py`, `contract_file_pages.py`, `contract_forms.py` | The pages of both modules: list, new, detail, changes, history and files. The route names the module. |
+
+**Terms and state.** A renewal adds a term; terms never overlap. Terms that follow each other
+without a gap are one run, so a renewal entered in time stops the warning. In a gap before a later
+term the contract reads *Not started*. *Expiring* uses the warning days of the module whose page
+it is (*Administration → Expiration warnings*). Ending is final and takes effect on the day it is
+recorded, which is still in force; only costs may be added after it.
+
+**Who sees what (MCO-6).** Pages, lists, reports, emails and files all use the views above, which
+leave a withheld detail out:
+- the name, number, provider, terms and state: *contracts* in either module that has a subject;
+- the subjects, the coverage text and files about one module: *contracts* in that module;
+- the reason it ended and files about both: *contracts* in both modules, once it covered both;
+- costs and invoices: *costs* as well, in both modules once it covered both.
+
+What was in effect while the contract covered both modules stays withheld after the other
+module's last subject is removed. What is recorded later does not. A module that the agency does
+not have counts as one the user may not see. The page says only that the contract also covers
+others and that some details are not shown. The audit trail records that a cost, a reason or a
+coverage text was entered, not what it says.
+
+**Who changes what.** What both modules see needs *contracts* in each module that has a subject,
+among those the agency has. A cost needs *contracts* and *costs* in every such module, so someone
+who cannot see costs may renew a contract, and the cost of the new term stays unknown. Subjects
+and coverage text need *contracts* in their own module; a file needs it in each module it is about.
+
+**Files** are maintenance files whose owner is the contract (`maintenance_file.contract_id`,
+`about`). The server keeps its copy until 30 days after the last term or the end. A contract holds
+at most ten files, withheld ones included, so the limit can be reached with fewer on the page.
+
+**Emails.** `notify_maintenance_due_alerts` also checks contracts, once a day for each module. An
+event is one contract, the term its cover ends with, that date and the interval (0 for expired).
+Everyone with *contracts* in the module is told once, also when they have both modules. Not told:
+a term that had already ended when it was entered, and what happened while the module was off. Each
+line is checked again before the daily email goes out.
+
+**Home.** Expiring and expired contracts are listed with the due rules of their module, to everyone
+with *contracts* there, for as long as the state lasts.
+
 ## Due alerts
 
 `notify_maintenance_due_alerts` observes each subscribed Vehicle maintenance and Equipment
@@ -185,6 +237,76 @@ sent separately. The digest names the vehicle or asset, rule and state, includes
 and contains no cost. Work or usage readings entered with past effective dates do not start an email
 transition.
 
+## Equipment checks: groups, gate and policy
+
+[Issue #832](https://github.com/JustApu/CheckYourAmbulance/issues/832) prepares the checklists,
+checks and problems of assets (SPEC 22.0.0 §11.12). Agencies see nothing of it yet.
+
+- **Gate.** `check_gate.py` holds one switch, closed until issue #845. While it is closed the groups
+  *check equipment* and *manage checks* do not exist: nobody has them, the permissions page does not
+  offer them, a new subscriber is not given them, and they do not count for "someone keeps every
+  permission" (MAZ-3). The settings that both kinds of check share (EQC-17) also stay closed for an
+  agency with only Equipment maintenance. A page of equipment checks uses `equipment_checks_page` and answers 404. A job,
+  list or email asks `equipment_checks_open`. Tests open it with
+  `cya.testing.equipment_checks.open_equipment_checks`.
+- **Groups.** *Manage checks* includes *check equipment*. Neither brings view, as every other group
+  does (`access.with_included`).
+- **Policy.** `check_policy.py` says who may do what with an asset's checks and problems (MAZ-6), by
+  the names of the SPEC §3.3 rows. A command or page asks `check_access(user).may(action)`, with
+  `author_id` where it matters who made the check or photo. No other code decides this.
+- **Migration.** `0018_equipment_check_groups` widens two CHECKs and changes no row. It cannot be
+  reversed while a grant names one of the two groups.
+
+## Equipment checklist setup
+
+Issue #833 adds setup for an asset's own flat checklist. A user with *manage checks* can save a
+draft, publish an immutable version now or at a later station-local time, discard an unpublished
+draft, or end an active checklist with a reason. Each asset owns one open checklist at a time.
+Published item identities survive a rename, reorder, instruction or limit change. Changing an
+item's kind creates a new identity. A later checklist after ending starts with fresh identities.
+
+The setup page is separate from the day-to-day equipment-checking page. It names the four supported
+item kinds and contains no vehicle readings, seals, kits, compartments or *Not Applicable* option.
+It repeats VEH-1 so a user can choose the right module for an ambulance, truck, boat or trailer.
+Until the global issue-#845 gate opens, its routes and posted forms answer 404. A direct asset URL
+is sufficient for browser tests before the later list and attention entry points exist.
+
+`cya.equipment_maintenance.models` owns the checklist, open pointer, end record, stable item
+identity, mutable draft and immutable versions. A publication row seals each version after its item
+rows exist. The initial migration creates these tables. The follow-on `0002_database_rules`
+migration installs their immutable-history guards, internal composite keys and data-preserving
+reverse guard. `cya.module_links` adds the three composite keys to `property_asset`.
+Checklist commands lock the shared asset first, then the draft or open pointer, and audit invalid,
+denied and successful operations.
+
+## Equipment check schedules
+
+[Issue #834](https://github.com/JustApu/CheckYourAmbulance/issues/834) adds the optional repeating
+schedule of an asset's checklist (SPEC §11.12 EQC-8). It stores and shows a schedule. Nothing is
+owed for a due time until issue #838, so a change has no effect on checks yet (issue #839).
+
+- **Calculator.** `cya/maintenance/check_schedule.py` turns a schedule into due times with their
+  windows. It is pure. `cya/core/local_time.py` holds the one rule for local times on a day of a
+  clock change (TIME-3), which vehicle schedules use too.
+- **Revisions.** `cya/equipment_maintenance/schedules.py` reads and changes the line of revisions of
+  a checklist in `equipment_check_schedule`: a schedule is set, changed, ended with a reason and
+  set again. Each one applies at once or from a later local time, and always later than the one
+  before it. So while a later change waits, an earlier one is refused, and the page shows the one
+  that waits. A revision keeps the agency's zone of when it was written.
+- **Starting times.** An empty time before or after is filled by the page with the usual one of
+  EQC-8. The command always gets both, and never replaces one that was entered.
+- **Limits.** As for maintenance rules, up to 36,500 days or 1,200 months and first dates from 1900
+  to 2199. Due times are whole minutes. The command refuses a grace that would reach the next
+  window. The database cannot check that, because it needs the calendar.
+- **Rights.** The page is for everyone who may see checks of assets; *manage checks* may change the
+  schedule. A retired asset's schedule and that of an ended checklist can be read and not changed.
+- **For later issues.** `next_due_times` and `in_force` answer from the revisions.
+  `schedule_columns` and `schedule_of` convert between a schedule and its columns, for a copy or a
+  template (issue #835). Records of issue #838 pin a revision with its asset or its checklist by
+  the keys `eq_sch_asset_pin` and `eq_sch_checklist_pin`.
+- **Migrations.** `0003_check_schedule` adds the table and `0004_check_schedule_rules` its keys and
+  triggers. They cannot be reversed while the table holds a row.
+
 ## Pages
 
 Both modules use the same views and templates. A route passes its module to the view, which works in
@@ -195,7 +317,7 @@ of one module never leads to a record of the other.
 |---|---|
 | What is due, with filters by state, vehicle or asset, rule and, for assets, place; the vehicles or assets; the rules of one; one rule with its history | view |
 | Work: open drafts and posted work; one work record; a vehicle's readings and one reading (Vehicle maintenance only) | view |
-| Record, draft, correct or void work; add a file; for a vehicle, link a problem and add, correct or replace a reading | record work |
+| Record, draft, correct or void work; add a file; link a problem; for a vehicle, add, correct or replace a reading | record work |
 | Invalidate another person's reading | view, and the Administrator role |
 | Add, change, end or restart a rule | manage rules |
 | Templates and warnings; apply a template | manage rules |

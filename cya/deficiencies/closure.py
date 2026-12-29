@@ -12,7 +12,7 @@ from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
 from cya.checklists.models import Vehicle
 from cya.core.audit_commands import Plan, run_command
-from cya.deficiencies import notices, service
+from cya.deficiencies import notices, service, subjects
 from cya.deficiencies.commands import _authorizer, _lock_for_change, _operation_id, publish_changed
 from cya.deficiencies.models import Deficiency, DeficiencyEvent, DeficiencyProjection
 from cya.deficiencies.service import DeficiencyError
@@ -46,6 +46,7 @@ def _change(
     operation_id,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
 ):
     for value in (organization_id, actor_id):
         canonical_id(value)
@@ -53,6 +54,7 @@ def _change(
     deficiency_id = service.canonical(deficiency_id, "deficiency_id")
     expected_event_id = service.canonical(expected_event_id, "expected_event_id")
     explanation = service.text(explanation, "explanation", MAX_TEXT)
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
 
     def build(actor):
         if event_type == "EMPTY_SCOPE_CLOSED":
@@ -75,7 +77,13 @@ def _change(
                     )
                 service.lock_checklist_templates(organization_id)
         projection, last = _lock_for_change(
-            actor, action, organization_id, actor_id, deficiency_id, expected_event_id
+            actor,
+            action,
+            organization_id,
+            actor_id,
+            deficiency_id,
+            expected_event_id,
+            asset_id,
         )
         if event_type == "ADMINISTRATOR_CLOSED" and projection.status not in ACTIVE_STATUSES:
             raise DeficiencyError("INVALID_TRANSITION", "only an active deficiency can be closed")
@@ -93,7 +101,7 @@ def _change(
                 "INVALID_TRANSITION", "the status transition is not allowed"
             ) from None
         if event_type == "EMPTY_SCOPE_CLOSED":
-            deficiency = Deficiency.objects.select_related("vehicle").get(
+            deficiency = Deficiency.all_subjects.select_related("vehicle").get(
                 organization_id=organization_id, pk=deficiency_id
             )
             if service.correction_scope(organization_id, deficiency, timezone.now()):
@@ -126,7 +134,7 @@ def _change(
                 **service.stamp(receipt, current),
             )
             service.end_suspensions(receipt, current, organization_id=organization_id, event=event)
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=organization_id, deficiency_id=deficiency_id
             ).update(status=target_status, last_applied_event=event)
             notices.notify_event(receipt, event)  # administrator close or reopen (issue 14)
@@ -179,8 +187,8 @@ def _change(
         ),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(organization_id, actor_id, action),
-        prepare=build,
+        authorize=_authorizer(organization_id, actor_id, action, asset_id=asset_id),
+        prepare=subjects.owned(build, asset_id),
     )
 
 

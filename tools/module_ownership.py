@@ -72,9 +72,17 @@ CORE_CONSUMES = (
 # Full-suite support paths that a module's code or tests use, by module key. A change to one of
 # them runs the full suite, so these entries only excuse the dependency in the edge check.
 MODULE_FULL_USES = {
+    "equipment_maintenance": (
+        # A key test reads the links of the full install to the shared asset record.
+        "cya/module_links/migrations/0009_equipment_checklists.py",
+        "cya/testing/agency_case.py",
+        "cya/testing/equipment_checks.py",
+        "cya/testing/installed.py",
+    ),
     "inventory": (
         "tools/module_ownership.py",
         "cya/testing/agency_case.py",
+        "cya/testing/equipment_checks.py",
         "cya/testing/installed.py",
         "cya/testing/notifications.py",
         "cya/testing/vehicles.py",
@@ -140,6 +148,8 @@ CONTRACT_TESTS = (
     "cya.tests.test_audit_integrity_db",
     "cya.tests.test_audit_schema",
     "cya.tests.test_cross_organization_isolation",
+    # The undo of problems about assets (issue #836).
+    "cya.maintenance.tests.test_asset_problem_migration",
     # The schema the reset migrations build and the record move onto them (issue #720).
     "cya.tests.test_later_reset",
     "cya.tests.test_module_installation_contract",

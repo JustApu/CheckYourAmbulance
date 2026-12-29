@@ -160,7 +160,9 @@ def _vehicle(org, vehicle_id):
 
 
 def _session(org, session_id, actor):
-    session = InspectionSession.objects.filter(organization_id=org, pk=session_id).first()
+    session = InspectionSession.objects.filter(
+        organization_id=org, pk=session_id, vehicle_id__isnull=False
+    ).first()
     if session is None:
         # Match the response for a session the caller cannot access; do not reveal existence.
         raise CommandDenied(actor)
@@ -471,7 +473,7 @@ def auto_close_session(*, organization_id, session_id):
     canonical_id(organization_id)
     canonical_id(session_id)
     session = InspectionSession.objects.filter(
-        organization_id=organization_id, pk=session_id
+        organization_id=organization_id, pk=session_id, vehicle_id__isnull=False
     ).first()
     if session is None:
         raise SessionError("session is unavailable")
@@ -539,7 +541,9 @@ def _settle_end(org, session_id):
     A refusal means another closer or new activity got there first, which is fine: the caller's
     own command re-reads the state under the lock and decides.
     """
-    session = InspectionSession.objects.filter(organization_id=org, pk=session_id).first()
+    session = InspectionSession.objects.filter(
+        organization_id=org, pk=session_id, vehicle_id__isnull=False
+    ).first()
     if session is None:
         return
     if is_expired(current_state(session), timezone.now()):
@@ -559,7 +563,9 @@ def due_sessions(*, limit=200, now=None):
         raise ValueError("limit must be an integer from 1 to 10000")
     instant = timezone.now() if now is None else now
     return list(
-        SessionProjection.objects.filter(state="OPEN", ends_at__lte=instant)
+        SessionProjection.objects.filter(
+            state="OPEN", ends_at__lte=instant, session__vehicle_id__isnull=False
+        )
         .order_by("ends_at", "id")
         .values_list("organization_id", "session_id", "ends_at")[:limit]
     )

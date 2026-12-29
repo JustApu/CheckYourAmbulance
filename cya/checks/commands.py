@@ -1498,7 +1498,7 @@ def record_check(
                 deficiency_service.end_suspensions(
                     receipt, current, organization_id=organization_id, event=event
                 )
-                DeficiencyProjection.objects.filter(
+                DeficiencyProjection.all_subjects.filter(
                     organization_id=organization_id, deficiency_id=verification.deficiency_id
                 ).update(status=verification.to_status, last_applied_event=event)
             if session is not None:

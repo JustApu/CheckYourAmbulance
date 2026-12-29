@@ -2,16 +2,150 @@
 
 from django.urls import path
 
-from cya.equipment_maintenance import asset_pages, views
-from cya.maintenance import file_pages, report_pages, vendor_pages, work_pages
+from cya.equipment_maintenance import (
+    asset_pages,
+    checklist_pages,
+    problem_pages,
+    schedule_pages,
+    views,
+)
+from cya.maintenance import (
+    contract_file_pages,
+    contract_pages,
+    file_pages,
+    report_pages,
+    vendor_pages,
+    work_pages,
+)
 from cya.maintenance import rule_pages as pages
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
 MODULE = {"module": EQUIPMENT_MAINTENANCE}
 SETUP = "equipment-maintenance/setup/"
 
+PROBLEM = "equipment-maintenance/problems/<str:problem_id>/"
+
 urlpatterns = [
+    path(
+        "equipment-maintenance/problems/",
+        problem_pages.problem_list,
+        name="equipment-maintenance-problems",
+    ),
+    path(
+        "equipment-maintenance/problems/new/",
+        problem_pages.problem_new,
+        name="equipment-maintenance-problem-new",
+    ),
+    path(PROBLEM, problem_pages.problem, name="equipment-maintenance-problem"),
+    path(
+        f"{PROBLEM}photos",
+        problem_pages.problem_photos,
+        name="equipment-maintenance-problem-photos",
+    ),
+    path(
+        f"{PROBLEM}photos/<str:photo_id>/image",
+        problem_pages.problem_photo_image,
+        name="equipment-maintenance-problem-photo-image",
+    ),
+    path(
+        f"{PROBLEM}photos/<str:photo_id>/removals",
+        problem_pages.problem_photo_removals,
+        name="equipment-maintenance-problem-photo-removals",
+    ),
+    path(
+        f"{PROBLEM}photos/<str:photo_id>/purges",
+        problem_pages.problem_photo_purges,
+        name="equipment-maintenance-problem-photo-purges",
+    ),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/checklist/",
+        checklist_pages.checklist_settings,
+        name="equipment-checklist",
+    ),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/checklist/draft/save/",
+        checklist_pages.save_draft,
+        name="equipment-checklist-draft-save",
+    ),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/checklist/draft/publish/",
+        checklist_pages.publish_draft,
+        name="equipment-checklist-draft-publish",
+    ),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/checklist/draft/discard/",
+        checklist_pages.discard_draft,
+        name="equipment-checklist-draft-discard",
+    ),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/checklist/end/",
+        checklist_pages.end_active_checklist,
+        name="equipment-checklist-end",
+    ),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/checklist/schedule/",
+        schedule_pages.schedule,
+        name="equipment-check-schedule",
+    ),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/checklist/schedule/set/",
+        schedule_pages.set_schedule,
+        name="equipment-check-schedule-set",
+    ),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/checklist/schedule/end/",
+        schedule_pages.end_schedule,
+        name="equipment-check-schedule-end",
+    ),
     path("equipment-maintenance/", views.home, name="equipment-maintenance"),
+    path(
+        "equipment-maintenance/contracts/",
+        contract_pages.contract_list,
+        MODULE,
+        name="equipment-maintenance-contracts",
+    ),
+    path(
+        "equipment-maintenance/contracts/new/",
+        contract_pages.contract_new,
+        MODULE,
+        name="equipment-maintenance-contract-new",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/",
+        contract_pages.contract_detail,
+        MODULE,
+        name="equipment-maintenance-contract",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/history/",
+        contract_pages.contract_history,
+        MODULE,
+        name="equipment-maintenance-contract-history",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/change/",
+        contract_pages.contract_change,
+        MODULE,
+        name="equipment-maintenance-contract-change",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/files/",
+        contract_file_pages.add_to_contract,
+        MODULE,
+        name="equipment-maintenance-contract-file-add",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/files/<uuid:file_id>/",
+        contract_file_pages.contract_file,
+        MODULE,
+        name="equipment-maintenance-contract-file",
+    ),
+    path(
+        "equipment-maintenance/contracts/<uuid:contract_id>/files/<uuid:file_id>/change/",
+        contract_file_pages.change_contract_file,
+        MODULE,
+        name="equipment-maintenance-contract-file-change",
+    ),
     path(
         "equipment-maintenance/reports/",
         report_pages.report_page,

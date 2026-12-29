@@ -10,6 +10,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.persistence import digest
 from cya.authorization.policy import ResourceContext, permitted
 from cya.core.audit_commands import CommandDenied, Plan, run_command
+from cya.deficiencies import service, subjects
 from cya.deficiencies.commands import _authorizer
 from cya.deficiencies.models import (
     Deficiency,
@@ -51,6 +52,7 @@ def add_photo(
     size_bytes,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
 ):
     """Commit the processed file's immutable metadata after its disk copy is durable.
 
@@ -80,6 +82,7 @@ def add_photo(
     ):
         raise DeficiencyError("MALFORMED_REQUEST", "invalid processed photo metadata")
 
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
     photo_id = new_id()
     request_digest = digest({"deficiency_id": deficiency_id, "original_sha256": original_sha256})
 
@@ -89,13 +92,12 @@ def add_photo(
             .filter(organization_id=organization_id, deficiency_id=deficiency_id)
             .first()
         )
-        deficiency = Deficiency.objects.filter(
-            organization_id=organization_id, pk=deficiency_id
-        ).first()
+        # A vehicle's caller reads through the vehicle-only managers, so it finds no asset's problem.
+        headers = Deficiency.all_subjects if about_asset else Deficiency.objects
+        states = DeficiencyProjection.all_subjects if about_asset else DeficiencyProjection.objects
+        deficiency = headers.filter(organization_id=organization_id, pk=deficiency_id).first()
         projection = (
-            DeficiencyProjection.objects.filter(
-                organization_id=organization_id, deficiency_id=deficiency_id
-            )
+            states.filter(organization_id=organization_id, deficiency_id=deficiency_id)
             .values("status")
             .first()
         )
@@ -198,8 +200,9 @@ def add_photo(
             actor_id,
             ADD_ACTION,
             context=ResourceContext(),
+            asset_id=asset_id,
         ),
-        prepare=prepare,
+        prepare=subjects.owned(prepare, asset_id),
     )
 
 
@@ -223,6 +226,7 @@ def remove_photo(
     reason,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
 ):
     """Append an audited removal event; keep its record and image for history."""
     organization_id = canonical(organization_id, "organization_id")
@@ -232,6 +236,7 @@ def remove_photo(
     operation_id = canonical(operation_id, "operation_id")
     _operation_id(operation_id)
     reason = text(reason, "reason", 4000)
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
     request_digest = digest(
         {"deficiency_id": deficiency_id, "photo_id": photo_id, "reason": reason}
     )
@@ -249,12 +254,17 @@ def remove_photo(
         ).first()
         if lock is None or photo is None:
             raise DeficiencyError("NOT_FOUND", "photo was not found", status=404)
-        if not permitted(
-            REMOVE_ACTION,
-            actor_id,
-            actor.roles,
-            context=ResourceContext(author_id=str(photo.actor_user_id)),
-        ):
+        author_id = str(photo.actor_user_id)
+        if asset_id is not None:
+            allowed = subjects.asset_access(actor.user).may(REMOVE_ACTION, author_id=author_id)
+        else:
+            allowed = permitted(
+                REMOVE_ACTION,
+                actor_id,
+                actor.roles,
+                context=ResourceContext(author_id=author_id),
+            )
+        if not allowed:
             raise CommandDenied(actor)
         events = list(
             DeficiencyPhotoEvent.objects.filter(
@@ -299,8 +309,8 @@ def remove_photo(
         request_digest=request_digest,
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(organization_id, actor_id),
-        prepare=prepare,
+        authorize=_authorizer(organization_id, actor_id, asset_id=asset_id),
+        prepare=subjects.owned(prepare, asset_id),
     )
 
 
@@ -314,6 +324,7 @@ def purge_photo(
     reason,
     correlation_id,
     request_attempt_id,
+    about_asset=False,
 ):
     """Mark a removed image unservable and queue the durable routing handoff."""
     organization_id = canonical(organization_id, "organization_id")
@@ -323,6 +334,7 @@ def purge_photo(
     operation_id = canonical(operation_id, "operation_id")
     _operation_id(operation_id)
     reason = text(reason, "reason", 4000)
+    asset_id = service.asset_subject(organization_id, deficiency_id, about_asset)
     request_digest = digest(
         {"deficiency_id": deficiency_id, "photo_id": photo_id, "reason": reason}
     )
@@ -424,6 +436,6 @@ def purge_photo(
         request_digest=request_digest,
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
-        authorize=_authorizer(organization_id, actor_id, PURGE_ACTION),
-        prepare=prepare,
+        authorize=_authorizer(organization_id, actor_id, PURGE_ACTION, asset_id=asset_id),
+        prepare=subjects.owned(prepare, asset_id),
     )

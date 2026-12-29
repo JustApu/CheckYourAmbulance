@@ -1,6 +1,6 @@
 """Photos and documents of maintenance work (SPEC 19.0.0 MWK-6, PHO-11, §17.10; issue #809).
 
-A file belongs to a draft, or to posted work. Posted work also has the files of the draft it was
+A file belongs to a draft, to posted work, or to a contract (``contract_files``). Posted work also has the files of the draft it was
 posted from, and at most ten that are not removed, counted together. A closed draft takes no new
 file: one is then added to the work. Voided work takes none either.
 
@@ -19,8 +19,9 @@ replay of a purge after a restore, are shared (``cya.deficiencies.record_files``
 """
 
 from dataclasses import dataclass
+from datetime import timedelta
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
@@ -39,6 +40,9 @@ from cya.maintenance.access import user_groups
 from cya.maintenance.costs import GROUP as COSTS
 from cya.maintenance.models import (
     MAX_FILES,
+    MaintenanceContract,
+    MaintenanceContractTerm,
+    MaintenanceContractVersion,
     MaintenanceFile,
     MaintenanceFileEvent,
     MaintenanceWork,
@@ -54,6 +58,29 @@ ADD = "MAINTENANCE_FILE_ADD"
 MARK = "MAINTENANCE_FILE_MARK"
 REMOVE = "MAINTENANCE_FILE_REMOVE"
 PURGE = "MAINTENANCE_FILE_PURGE"
+
+
+def _kept_contract(column, now):
+    """The contract has not expired or ended, or did so in the last 30 days (PHO-11).
+
+    Its dates are the agency's and the server's day can be one ahead, so a day more is kept.
+    """
+    since = (now - SERVER_RETENTION).date() - timedelta(days=1)
+    ended = MaintenanceContractVersion.objects.filter(
+        contract_id=OuterRef(column), event="ENDED", ended_on__lt=since
+    )
+    newer = MaintenanceContractTerm.objects.filter(
+        contract_id=OuterRef("contract_id"),
+        number=OuterRef("number"),
+        revision__gt=OuterRef("revision"),
+    )
+    term = MaintenanceContractTerm.objects.filter(
+        ~Exists(newer),
+        Q(end_on__isnull=True) | Q(end_on__gte=since),
+        contract_id=OuterRef(column),
+        removed=False,
+    )
+    return Q(Exists(term)) & ~Q(Exists(ended))
 
 
 class MaintenanceFiles(RecordFiles):
@@ -72,10 +99,13 @@ class MaintenanceFiles(RecordFiles):
         return MaintenanceFileEvent.objects.all()
 
     def owner_id(self, file_row):
-        return str(file_row.draft_id or file_row.work_id)
+        return str(file_row.draft_id or file_row.work_id or file_row.contract_id)
 
     def lock_owner(self, organization_id, file_row):
-        model = MaintenanceWorkDraft if file_row.draft_id else MaintenanceWork
+        if file_row.contract_id:
+            model = MaintenanceContract
+        else:
+            model = MaintenanceWorkDraft if file_row.draft_id else MaintenanceWork
         return (
             model.objects.select_for_update()
             .filter(organization_id=organization_id, pk=self.owner_id(file_row))
@@ -83,6 +113,10 @@ class MaintenanceFiles(RecordFiles):
         )
 
     def retained(self, owner, now):
+        if isinstance(owner, MaintenanceContract):
+            return MaintenanceContract.objects.filter(
+                _kept_contract("pk", now), pk=owner.pk
+            ).exists()
         # A closed draft was last written when it was posted or cancelled.
         return getattr(owner, "state", None) == "OPEN" or owner.recorded_at > now - SERVER_RETENTION
 
@@ -95,7 +129,8 @@ class MaintenanceFiles(RecordFiles):
             organization_id,
             Q(draft__state="OPEN")
             | Q(draft__recorded_at__gt=since)
-            | Q(work__recorded_at__gt=since),
+            | Q(work__recorded_at__gt=since)
+            | (Q(contract__isnull=False) & _kept_contract("contract_id", now)),
         )
 
     def expired_files(self, organization_id, now):
@@ -103,7 +138,8 @@ class MaintenanceFiles(RecordFiles):
         return self._rows(
             organization_id,
             Q(draft__state__in=("POSTED", "CANCELLED"), draft__recorded_at__lte=until)
-            | Q(work__recorded_at__lte=until),
+            | Q(work__recorded_at__lte=until)
+            | (Q(contract__isnull=False) & ~_kept_contract("contract_id", now)),
         )
 
 

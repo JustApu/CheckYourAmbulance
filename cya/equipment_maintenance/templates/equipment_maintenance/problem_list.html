@@ -1,0 +1,21 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block main_class %} class="main-wide"{% endblock %}
+{% block head %}<style>{{ parts.styles }}</style>{% endblock %}
+{% block content %}
+{% if may_report %}<p><a class="button primary" href="{% url 'equipment-maintenance-problem-new' %}">Report a problem</a></p>{% endif %}
+<p>Open problems are shown first. Choose all statuses to include closed and Reported in Error history.</p>
+{{ parts.filters }}
+<ul class="plain" aria-label="Problems">
+{% for row in page.rows %}
+<li class="panel deficiency-list-entry">
+<a class="deficiency-summary-link" href="{% url 'equipment-maintenance-problem' row.deficiency_id %}">{{ row.deficiency.summary }}</a> — {{ row.asset_name }}
+<p>{{ row.status_label }} · {{ row.severity_version.label }} · {{ row.deficiency.reported_at|station_time }}</p>
+<p>Assigned to: {{ row.assignee.display_name|default:"Unassigned" }}</p>
+</li>
+{% empty %}
+<li class="panel">{% if applied_filters or filter_errors %}{% url 'equipment-maintenance-problems' as all_problems %}{% include "shell/empty_state.html" with message="No problems match these filters." hint="Adjust the search, or clear the filters to see every problem." action_url=all_problems action_label="Clear filters" %}{% else %}{% include "shell/empty_state.html" with message="No open equipment problems." hint="A reported problem is listed here until it is closed." %}{% endif %}</li>
+{% endfor %}
+</ul>
+{{ parts.pagination }}
+{% endblock %}

@@ -18,7 +18,7 @@ from cya.authorization.backend import AuthorizationUnavailable
 from cya.authorization.policy import ResourceContext, permitted
 from cya.core.audit_commands import CommandDenied, OperationConflict, OutcomeUnknown, RetryLater
 from cya.core.audit_transactions import AuditPersistenceFailure
-from cya.deficiencies import photo_commands
+from cya.deficiencies import photo_commands, subjects
 from cya.deficiencies.api import Rejected, _json_body, _reply
 from cya.deficiencies.models import (
     Deficiency,
@@ -61,12 +61,33 @@ def _correlation_id():
     return str(uuid.uuid4())
 
 
-def _parent(user, deficiency_id):
+def _parent(user, deficiency_id, about_asset=False):
+    """The problem, if it is of the kind of the route that asks: a vehicle's or an asset's."""
     try:
         deficiency_id = canonical(deficiency_id, "deficiency_id")
     except DeficiencyError:
         return None
-    return Deficiency.objects.filter(organization_id=user.organization_id, pk=deficiency_id).first()
+    if about_asset:
+        return Deficiency.all_subjects.filter(
+            organization_id=user.organization_id, pk=deficiency_id, asset_id__isnull=False
+        ).first()
+    return Deficiency.objects.filter(
+        organization_id=user.organization_id,
+        pk=deficiency_id,
+        vehicle_id__isnull=False,
+    ).first()
+
+
+def _policy(user, roles, about_asset):
+    """``may(action, author_id=None)`` by the policy of the problem's module (MAZ-6)."""
+    if about_asset:
+        return subjects.asset_access(user).may
+
+    def may(action, *, author_id=None):
+        context = None if author_id is None else ResourceContext(author_id=author_id)
+        return permitted(action, str(user.pk), roles, context=context)
+
+    return may
 
 
 def _failure(error, correlation_id):
@@ -109,7 +130,7 @@ def _is_troubleshooting(request):
     return getattr(request, "cya_view_as_context", None) is not None
 
 
-def _serialize_photo(user, roles, photo, events, zone, troubleshooting):
+def _serialize_photo(user, may, photo, events, zone, troubleshooting, about_asset=False):
     if troubleshooting:
         # PHO-6: during view-as, a photo's existence, uploader and time are the only details
         # disclosed. In particular, do not reveal removal/purge status, reasons or actors.
@@ -144,23 +165,19 @@ def _serialize_photo(user, roles, photo, events, zone, troubleshooting):
     state = "PURGED" if purged and delivery else "REMOVED" if removed else "ACTIVE"
     image_url = None
     if not troubleshooting and not removed and not purged:
-        image_url = reverse(
-            "api-deficiency-photo-image",
-            kwargs={"deficiency_id": str(photo.deficiency_id), "photo_id": str(photo.pk)},
-        )
+        if about_asset:
+            image_url = f"{subjects.problem_link(photo.deficiency_id)}photos/{photo.pk}/image"
+        else:
+            image_url = reverse(
+                "api-deficiency-photo-image",
+                kwargs={"deficiency_id": str(photo.deficiency_id), "photo_id": str(photo.pk)},
+            )
     can_remove = (
         not removed
         and not purged
-        and permitted(
-            "remove_deficiency_photo",
-            str(user.pk),
-            roles,
-            context=ResourceContext(author_id=str(photo.actor_user_id)),
-        )
+        and may("remove_deficiency_photo", author_id=str(photo.actor_user_id))
     )
-    can_purge = bool(
-        removed and not purged and permitted("purge_deficiency_photo", str(user.pk), roles)
-    )
+    can_purge = bool(removed and not purged and may("purge_deficiency_photo"))
     row = {
         "id": str(photo.pk),
         "added_at": photo.recorded_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
@@ -261,16 +278,16 @@ def _serialize_photo(user, roles, photo, events, zone, troubleshooting):
 
 @never_cache
 @require_http_methods(["GET", "POST"])
-def photos(request, deficiency_id):
+def photos(request, deficiency_id, about_asset=False):
     correlation_id = _correlation_id()
     user = getattr(request, "cya_user", None)
     if user is None:
         return _reply(401, "AUTHENTICATION_REQUIRED", correlation_id)
-    deficiency = _parent(user, deficiency_id)
+    deficiency = _parent(user, deficiency_id, about_asset)
     if deficiency is None:
         return _reply(404, "NOT_FOUND", correlation_id)
     if request.method == "POST":
-        return _add_photo(request, user, deficiency, correlation_id)
+        return _add_photo(request, user, deficiency, correlation_id, about_asset)
 
     try:
         if set(request.GET) - {"removed_before"} or len(request.GET.getlist("removed_before")) > 1:
@@ -311,10 +328,10 @@ def photos(request, deficiency_id):
         )
         photos = active_photos + removed_photos
         events = _event_rows(photos, user.organization_id)
-        roles = roles_for(user)
+        may = _policy(user, roles_for(user), about_asset)
         troubleshooting = _is_troubleshooting(request)
         projection = (
-            DeficiencyProjection.objects.filter(
+            DeficiencyProjection.all_subjects.filter(
                 organization_id=user.organization_id, deficiency_id=deficiency.pk
             )
             .values("status")
@@ -322,7 +339,7 @@ def photos(request, deficiency_id):
         )
         zone = ZoneInfo(user.organization.station_zone)
         rows = [
-            _serialize_photo(user, roles, photo, events[photo.pk], zone, troubleshooting)
+            _serialize_photo(user, may, photo, events[photo.pk], zone, troubleshooting, about_asset)
             for photo in photos
         ]
         active = rows[: len(active_photos)]
@@ -342,7 +359,7 @@ def photos(request, deficiency_id):
                         and projection
                         and projection["status"] in ACTIVE_STATUSES
                         and len(active) < MAX_PHOTOS
-                        and permitted("add_deficiency_photo", str(user.pk), roles)
+                        and may("add_deficiency_photo")
                     ),
                 },
                 "photos": active,
@@ -358,9 +375,9 @@ def photos(request, deficiency_id):
         return _reply(503, "PHOTO_UNAVAILABLE", correlation_id)
 
 
-def _add_photo(request, user, deficiency, correlation_id):
+def _add_photo(request, user, deficiency, correlation_id, about_asset=False):
     projection = (
-        DeficiencyProjection.objects.filter(
+        DeficiencyProjection.all_subjects.filter(
             organization_id=user.organization_id, deficiency_id=deficiency.pk
         )
         .values("status")
@@ -370,8 +387,7 @@ def _add_photo(request, user, deficiency, correlation_id):
         return _reply(404, "NOT_FOUND", correlation_id)
     if projection["status"] not in ACTIVE_STATUSES:
         return _reply(409, "DEFICIENCY_CLOSED", correlation_id)
-    roles = roles_for(user)
-    if not permitted("add_deficiency_photo", str(user.pk), roles):
+    if not _policy(user, roles_for(user), about_asset)("add_deficiency_photo"):
         return _reply(403, "FORBIDDEN", correlation_id)
     content_length = request.META.get("CONTENT_LENGTH", "")
     if content_length:
@@ -433,6 +449,7 @@ def _add_photo(request, user, deficiency, correlation_id):
             size_bytes=size_bytes,
             correlation_id=correlation_id,
             request_attempt_id=str(uuid.uuid4()),
+            about_asset=about_asset,
         )
         if result.replayed:
             try:
@@ -502,7 +519,7 @@ def _add_photo(request, user, deficiency, correlation_id):
 
 @never_cache
 @require_http_methods(["GET"])
-def photo_image(request, deficiency_id, photo_id):
+def photo_image(request, deficiency_id, photo_id, about_asset=False):
     correlation_id = _correlation_id()
     user = getattr(request, "cya_user", None)
     if user is None:
@@ -523,6 +540,7 @@ def photo_image(request, deficiency_id, photo_id):
             organization_id=user.organization_id,
             deficiency_id=deficiency_id,
             pk=photo_id,
+            deficiency__asset_id__isnull=not about_asset,
         )
         .select_related("stored_file")
         .first()
@@ -573,22 +591,22 @@ def photo_image(request, deficiency_id, photo_id):
 
 @never_cache
 @require_http_methods(["POST"])
-def photo_removals(request, deficiency_id, photo_id):
-    return _event_post(request, deficiency_id, photo_id, remove=True)
+def photo_removals(request, deficiency_id, photo_id, about_asset=False):
+    return _event_post(request, deficiency_id, photo_id, remove=True, about_asset=about_asset)
 
 
 @never_cache
 @require_http_methods(["POST"])
-def photo_purges(request, deficiency_id, photo_id):
-    return _event_post(request, deficiency_id, photo_id, remove=False)
+def photo_purges(request, deficiency_id, photo_id, about_asset=False):
+    return _event_post(request, deficiency_id, photo_id, remove=False, about_asset=about_asset)
 
 
-def _event_post(request, deficiency_id, photo_id, *, remove):
+def _event_post(request, deficiency_id, photo_id, *, remove, about_asset):
     correlation_id = _correlation_id()
     user = getattr(request, "cya_user", None)
     if user is None:
         return _reply(401, "AUTHENTICATION_REQUIRED", correlation_id)
-    if _parent(user, deficiency_id) is None:
+    if _parent(user, deficiency_id, about_asset) is None:
         return _reply(404, "NOT_FOUND", correlation_id)
     try:
         body = _json_body(request, JSON_FIELDS)
@@ -601,6 +619,7 @@ def _event_post(request, deficiency_id, photo_id, *, remove):
             "reason": body["reason"],
             "correlation_id": correlation_id,
             "request_attempt_id": str(uuid.uuid4()),
+            "about_asset": about_asset,
         }
         result = (
             photo_commands.remove_photo(**args) if remove else photo_commands.purge_photo(**args)

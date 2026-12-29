@@ -6,12 +6,29 @@ registers nothing.
 """
 
 # A file's content is never served while viewing as someone else (PHO-6).
-FILE = frozenset({"equipment-maintenance-file"})
+FILE = frozenset(
+    {
+        "equipment-maintenance-contract-file",
+        "equipment-maintenance-file",
+        "equipment-maintenance-problem-photo-image",
+    }
+)
 # Forms with no page of their own.
 POSTED = frozenset(
     {
+        "equipment-check-schedule-end",
+        "equipment-check-schedule-set",
+        "equipment-checklist-draft-discard",
+        "equipment-checklist-draft-publish",
+        "equipment-checklist-draft-save",
+        "equipment-checklist-end",
         "equipment-maintenance-draft-files",
+        "equipment-maintenance-contract-change",
+        "equipment-maintenance-contract-file-add",
+        "equipment-maintenance-contract-file-change",
         "equipment-maintenance-file-change",
+        "equipment-maintenance-problem-photo-purges",
+        "equipment-maintenance-problem-photo-removals",
         "equipment-maintenance-work-files",
     }
 )
@@ -20,10 +37,20 @@ PAGES = frozenset(
         "equipment-asset",
         "equipment-asset-new",
         "equipment-assets",
+        "equipment-check-schedule",
+        "equipment-checklist",
         "equipment-maintenance",
         "equipment-maintenance-apply",
         "equipment-maintenance-asset",
+        "equipment-maintenance-contract-history",
+        "equipment-maintenance-contract-new",
+        "equipment-maintenance-contract",
+        "equipment-maintenance-contracts",
         "equipment-maintenance-draft",
+        "equipment-maintenance-problem",
+        "equipment-maintenance-problem-new",
+        "equipment-maintenance-problem-photos",
+        "equipment-maintenance-problems",
         "equipment-maintenance-report-export",
         "equipment-maintenance-reports",
         "equipment-maintenance-rule",
@@ -46,13 +73,75 @@ URL_NAMES = ROUTES
 _READ_ONLY_PAGES = PAGES - {"equipment-maintenance-report-export"}
 VIEW_AS_READABLE = _READ_ONLY_PAGES
 READABLE_WHILE_OFFBOARDING = _READ_ONLY_PAGES | FILE
-NOTIFICATION_EVENTS = frozenset({"maintenance.equipment_rule_due"})
+NOTIFICATION_EVENTS = frozenset(
+    {
+        "maintenance.equipment_rule_due",
+        "maintenance.equipment_contract_expiry",
+        # The problem events of NOT-3 for a problem about an asset (NOT-9, issue #836).
+        "equipment_problem.reported",
+        "equipment_problem.assigned",
+        "equipment_problem.extension_requested",
+        "equipment_problem.extension_decided",
+        "equipment_problem.deadline_overdue",
+        "equipment_problem.administrator_closed",
+        "equipment_problem.reopened_by_administrator",
+    }
+)
 NOTIFICATION_VISIBILITY = {
     "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible"
 }
 NOTIFICATION_VISIBILITY_BATCH = {
     "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible_many"
 }
+SCHEMA_LINKS = (
+    {
+        "from": "full",
+        "target": "cya_equipment_maintenance",
+        "spec": "SPEC §11.12 asset-owned checklists",
+    },
+)
+# Checklist identities and immutable history are retained. Drafts and the open pointer are the
+# only mutable records in this slice.
+APPEND_ONLY_TABLES = frozenset(
+    {
+        "equipment_checklist",
+        "equipment_checklist_end",
+        "equipment_checklist_item",
+        "equipment_checklist_version_publication",
+    }
+)
+MUTABLE_TABLES = frozenset({"equipment_checklist_draft", "equipment_checklist_open"})
+VERSIONED_TABLES = frozenset(
+    {
+        "equipment_check_schedule",
+        "equipment_checklist_version",
+        "equipment_checklist_version_item",
+    }
+)
+# Test transactions commit these records before the agency fixture is flushed. Empty child rows
+# first so retained-history triggers and their tenant-pinned keys do not block cleanup.
+TEST_TRUNCATE_TABLES = (
+    "equipment_check_schedule",
+    "equipment_checklist_version_item",
+    "equipment_checklist_version_publication",
+    "equipment_checklist_version",
+    "equipment_checklist_draft",
+    "equipment_checklist_end",
+    "equipment_checklist_open",
+    "equipment_checklist_item",
+    "equipment_checklist",
+)
+# What the shared problem commands ask about an asset (cya.deficiencies.subjects, issue #836).
+ASSET_PROBLEMS = {
+    "access": "cya.equipment_maintenance.problem_subject.access",
+    "lock": "cya.equipment_maintenance.problem_subject.lock",
+    "items": "cya.equipment_maintenance.problem_subject.items",
+    "people": "cya.equipment_maintenance.problem_subject.people",
+    "link": "cya.equipment_maintenance.problem_subject.link",
+    # For the pages of maintenance work, which are core's (MWK-7).
+    "shown": "cya.equipment_maintenance.problem_subject.shown",
+}
 HOME_PANELS = {"equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention"}
+ACTIONS = frozenset({"configure_equipment_maintenance_expiry_warnings"})
 APPS = frozenset({"cya.equipment_maintenance"})
 URLCONFS = (("", "cya.equipment_maintenance.urls"),)

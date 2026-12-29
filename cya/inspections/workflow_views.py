@@ -58,7 +58,7 @@ from cya.inspections.workflows import (
     vehicle_paper_batches,
     verification_scope,
 )
-from cya.maintenance.problems import work_of_problem
+from cya.maintenance.problems import asset_work_of_problem, work_of_problem
 from cya.shell.navigation import roles_for
 from cya.shell.views import deny_section
 
@@ -223,11 +223,24 @@ def _filter_suggestions(queryset):
 
 
 def _deficiency_filters(
-    request, organization_id, queryset, *, now, allowed_statuses=STATUSES, severity_options=()
+    request,
+    organization_id,
+    queryset,
+    *,
+    now,
+    allowed_statuses=STATUSES,
+    severity_options=(),
+    named_assets=None,
 ):
-    """Apply bounded, organization-scoped GET filters to a current projection query."""
+    """Apply bounded, organization-scoped GET filters to a current projection query.
+
+    ``named_assets`` is given for a list of problems about assets (issue #836): the ids of the assets
+    that a text names. The filter is then called asset instead of vehicle.
+    """
+    subject = "vehicle" if named_assets is None else "asset"
+    fields = tuple(subject if field == "vehicle" else field for field in FILTER_FIELDS)
     values, errors = {}, []
-    for field in FILTER_FIELDS:
+    for field in fields:
         supplied = request.GET.getlist(field)
         if len(supplied) > 1:
             errors.append("A filter was supplied more than once. Remove the duplicate and retry.")
@@ -257,7 +270,9 @@ def _deficiency_filters(
     if values["overdue"] and not overdue_only:
         errors.append("Choose a valid overdue filter value.")
     if overdue_only:
-        candidates = overdue.candidates(organization_id, now).values("pk")
+        candidates = overdue.candidates(
+            organization_id, now, about_asset=named_assets is not None
+        ).values("pk")
         queryset = queryset.filter(pk__in=candidates)
 
     if values["q"]:
@@ -265,7 +280,9 @@ def _deficiency_filters(
         queryset = queryset.filter(
             Q(deficiency__summary__icontains=query) | Q(deficiency__description__icontains=query)
         )
-    if values["vehicle"]:
+    if values.get("asset"):
+        queryset = queryset.filter(deficiency__asset_id__in=named_assets(values["asset"]))
+    if values.get("vehicle"):
         vehicle = values["vehicle"]
         queryset = queryset.filter(
             Q(deficiency__vehicle__display_name__icontains=vehicle)
@@ -287,7 +304,7 @@ def _deficiency_filters(
     applied = []
     for field, label in (
         ("q", "Text"),
-        ("vehicle", "Vehicle"),
+        (subject, subject.capitalize()),
         ("severity", "Severity"),
         ("assignee", "Assigned to"),
     ):
@@ -297,7 +314,7 @@ def _deficiency_filters(
         applied.append(("Status", "All statuses" if status == "all" else STATUS_LABELS[status]))
     if overdue_only:
         applied.append(("Overdue", "Yes"))
-    query_values = {field: values[field] for field in FILTER_FIELDS if values[field]}
+    query_values = {field: values[field] for field in fields if values[field]}
     if not values["status"]:
         query_values["status"] = "active"
     return queryset, {
@@ -311,7 +328,7 @@ def _deficiency_filters(
         "filter_assignee_suggestions": suggestions["assignees"],
         # Issue #235 A4: a filtered page (Apply, Clear keeps none) names its results in the title
         # and moves focus to them, so the reload does not leave the user at the top of the page.
-        "filter_submitted": any(field in request.GET for field in FILTER_FIELDS),
+        "filter_submitted": any(field in request.GET for field in fields),
     }
 
 
@@ -369,9 +386,9 @@ def _paginated_page(request, queryset, *, filter_query, key="results"):
 def deficiencies(request, user):
     org, now = str(user.organization_id), timezone.now()
     severity_levels = _severity_levels(org, now)
-    queryset = DeficiencyProjection.objects.filter(organization_id=org).select_related(
-        "deficiency__vehicle", "severity_version", "assignee"
-    )
+    queryset = DeficiencyProjection.objects.filter(
+        organization_id=org, deficiency__vehicle_id__isnull=False
+    ).select_related("deficiency__vehicle", "severity_version", "assignee")
     queryset, filter_context = _deficiency_filters(
         request,
         org,
@@ -660,8 +677,14 @@ PHOTO_WARNING = (
 
 @page
 def deficiency(request, user, deficiency_id):
+    from cya.inspections.asset_problems import linked_asset_problems
+
     found = (
-        Deficiency.objects.filter(organization_id=user.organization_id, pk=_identity(deficiency_id))
+        Deficiency.objects.filter(
+            organization_id=user.organization_id,
+            pk=_identity(deficiency_id),
+            vehicle_id__isnull=False,
+        )
         .select_related(
             "vehicle",
             "reporter",
@@ -678,6 +701,7 @@ def deficiency(request, user, deficiency_id):
     if found is None:
         raise Http404
     events, related = deficiency_history(found)
+    on_assets = linked_asset_problems(user, found)
     for event in events:
         event.status_label = STATUS_LABELS[event.to_status]
         event.type_label = EVENT_LABELS.get(event.event_type, event.event_type)
@@ -735,10 +759,14 @@ def deficiency(request, user, deficiency_id):
             "restocking": _restocking(user, found),
             # Issue #808 (MWK-7): work linked to this problem, for those who may see it.
             "maintenance_work": work_of_problem(user, str(found.pk)),
+            "equipment_work": asset_work_of_problem(user, str(found.pk)),
             "status": STATUS_LABELS[status.status],
             "severity": status.severity_version,
             "events": events,
             "related": related,
+            # Issue #836: problems on assets linked to this one, for someone who may see both.
+            "related_on_assets": on_assets,
+            "related_count": len(related) + len(on_assets),
             "suggestions": [
                 r
                 for r in suggest_related(str(user.organization_id), str(found.vehicle_id))
@@ -806,9 +834,9 @@ def queue(request, user):
         return deny_section(request, user, roles, "VIEW_DEFICIENCY_QUEUE")
     org, now = str(user.organization_id), timezone.now()
     severity_levels = _severity_levels(org, now)
-    active = DeficiencyProjection.objects.filter(organization_id=org).select_related(
-        "deficiency__vehicle", "assignee", "severity_version"
-    )
+    active = DeficiencyProjection.objects.filter(
+        organization_id=org, deficiency__vehicle_id__isnull=False
+    ).select_related("deficiency__vehicle", "assignee", "severity_version")
     active, filter_context = _deficiency_filters(
         request,
         org,
@@ -1114,7 +1142,11 @@ def paper_entries(request, user, vehicle_id):
 
 def _verification_deficiency(user, deficiency_id):
     found = (
-        Deficiency.objects.filter(organization_id=user.organization_id, pk=_identity(deficiency_id))
+        Deficiency.objects.filter(
+            organization_id=user.organization_id,
+            pk=_identity(deficiency_id),
+            vehicle_id__isnull=False,
+        )
         .select_related("vehicle")
         .first()
     )

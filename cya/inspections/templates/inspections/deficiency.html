@@ -22,11 +22,11 @@
 {% if dependency %}<p>Work waiting on: {{ dependency.explanation }}</p><p>Follow-up: {% if dependency.follow_up_at %}{{ dependency.follow_up_at|station_time }}{% else %}Not set{% endif %}. The app will not send a reminder.</p>{% endif %}
 </section>
 {% include "inspections/photos_panel.html" %}
-{% if maintenance_work %}
+{% if maintenance_work or equipment_work %}
 <section class="panel" aria-labelledby="maintenance-work-title">
 <h2 id="maintenance-work-title">Maintenance work</h2>
 <p>A link does not correct or verify this problem.</p>
-<ul>{% for row in maintenance_work %}<li><a href="{% url 'vehicle-maintenance-work' row.work_id %}">{{ row.description|truncatechars:80 }}</a>, done {{ row.performed_at|station_time }}{% if row.event == "VOIDED" %} (voided){% endif %}</li>{% endfor %}</ul>
+<ul>{% for row in maintenance_work %}<li><a href="{% url 'vehicle-maintenance-work' row.work_id %}">{{ row.description|truncatechars:80 }}</a>, done {{ row.performed_at|station_time }}{% if row.event == "VOIDED" %} (voided){% endif %}</li>{% endfor %}{% for row in equipment_work %}<li>Equipment: <a href="{% url 'equipment-maintenance-work' row.work_id %}">{{ row.description|truncatechars:80 }}</a>, done {{ row.performed_at|station_time }}{% if row.event == "VOIDED" %} (voided){% endif %}</li>{% endfor %}</ul>
 </section>
 {% endif %}
 {% if restocking %}
@@ -278,7 +278,7 @@
 </ol>
  </details>
 <details class="panel deficiency-details">
-<summary>Related reports ({{ related|length }})</summary>
+<summary>Related reports ({{ related_count }})</summary>
 <p>Links are informational. Removing a link never closes either report.</p>
 {% for related in related %}
 <section class="panel">
@@ -293,8 +293,12 @@
 </form>
 </section>
 {% empty %}
-<p>No related reports.</p>
+{% if not related_on_assets %}<p>No related reports.</p>{% endif %}
 {% endfor %}
+{% if related_on_assets %}
+<h3>On equipment</h3>
+<ul>{% for row in related_on_assets %}<li><a href="{{ row.url }}">{{ row.summary }}</a> · {{ row.status }}</li>{% endfor %}</ul>
+{% endif %}
 <form class="panel workflow-write" data-kind="link" data-url="{% url 'api-deficiency-links' deficiency.pk %}">
 {% csrf_token %}
 <label>Add a related report <select name="related_deficiency_id" required>

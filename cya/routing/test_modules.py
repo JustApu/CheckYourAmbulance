@@ -38,6 +38,7 @@ from cya.routing.names import database_name
 from cya.routing.tests import RoutingAuditCleanup
 from cya.shell import navigation
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
+from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.installed import requires_full_install, requires_module
 from cya.view_as.context import ViewAsContext
 from cya.view_as.middleware import ViewAsMiddleware
@@ -122,7 +123,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
                     modules.INVENTORY
                     if event.startswith("inventory.")
                     else modules.EQUIPMENT_MAINTENANCE
-                    if event == "maintenance.equipment_rule_due"
+                    if event.startswith(("maintenance.equipment_", "equipment_problem."))
                     else modules.VEHICLE_MAINTENANCE
                     if event.startswith("maintenance.")
                     else modules.VEHICLE_CHECKS
@@ -162,6 +163,7 @@ class RequiredModuleMarkTests(SimpleTestCase):
             modules.CORE_ACTIONS,
             modules.VEHICLE_CHECKS_ACTIONS,
             modules.INVENTORY_ACTIONS,
+            modules.MAINTENANCE_ACTIONS,
             modules.BOTH_ACTIONS,
             frozenset(modules.SHARED_ACTIONS),
         )
@@ -176,6 +178,8 @@ class RequiredModuleMarkTests(SimpleTestCase):
             ROW_PARTS["configure_notifications"], "configure_schedules_thresholds_notifications"
         )
         self.assertEqual(modules.action_module("map_inspection_item_catalog_items"), modules.BOTH)
+        for module in (modules.VEHICLE_MAINTENANCE, modules.EQUIPMENT_MAINTENANCE):
+            self.assertEqual(modules.action_module(f"configure_{module}_expiry_warnings"), module)
         self.assertTrue(policy._module_gate is not None, "the module gate is not installed")
 
     def test_every_command_is_marked_by_the_application_that_runs_it(self):
@@ -345,19 +349,26 @@ class SharedRecordMarkTests(SimpleTestCase):
         modules.SUPPLIER_DIRECTORY: {"inventory", "vehicle_maintenance", "equipment_maintenance"},
         modules.ASSET_RECORDS: {"inventory", "equipment_maintenance"},
         modules.MAINTENANCE: {"vehicle_maintenance", "equipment_maintenance"},
+        modules.CHECK_SETTINGS: {"vehicle_checks"},
     }
 
     def test_every_combination_of_modules(self):
         self.assertEqual(set(self.EXPECTED), set(modules.SHARED))
-        for size in range(len(MODULE_KEYS) + 1):
-            for chosen in combinations(MODULE_KEYS, size):
-                for mark, users in self.EXPECTED.items():
-                    with self.subTest(modules=chosen, mark=mark):
-                        available = bool(users & set(chosen))
-                        self.assertEqual(modules.has_module(set(chosen), mark), available)
-                        with modules.test_agency_modules(chosen):
-                            self.assertEqual(modules.module_is_subscribed(mark), available)
-                            self.assertEqual(modules.available(mark), available)
+        for gate_open in (False, True):
+            with mock.patch("cya.routing.modules._equipment_checks_open", return_value=gate_open):
+                for size in range(len(MODULE_KEYS) + 1):
+                    for chosen in combinations(MODULE_KEYS, size):
+                        for mark, users in self.EXPECTED.items():
+                            with self.subTest(modules=chosen, mark=mark, gate_open=gate_open):
+                                available = bool(users & set(chosen))
+                                if mark == modules.CHECK_SETTINGS:
+                                    available = modules.VEHICLE_CHECKS in chosen or (
+                                        modules.EQUIPMENT_MAINTENANCE in chosen and gate_open
+                                    )
+                                self.assertEqual(modules.has_module(set(chosen), mark), available)
+                                with modules.test_agency_modules(chosen):
+                                    self.assertEqual(modules.module_is_subscribed(mark), available)
+                                    self.assertEqual(modules.available(mark), available)
 
     def test_a_shared_mark_is_not_a_subscribable_module(self):
         for mark in modules.SHARED:
@@ -623,8 +634,14 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
     def test_recurring_jobs_skip_an_agency_without_their_module(self):
         run, out = self.run_job("notify_overdue")
         run.assert_not_called()
-        self.assertIn("skipped, it does not have vehicle_checks", out)
+        self.assertIn("skipped, it does not have check-settings", out)
         run, _out = self.run_job("notify_overdue", have=(modules.VEHICLE_CHECKS,))
+        run.assert_called_once()
+        # Equipment maintenance has overdue problems of its own once equipment checks are open (#836).
+        run, _out = self.run_job("notify_overdue", have=(modules.EQUIPMENT_MAINTENANCE,))
+        run.assert_not_called()
+        with open_equipment_checks():
+            run, _out = self.run_job("notify_overdue", have=(modules.EQUIPMENT_MAINTENANCE,))
         run.assert_called_once()
 
         # The one maintenance worker runs if either subject module is subscribed.

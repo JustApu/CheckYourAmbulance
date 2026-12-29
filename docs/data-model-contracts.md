@@ -78,7 +78,7 @@ actor, roles and `recorded_at`.
 | `custom_role` | M | name (unique per organization), active; id and organization are immutable; soft retirement preserves history |
 | `custom_role_event` | A | custom_role_id ref, command_id ref, actor_user_id ref, actor built-in and custom role snapshots, sequence, event_type (`CREATED`, `RENAMED`, `RETIRED`), name, active, recorded_at; update/delete refused |
 | `custom_role_assignment` | A | custom_role_id ref, user_id ref, command_id ref, actor_user_id ref, actor built-in and custom role snapshots, sequence (per user and role), action (`GRANT`, `REVOKE`), prior_grant_id? ref, recorded_at; revocation is a new row, never a filled-in revoked_at |
-| `maintenance_grant` | A | module (`vehicle_maintenance`, `equipment_maintenance`), group (`view`, `record_work`, `manage_rules`, `costs`, `contracts`, and `manage_equipment` for Equipment maintenance only), exactly one built-in role or custom_role_id ref, effect (`ALLOW`, `NONE` tombstone; there is no deny), revision (consecutive per role, module and group), prior_grant_id? ref, command_id ref, actor_user_id? ref, actor roles and custom role IDs at time, recorded_at; every revision is append-only |
+| `maintenance_grant` | A | module (`vehicle_maintenance`, `equipment_maintenance`), group (`view`, `record_work`, `manage_rules`, `costs`, `contracts`, and `manage_equipment`, `check_equipment` and `manage_checks` for Equipment maintenance only; the last two are given to no one until equipment checks open, SPEC §2.1d), exactly one built-in role or custom_role_id ref, effect (`ALLOW`, `NONE` tombstone; there is no deny), revision (consecutive per role, module and group), prior_grant_id? ref, command_id ref, actor_user_id? ref, actor roles and custom role IDs at time, recorded_at; every revision is append-only |
 | `maintenance_template` | A | template_key (the template's identity), module (kept by every revision; Equipment maintenance has time intervals only), name, instructions, time_amount? with time_unit (`days`, `weeks`, `months`, `years`) and time_margin_days?, distance_amount? with distance_unit (`mi`, `km`) and distance_margin?, hours_amount? and hours_margin? (at least one interval; a margin is shorter than its interval; null means the agency margin), fixed_calendar, active, reason?, revision (consecutive per template_key), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; every revision is append-only (MRL-1) |
 | `maintenance_rule` | A | exactly one of vehicle_id ref and asset_id ref (a `property_asset`; both keys are in `cya_module_links`; [issue #812](https://github.com/JustApu/CheckYourAmbulance/issues/812)), command_id ref, actor_user_id ref, recorded_at; the identity only, never changed |
 | `maintenance_rule_version` | A | rule_id ref, event (`CREATED`, `CHANGED`, `ENDED`, `RESTARTED`; an ended rule can only be restarted), source_template_id? ref (history only), name, instructions, time_amount? with time_unit (`days`, `weeks`, `months`, `years`) and time_margin_days?, distance_amount? with distance_unit (`mi`, `km`) and distance_margin?, hours_amount? and hours_margin? (at least one interval; a margin is shorter than its interval; null means the agency margin), fixed_calendar, active, reason?, starting point: start_on, start_odometer? with start_odometer_unit, start_hours?; revision (consecutive per rule), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; due state is derived and never stored (MDUE-1). An asset's rule has no distance, engine hours or starting reading (MRL-2), and a rule names a template of its own module only |
@@ -87,12 +87,22 @@ actor, roles and `recorded_at`.
 | `maintenance_completion` | A | version_id ref, rule_id ref (a rule of the work's own vehicle or asset), unique together; the rules a work version completes (MWK-5), written with the version |
 | `maintenance_work_line` | A | version_id ref (the newest version), position (unique in the version), kind (`PART`; and at most one each of `LABOR`, `OTHER`, `TAX`, `TOTAL`, `INVOICE`), description (the part, or the invoice number), quantity? (of a part, or hours of labor), unit_cost? (of a part), amount? (never of a part: it is quantity times unit cost); null means unknown, not zero; read only by the costs group (MCS-1, MCS-2; [issue #809](https://github.com/JustApu/CheckYourAmbulance/issues/809)) |
 | `maintenance_work_draft` | M | exactly one of vehicle_id ref and asset_id ref (never changed; no readings for an asset), revision (raised by one on each save), state (`OPEN`, `POSTED` with work_id ref, `CANCELLED`; a closed draft never changes), the work's text, vendor_id? ref, readings and costs (read only by the costs group) as typed so far, rule_ids, created_by ref, created_at, and actor_user_id ref, recorded_at and command_id ref of the last save; never deleted, and it changes nothing until posted (MWK-2) |
-| `maintenance_problem_link` | A | work_id ref, problem_id ref (a problem of the work's vehicle; key and rule in `cya_module_links`), revision (consecutive per pair), event (`LINKED` and `UNLINKED` in turn), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at (MWK-7) |
-| `maintenance_file` | A | either draft_id ref or work_id ref, stored_file_id ref unique (a `JPEG` photo or `PDF` document its command wrote), sequence (next among the files of the work and of its draft), invoice (as added; the newest `INVOICE` or `NOT_INVOICE` event says what it is now, and only the costs group opens an invoice), command_id ref, operation_id, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; only to an open draft or to work that is not voided, at most ten that are not removed (PHO-11, [issue #809](https://github.com/JustApu/CheckYourAmbulance/issues/809)) |
+| `maintenance_problem_link` | A | work_id ref, problem_id ref (a problem of the work's vehicle; for an asset's work, of that asset or of any vehicle; key and rule in `cya_module_links`), revision (consecutive per pair), event (`LINKED` and `UNLINKED` in turn), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at (MWK-7) |
+| `maintenance_file` | A | one of draft_id ref, work_id ref and contract_id ref, about (`vehicle`, `asset` or `both` for a contract's file, else empty; it decides who knows of the file, MCO-6), stored_file_id ref unique (a `JPEG` photo or `PDF` document its command wrote), sequence (next among the files of the work and of its draft, or of the contract; no page shows a contract's), invoice (as added; the newest `INVOICE` or `NOT_INVOICE` event says what it is now, and only the costs group opens an invoice), command_id ref, operation_id, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; only to an open draft or to work that is not voided, at most ten that are not removed (PHO-11, [issue #809](https://github.com/JustApu/CheckYourAmbulance/issues/809)) |
 | `maintenance_file_event` | A | file_id ref, sequence (consecutive per file), event_type (`INVOICE`, `NOT_INVOICE`; `REMOVE` once; then `PURGE` at most once, and nothing else after a removal), reason (of a removal or purge), command_id ref, operation_id, actor_user_id ref? (null only for the restore service), service_identity and job_key (set only for `worker.photo_purge_restore`), actor roles and custom role IDs at time, recorded_at (PHO-7, PHO-11, issue #809) |
 | `maintenance_setting` | A | module, time_margin_days, margin_mi?, margin_km?, margin_hours? (all three for Vehicle maintenance, none for Equipment maintenance), revision (consecutive per module), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; no row means the starting margins (MRL-8) |
 | `maintenance_alert_event` | A | module (`vehicle_maintenance` or `equipment_maintenance`), rule_id ref, due-cycle key, stage (`DUE_SOON` or `OVERDUE`), outcome (`SENT`, `BASELINE`, or `BACKDATED`), command_id ref, recorded_at; unique per module, rule, cycle and stage, append-only even when no user receives an email (MAL-1, MAL-3, MAL-4) |
 | `maintenance_alert` | A | event_id ref, recipient_user_id ref, unique notification_outbox_id ref; one row per recipient and event, append-only; delivery rechecks current module/view access and current rule stage and cycle (MAL-3, MAL-4) |
+| `maintenance_contract` | A | id, command_id ref, actor_user_id ref, recorded_at: the identity of one warranty or service contract, shared by both maintenance modules (MCO-1, MCO-6, [issue #813](https://github.com/JustApu/CheckYourAmbulance/issues/813)) |
+| `maintenance_contract_version` | A | contract_id ref, revision (consecutive), event (`CREATED`, `CHANGED`, `ENDED`; nothing follows `ENDED`), kind (`WARRANTY`, `SERVICE`), name, number, vendor_id ref (key in `cya_module_links`), ended_on? (only of `ENDED`), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; what *contracts* in either module shows |
+| `maintenance_contract_reason` | A | version_id ref unique (an `ENDED` version), reason; needs *contracts* in both modules while the contract covers both (MCO-6) |
+| `maintenance_contract_term` | A | contract_id ref, number (the next one for a renewal), revision (consecutive per term), start_on, end_on?, removed (final), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; not after the contract ended. Terms do not overlap: the command checks it (MCO-2) |
+| `maintenance_contract_cost` | A | contract_id ref, number (of an existing term), revision (consecutive per term), amount? (NULL or no row is unknown), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; allowed after the contract ended (MCS-1) |
+| `maintenance_contract_coverage` | A | contract_id ref, subject_kind (`vehicle`, `asset`), revision (consecutive per kind), text, command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at |
+| `maintenance_contract_subject` | A | contract_id ref, exactly one of vehicle_id ref and asset_id ref (keys in `cya_module_links`), revision (consecutive per subject), event (`ADDED` and `REMOVED` in turn), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; the rows date the subject's cover (MCO-4) |
+| `maintenance_contract_link` | A | work_id ref, contract_id ref (a contract that has or had the work's subject), revision (consecutive per pair), event (`LINKED` and `UNLINKED` in turn), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at (MCO-5) |
+| `maintenance_contract_alert_event` | A | module, contract_id ref, number and end_on of the term its cover ends with, days (the warning interval entered, 0 once expired), unique together; outcome (`SENT`, `BASELINE` for what happened while the module was off, `BACKDATED` for a term that had already ended when it was entered), command_id ref, recorded_at (MAL-1, MAL-3) |
+| `maintenance_contract_alert` | A | event_id ref, recipient_user_id ref, unique notification_outbox_id ref; one row per person and event, also when the person has both modules |
 | `purchasing_list_value` | A | kind (`CATEGORY`, `COST_CENTER`, `PROJECT`, `LOCATION`), command_id ref, actor_user_id ref, recorded_at; the identity of one value of an agency's Purchasing list only, never changed ([issue #622](https://github.com/JustApu/CheckYourAmbulance/issues/622)) |
 | `purchasing_list_value_version` | A | value_id ref, revision (consecutive per value), event (`CREATED` first, then `CHANGED`, `RETIRED`, `RESTORED`; a retired value can only be restored, and retiring or restoring changes nothing else), name, parent_id? ref (another value of the same list, never one beneath it; at most five levels; one in use stands under one in use), address (a purchasing location always has one, no other value does), storage_location_id? ref (purchasing locations only; the key is in `cya_module_links`), active, command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; at most 1,000 values of a list are in use, and two in use in one place never have the same name without regard to capitals; the newest revision is in effect (PAL-1, PAL-3, PAL-4) |
 | `purchase_allocation` | A | basis (`PERCENT`, `AMOUNT`), total (100, or the amount of the line), part_count (1 to 50), command_id ref, actor_user_id ref, actor roles at time, recorded_at; written once, after its parts, and refused unless all of them are there and add up (PAL-2) |
@@ -231,6 +241,64 @@ determination), not an invented replacement. Initial selections cannot retire;
 the trigger checks nullability by event type. Reconciliation of an already
 selected publication/slot is a no-op. This preserves §5.7 and TIME-1 together.
 
+#### Equipment asset checklists (issue #833, SPEC §11.12 EQC-2 to EQC-5)
+
+`equipment_checklist` is created with its first published version and pins one asset. The mutable
+`equipment_checklist_open` row is the one-current-checklist pointer for `(organization_id,
+asset_id)`. Ending a checklist appends `equipment_checklist_end` with its reason and removes the
+pointer; neither checklist identity nor its history is deleted. A later checklist for the same
+asset receives a new identity.
+
+`equipment_checklist_draft` holds one mutable draft per agency and asset. Its JSON is validated
+against the four flat item kinds on every save. Its optional checklist and source-version keys
+must be both null for a first checklist, or both present and pinned to the current open checklist
+and its latest version. Removed item identities are remembered for the life of the draft. A kind
+change is a new item identity. A rename, reorder, instruction or limit change keeps the identity.
+
+`equipment_checklist_item` is an append-only stable item identity whose kind cannot change.
+`equipment_checklist_version` and `equipment_checklist_version_item` are immutable revision rows
+with an effective instant and unique one-based positions. `equipment_checklist_version_publication`
+is the append-only seal that makes a revision visible after it has at least one item; the database
+then refuses later item inserts. The version-item keys pin its version and item to the same
+organization, checklist and asset. The open pointer and draft are mutable; checklist, end, item
+identity and publication rows are append-only; versions and their contents are versioned tables.
+
+The equipment module's initial migration creates these tables. Its `0002_database_rules` migration
+installs the internal composite foreign keys, including the item-kind identity pin, and the
+immutable-history triggers. `cya_module_links` adds only the three composite foreign keys from
+checklist, open pointer and draft to `property_asset`. Published versions can be
+scheduled only after publication and a new revision cannot be scheduled at or before the latest
+revision's effective instant.
+
+#### Equipment check schedules (issue #834, SPEC §11.12 EQC-8)
+
+`equipment_check_schedule` is a versioned table: one line of revisions for each checklist, numbered
+from 1, each with the one before it (`prior_id`) and an `effective_at` later than that one's. The
+event is `SET` or `ENDED`. A set schedule has a repetition (`daily`, `days_of_week`, `days` or
+`months`), its first date, local due time, window and grace in seconds, and the agency's zone; only
+`days_of_week` has `weekdays` (a bit for each day, Monday the lowest) and only `days` and `months`
+have `every`. An end has a reason and none of these. CHECKs hold these rules. The insert trigger
+holds the order, refuses a revision of an ended checklist, and ties each row to the receipt of its
+own command (`EQUIPMENT_CHECK_SCHEDULE_SET`, `EQUIPMENT_CHECK_SCHEDULE_END`). No row is updated or
+deleted. Composite keys with `organization_id` tie a row to its checklist and asset, and to the
+revision before it.
+
+#### Problems about an asset (issue #836, SPEC §11.12 EQC-11)
+
+An asset's problem uses the tables of a vehicle's. `deficiency` names exactly one of a vehicle and
+an asset, and never changes it. `deficiency_affected_item`, `verification_scope_row`,
+`check_suspension` and the rows of a scope expansion each hold either the vehicle's item columns or `asset_id`, `asset_item_id` and
+`asset_item_version_id`, always of the kind and the asset of their problem. The version pins the item
+as its checklist held it: a correction takes the items in force then, and a row carried on from an
+earlier scope keeps its version. An asset has no kits and no compartments.
+
+The composite keys to `property_asset` and `equipment_checklist_version_item` and the rules that
+need more than one module's tables are in `cya_module_links` (`0010_asset_problems`); the other
+rules are in `cya_deficiencies` (`0005_asset_problem_rules`). The database asks for no built-in role
+on an asset's event, because Equipment maintenance's groups decide (MAZ-6), except that only an
+administrator closes or reopens a problem without verification. It refuses the event types that come
+from a vehicle's check. Undoing the migrations is refused while a problem about an asset exists.
+
 ### Obligations, sessions and readings
 
 [issue #59](https://github.com/JustApu/CheckYourAmbulance-archive/issues/59) implemented `requirement_version`, `obligation`, `obligation_selection` and `odometer_obligation`; [where the physical schema completes or differs from the rows below](obligation-generation.md#where-the-schema-completes-or-differs-from-the-contract-text) is recorded there. The `requirement_binding` table row was added by [issue #168](https://github.com/JustApu/CheckYourAmbulance/issues/168).
@@ -301,7 +369,7 @@ and auto-close compare under the same lock so a delayed job cannot erase work.
 | `check_obligation_link` | A | check_id ref, obligation_id ref, ordinal, shared_rule_id? ref; unique check/obligation and check/ordinal |
 | `deficiency_category` | V | stable_category_id, revision, label, supply_related, active, effective_at; admin revisions link to receipt-backed audit snapshots |
 | `deficiency_severity` | V | code, revision, label, description (concise criteria), rank, active, effective_at; admin revisions link to receipt-backed audit snapshots (SPEC DEF-8) |
-| `deficiency` | M | creation command/operation_id, reported_at, reporter ref, category_version_id ref, severity_version_id ref, summary, description, vehicle_id ref, item_id? ref, kit_id? ref, compartment_id? ref; immutable creation header protected by trigger; current state only in separate `deficiency_projection` |
+| `deficiency` | M | creation command/operation_id, reported_at, reporter ref, category_version_id ref, severity_version_id ref, summary, description, exactly one of vehicle_id ref and asset_id ref, item_id? ref, kit_id? ref, compartment_id? ref (a vehicle's only), asset_item_id? ref with asset_item_version_id? ref (an asset's only, a published item of its checklist); immutable creation header protected by trigger; current state only in separate `deficiency_projection` |
 | `deficiency_affected_item` | A | deficiency_id ref, item_id ref, definition_id ref; materialized affected scope, unique deficiency/item/definition. Legacy kit-list presence rows may use kit_requirement_id. A failed physical kit-presence check instead records the item and kit on the immutable deficiency header; correction-time scope resolves that unit from its definition and assignment. |
 | `deficiency_event` | A | deficiency_id ref, predecessor_event_id? ref, type, from_status?, to_status?, explanation?, assignee_id? ref, deadline?, proposed_deadline?, follow_up_at?, decision? (`APPROVED`, `DENIED`, `DIFFERENT_DATE`), request_event_id? ref (one decision per request), acknowledgement_until?, action_plan? (required with explanation for ESCALATION_ACKNOWLEDGED; [issue #151](https://github.com/JustApu/CheckYourAmbulance-archive/issues/151)), `suspensions_ended` (the `check_suspension` START ids a closing event ended, [issue #13](https://github.com/JustApu/CheckYourAmbulance/issues/13), or the one id an early `SUSPENSION_ENDED` ended, [issue #32](https://github.com/JustApu/CheckYourAmbulance/issues/32); empty on every other event), correction_ref?, previous_severity_version_id? ref, severity_version_id? ref (re-grade only), verification_check_id? ref (only `VERIFICATION_CLOSED` and `VERIFICATION_FAILED`, written by the verification check's own command, [issue #154](https://github.com/JustApu/CheckYourAmbulance-archive/issues/154); and `VERIFICATION_REOPENED`, naming the verification chain whose invalidation or non-Pass correction left the closing scope revision unsatisfied, [issue #155](https://github.com/JustApu/CheckYourAmbulance-archive/issues/155)); administrator close/reopen events require an explanation and have distinct event types ([issue #152](https://github.com/JustApu/CheckYourAmbulance-archive/issues/152)); `EMPTY_SCOPE_CLOSED` requires an explanation, its own receipt and Supervisor/Administrator actor ([issue #153](https://github.com/JustApu/CheckYourAmbulance-archive/issues/153)); the assignment events `ASSIGNED` (assignee only), `DEADLINE_SET` (deadline only) and `WORK_STARTED` (neither) are written by their own command types ([issue #146](https://github.com/JustApu/CheckYourAmbulance-archive/issues/146)), and `DEPENDENCY_ENTERED`, `DEPENDENCY_REVISED` (explanation and optional follow_up_at), `DEPENDENCY_ENDED` (neither) and `PROGRESS_NOTE` (the note in explanation) likewise ([issue #149](https://github.com/JustApu/CheckYourAmbulance-archive/issues/149)); unique deficiency/sequence and predecessor successor |
 | `deficiency_age_rule` | A | revision, age_thresholds_days (up to five ascending), long_running_age_days?, long_running_extensions?, operation_id; administrator-set age-highlighting revisions, newest recorded by an instant applies, no defaults (SPEC DEF-6, AUD-4) |
@@ -744,6 +812,15 @@ references a command receipt with an authorized `command_type`:
 | `maintenance_file` | `cya_maintenance_file_bi` | `'MAINTENANCE_FILE_ADD'`, whose response names the file, with its operation_id |
 | `maintenance_file_event` | `cya_maintenance_file_event_bi` | `'MAINTENANCE_FILE_MARK'` (`INVOICE`, `NOT_INVOICE`), `'MAINTENANCE_FILE_REMOVE'`, `'MAINTENANCE_FILE_PURGE'`, whose response names the file; the last two also for `worker.photo_purge_restore`, with no user and the receipt's service and job key |
 | `maintenance_setting` | `cya_maintenance_setting_bi` | `'MAINTENANCE_MARGINS_SET'` |
+| `maintenance_contract` | `cya_maintenance_contract_bi` | `'MAINTENANCE_CONTRACT_CREATE'` |
+| `maintenance_contract_version` | `cya_maintenance_contract_version_bi` | `'MAINTENANCE_CONTRACT_CREATE'` (`CREATED`), `'MAINTENANCE_CONTRACT_CHANGE'` (`CHANGED`), `'MAINTENANCE_CONTRACT_END'` (`ENDED`) |
+| `maintenance_contract_term` | `cya_maintenance_contract_term_bi` | `'MAINTENANCE_CONTRACT_CREATE'`, `'MAINTENANCE_CONTRACT_TERMS'` |
+| `maintenance_contract_cost` | `cya_maintenance_contract_cost_bi` | `'MAINTENANCE_CONTRACT_CREATE'`, `'MAINTENANCE_CONTRACT_TERMS'` |
+| `maintenance_contract_coverage` | `cya_maintenance_contract_coverage_bi` | `'MAINTENANCE_CONTRACT_CREATE'`, `'MAINTENANCE_CONTRACT_COVER'` |
+| `maintenance_contract_subject` | `cya_maintenance_contract_subject_bi` | `'MAINTENANCE_CONTRACT_CREATE'`, `'MAINTENANCE_CONTRACT_COVER'` |
+| `maintenance_contract_link` | `cya_maintenance_contract_link_bi` | `'MAINTENANCE_WORK_POST'` or `'MAINTENANCE_WORK_CONTRACT_LINK'` (`LINKED`), `'MAINTENANCE_WORK_CONTRACT_UNLINK'` (`UNLINKED`) |
+| `maintenance_contract_alert_event` | `cya_maintenance_contract_alert_event_bi` | `'MAINTENANCE_CONTRACT_ALERT_DAILY'`, of `worker.maintenance_alerts` with no user |
+| `maintenance_contract_alert` | `cya_maintenance_contract_alert_bi` | its event's, through the held email that it names |
 | `purchasing_list_value` | `cya_purchasing_list_value_bi` | `'PURCHASING_LIST_VALUE_CREATE'` |
 | `purchasing_list_value_version` | `cya_purchasing_list_value_version_bi` | `'PURCHASING_LIST_VALUE_CREATE'`, `'PURCHASING_LIST_VALUE_CHANGE'`, `'PURCHASING_LIST_VALUE_RETIRE'`, `'PURCHASING_LIST_VALUE_RESTORE'`, each matched to its event |
 | `purchase_allocation` | `cya_purchase_allocation_bi` | `'PURCHASE_ALLOCATION_SET'`; the commands of requests and orders are added with their tables (issues #627 and #629) |

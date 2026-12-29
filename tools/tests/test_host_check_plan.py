@@ -231,7 +231,10 @@ class CommandLineTests(unittest.TestCase):
 class ModuleLaneTests(unittest.TestCase):
     def test_labels_of_each_module_are_its_lane_labels(self):
         self.assertEqual(module_lane.labels_for("inventory"), INVENTORY_RUN_LABELS)
-        self.assertEqual(module_lane.labels_for("vehicle_checks"), AMBULANCE_LABELS)
+        self.assertEqual(
+            module_lane.labels_for("vehicle_checks"),
+            (*AMBULANCE_LABELS, "cya.equipment_maintenance.tests.test_check_subject_facade"),
+        )
         self.assertEqual(module_lane.labels_for("core"), tuple(CORE_LANE))
 
     def test_the_migration_graph_contract_is_in_every_lane(self):
