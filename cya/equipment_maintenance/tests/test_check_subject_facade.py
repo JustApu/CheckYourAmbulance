@@ -1,5 +1,3 @@
-from datetime import UTC, date, datetime, time
-
 from django.test import SimpleTestCase
 from django.utils import timezone
 
@@ -24,12 +22,6 @@ class EquipmentCheckSubjectFacadeTests(SimpleTestCase):
             subject = facade.equipment_check_subject(asset_id)
             self.assertEqual(subject.kind, "asset")
             self.assertEqual(subject.id, asset_id)
-
-    def test_station_local_publication_time_uses_the_shared_dst_rule(self):
-        self.assertEqual(
-            facade.resolve_equipment_local_time(date(2026, 3, 8), time(2, 30), "America/New_York"),
-            datetime(2026, 3, 8, 7, 0, tzinfo=UTC),
-        )
 
 
 @requires_module(VEHICLE_CHECKS)

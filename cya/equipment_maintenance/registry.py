@@ -16,6 +16,8 @@ FILE = frozenset(
 # Forms with no page of their own.
 POSTED = frozenset(
     {
+        "equipment-check-schedule-end",
+        "equipment-check-schedule-set",
         "equipment-checklist-draft-discard",
         "equipment-checklist-draft-publish",
         "equipment-checklist-draft-save",
@@ -35,6 +37,7 @@ PAGES = frozenset(
         "equipment-asset",
         "equipment-asset-new",
         "equipment-assets",
+        "equipment-check-schedule",
         "equipment-checklist",
         "equipment-maintenance",
         "equipment-maintenance-apply",
@@ -108,10 +111,17 @@ APPEND_ONLY_TABLES = frozenset(
     }
 )
 MUTABLE_TABLES = frozenset({"equipment_checklist_draft", "equipment_checklist_open"})
-VERSIONED_TABLES = frozenset({"equipment_checklist_version", "equipment_checklist_version_item"})
+VERSIONED_TABLES = frozenset(
+    {
+        "equipment_check_schedule",
+        "equipment_checklist_version",
+        "equipment_checklist_version_item",
+    }
+)
 # Test transactions commit these records before the agency fixture is flushed. Empty child rows
 # first so retained-history triggers and their tenant-pinned keys do not block cleanup.
 TEST_TRUNCATE_TABLES = (
+    "equipment_check_schedule",
     "equipment_checklist_version_item",
     "equipment_checklist_version_publication",
     "equipment_checklist_version",

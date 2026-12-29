@@ -20,6 +20,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, OperationConflict
+from cya.core.local_time import resolve_local
 from cya.equipment_maintenance import problem_subject
 from cya.maintenance import assets
 from cya.maintenance.check_gate import equipment_checks_page
@@ -194,9 +195,7 @@ def _local_time(request, value):
         found = datetime.fromisoformat(value)
         if found.tzinfo is not None:
             return found.astimezone(UTC)
-        return checks.resolve_equipment_local_time(
-            found.date(), found.time(), request.cya_user.organization.station_zone
-        )
+        return resolve_local(found.date(), found.time(), request.cya_user.organization.station_zone)
     except (ValueError, OverflowError):
         raise _Incomplete("Enter a valid date and time.") from None
 

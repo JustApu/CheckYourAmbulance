@@ -25,7 +25,7 @@ elapsed-hours timer. This is an internal representation choice; no other
 interval unit or free-form recurrence expression is accepted. Integer windows
 and intervals are bounded to 0–2147483647 and 1–2147483647 respectively.
 
-The resolver uses Python `zoneinfo` and UTC round trips. An ambiguous hour uses
+The resolver, `cya.core.local_time.resolve_local`, uses Python `zoneinfo` and UTC round trips. An ambiguous hour uses
 the first occurrence. Imaginary times resolve to the exact gap boundary:
 New York 2026-03-08 02:30 becomes 03:00, not 03:30. Non-hour transitions and a
 skipped civil date are also tested. A binary search of the two candidate UTC

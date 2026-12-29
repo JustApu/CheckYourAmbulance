@@ -12,6 +12,7 @@ from cya.accounts.models import Organization
 from cya.checklists import commands as checklist_commands
 from cya.checklists.models import ChecklistTemplate
 from cya.conditions.sync import create_conditional_rule
+from cya.core import local_time
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.obligations.commands import BindingError
 from cya.obligations.models import (
@@ -362,7 +363,10 @@ class RuleChangeTests(DaylightSavingCase):
             # New York's rules without daylight saving: EST all year, as America/Panama has.
             return ZoneInfo("America/Panama" if name == "America/New_York" else name)
 
-        with mock.patch.object(engine, "ZoneInfo", new_rules):
+        with (
+            mock.patch.object(engine, "ZoneInfo", new_rules),
+            mock.patch.object(local_time, "ZoneInfo", new_rules),
+        ):
             summary = self.generate(horizon=48)
         self.assertEqual(summary.failures, [])
         # 06:00 EST is 11:00 UTC.

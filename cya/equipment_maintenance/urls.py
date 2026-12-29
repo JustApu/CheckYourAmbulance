@@ -2,7 +2,13 @@
 
 from django.urls import path
 
-from cya.equipment_maintenance import asset_pages, checklist_pages, problem_pages, views
+from cya.equipment_maintenance import (
+    asset_pages,
+    checklist_pages,
+    problem_pages,
+    schedule_pages,
+    views,
+)
 from cya.maintenance import (
     contract_file_pages,
     contract_pages,
@@ -75,6 +81,21 @@ urlpatterns = [
         "equipment-maintenance/assets/<str:asset_id>/checklist/end/",
         checklist_pages.end_active_checklist,
         name="equipment-checklist-end",
+    ),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/checklist/schedule/",
+        schedule_pages.schedule,
+        name="equipment-check-schedule",
+    ),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/checklist/schedule/set/",
+        schedule_pages.set_schedule,
+        name="equipment-check-schedule-set",
+    ),
+    path(
+        "equipment-maintenance/assets/<str:asset_id>/checklist/schedule/end/",
+        schedule_pages.end_schedule,
+        name="equipment-check-schedule-end",
     ),
     path("equipment-maintenance/", views.home, name="equipment-maintenance"),
     path(

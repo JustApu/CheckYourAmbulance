@@ -18,8 +18,8 @@ from functools import lru_cache
 from itertools import pairwise
 from math import gcd
 from typing import Literal
-from zoneinfo import ZoneInfo
 
+from cya.core.local_time import resolve_local
 from cya.maintenance.due_state import TimeInterval, _add_time
 
 Repeat = Literal["daily", "days_of_week", "days", "months"]
@@ -142,7 +142,7 @@ def due_times(
     None is before ``effective_at``: a schedule owes nothing for earlier times.
     """
     start, end = max(_utc(start), _utc(effective_at)), _utc(end)
-    for due in _from(schedule, ZoneInfo(zone), start):
+    for due in _from(schedule, zone, start):
         if due.due_at > end:
             return
         yield due
@@ -150,7 +150,7 @@ def due_times(
 
 def first_due_time(schedule: CheckSchedule, zone: str, at: datetime) -> DueTime | None:
     """The first due time at or after ``at``, or None at the end of the calendar."""
-    return next(_from(schedule, ZoneInfo(zone), _utc(at)), None)
+    return next(_from(schedule, zone, _utc(at)), None)
 
 
 def _utc(value: datetime) -> datetime:
@@ -159,7 +159,7 @@ def _utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _from(schedule: CheckSchedule, zone: ZoneInfo, start: datetime) -> Iterator[DueTime]:
+def _from(schedule: CheckSchedule, zone: str, start: datetime) -> Iterator[DueTime]:
     window = timedelta(seconds=schedule.window_seconds)
     grace = timedelta(seconds=schedule.grace_seconds)
     current = None
@@ -185,7 +185,7 @@ def _later(instant: datetime, by: timedelta) -> datetime:
 
 
 def _instants(
-    schedule: CheckSchedule, zone: ZoneInfo, start: datetime
+    schedule: CheckSchedule, zone: str, start: datetime
 ) -> Iterator[tuple[date, datetime]]:
     """Yield each due date with its instant, from ``start`` on, each instant once."""
     # Three days before the UTC date covers every offset, and a date that a zone skipped
@@ -194,7 +194,7 @@ def _instants(
     previous = None
     for day in _dates(schedule.repetition, earliest):
         try:
-            due_at = _instant(day, schedule.due_time, zone)
+            due_at = resolve_local(day, schedule.due_time, zone)
         except OverflowError:
             # The first morning of the calendar, east of UTC, has no instant, and neither has its
             # last evening, west of UTC.
@@ -229,27 +229,6 @@ def _month_dates(repetition: Repetition, earliest: date) -> Iterator[date]:
         day = _add_time(first, TimeInterval(passed, "months"))
         if day >= earliest:
             yield day
-
-
-def _instant(day: date, due_time: time, zone: ZoneInfo) -> datetime:
-    """The UTC instant of a local time (TIME-3).
-
-    A time that occurs twice is its first occurrence. One that a clock change skips is the first
-    instant after the gap: its two readings (PEP 495) are on either side of the change.
-    """
-    local = datetime.combine(day, due_time)
-    readings = sorted(local.replace(tzinfo=zone, fold=fold).astimezone(UTC) for fold in (0, 1))
-    for instant in readings:
-        if instant.astimezone(zone).replace(tzinfo=None) == local:
-            return instant
-    before, after = readings
-    while after - before > timedelta.resolution:
-        middle = before + (after - before) // 2
-        if middle.astimezone(zone).replace(tzinfo=None) >= local:
-            after = middle
-        else:
-            before = middle
-    return after
 
 
 @lru_cache(maxsize=256)

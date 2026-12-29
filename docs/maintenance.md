@@ -279,6 +279,34 @@ reverse guard. `cya.module_links` adds the three composite keys to `property_ass
 Checklist commands lock the shared asset first, then the draft or open pointer, and audit invalid,
 denied and successful operations.
 
+## Equipment check schedules
+
+[Issue #834](https://github.com/JustApu/CheckYourAmbulance/issues/834) adds the optional repeating
+schedule of an asset's checklist (SPEC §11.12 EQC-8). It stores and shows a schedule. Nothing is
+owed for a due time until issue #838, so a change has no effect on checks yet (issue #839).
+
+- **Calculator.** `cya/maintenance/check_schedule.py` turns a schedule into due times with their
+  windows. It is pure. `cya/core/local_time.py` holds the one rule for local times on a day of a
+  clock change (TIME-3), which vehicle schedules use too.
+- **Revisions.** `cya/equipment_maintenance/schedules.py` reads and changes the line of revisions of
+  a checklist in `equipment_check_schedule`: a schedule is set, changed, ended with a reason and
+  set again. Each one applies at once or from a later local time, and always later than the one
+  before it. So while a later change waits, an earlier one is refused, and the page shows the one
+  that waits. A revision keeps the agency's zone of when it was written.
+- **Starting times.** An empty time before or after is filled by the page with the usual one of
+  EQC-8. The command always gets both, and never replaces one that was entered.
+- **Limits.** As for maintenance rules, up to 36,500 days or 1,200 months and first dates from 1900
+  to 2199. Due times are whole minutes. The command refuses a grace that would reach the next
+  window. The database cannot check that, because it needs the calendar.
+- **Rights.** The page is for everyone who may see checks of assets; *manage checks* may change the
+  schedule. A retired asset's schedule and that of an ended checklist can be read and not changed.
+- **For later issues.** `next_due_times` and `in_force` answer from the revisions.
+  `schedule_columns` and `schedule_of` convert between a schedule and its columns, for a copy or a
+  template (issue #835). Records of issue #838 pin a revision with its asset or its checklist by
+  the keys `eq_sch_asset_pin` and `eq_sch_checklist_pin`.
+- **Migrations.** `0003_check_schedule` adds the table and `0004_check_schedule_rules` its keys and
+  triggers. They cannot be reversed while the table holds a row.
+
 ## Pages
 
 Both modules use the same views and templates. A route passes its module to the view, which works in
