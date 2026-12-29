@@ -33,7 +33,7 @@ class Change:
     checklist_id: str
     effective_at: datetime
     schedule: EquipmentCheckSchedule | None = None  # not saved
-    items: tuple[str, ...] | None = None  # a new item has an id that nothing else has
+    items: tuple[str, ...] | None = None  # a new item has the id of its draft
     asked: dict = field(default_factory=dict)
     # The next ones from when it applies, as the page shows them, each with its local date.
     due_times: tuple[tuple[DueTime, date], ...] = ()

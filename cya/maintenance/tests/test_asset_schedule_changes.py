@@ -402,6 +402,24 @@ class EffectTests(ChangeCase):
         effect = self.shown(0, 6, 30, due=time(12))
         self.assertEqual(effect.checked, {self.first_day: 1})
 
+    def test_one_that_is_open_for_longer_than_the_job_looks_back_is_shown(self):
+        self.change(
+            0,
+            3,
+            due=time(7),
+            repeat="days",
+            every=30,
+            first_date=self.first_day + timedelta(days=1),
+        )
+        self.reconcile(1, 6)
+        for day in (3, 12):
+            with self.subTest(day=day):
+                effect = self.shown(day, 3, due=time(12), revision=2)
+                self.assertEqual(self.words(effect), [(7, "OWED", 11, 2, True)])
+                self.refuses_as_stale(
+                    lambda day=day: self.do_shown(None, day, 3, due=time(12), revision=2)
+                )
+
     def test_a_change_for_later_shows_what_holds_then(self):
         effect = self.shown(0, 1, due=time(12), from_=(0, 7, 30))
         self.assertEqual(effect.at, self.when(0, 7, 30))
@@ -555,6 +573,13 @@ class ChecklistEffectTests(ChangeCase):
             self.new_version(self.power["asset_item_id"])
         self.assertEqual(self.open_now(0, 7, 40, pin=self.leads), {7: "MISSED"})
         self.assertEqual(self.open_now(0, 7, 40), {7: "DUE"})
+
+    def test_a_version_from_the_very_moment_that_the_window_opens_decides_its_items(self):
+        with self.at(0, 6):
+            self.new_version(self.leads["asset_item_id"])
+        for moment in ((0, 6, 10), (0, 7, 30)):
+            self.assertEqual(self.open_now(*moment), {})
+        self.assertIn(7, self.open_now(0, 7, 30, pin=self.leads))
 
 
 class ModuleBreakChangeTests(ChangeCase):
