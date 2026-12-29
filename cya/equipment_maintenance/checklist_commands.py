@@ -142,12 +142,15 @@ def _normalize_items(items, *, source_ids, removed_ids, removed_draft_ids):
                 _normalize_item(raw, used, source_ids, removed_ids, removed_draft_ids)
             )
         except CommandRefused as refused:
-            name = raw.get("name") if isinstance(raw, dict) else None
-            name = name.strip() if isinstance(name, str) else ""
-            raise CommandRefused(
-                refused.reason_code, f"{name[:MAX_ITEM_NAME] or f'Item {number}'}: {refused}"
-            ) from None
+            raise item_refusal(raw, number, refused) from None
     return normalized
+
+
+def item_refusal(raw, number, problem):
+    """A refusal of one item that names it, or its position when it has no name."""
+    name = raw.get("name") if isinstance(raw, dict) else None
+    name = name.strip()[:MAX_ITEM_NAME] if isinstance(name, str) else ""
+    return CommandRefused("INVALID_CHECKLIST_ITEM", f"{name or f'Item {number}'}: {problem}")
 
 
 def _normalize_item(raw, used, source_ids, removed_ids, removed_draft_ids):
