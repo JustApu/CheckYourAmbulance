@@ -126,9 +126,10 @@ The shared check subject descriptor lives in `cya.vehicle_checks.subjects`. Othe
 only through `cya.vehicle_checks.facade.vehicle_check_subject` or
 `cya.vehicle_checks.facade.equipment_check_subject`, from a trusted route or job. It carries a
 canonical subject identity; it does not authorize access or replace organization-scoped lookup.
-Commands on an asset's problem (issue #836) ask Equipment maintenance through the `ASSET_PROBLEMS`
-registry mapping: who may do what, the asset's row and its lock, the checklist items in force, who is
-told and the page's address. `cya/deficiencies/subjects.py` is the only caller in Vehicle checks; core
+Commands on an asset's sessions, checks and problems (issues #836 and #837) ask Equipment maintenance
+through the `ASSET_PROBLEMS` registry mapping: who may do what, the asset's lock and recorded place,
+the checklist version and items in force, an item as a version has it, who is told and the page's
+address. `cya/deficiencies/subjects.py` is the only caller in Vehicle checks; core
 reads the same mapping for the links of maintenance work. The pages of Equipment maintenance reach the
 shared problem code only through `cya.vehicle_checks.facade`, which also renders the parts both kinds
 of page share (`asset_problem_parts`), as a template never includes another module's. Whether a command is about an asset comes

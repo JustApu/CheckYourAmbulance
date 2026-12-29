@@ -866,7 +866,7 @@ def _needs_deficiency(outcome):
     return outcome in ("FAILED", "UNABLE_TO_INSPECT")
 
 
-def _verification_plan(organization_id, shape, chosen_kit, item_requirement_id=None):
+def _verification_plan(organization_id, shape, chosen_kit, item_requirement_id=None, now=None):
     """Lock the verified deficiency and decide what this verification check does (VER-4, VER-5).
 
     Runs in prepare after the vehicle and item locks, as the last lock group. The deficiency must
@@ -878,13 +878,18 @@ def _verification_plan(organization_id, shape, chosen_kit, item_requirement_id=N
     """
     deficiency_id = shape["verification_for_deficiency_id"]
     path = "verification_for_deficiency_id"
-    projection = deficiency_service.lock_deficiencies(organization_id, [deficiency_id])[
-        deficiency_id
-    ]
-    vehicle_id = Deficiency.objects.values_list("vehicle_id", flat=True).get(
+    asset_id = shape.get("asset_id")  # else the check is of a vehicle
+    projection = deficiency_service.lock_deficiencies(
+        organization_id, [deficiency_id], all_subjects=asset_id is not None
+    )[deficiency_id]
+    subject = Deficiency.all_subjects.values_list("vehicle_id", "asset_id").get(
         organization_id=organization_id, pk=deficiency_id
     )
-    if str(vehicle_id) != shape["vehicle_id"]:
+    if asset_id is not None and str(subject[1]) != asset_id:
+        raise DeficiencyError(
+            "DEFICIENCY_ASSET_MISMATCH", "the problem is about something else", path=path
+        )
+    if asset_id is None and str(subject[0]) != shape["vehicle_id"]:
         raise DeficiencyError(
             "DEFICIENCY_VEHICLE_MISMATCH", "the deficiency belongs to another vehicle", path=path
         )
@@ -910,7 +915,7 @@ def _verification_plan(organization_id, shape, chosen_kit, item_requirement_id=N
     # The check's unit: its kit, else the item requirement of the row shown (SPEC 6.0.0 VER-3),
     # else NO_KIT. A per-item row (all-zero key, no version) is met at any place outside a kit.
     key = chosen_kit or item_requirement_id or NO_KIT_KEY
-    mine = [r for r in rows if str(r.item_id) == shape["item_id"]]
+    mine = [r for r in rows if str(r.item_id or r.asset_item_id) == shape["item_id"]]
     own = next((r for r in mine if r.instance_key == key), None)
     if own is None and chosen_kit is None:
         own = next(
@@ -927,7 +932,7 @@ def _verification_plan(organization_id, shape, chosen_kit, item_requirement_id=N
             "this item and kit are not part of the deficiency's verification scope",
             path="item_id",
         )
-    now = timezone.now()
+    now = now or timezone.now()  # a caller that gives it already holds the deficiency lock
     counts = shape["outcome"] == "PASSED" and now > own.required_after
     satisfied = _satisfied_scope_rows(organization_id, deficiency_id, rows)
     if counts:
@@ -1659,18 +1664,18 @@ def _planned(call, *args):
 
 def _chain_tip(root):
     """The one row of a correction chain nothing has corrected; a forked chain fails closed."""
-    children = CheckRecord.objects.filter(
+    children = CheckRecord.all_subjects.filter(
         root_check=root, predecessor_check__isnull=False
     ).values_list("predecessor_check_id", flat=True)
     tips = list(
-        CheckRecord.objects.filter(root_check=root)
+        CheckRecord.all_subjects.filter(root_check=root)
         .exclude(pk__in=children)
         .order_by("recorded_at", "id")
         .values_list("pk", flat=True)[:2]
     )
     if len(tips) != 1:
         raise CheckError("CONFIGURATION_UNAVAILABLE", "check chain is unavailable", status=503)
-    return CheckRecord.objects.get(pk=tips[0])
+    return CheckRecord.all_subjects.get(pk=tips[0])
 
 
 def _completion_effects(organization_id, root_id):

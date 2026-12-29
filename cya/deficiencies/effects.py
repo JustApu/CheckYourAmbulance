@@ -25,6 +25,7 @@ fails toward open: unreadable or oversized evidence blocks the cancellation.
 from dataclasses import dataclass
 
 from django.db.models import Exists, OuterRef
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
@@ -178,7 +179,7 @@ def other_effective_support(organization_id, deficiency_id, own_root_id, now):
     if not roots:
         return False
     rows = list(
-        CheckRecord.objects.filter(organization_id=organization_id, root_check_id__in=roots)[
+        CheckRecord.all_subjects.filter(organization_id=organization_id, root_check_id__in=roots)[
             : MAX_CHAIN_ROWS + 1
         ]
     )
@@ -239,10 +240,13 @@ def _repair_recorded(deficiency_id):
     return len(types) > MAX_HISTORY_EVENTS or any(t not in NEUTRAL_EVENT_TYPES for t in types)
 
 
-def plan_correction_effects(organization_id, root_id):
-    """Lock the chain's deficiencies (sorted) and decide each; call under the item lock."""
+def plan_correction_effects(organization_id, root_id, *, about_asset=False):
+    """Lock the chain's deficiencies (sorted) and decide each; call under the item lock.
+
+    For a check of an asset, the lock on the asset stands in for the item lock.
+    """
     ids = supporting_deficiency_ids(organization_id, root_id)
-    projections = lock_deficiencies(organization_id, ids)
+    projections = lock_deficiencies(organization_id, ids, all_subjects=about_asset)
     now = timezone.now()
     plans = []
     for deficiency_id in ids:
@@ -309,7 +313,7 @@ def satisfied_scope_rows(organization_id, deficiency_id, rows, excluding_root_id
     """
     lineage = scope_lineage(organization_id, deficiency_id, rows)
     checks = (
-        CheckRecord.objects.filter(
+        CheckRecord.all_subjects.filter(
             organization_id=organization_id,
             purpose="VERIFICATION",
             verification_for_deficiency_id=deficiency_id,
@@ -317,7 +321,7 @@ def satisfied_scope_rows(organization_id, deficiency_id, rows, excluding_root_id
             verification_scope_revision__in=lineage,
             recorded_at__gt=min(row.required_after for row in rows),
         )
-        .filter(~Exists(CheckRecord.objects.filter(predecessor_check_id=OuterRef("pk"))))
+        .filter(~Exists(CheckRecord.all_subjects.filter(predecessor_check_id=OuterRef("pk"))))
         .filter(
             ~Exists(
                 CheckEvent.objects.filter(
@@ -330,7 +334,10 @@ def satisfied_scope_rows(organization_id, deficiency_id, rows, excluding_root_id
         checks = checks.exclude(root_check_id=excluding_root_id)
     seen, loose = {}, {}
     values = checks.values_list(
-        "item_id", "kit_id", "item_requirement_version__requirement_id", "recorded_at"
+        Coalesce("item_id", "asset_item_id"),
+        "kit_id",
+        "item_requirement_version__requirement_id",
+        "recorded_at",
     )
     for count, (item_id, kit_id, requirement_id, recorded_at) in enumerate(
         values[: MAX_VERIFICATION_CHECKS + 1], start=1
@@ -348,7 +355,7 @@ def satisfied_scope_rows(organization_id, deficiency_id, rows, excluding_root_id
     def passes(row):
         if row.instance_key == NO_KIT_KEY and row.item_requirement_version_id is None:
             # A per-item row: met by a check of the item at any place outside a kit.
-            return loose.get(str(row.item_id), ())
+            return loose.get(str(row.item_id or row.asset_item_id), ())
         return seen.get((str(row.item_id), row.instance_key), ())
 
     return {row.pk for row in rows if any(at > row.required_after for at in passes(row))}
@@ -431,7 +438,7 @@ def plan_invalidation_effects(organization_id, root):
     """
     target = root.verification_for_deficiency_id
     ids = supporting_deficiency_ids(organization_id, root.pk, target)
-    projections = lock_deficiencies(organization_id, ids)
+    projections = lock_deficiencies(organization_id, ids, all_subjects=root.asset_id is not None)
     plans = []
     for deficiency_id in ids:
         status = projections[deficiency_id].status
@@ -468,7 +475,7 @@ def plan_verification_correction_effects(organization_id, root):
     """
     target = root.verification_for_deficiency_id
     ids = supporting_deficiency_ids(organization_id, root.pk, target)
-    projections = lock_deficiencies(organization_id, ids)
+    projections = lock_deficiencies(organization_id, ids, all_subjects=root.asset_id is not None)
     effect = _verification_reopen(
         organization_id, root, projections[str(target)].status, "CORRECTION"
     )

@@ -65,7 +65,7 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/docs/review.md](docs/review.md) | `4a0964ec9c600b5730e8b752ed97cc63f3ad8c98` | Normative |
 | [/docs/engineering-standards.md](docs/engineering-standards.md) | `d1925678721544be0e2adc20ef589b34da329c35` | Normative |
 | [/docs/ci-routing.md](docs/ci-routing.md) | `850b288d317784d2b927c1a7cf6ad08dbdc69264` | Non-normative |
-| [/docs/modules.md](docs/modules.md) | `36e487492dd53b1f5df8d9f77f6de1864b7b66fa` | Non-normative |
+| [/docs/modules.md](docs/modules.md) | `2053ded4765d53718d67cbd4bf87eb70a88c73b6` | Non-normative |
 | [/docs/inventory-reports.md](docs/inventory-reports.md) | `4629bfacbbd86ee31fd5428e31a7259f77adcc85` | Non-normative |
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
 | [/CONTRIBUTING.md](CONTRIBUTING.md) | `c7c3328619661d53ae0db131c9a610bcc5811a31` | Non-normative |

@@ -199,6 +199,21 @@ Participation rule for checks (an assumption this issue makes; the SPEC does not
 a recorded participant may record into a session, so a nonparticipant cannot keep someone
 else's session open. A nonparticipant joins first (all four roles may), then records.
 
+## Sessions about an asset (issue #837)
+
+`cya/inspections/asset_sessions.py` starts or joins, ends and reopens a session of an equipment
+asset's checklist (SPEC §11.12). The records, the participation rule, the resume limit (EQC-17) and the
+end instant are those of a vehicle's session. The lock on the asset takes the place of the lock on the
+vehicle, and the session pins the version in force when it opens.
+
+A retired asset and one without a checklist in use get no session, and nobody joins one there. A
+participant may still reopen an ended one before its deadline, because its checks may be corrected
+(EQC-5, EQC-13). Reopening sends no notice (NOT-9).
+
+`close_inactive_sessions` ends sessions of both kinds. It runs for an agency with Vehicle checks or
+Equipment maintenance and leaves out the sessions of a module that the agency does not have, and
+those of assets while equipment checks are closed (SPEC §2.1d). Such a session has still ended by time.
+
 Run offline tests against a disposable MariaDB 11.8 test database with
 `python manage.py test cya.inspections --noinput`; the full CI suite includes
 them. Fixtures use synthetic people, vehicles and checklists. No external

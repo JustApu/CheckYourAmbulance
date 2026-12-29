@@ -68,6 +68,21 @@ def problem_link(deficiency_id):
     return registered_hooks("ASSET_PROBLEMS")["link"](deficiency_id)
 
 
+def checklist_in_force(organization_id, asset_id, now):
+    """(checklist id, version id) a session or a check is about now; None without one (EQC-5)."""
+    return registered_hooks("ASSET_PROBLEMS")["checklist"](organization_id, asset_id, now)
+
+
+def pinned_item(organization_id, version_id, item_id):
+    """The item as that version has it: kind, number, limits and unit. None if it is not in it."""
+    return registered_hooks("ASSET_PROBLEMS")["pinned_item"](organization_id, version_id, item_id)
+
+
+def recorded_place(organization_id, asset_id):
+    """The place columns of a check, from the asset's record as it is now (EQC-10)."""
+    return registered_hooks("ASSET_PROBLEMS")["place"](organization_id, asset_id)
+
+
 def items_in_force(organization_id, asset_id, now):
     """{item id: version id} of the checklist version in force; empty without one (EQC-11)."""
     return registered_hooks("ASSET_PROBLEMS")["items"](organization_id, asset_id, now)

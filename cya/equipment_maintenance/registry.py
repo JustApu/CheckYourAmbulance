@@ -131,11 +131,15 @@ TEST_TRUNCATE_TABLES = (
     "equipment_checklist_item",
     "equipment_checklist",
 )
-# What the shared problem commands ask about an asset (cya.deficiencies.subjects, issue #836).
+# What the shared session, check and problem commands ask about an asset
+# (cya.deficiencies.subjects, issues #836 and #837).
 ASSET_PROBLEMS = {
     "access": "cya.equipment_maintenance.problem_subject.access",
     "lock": "cya.equipment_maintenance.problem_subject.lock",
     "items": "cya.equipment_maintenance.problem_subject.items",
+    "checklist": "cya.equipment_maintenance.problem_subject.checklist",
+    "pinned_item": "cya.equipment_maintenance.problem_subject.pinned_item",
+    "place": "cya.maintenance.assets.recorded_place",
     "people": "cya.equipment_maintenance.problem_subject.people",
     "link": "cya.equipment_maintenance.problem_subject.link",
     # For the pages of maintenance work, which are core's (MWK-7).
