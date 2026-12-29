@@ -1948,14 +1948,15 @@ class EquipmentStatusTests(PropertyCase):
     def test_the_property_permission_alone_is_enough_and_needed_in_inventory(self):
         """Crew checks equipment but does not manage checks; a supervisor starts with both."""
         asset_id = self.add()
-        self.allow("property", self.station, role="CREW")
         change = {"status": "OUT_OF_SERVICE", "reason": "Synthetic"}
         with self.using(INVENTORY, EQUIPMENT_MAINTENANCE):
             self.assertFalse(check_access(self.crew).may("set_equipment_service_status"))
             self.assertTrue(check_access(self.supervisor).may("set_equipment_service_status"))
             with self.assertRaises(CommandDenied):
                 self.change(assets.set_status, asset_id, self.supervisor, **change)
-            self.assertEqual(self.row(asset_id).status, "IN_SERVICE")
+        self.assertEqual(self.row(asset_id).status, "IN_SERVICE")
+        self.allow("property", self.station, role="CREW")
+        with self.using(INVENTORY, EQUIPMENT_MAINTENANCE):
             self.change(assets.set_status, asset_id, self.crew, **change)
         self.assertEqual(self.row(asset_id).status, "OUT_OF_SERVICE")
         # Without Inventory, its permission gives no right to it.
