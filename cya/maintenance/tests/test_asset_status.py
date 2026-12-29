@@ -16,10 +16,12 @@ from django.utils import timezone
 from cya.checks.models import CheckObligationLink
 from cya.conditions import asset_uti
 from cya.conditions.uti import UnableCompletionError
-from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
+from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.equipment_maintenance import asset_pages
 from cya.maintenance import asset_status, assets
+from cya.maintenance.bootstrap import bootstrap_maintenance_access
+from cya.maintenance.grants import set_role_groups
 from cya.maintenance.tests.test_asset_obligation_commands import AssetOwedCase
 from cya.obligations import asset_due
 from cya.obligations.models import ObligationSelection
@@ -206,7 +208,8 @@ class ExemptTests(StatusCase):
     def test_an_exempt_due_time_is_not_completed_by_a_manager(self):
         self.out(0, 5)
         with self.at(0, 6, 10):
-            check = self.record(outcome="UNABLE_TO_INSPECT", explanation="Locked")["check_id"]
+            values = {"outcome": "UNABLE_TO_INSPECT", "explanation": "Synthetic"}
+            check = self.fails(**values)["check_id"]
         obligation = self.row(0, 7).pk
 
         def complete(*when):
@@ -317,16 +320,30 @@ class CommandTests(StatusCase):
         again = assets.set_equipment_asset_status(**values, reason="Synthetic", **context)
         self.assertEqual(first.body, again.body)
         self.assertEqual(len(assets.status_history(str(self.org.pk), self.asset_id)), 2)
-        with self.assertRaises(OperationConflict):
-            assets.set_equipment_asset_status(**values, reason="Another", **context)
+        other = assets.set_equipment_asset_status(**values, reason="Another", **context)
+        self.assertTrue(other.operation_reused)
+        self.assertEqual(
+            assets.status_history(str(self.org.pk), self.asset_id)[-1].reason, "Synthetic"
+        )
 
-    def test_without_the_module_it_is_refused(self):
-        with test_agency_modules({VEHICLE_CHECKS}):
-            self.refused("MODULE_UNAVAILABLE", lambda: self.out(0, 5))
+    def test_without_the_module_it_is_denied(self):
+        with test_agency_modules({VEHICLE_CHECKS}), self.assertRaises(CommandDenied):
+            self.out(0, 5)
 
     def test_another_agency_does_not_find_it(self):
-        with test_agency_modules({EQUIPMENT_MAINTENANCE}), other_agency() as other:
-            self.assertEqual(assets.status_history(str(other.pk), self.asset_id), ())
+        other, admin = other_agency()
+        self.enterContext(
+            test_agency_modules({EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS}, agency_id=str(other.pk))
+        )
+        bootstrap_maintenance_access(str(other.pk), EQUIPMENT_MAINTENANCE)
+        self.assertEqual(assets.status_history(str(other.pk), self.asset_id), ())
+        context = {**self.context(admin), "organization_id": str(other.pk)}
+        self.refused(
+            "ASSET_NOT_FOUND",
+            lambda: assets.set_equipment_asset_status(
+                asset_id=self.asset_id, revision=1, status=OUT, reason="Synthetic", **context
+            ),
+        )
 
     def test_a_check_and_the_change_at_once(self):
         """The check is wholly before or after the change, and both are kept."""
@@ -390,7 +407,18 @@ class PageTests(StatusCase):
         self.assertIn('value="Battery"', page.content.decode())
         self.assertEqual(self.page(0, 5, **self.form(reason="")).status_code, 400)
 
+    def let_crew_view(self):
+        """The asset page itself needs *view*, which crew starts without."""
+        set_role_groups(
+            module=EQUIPMENT_MAINTENANCE,
+            role_id="CREW",
+            expected_groups={"check_equipment"},
+            groups={"view", "check_equipment"},
+            **self.context(self.admin),
+        )
+
     def test_who_may_only_check_reads_it(self):
+        self.let_crew_view()
         page = self.page(0, 5, user=self.crew)
         self.assertIn("This asset is in service.", page.content.decode())
         self.assertNotIn("Mark out of service", page.content.decode())

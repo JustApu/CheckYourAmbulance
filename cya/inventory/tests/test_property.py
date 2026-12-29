@@ -1939,51 +1939,30 @@ class EquipmentStatusTests(PropertyCase):
             self.assertEqual(self.row(asset_id).status, "OUT_OF_SERVICE")
             self.refuses("ASSET_IN_INVENTORY", asset_id, "IN_SERVICE")
             self.change(assets.set_status, asset_id, status="IN_SERVICE", reason="Secret reason")
-        found = equipment_assets.status_history(str(self.org.pk), asset_id)
+            found = equipment_assets.status_history(str(self.org.pk), asset_id)
         self.assertEqual(
             [(change.status, change.reason) for change in found],
             [("IN_SERVICE", ""), ("OUT_OF_SERVICE", "Synthetic"), ("IN_SERVICE", "")],
         )
 
     def test_the_property_permission_alone_is_enough_and_needed_in_inventory(self):
+        """Crew checks equipment but does not manage checks; a supervisor starts with both."""
         asset_id = self.add()
-        self.allow("property", self.station)
+        self.allow("property", self.station, role="CREW")
+        change = {"status": "OUT_OF_SERVICE", "reason": "Synthetic"}
         with self.using(INVENTORY, EQUIPMENT_MAINTENANCE):
-            self.assertFalse(check_access(self.supervisor).may("set_equipment_service_status"))
-            self.change(
-                assets.set_status,
-                asset_id,
-                self.supervisor,
-                status="OUT_OF_SERVICE",
-                reason="Synthetic",
-            )
-        self.assertEqual(self.row(asset_id).status, "OUT_OF_SERVICE")
-        # Without Inventory, its permission gives no right to it.
-        with self.using(EQUIPMENT_MAINTENANCE), self.assertRaises(CommandDenied):
-            self.put(asset_id, "IN_SERVICE", self.supervisor)
-
-    def test_manage_checks_gives_no_right_to_it_in_inventory(self):
-        asset_id = self.add()
-        with self.using(EQUIPMENT_MAINTENANCE):
-            grants = current_grants(str(self.org.pk), EQUIPMENT_MAINTENANCE)
-            groups = {group for group, holders in grants.items() if "SUPERVISOR" in holders}
-            set_role_groups(
-                module=EQUIPMENT_MAINTENANCE,
-                role_id="SUPERVISOR",
-                expected_groups=groups,
-                groups=groups | {"view", "check_equipment", "manage_checks"},
-                **self.context(self.admin),
-            )
-        with self.using(INVENTORY, EQUIPMENT_MAINTENANCE):
+            self.assertFalse(check_access(self.crew).may("set_equipment_service_status"))
             self.assertTrue(check_access(self.supervisor).may("set_equipment_service_status"))
             with self.assertRaises(CommandDenied):
-                self.change(
-                    assets.set_status,
-                    asset_id,
-                    self.supervisor,
-                    status="OUT_OF_SERVICE",
-                    reason="x",
-                )
+                self.change(assets.set_status, asset_id, self.supervisor, **change)
+            self.assertEqual(self.row(asset_id).status, "IN_SERVICE")
+            self.change(assets.set_status, asset_id, self.crew, **change)
+        self.assertEqual(self.row(asset_id).status, "OUT_OF_SERVICE")
+        # Without Inventory, its permission gives no right to it.
+        with self.using(EQUIPMENT_MAINTENANCE):
+            with self.assertRaises(CommandDenied):
+                self.put(asset_id, "IN_SERVICE", self.crew)
+            self.put(asset_id, "IN_SERVICE", self.supervisor)
 
     def test_a_permanently_issued_asset_keeps_that_status(self):
         from cya.inventory import assignment as assignments
@@ -1999,7 +1978,7 @@ class EquipmentStatusTests(PropertyCase):
         with self.using(EQUIPMENT_MAINTENANCE):
             for status in ("IN_SERVICE", "OUT_OF_SERVICE"):
                 self.refuses("ASSET_PERMANENTLY_ISSUED", asset_id, status)
-        change = equipment_assets.status_history(str(self.org.pk), asset_id)[-1]
+            change = equipment_assets.status_history(str(self.org.pk), asset_id)[-1]
         self.assertEqual((change.status, change.reason), ("PERMANENTLY_ISSUED", ""))
 
     def test_the_database_takes_only_such_a_change(self):
