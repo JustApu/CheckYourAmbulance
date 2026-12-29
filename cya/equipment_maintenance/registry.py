@@ -92,6 +92,7 @@ NOTIFICATION_EVENTS = frozenset(
         "equipment_problem.deadline_overdue",
         "equipment_problem.administrator_closed",
         "equipment_problem.reopened_by_administrator",
+        "equipment_asset.status_changed",  # out of service or back (issue #841)
     }
 )
 NOTIFICATION_VISIBILITY = {
@@ -152,6 +153,7 @@ ASSET_PROBLEMS = {
     "pinned_items": "cya.equipment_maintenance.problem_subject.pinned_items",
     "place": "cya.maintenance.assets.recorded_place",
     "people": "cya.equipment_maintenance.problem_subject.people",
+    "status_changed": "cya.equipment_maintenance.problem_subject.status_changed",
     # What its schedule owes (issue #838).
     "owed": "cya.equipment_maintenance.owed.owed",
     "scheduled": "cya.equipment_maintenance.owed.scheduled_assets",

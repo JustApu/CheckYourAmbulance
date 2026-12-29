@@ -693,7 +693,9 @@ class AssetProblemNoticeTests(AssetProblemCommandCase):
         self.assertIn("equipment_problem.assigned", names)
         with open_equipment_checks(False):
             closed = notification_events(str(self.org.pk))
-        self.assertFalse([name for name in closed if name.startswith("equipment_problem.")])
+        self.assertFalse(
+            [n for n in closed if n.startswith(("equipment_problem.", "equipment_asset."))]
+        )
 
     def test_each_modules_events_are_offered_to_its_own_agencies(self):
         def offered(*modules):

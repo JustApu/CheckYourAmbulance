@@ -483,10 +483,14 @@ def asset_check(request, asset_id):
     )
     item_ids = [str(row.item_id) for row in item_rows]
     item_labels = {str(row.item_id): row.name for row in item_rows}
+    latest_due = None
+    paused = False
     if item_ids:
         page_state = vehicle_checks.asset_check_page_state(
             str(user.organization_id), asset_id, item_ids, session_id=session_id, at=now
         )
+        latest_due = page_state["due_times"][-1] if page_state["due_times"] else None
+        paused = bool(latest_due and latest_due["paused"])
         history = vehicle_checks.asset_check_page_history(
             str(user.organization_id), asset_id, item_ids
         )
@@ -534,6 +538,9 @@ def asset_check(request, asset_id):
                         and due["state"] == "SATISFIED"
                         or (due is None and page_state["done"].get(item_id, False))
                     ),
+                    "show_late_limit": bool(
+                        due and due["late_limit_at"] and (due["state"] == "OVERDUE" or paused)
+                    ),
                     "history": history.get(item_id, ()),
                     "operation_id": admin_pages.new_operation_id(),
                     "acknowledges_check_id": (
@@ -549,11 +556,9 @@ def asset_check(request, asset_id):
                     ),
                 }
             )
-    latest_due = page_state["due_times"][-1] if page_state["due_times"] else None
     exempt_items = (
         [item_labels.get(item_id, "Item") for item_id in latest_due["exempt"]] if latest_due else []
     )
-    paused = bool(latest_due and latest_due["paused"])
     next_window = (
         _next_window(
             str(user.organization_id),

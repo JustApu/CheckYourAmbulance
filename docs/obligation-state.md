@@ -89,14 +89,43 @@ evaluator does not decide competing-window link allocation. Lateness is preserve
 ## An asset's obligation (issue #838)
 
 The same evaluator serves an asset's obligation (SPEC EQC-9). Its evidence names `asset_id` in place of
-the vehicle and carries two times, both computed from the history of the schedule and checklist:
+the vehicle and carries three times, all computed from the history of the schedule and checklist:
 
 - `missed_at`, when the next window opens. An unmet obligation is `OVERDUE` after its grace and
   `MISSED` from this time on. SCH-2's agency-wide late limit does not apply.
-- `ended_at`, when the schedule or checklist ended or the item was removed. One that was due by then is
-  `MISSED`; one that was not is `NO_LONGER_OWED` and is shown nowhere.
+- `ended_at`, when the schedule or checklist ended or the item was removed. One that was due before then
+  is `MISSED`; one that was not is `NO_LONGER_OWED` and is shown nowhere. A suspended one stays
+  suspended, also when the suspension ends later, because its window closed while it was suspended.
+- `replaced_at`, when another schedule took effect at or before its due time (issue #839). Unless it is
+  satisfied, it is then `NO_LONGER_OWED`: the item owes what the new schedule says. The new schedule of a
+  change of time zone leaves an obligation alone that has a check, also an *Unable to Inspect* (TIME-5);
+  it is then owed until the next window after the one of the same date.
 
-A vehicle's evidence never has either, so these two states never occur for a vehicle.
+An unmet or suspended due time is also left out while the item is satisfied for a due time of an earlier
+schedule on the same local date (EQC-9). Nothing of this is stored, so a late completion, a correction
+or an invalidation changes the answer at once.
+
+A vehicle's evidence never has these times, so these two states never occur for a vehicle.
+
+### Out of service, issued and retired (issue #841)
+
+The asset's own history of statuses decides, whoever changed it: Equipment maintenance or Inventory
+(EQC-12 to EQC-14). `cya/maintenance/asset_status.py` reads it; nothing is stored with the obligations.
+It reads from the last time in service before the first due time that is asked for: nothing earlier
+decides about it. Moves and other events of the asset are not read. More than 10,000 changes in that
+range are refused with an error, because a shortened history could give a wrong state.
+
+- **Exempt:** the asset was out of service or permanently issued at `min(D, T)`, as for a vehicle. A
+  change at the very moment of D counts for D. `display_text` says which of the two it was.
+- **What was satisfied before** the asset was taken out stays `SATISFIED`. A check made while it is out
+  counts only if the asset is back by D. Going from out of service to permanently issued, or through a
+  retirement, does not end that time; only being in service does.
+- **After an exempt due time** a check has no link, and an *Unable to Inspect* is not completed for it.
+- **Due before it was taken out:** the state is still `OVERDUE`, and a late check still counts until the
+  next window opens. `DueTime.paused` tells a list to leave it out meanwhile.
+- **Retired or written off:** this sets `ended_at`. What was due before then is `MISSED`, for good; what
+  falls from then until the restoration is not owed. A due time from the restoration on is owed again.
+- What another schedule replaced, or what ended by D, is not owed and therefore not exempt.
 
 `cya/obligations/asset_due.py` reads them for one asset, from the records and without a projection:
 `due_times` gives each due time with the state of its items and what is left, missed, suspended or

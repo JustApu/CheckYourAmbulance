@@ -1,0 +1,37 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{{ confirmation.back }}">Go back without changing anything</a></p>
+{% if error %}<div class="banner banner-error" role="alert" id="form-error"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><p>{{ error }}</p></div></div>{% endif %}
+<section aria-labelledby="change-heading">
+<h2 id="change-heading">{{ confirmation.heading }}</h2>
+{% if not error %}<p>Nothing has been changed yet.</p>
+{% endif %}{% for line in confirmation.summary %}<p>{{ line }}</p>
+{% endfor %}{% for items in confirmation.items %}<p>{{ items.label }}: {{ items.count }} item{{ items.count|pluralize }}.{% if items.note %} {{ items.note }}{% endif %}</p>
+{% if not items.inline %}<details><summary>Show the {{ items.count }} {{ items.kind }} items</summary>{% endif %}<ul>{% for name in items.names %}<li>{{ name }}</li>{% endfor %}</ul>{% if not items.inline %}</details>{% endif %}
+{% endfor %}<p>{% if later %}It applies from {{ later|station_time }}.{% else %}It applies at once.{% endif %}</p>
+</section>
+<section aria-labelledby="effect-heading">
+<h2 id="effect-heading">What it does to checks that are open {% if later %}then{% else %}now{% endif %}</h2>
+{% if outcomes %}{% if later %}<p>This is what happens on {{ later|station_time }} if nothing else is checked before then.</p>
+{% endif %}<ul>{% for outcome in outcomes %}<li>Due {{ outcome.due_at|station_time }}: {% include "equipment_maintenance/_items_named.html" with items=outcome.items %} {% if outcome.kind == "MISSED" %}become{{ outcome.items.count|pluralize:"s," }} Missed.{% elif outcome.kind == "DROPPED" %}{{ outcome.items.count|pluralize:"is,are" }} no longer owed.{% elif outcome.kind == "NEW" %}{{ outcome.items.count|pluralize:"is,are" }} owed {% if later %}from then on{% else %}at once{% endif %}.{% elif outcome.until %}{{ outcome.items.count|pluralize:"stays,stay" }} owed until {{ outcome.until|station_time }}.{% else %}{{ outcome.items.count|pluralize:"stays,stay" }} owed.{% endif %}{% if not outcome.items.inline %}<details><summary>Show the {{ outcome.items.count }} items</summary><ul>{% for name in outcome.items.names %}<li>{{ name }}</li>{% endfor %}</ul></details>{% endif %}</li>
+{% endfor %}</ul>
+{% else %}<p>{% if later %}On {{ later|station_time }} no check will be open that has not been made.{% else %}No check is open that has not been made, so nothing changes.{% endif %}</p>
+{% endif %}<p>What was checked stays as it is, and a suspended check stays suspended.</p>
+</section>
+{% if due_times or confirmation.after %}<section aria-labelledby="after-heading">
+<h2 id="after-heading">After that</h2>
+{% if confirmation.after %}<p>{{ confirmation.after }}</p>
+{% endif %}{% if due_times %}<div class="table-scroll"><table aria-labelledby="after-heading">
+<thead><tr><th scope="col">Next due</th><th scope="col">On time from</th><th scope="col">On time until</th></tr></thead>
+<tbody>{% for due in due_times %}<tr><td>{{ due.due_at|station_time }}{% if due.checked %}<br>{{ due.checked }} item{{ due.checked|pluralize:" is,s are" }} already checked for this date and not asked for again{% endif %}</td><td>{{ due.opens_at|station_time }}</td><td>{{ due.grace_until|station_time }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}</section>
+{% endif %}<form method="post" class="admin-form">
+{% csrf_token %}
+<input type="hidden" name="operation_id" value="{{ operation_id }}">
+<input type="hidden" name="effect" value="{{ effect }}">
+{% for name, value in sent %}<input type="hidden" name="{{ name }}" value="{{ value }}">
+{% endfor %}<p><button type="submit" class="button primary">{{ confirmation.button }}</button></p>
+</form>
+{% endblock %}

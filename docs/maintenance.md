@@ -282,8 +282,8 @@ denied and successful operations.
 ## Equipment check schedules
 
 [Issue #834](https://github.com/JustApu/CheckYourAmbulance/issues/834) adds the optional repeating
-schedule of an asset's checklist (SPEC §11.12 EQC-8). It stores and shows a schedule. Nothing is
-owed for a due time until issue #838, so a change has no effect on checks yet (issue #839).
+schedule of an asset's checklist (SPEC §11.12 EQC-8). What it owes is in
+[obligation generation](obligation-generation.md#what-an-asset-owes-issue-838).
 
 - **Calculator.** `cya/maintenance/check_schedule.py` turns a schedule into due times with their
   windows. It is pure. `cya/core/local_time.py` holds the one rule for local times on a day of a
@@ -304,11 +304,39 @@ owed for a due time until issue #838, so a change has no effect on checks yet (i
   window. The database cannot check that, because it needs the calendar.
 - **Rights.** The page is for everyone who may see checks of assets; *manage checks* may change the
   schedule. A retired asset's schedule and that of an ended checklist can be read and not changed.
+- **Before a change is made (CFG-6, issue #839).** Setting, changing or ending the schedule,
+  publishing a next version and ending the checklist have a step of their own (`change_pages.py`). It
+  shows what becomes of the checks that are open: how many items stay owed and until when, become
+  Missed, are no longer owed or are owed at once, and the next due times. For a change that applies
+  later, it is the state at that time if nothing else is checked before. The form carries a digest of
+  all that is shown: the change that was asked for, this effect and the next due times. The command
+  works it out again under its lock and refuses with `STALE_EFFECT` when the digest is another one;
+  the page then shows the change anew. A command without a digest goes through only when nothing
+  that is open changes.
 - **For later issues.** `next_due_times` and `in_force` answer from the revisions.
-  `schedule_values.py` converts between a schedule, its columns and its JSON. Records of issue #838 pin a revision with its asset or its checklist by
-  the keys `eq_sch_asset_pin` and `eq_sch_checklist_pin`.
+  `schedule_values.py` converts between a schedule, its columns and its JSON. Records of issue #838
+  pin a revision with its asset or its checklist by the keys `eq_sch_asset_pin` and
+  `eq_sch_checklist_pin`.
 - **Migrations.** `0003_check_schedule` adds the table and `0004_check_schedule_rules` its keys and
   triggers. They cannot be reversed while the table holds a row.
+
+## An asset in or out of service
+
+An asset has one status, on the shared record (SPEC EQC-12 to EQC-14, issue #841).
+`assets.set_equipment_asset_status` (`EQUIPMENT_ASSET_STATUS`) puts it out of service or back in
+service. It needs *manage checks* and a reason, and works under the locks of the agency and the asset.
+It is refused for an asset in Inventory while the agency has Inventory (`ASSET_IN_INVENTORY`), for a
+permanently issued one (`ASSET_PERMANENTLY_ISSUED`) and for a retired or written-off one
+(`ASSET_CLOSED`). Nothing else changes the status: no failed check, problem or overdue check does.
+The change sends the notice [`equipment_asset.status_changed`](notifications.md#which-events-notify-and-whom).
+A change made in Inventory sends none; that module has its own events.
+
+The asset page shows, to who may see equipment checks, the status, the exempt due times, the next due
+time and the history of the status. The exempt due times are shown for 31 days at a time, the newest
+first, with a link to earlier ones as far back as the asset was out of service; the history shows 20
+changes at a time. A reason is shown only of a change made here,
+because that of a permanent issue can say to whom. What the status does to the checks that are owed
+is in [obligation state](obligation-state.md#out-of-service-issued-and-retired-issue-841).
 
 ## Checklist templates and copies
 

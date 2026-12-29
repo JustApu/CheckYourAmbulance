@@ -130,6 +130,8 @@ FULL_CONSUMES = (
     "cya/testing/resolution.py",
     # The full shared-link migration builds its guards from Inventory's frozen migration.
     "cya/inventory/migrations/0015_shared_asset_identity_and_places.py",
+    # It puts the rule of an asset's events in place again (issue #841).
+    "cya/inventory/migrations/0017_equipment_asset_status.py",
     # It takes the test of a session in progress from the frozen rule for vehicles (issue #837).
     "cya/inspections/migrations/0002_database_rules.py",
 )

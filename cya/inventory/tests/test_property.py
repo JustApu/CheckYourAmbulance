@@ -2,11 +2,15 @@
 outstanding value and history (SPEC 10.13 PROP-1 to PROP-3, CST-3 to CST-5, STO-2; issue #611)."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import F
 from django.http import Http404
 from django.test import RequestFactory, tag
@@ -32,8 +36,10 @@ from cya.inventory.tests.test_catalog import GLOVES, CatalogCase
 from cya.maintenance import assets as equipment_assets
 from cya.maintenance.access import current_grants
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
+from cya.maintenance.check_policy import check_access
 from cya.maintenance.grants import set_role_groups
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, test_agency_modules
+from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.installed import requires_module
 from cya.testing.pages import page_text
 from cya.testing.property import record_asset
@@ -1916,6 +1922,197 @@ class SharedAssetRecordTests(PropertyCase):
             ),
             ["CREATED", "ADDED_TO_INVENTORY"],
         )
+
+
+@requires_module(EQUIPMENT_MAINTENANCE)
+class EquipmentStatusTests(PropertyCase):
+    """One status of an asset, changed by one module at a time (SPEC EQC-14, issue #841)."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(open_equipment_checks())
+        bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
+
+    @contextmanager
+    def using(self, *modules):
+        with (
+            test_agency_modules(set(modules), agency_id=str(self.org.pk)),
+            test_agency_modules(set(modules)),
+        ):
+            yield
+
+    def put(self, asset_id, status, actor=None):
+        return equipment_assets.set_equipment_asset_status(
+            asset_id=asset_id,
+            revision=self.row(asset_id).revision,
+            status=status,
+            reason="Synthetic",
+            **self.context(actor or self.admin),
+        )
+
+    def refuses(self, code, asset_id, status):
+        before = self.row(asset_id).revision
+        with self.assertRaises(CommandRefused) as caught:
+            self.put(asset_id, status)
+        self.assertEqual(caught.exception.reason_code, code)
+        self.assertEqual(self.row(asset_id).revision, before)
+
+    def test_inventory_changes_it_while_the_agency_has_inventory(self):
+        asset_id = self.add()
+        with self.using(INVENTORY, EQUIPMENT_MAINTENANCE):
+            self.refuses("ASSET_IN_INVENTORY", asset_id, "OUT_OF_SERVICE")
+        with self.using(EQUIPMENT_MAINTENANCE):
+            self.put(asset_id, "OUT_OF_SERVICE")
+        with self.using(INVENTORY, EQUIPMENT_MAINTENANCE):
+            self.assertEqual(self.row(asset_id).status, "OUT_OF_SERVICE")
+            self.refuses("ASSET_IN_INVENTORY", asset_id, "IN_SERVICE")
+            self.change(assets.set_status, asset_id, status="IN_SERVICE", reason="Secret reason")
+            found = equipment_assets.status_page(
+                str(self.org.pk), asset_id, offset=0, limit=10
+            ).changes
+        self.assertEqual(
+            [(change.status, change.reason) for change in found],
+            [("IN_SERVICE", ""), ("OUT_OF_SERVICE", "Synthetic"), ("IN_SERVICE", "")],
+        )
+
+    def test_the_property_permission_alone_is_enough_and_needed_in_inventory(self):
+        """Crew checks equipment but does not manage checks; a supervisor starts with both."""
+        asset_id = self.add()
+        change = {"status": "OUT_OF_SERVICE", "reason": "Synthetic"}
+        with self.using(INVENTORY, EQUIPMENT_MAINTENANCE):
+            self.assertFalse(check_access(self.crew).may("set_equipment_service_status"))
+            self.assertTrue(check_access(self.supervisor).may("set_equipment_service_status"))
+            with self.assertRaises(CommandDenied):
+                self.change(assets.set_status, asset_id, self.supervisor, **change)
+        self.assertEqual(self.row(asset_id).status, "IN_SERVICE")
+        self.allow("property", self.station, role="CREW")
+        with self.using(INVENTORY, EQUIPMENT_MAINTENANCE):
+            self.change(assets.set_status, asset_id, self.crew, **change)
+        self.assertEqual(self.row(asset_id).status, "OUT_OF_SERVICE")
+        # Without Inventory, its permission gives no right to it.
+        with self.using(EQUIPMENT_MAINTENANCE):
+            with self.assertRaises(CommandDenied):
+                self.put(asset_id, "IN_SERVICE", self.crew)
+            self.put(asset_id, "IN_SERVICE", self.supervisor)
+
+    def test_a_permanently_issued_asset_keeps_that_status(self):
+        from cya.inventory import assignment as assignments
+
+        asset_id = self.add()
+        self.change(
+            assignments.assign,
+            asset_id,
+            assignee_kind="RECIPIENT",
+            assignee_id=self.person,
+            kind="PERMANENT",
+        )
+        with self.using(EQUIPMENT_MAINTENANCE):
+            for status in ("IN_SERVICE", "OUT_OF_SERVICE"):
+                self.refuses("ASSET_PERMANENTLY_ISSUED", asset_id, status)
+            [change] = equipment_assets.status_page(
+                str(self.org.pk), asset_id, offset=0, limit=1
+            ).changes
+        self.assertEqual((change.status, change.reason), ("PERMANENTLY_ISSUED", ""))
+
+    def test_the_database_takes_only_such_a_change(self):
+        """It does not know the agency's modules: that Inventory decides is up to the command."""
+        asset_id = self.add()
+
+        def event(**values):
+            receipt = CommandReceipt.objects.get(
+                pk=self.receipt_for(asset_id, "EQUIPMENT_ASSET_STATUS")
+            )
+            row = self.row(asset_id)
+            for name, value in {"status": "OUT_OF_SERVICE", **values}.items():
+                if name != "reason":
+                    setattr(row, name, value)
+            row.revision += 1
+            with transaction.atomic():
+                assets.record_event(
+                    receipt,
+                    SimpleNamespace(user=self.admin, roles=()),
+                    row,
+                    "STATUS_CHANGED",
+                    reason=values.get("reason", "Synthetic"),
+                )
+
+        for values in (
+            {"reason": ""},
+            {"reason": " "},
+            {"status": "IN_SERVICE"},
+            {"status": "RETIRED"},
+            {"status": "PERMANENTLY_ISSUED"},
+        ):
+            with (
+                self.subTest(values),
+                self.assertRaisesRegex(DatabaseError, "in or out of service with a reason"),
+            ):
+                event(**values)
+        event()
+
+
+@tag("migration_rollback")
+class EquipmentStatusMigrationTests(PropertyCase):
+    """The undo of cya_inventory 0017 (issue #841)."""
+
+    def rule(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SHOW CREATE TRIGGER `cya_property_asset_evt_bi`")
+            return cursor.fetchone()[2]
+
+    def rules_and_records(self):
+        """Every trigger of the database, and which migrations it has."""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT trigger_name, action_statement FROM information_schema.triggers"
+                " WHERE trigger_schema=DATABASE()"
+            )
+            rules = dict(cursor.fetchall())
+        return rules, set(MigrationRecorder(connection).applied_migrations())
+
+    def migrate(self, targets=None):
+        executor = MigrationExecutor(connection)
+        executor.migrate(targets or executor.loader.graph.leaf_nodes())
+
+    def test_it_round_trips(self):
+        latest = self.rule()
+        self.assertIn("'EQUIPMENT_ASSET_STATUS'", latest)
+        try:
+            self.migrate([("cya_inventory", "0016_service_vendors")])
+            earlier = self.rule()
+        finally:
+            self.migrate()
+        self.assertNotIn("EQUIPMENT_ASSET_STATUS", earlier)
+        self.assertEqual(
+            "vehicle place is invalid" in earlier, "vehicle place is invalid" in latest
+        )
+        self.assertEqual(self.rule(), latest)
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_it_is_refused_while_such_a_change_exists(self):
+        asset_id = self.add()
+        self.enterContext(open_equipment_checks())
+        with (
+            test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+            test_agency_modules({EQUIPMENT_MAINTENANCE}),
+        ):
+            bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
+            equipment_assets.set_equipment_asset_status(
+                asset_id=asset_id,
+                revision=1,
+                status="OUT_OF_SERVICE",
+                reason="Synthetic",
+                **self.context(self.admin),
+            )
+        before = self.rules_and_records()
+        try:
+            with self.assertRaisesRegex(RuntimeError, "cannot reverse while"):
+                self.migrate([("cya_inventory", "0016_service_vendors")])
+            # Refused before the first step, so no rule and no record of a migration was undone.
+            self.assertEqual(self.rules_and_records(), before)
+        finally:
+            self.migrate()
+        self.assertIn("'EQUIPMENT_ASSET_STATUS'", self.rule())
 
 
 @tag("migration_rollback")

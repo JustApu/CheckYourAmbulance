@@ -70,10 +70,12 @@ class ObligationEvidence:
     # SPEC EQC-9: an asset's obligation has no vehicle; item_id is then an item of its checklist.
     # Its late limit is not pinned, because the history of its schedule decides it: missed_at is
     # when the next window opens, ended_at when nothing owed it any more (the schedule or the
-    # checklist ended, the item was removed, the asset was retired).
+    # checklist ended, the item was removed, the asset was retired), replaced_at when another
+    # schedule took the place of what was not yet due.
     asset_id: str | None = None
     missed_at: datetime | None = None
     ended_at: datetime | None = None
+    replaced_at: datetime | None = None
 
     @property
     def unit_key(self):
@@ -88,7 +90,7 @@ class ObligationEvidence:
             self.asset_id is None and self.due_at > self.grace_at
         ):
             raise ValueError("obligation window must satisfy E <= D <= G")
-        for field in ("missed_at", "ended_at"):
+        for field in ("missed_at", "ended_at", "replaced_at"):
             if getattr(self, field) is not None:
                 aware(getattr(self, field), field)
                 if self.asset_id is None:
@@ -244,6 +246,21 @@ class SuspensionEvidence:
 
 
 @dataclass(frozen=True)
+class PauseEvidence:
+    """A time in which an asset was out of service or permanently issued (SPEC EQC-12, EQC-14).
+
+    began_at is when it was last taken out of service, at or before recorded_at. ended_at is None
+    while the pause lasts.
+    """
+
+    id: str
+    status: str
+    recorded_at: datetime
+    ended_at: datetime | None
+    began_at: datetime
+
+
+@dataclass(frozen=True)
 class SelectionEvidence:
     vehicle_id: str
     item_id: str
@@ -266,6 +283,13 @@ class State(StrEnum):
     # Only an asset's obligation (SPEC EQC-9).
     MISSED = "MISSED"
     NO_LONGER_OWED = "NO_LONGER_OWED"
+
+
+# Only an asset's state says why it is exempt (SPEC EQC-12, EQC-14).
+EXEMPT_TEXTS = {
+    "OUT_OF_SERVICE": "Exempt — out of service",
+    "PERMANENTLY_ISSUED": "Exempt — permanently issued",
+}
 
 
 @dataclass(frozen=True)
@@ -293,6 +317,8 @@ class ObligationState:
             return "Completed by supervisor — unable to inspect"
         if self.state == State.SUSPENDED:
             return "Known Problem — Check Suspended"  # SPEC SUS-1, AC-18
+        if self.state == State.EXEMPT and self.outcome is not None:
+            return EXEMPT_TEXTS[self.outcome]
         return self.outcome or self.state.value
 
 
@@ -378,9 +404,11 @@ def _suspension_for(obligation, suspensions, instant):
     suspended stays Suspended after the suspension ends (never Overdue, never Satisfied), and a
     suspension that starts after G cannot erase an inspection already missed. One that ends while
     the window is still open makes the check required again. Ties break on the earliest start.
-    The caller lets a qualifying check recorded before that start win.
+    The caller lets a qualifying check recorded before that start win. The window of an asset's
+    obligation can close earlier: with the next window, or with its schedule or checklist.
     """
-    basis = min(instant, obligation.grace_at)
+    closes = (obligation.grace_at, obligation.missed_at, obligation.ended_at)
+    basis = min(instant, *(at for at in closes if at is not None))
     found = None
     for suspension in suspensions:
         aware(suspension.recorded_at)
@@ -445,9 +473,11 @@ def _satisfaction(obligation, linked, determination):
 def _unmet(obligation, instant):
     """The state of an obligation that nothing satisfied, exempted, waived or suspended by T."""
     ended = obligation.ended_at
-    if ended is not None and ended <= instant and not _missed_before(obligation, ended):
+    if _replaced(obligation, instant):
+        state = State.NO_LONGER_OWED
+    elif ended is not None and ended <= instant and not _missed_before(obligation, ended):
         # What was due already can no longer be done; what was still to come is not owed (EQC-9).
-        state = State.MISSED if obligation.due_at <= ended else State.NO_LONGER_OWED
+        state = State.MISSED if obligation.due_at < ended else State.NO_LONGER_OWED
     elif obligation.missed_at is not None and obligation.missed_at <= instant:
         state = State.MISSED
     elif instant < obligation.early_at:
@@ -459,6 +489,34 @@ def _unmet(obligation, instant):
     else:
         state = State.OVERDUE
     return ObligationState(obligation, state)
+
+
+def _replaced(obligation, instant):
+    """Another schedule took its place by T: unmet or suspended, it is not owed (EQC-9)."""
+    return obligation.replaced_at is not None and obligation.replaced_at <= instant
+
+
+def _asset_exempt(obligation, pauses, satisfaction, instant):
+    """The exemption of an asset's obligation at min(D, T), or None (SPEC EQC-12, EQC-14).
+
+    What was satisfied before the asset was taken out of service stays satisfied. A check made
+    while it was out counts for a due time only if the asset is back by then. What another schedule
+    replaced, or what ended by its due time, is not owed and so not exempt.
+    """
+    moment = min(obligation.due_at, instant)
+    if (
+        not obligation.routine
+        or _replaced(obligation, instant)
+        or (obligation.ended_at is not None and obligation.ended_at <= moment)
+    ):
+        return None
+    for pause in pauses:
+        aware(pause.recorded_at)
+        if pause.recorded_at <= moment and (pause.ended_at is None or moment < pause.ended_at):
+            if satisfaction is not None and satisfaction.completed_at < pause.began_at:
+                return None
+            return ObligationState(obligation, State.EXEMPT, pause.id, pause.status)
+    return None
 
 
 def _missed_before(obligation, ended):
@@ -476,6 +534,7 @@ def evaluate_obligation(
     seal_substitutions=(),
     seal_inspections=(),
     activity_events=(),
+    asset_pauses=(),
 ):
     """Derive state from evidence known by T, without querying or reading the clock.
 
@@ -493,6 +552,7 @@ def evaluate_obligation(
         and not seal_substitutions
         and not seal_inspections
         and not activity_events
+        and not asset_pauses
     ):
         return _unmet(obligation, instant)
     status = _status_for(obligation, status_events, instant)
@@ -586,11 +646,16 @@ def evaluate_obligation(
                 first.qualifying_at,
                 max(0, (first.qualifying_at - obligation.grace_at).total_seconds()),
             )
+    exempt = _asset_exempt(obligation, asset_pauses, satisfaction, instant)
+    if exempt is not None:
+        return exempt
     suspension = _suspension_for(obligation, suspensions, instant)
     # A suspension never revokes an obligation already satisfied when it started (owner decision):
     # it covers only an obligation still unsatisfied at its start.
-    if suspension is not None and (
-        satisfaction is None or satisfaction.completed_at >= suspension.recorded_at
+    if (
+        suspension is not None
+        and (satisfaction is None or satisfaction.completed_at >= suspension.recorded_at)
+        and not _replaced(obligation, instant)
     ):
         ended = suspension.ended_at
         return ObligationState(

@@ -8,8 +8,8 @@ refuses a link that does not follow these rules.
 from django.db.models import Exists, OuterRef, Q
 
 from cya.checks.models import CheckEvent, CheckObligationLink, CheckRecord
-from cya.obligations.models import Obligation, ObligationSelection
-from cya.obligations.module_breaks import module_breaks
+from cya.maintenance import asset_status
+from cya.obligations.models import ObligationSelection
 from cya.routing.registries import registered_hooks
 
 
@@ -43,7 +43,7 @@ def made_before(organization_id, obligations, limits, *, at=None):
         for row in late
         if row.asset_item_id == item_id
         and row.early_at <= made_at < row.recorded_at
-        and all(limit is None or made_at < limit for limit in limits[str(row.pk)])
+        and (limits[str(row.pk)].closed_at is None or made_at < limits[str(row.pk)].closed_at)
     }
 
 
@@ -113,46 +113,40 @@ def selected_obligation_id(obligation):
 def open_obligation(organization_id, asset_id, item_id, now):
     """The obligation of the newest window that has opened, or None once it can't be completed.
 
-    One that was due while the agency did not have the module is passed over, also while no run of
-    the job has retired it yet (EQC-17).
+    What was due while the agency did not have the module (EQC-17), what another schedule replaced
+    and what was already checked for that date (EQC-9) are passed over, also while no run of the
+    job has brought the rows up to date.
     """
-    applies = (
-        ObligationSelection.all_subjects.filter(
-            organization_id=organization_id,
-            asset_id=asset_id,
-            asset_item_id=item_id,
-            due_at=OuterRef("due_at"),
-        )
-        .order_by("-sequence")
-        .values("selected_obligation_id")[:1]
-    )
-    rows = Obligation.all_subjects.filter(
-        organization_id=organization_id,
-        asset_id=asset_id,
-        asset_item_id=item_id,
-        early_at__lte=now,
-        pk=applies,
-    )
-    for ended, resumed in module_breaks():
-        rows = rows.exclude(early_at__gte=ended, early_at__lt=resumed, due_at__lt=resumed)
-    obligation = rows.order_by("-early_at", "-due_at").first()
-    if obligation is None:
-        return None
-    limits = registered_hooks("ASSET_PROBLEMS")["limits"](organization_id, [obligation])
-    ended = any(at is not None and at <= now for at in limits[str(obligation.pk)])
-    return None if ended else obligation
+    # Not at the top: asset_due takes made_before from here.
+    from cya.obligations.asset_due import open_state
+
+    found = open_state(organization_id, asset_id, item_id, now)
+    return found and found.row
 
 
 def link_for(organization_id, asset_id, item_id, now):
     """The id of the obligation that a first check of the item made now counts for, or None.
 
-    None when nothing is due yet, and when the open one is already done: as for a vehicle, a
-    further check then stands on its own.
+    None when nothing is due yet, and when the open one is already done or was exempt when it was
+    due: as for a vehicle, a further check then stands on its own. Before its due time it is linked
+    also while the asset is out of service, because the asset may be back by then (EQC-12).
     """
-    obligation = open_obligation(organization_id, asset_id, item_id, now)
-    if obligation is None or is_satisfied(obligation):
+    from cya.obligations.asset_due import open_state
+
+    found = open_state(organization_id, asset_id, item_id, now)
+    if found is None or exempt_when_due(found.row, now) or is_satisfied(found.row):
         return None
-    return str(obligation.pk)
+    return str(found.row.pk)
+
+
+def exempt_when_due(obligation, now):
+    """Whether the asset was out of service or issued at its due time: nothing satisfies it then."""
+    if obligation.due_at > now:
+        return False
+    changes = asset_status.history(
+        str(obligation.organization_id), str(obligation.asset_id), obligation.due_at
+    )
+    return asset_status.paused_at(changes, obligation.due_at) is not None
 
 
 def linked_obligation(organization_id, check_id):

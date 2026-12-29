@@ -346,6 +346,17 @@
         "REPORTER"
       ]
     },
+    "equipment_asset.status_changed": {
+      "label": "Equipment out of service or back in service",
+      "available": [
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ],
+      "default": [
+        "SUPERVISORS",
+        "ADMINISTRATORS"
+      ]
+    },
     "vehicle_assignment.changed": {
       "available": [
         "PERSON",

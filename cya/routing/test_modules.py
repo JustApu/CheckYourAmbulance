@@ -123,7 +123,9 @@ class RequiredModuleMarkTests(SimpleTestCase):
                     modules.INVENTORY
                     if event.startswith("inventory.")
                     else modules.EQUIPMENT_MAINTENANCE
-                    if event.startswith(("maintenance.equipment_", "equipment_problem."))
+                    if event.startswith(
+                        ("maintenance.equipment_", "equipment_problem.", "equipment_asset.")
+                    )
                     else modules.VEHICLE_MAINTENANCE
                     if event.startswith("maintenance.")
                     else modules.VEHICLE_CHECKS
@@ -400,6 +402,10 @@ class SharedRecordMarkTests(SimpleTestCase):
                 "retire",
                 "restore",
                 "add_to_inventory",
+                "set_status",
+                "status_history",
+                "status_page",
+                "status_until",
             },
         )
         self.assertEqual(hooks["contexts"].__module__, "cya.inventory.facade")

@@ -38,7 +38,7 @@ from cya.obligations.models import Obligation, ObligationSelection
 from cya.routing import schema
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.agency_case import other_agency
-from cya.testing.equipment_checks import open_equipment_checks
+from cya.testing.equipment_checks import confirm, open_equipment_checks
 
 ZONE, CHICAGO = "UTC", "America/Chicago"
 
@@ -60,7 +60,8 @@ class AssetOwedCase(AssetCheckCommandCase):
 
     def set_schedule(self, *when, revision=0, **values):
         with self.at(*when):
-            schedules.set_check_schedule(
+            confirm(
+                schedules.set_check_schedule,
                 user=self.admin,
                 **{
                     "asset_id": self.asset_id,

@@ -571,6 +571,20 @@ def invalidate_asset_check_for_page(*, check_id, **values):
     return invalidate_asset_check(check_id=check_id, **values)
 
 
+def asset_due_times(organization_id, asset_id, at, *, since, until):
+    """What the asset owed for these due times, with what was exempt (EQC-12)."""
+    from cya.obligations.asset_due import due_times
+
+    return due_times(organization_id, asset_id, at, since=since, until=until)
+
+
+def asset_change_effect(organization_id, asset_id, change, now):
+    """What a change of the asset's schedule or checklist would do to what is owed (CFG-6)."""
+    from cya.obligations.asset_effect import change_effect
+
+    return change_effect(organization_id, asset_id, change, now)
+
+
 def asset_problem_step_fields(step):
     from cya.inspections import asset_problems
 
