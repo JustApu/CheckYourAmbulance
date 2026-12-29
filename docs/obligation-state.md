@@ -89,14 +89,23 @@ evaluator does not decide competing-window link allocation. Lateness is preserve
 ## An asset's obligation (issue #838)
 
 The same evaluator serves an asset's obligation (SPEC EQC-9). Its evidence names `asset_id` in place of
-the vehicle and carries two times, both computed from the history of the schedule and checklist:
+the vehicle and carries three times, all computed from the history of the schedule and checklist:
 
 - `missed_at`, when the next window opens. An unmet obligation is `OVERDUE` after its grace and
   `MISSED` from this time on. SCH-2's agency-wide late limit does not apply.
-- `ended_at`, when the schedule or checklist ended or the item was removed. One that was due by then is
-  `MISSED`; one that was not is `NO_LONGER_OWED` and is shown nowhere.
+- `ended_at`, when the schedule or checklist ended or the item was removed. One that was due before then
+  is `MISSED`; one that was not is `NO_LONGER_OWED` and is shown nowhere. A suspended one stays
+  suspended, also when the suspension ends later, because its window closed while it was suspended.
+- `replaced_at`, when another schedule took effect at or before its due time (issue #839). Unless it is
+  satisfied, it is then `NO_LONGER_OWED`: the item owes what the new schedule says. The new schedule of a
+  change of time zone leaves an obligation alone that has a check, also an *Unable to Inspect* (TIME-5);
+  it is then owed until the next window after the one of the same date.
 
-A vehicle's evidence never has either, so these two states never occur for a vehicle.
+An unmet or suspended due time is also left out while the item is satisfied for a due time of an earlier
+schedule on the same local date (EQC-9). Nothing of this is stored, so a late completion, a correction
+or an invalidation changes the answer at once.
+
+A vehicle's evidence never has these times, so these two states never occur for a vehicle.
 
 `cya/obligations/asset_due.py` reads them for one asset, from the records and without a projection:
 `due_times` gives each due time with the state of its items and what is left, missed, suspended or

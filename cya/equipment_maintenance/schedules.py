@@ -2,17 +2,22 @@
 
 A schedule is a line of revisions, each in force from its time until the next one's. A new revision
 always takes effect later than the last one, so a change is refused while a later one still waits,
-as for a checklist's versions. What a change does to checks that are already owed is issue #839.
+as for a checklist's versions. What a change does to checks that are already owed follows from the
+history (``owed``); the page shows it first, and the command refuses when that is no longer so.
 """
 
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from itertools import islice, pairwise
+
+from django.utils import timezone
 
 from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
 from cya.core.audit_commands import CommandRefused, Plan
 from cya.core.local_time import resolve_local
-from cya.equipment_maintenance.checklist_commands import _execute, _lock_asset
+from cya.equipment_maintenance.changes import Change, effect_of, refuse_other_effect
+from cya.equipment_maintenance.checklist_commands import _execute, _first, _lock_asset
 from cya.equipment_maintenance.models import (
     FIRST_DATES,
     SCHEDULE_FIELDS,
@@ -86,50 +91,96 @@ def _reference(asset_id, checklist_id, expected_revision):
     return asset_id, checklist_id
 
 
-def _change(
-    *, command_type, intent, asset_id, checklist_id, expected_revision, effective_at, row, context
+@dataclass(frozen=True)
+class _Revision:
+    """The next revision of a schedule: valid now, but not written yet."""
+
+    organization_id: str
+    asset_id: str
+    checklist_id: str
+    latest: EquipmentCheckSchedule | None
+    number: int
+    effective: datetime | None  # None is at once
+    event: str
+    columns: dict
+
+    def at(self, now, user):
+        """The row, as from ``now``. Refuses a time that the history no longer allows."""
+        at = self.effective or now
+        if at < now:
+            raise ScheduleCommandRefused("EFFECTIVE_TIME_IN_PAST", "effective_at")
+        if self.latest is not None and at <= self.latest.effective_at:
+            raise ScheduleCommandRefused("SCHEDULED_CHANGE_BLOCKS_EARLIER", "effective_at")
+        return EquipmentCheckSchedule(
+            organization_id=self.organization_id,
+            checklist_id=self.checklist_id,
+            asset_id=self.asset_id,
+            revision=self.number,
+            prior_id=self.latest.id if self.latest else None,
+            event=self.event,
+            effective_at=at,
+            recorded_at=now,
+            actor_user=user,
+            **self.columns,
+        )
+
+
+def _next_revision(
+    organization_id, asset_id, checklist_id, expected_revision, effective_at, row, *, lock
 ):
-    """Add one revision. ``row(latest, zone)`` gives its event and columns, or refuses."""
+    """The _Revision of these values, or a refusal. ``row(latest, zone)`` gives its event and
+    columns."""
+    asset, checklist = _reference(asset_id, checklist_id, expected_revision)
+    _lock_asset(organization_id, asset, lock=lock)
+    opened = _first(EquipmentChecklistOpen, lock, organization_id=organization_id, asset_id=asset)
+    if opened is None or str(opened.checklist_id) != checklist:
+        raise CommandRefused("CHECKLIST_ENDED_OR_CHANGED")
+    rows = revisions(organization_id, checklist, lock=lock)
+    if expected_revision != len(rows):
+        raise CommandRefused("STALE_CHECK_SCHEDULE")
+    latest = rows[-1] if rows else None
+    zone = _first(Organization, lock, pk=organization_id).station_zone
+    effective = _effective(effective_at, zone)
+    event, columns = row(latest, zone)
+    return _Revision(
+        organization_id, asset, checklist, latest, len(rows) + 1, effective, event, columns
+    )
+
+
+def _change(
+    *,
+    command_type,
+    intent,
+    asset_id,
+    checklist_id,
+    expected_revision,
+    effective_at,
+    row,
+    effect,
+    preview,
+    context,
+):
+    """Add one revision, or with ``preview`` only say what that would do to what is owed."""
     organization_id = str(context["organization_id"])
+    values = (asset_id, checklist_id, expected_revision, effective_at, row)
+    if preview:
+        found = _next_revision(organization_id, *values, lock=False)
+        now = timezone.now()
+        return effect_of(organization_id, Change.of_schedule(found.at(now, context["user"])), now)
 
     def build(_actor):
-        asset, checklist = _reference(asset_id, checklist_id, expected_revision)
-        _lock_asset(organization_id, asset)
-        opened = (
-            EquipmentChecklistOpen.objects.select_for_update()
-            .filter(organization_id=organization_id, asset_id=asset)
-            .first()
-        )
-        if opened is None or str(opened.checklist_id) != checklist:
-            raise CommandRefused("CHECKLIST_ENDED_OR_CHANGED")
-        rows = revisions(organization_id, checklist, lock=True)
-        latest = rows[-1] if rows else None
-        if expected_revision != len(rows):
-            raise CommandRefused("STALE_CHECK_SCHEDULE")
-        zone = Organization.objects.select_for_update().get(pk=organization_id).station_zone
-        effective = _effective(effective_at, zone)
-        event, columns = row(latest, zone)
-        revision = len(rows) + 1
+        found = _next_revision(organization_id, *values, lock=True)
+        asset, checklist, latest = found.asset_id, found.checklist_id, found.latest
+        revision, event, columns = found.number, found.event, found.columns
+        effective = found.effective
 
         def apply(receipt, actor):
-            at = effective or receipt.recorded_at
-            if at < receipt.recorded_at:
-                raise ScheduleCommandRefused("EFFECTIVE_TIME_IN_PAST", "effective_at")
-            if latest is not None and at <= latest.effective_at:
-                raise ScheduleCommandRefused("SCHEDULED_CHANGE_BLOCKS_EARLIER", "effective_at")
-            EquipmentCheckSchedule.objects.create(
-                organization_id=organization_id,
-                checklist_id=checklist,
-                asset_id=asset,
-                revision=revision,
-                prior_id=latest.id if latest else None,
-                event=event,
-                effective_at=at,
-                recorded_at=receipt.recorded_at,
-                command=receipt,
-                actor_user=actor.user,
-                **columns,
+            new = found.at(receipt.recorded_at, actor.user)
+            refuse_other_effect(
+                organization_id, Change.of_schedule(new), receipt.recorded_at, effect
             )
+            new.command = receipt
+            new.save(force_insert=True)
 
         about = {"asset_id": asset, "checklist_id": checklist}
         return Plan(
@@ -170,6 +221,7 @@ def _change(
             "checklist_id": checklist_id,
             "expected_revision": expected_revision,
             "effective_at": _local_text(effective_at),
+            "effect": effect,
             **intent,
         },
         build=build,
@@ -203,11 +255,14 @@ def set_check_schedule(
     weekdays=(),
     every=None,
     effective_at=None,
+    effect=None,
+    preview=False,
     **context,
 ):
     """Give the asset's checklist this schedule, at once or from a later local time.
 
-    ``expected_revision`` is the last revision that the person saw, 0 for none.
+    ``expected_revision`` is the last revision that the person saw, 0 for none. ``preview`` changes
+    nothing and answers the effect on what is owed; ``effect`` is the digest of the one shown.
     """
     values = {
         "repeat": repeat,
@@ -234,6 +289,8 @@ def set_check_schedule(
         expected_revision=expected_revision,
         effective_at=effective_at,
         row=row,
+        effect=effect,
+        preview=preview,
         context=context,
     )
 
@@ -243,9 +300,20 @@ def _whole_numbers(values):
 
 
 def end_check_schedule(
-    *, asset_id, checklist_id, expected_revision, reason, effective_at=None, **context
+    *,
+    asset_id,
+    checklist_id,
+    expected_revision,
+    reason,
+    effective_at=None,
+    effect=None,
+    preview=False,
+    **context,
 ):
-    """End the schedule with a reason, at once or from a later local time. It may be set again."""
+    """End the schedule with a reason, at once or from a later local time. It may be set again.
+
+    ``effect`` and ``preview`` are as for ``set_check_schedule``.
+    """
 
     def row(latest, _zone):
         text = reason.strip() if isinstance(reason, str) else ""
@@ -263,5 +331,7 @@ def end_check_schedule(
         expected_revision=expected_revision,
         effective_at=effective_at,
         row=row,
+        effect=effect,
+        preview=preview,
         context=context,
     )

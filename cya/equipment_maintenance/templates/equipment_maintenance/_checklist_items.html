@@ -6,7 +6,7 @@
 <p>
 <label for="item-position-{{ forloop.counter }}">Position</label>
 <br>
-<input id="item-position-{{ forloop.counter }}" type="number" name="position" min="1" step="1" value="{{ item.position }}" required>
+<input id="item-position-{{ forloop.counter }}" type="number" name="position" min="1" step="1" value="{{ item.position }}" required{% if item.wrong == "position" %} aria-invalid="true" aria-describedby="form-error"{% endif %}>
 </p>
 <p>
 <label for="item-name-{{ forloop.counter }}">Item name</label>
@@ -31,7 +31,7 @@
 <p>
 <label for="item-count-{{ forloop.counter }}">Expected count (count items)</label>
 <br>
-<input id="item-count-{{ forloop.counter }}" type="number" name="expected_count" min="0" step="1" value="{{ item.expected_count }}">
+<input id="item-count-{{ forloop.counter }}" type="number" name="expected_count" min="0" step="1" value="{{ item.expected_count }}"{% if item.wrong == "expected_count" %} aria-invalid="true" aria-describedby="form-error"{% endif %}>
 </p>
 <p>
 <label for="item-unit-{{ forloop.counter }}">Unit (count or measurement items)</label>

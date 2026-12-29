@@ -1,16 +1,15 @@
 """Which due time a check of an asset counts for (SPEC §11.12 EQC-9, issue #838).
 
 A check counts for at most one, because the windows of one schedule never overlap: that of the
-newest window which is open. The caller holds the lock on the asset, and cya_module_links 0012
+newest window which is open. The caller holds the lock on the asset, and cya_module_links
 refuses a link that does not follow these rules.
 """
 
 from django.db.models import Exists, OuterRef
 
 from cya.checks.models import CheckEvent, CheckObligationLink
-from cya.obligations.models import Obligation, ObligationSelection
-from cya.obligations.module_breaks import module_breaks
-from cya.routing.registries import registered_hooks
+from cya.obligations.asset_due import open_state
+from cya.obligations.models import ObligationSelection
 
 
 def is_satisfied(organization_id, obligation_id):
@@ -59,34 +58,12 @@ def selected_obligation_id(obligation):
 def open_obligation(organization_id, asset_id, item_id, now):
     """The obligation of the newest window that has opened, or None once it can't be completed.
 
-    One that was due while the agency did not have the module is passed over, also while no run of
-    the job has retired it yet (EQC-17).
+    What was due while the agency did not have the module (EQC-17), what another schedule replaced
+    and what was already checked for that date (EQC-9) are passed over, also while no run of the
+    job has brought the rows up to date.
     """
-    applies = (
-        ObligationSelection.all_subjects.filter(
-            organization_id=organization_id,
-            asset_id=asset_id,
-            asset_item_id=item_id,
-            due_at=OuterRef("due_at"),
-        )
-        .order_by("-sequence")
-        .values("selected_obligation_id")[:1]
-    )
-    rows = Obligation.all_subjects.filter(
-        organization_id=organization_id,
-        asset_id=asset_id,
-        asset_item_id=item_id,
-        early_at__lte=now,
-        pk=applies,
-    )
-    for ended, resumed in module_breaks():
-        rows = rows.exclude(early_at__gte=ended, early_at__lt=resumed, due_at__lt=resumed)
-    obligation = rows.order_by("-early_at", "-due_at").first()
-    if obligation is None:
-        return None
-    limits = registered_hooks("ASSET_PROBLEMS")["limits"](organization_id, [obligation])
-    ended = any(at is not None and at <= now for at in limits[str(obligation.pk)])
-    return None if ended else obligation
+    found = open_state(organization_id, asset_id, item_id, now)
+    return found and found.row
 
 
 def link_for(organization_id, asset_id, item_id, now):

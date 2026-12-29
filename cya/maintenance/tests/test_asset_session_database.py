@@ -27,6 +27,7 @@ from cya.inspections.models import (
 )
 from cya.maintenance import assets
 from cya.maintenance.tests.test_asset_problem_database import AssetProblemDatabaseCase
+from cya.testing.equipment_checks import confirm
 
 IN_PROGRESS = "another session of this asset checklist is in progress"
 LIMIT = timedelta(hours=INACTIVITY_HOURS)
@@ -179,7 +180,8 @@ class SessionSubjectTests(AssetSessionDatabaseCase):
 
     def scheduled(self, asset_id, effective_at):
         draft = checklist_commands.EquipmentChecklistDraft.objects.get(asset_id=asset_id)
-        return checklist_commands.publish_checklist_draft(
+        return confirm(
+            checklist_commands.publish_checklist_draft,
             user=self.admin,
             asset_id=asset_id,
             expected_draft_id=str(draft.pk),
@@ -196,7 +198,8 @@ class SessionSubjectTests(AssetSessionDatabaseCase):
         self.takes(lambda: self.start(**self.subject(self.pump)))
 
     def end_checklist(self, subject):
-        checklist_commands.end_checklist(
+        confirm(
+            checklist_commands.end_checklist,
             user=self.admin,
             asset_id=str(subject["asset_id"]),
             checklist_id=str(subject["equipment_checklist_id"]),

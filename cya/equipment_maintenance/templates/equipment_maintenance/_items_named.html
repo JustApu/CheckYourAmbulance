@@ -1,0 +1,1 @@
+{% if items.inline %}{{ items.count }} item{{ items.count|pluralize }} ({{ items.names|join:", " }}){% else %}{{ items.count }} items{% endif %}
