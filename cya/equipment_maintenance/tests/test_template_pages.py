@@ -584,15 +584,19 @@ class AccessTests(PageCase):
         views = self.views()
         self.without_view()
         allowed = re.compile(
-            r"/equipment-maintenance/(problems/$|setup/checklist-templates/|assets/[^/]+/checklist/)"
+            r"/equipment-maintenance/((problems|check-reports)/$|setup/checklist-templates/|assets/[^/]+/checklist/)"
         )
         for view, *args in (*views, (checklist_pages.checklist_settings, self.pumps(1)[0])):
             with self.subTest(view.__name__):
                 page = self.request(view, *args, user=self.crew)
                 self.assertEqual(page.status_code, 200)
                 links = re.findall(r'href="(/equipment-maintenance/[^"]*)"', page.content.decode())
-                # Their menu: these two entries, and none of the module's other pages (MAZ-6).
-                for entry in (SETUP, "/equipment-maintenance/problems/"):
+                # Their menu: these entries, and none of the module's other pages (MAZ-6).
+                for entry in (
+                    SETUP,
+                    "/equipment-maintenance/problems/",
+                    "/equipment-maintenance/check-reports/",
+                ):
                     self.assertIn(entry, links)
                 self.assertEqual([link for link in links if not allowed.match(link)], [])
 

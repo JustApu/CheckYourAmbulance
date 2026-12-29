@@ -376,9 +376,12 @@ class SchedulePageTests(ScheduleCase):
         self.assertEqual(self.request(asset_pages.asset_detail, self.crew).status_code, 403)
         shown = self.page(self.crew)
         self.assertContains(shown, "Cardiac monitor 3")
-        # Problems are the one part of the module this person may open (issue #836).
+        # What this person may open of the module (issues #836 and #844).
         links = re.findall(r'href="(/equipment-maintenance/[^"]*)"', shown.content.decode())
-        self.assertEqual(set(links), {"/equipment-maintenance/problems/"})
+        self.assertEqual(
+            set(links),
+            {"/equipment-maintenance/problems/", "/equipment-maintenance/check-reports/"},
+        )
         with open_equipment_checks(False), self.assertRaises(Http404):
             self.page(self.crew)
 

@@ -10,7 +10,10 @@ class EquipmentMaintenanceRegistryTests(SimpleTestCase):
         self.assertEqual(registry.ROUTES, {pattern.name for pattern in urls.urlpatterns})
 
     def test_what_a_read_only_visit_may_open(self):
-        never = registry.POSTED | {"equipment-maintenance-report-export"}
+        never = registry.POSTED | {
+            "equipment-maintenance-check-report-export",
+            "equipment-maintenance-report-export",
+        }
         self.assertEqual(registry.VIEW_AS_READABLE, registry.ROUTES - never - registry.FILE)
         self.assertEqual(registry.READABLE_WHILE_OFFBOARDING, registry.ROUTES - never)
 

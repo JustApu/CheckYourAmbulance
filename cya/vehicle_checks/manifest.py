@@ -127,6 +127,7 @@ MANIFEST = {
         "cya.maintenance.tests.test_asset_check_database",
         "cya.maintenance.tests.test_asset_check_migration",
         "cya.maintenance.tests.test_asset_change_pages",
+        "cya.maintenance.tests.test_check_reports",
         "cya.maintenance.tests.test_asset_obligation_commands",
         "cya.maintenance.tests.test_asset_obligation_database",
         "cya.maintenance.tests.test_asset_obligation_migration",
