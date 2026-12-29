@@ -302,6 +302,7 @@ def _page(request, asset_id, *, failed=None, form=None, end=None):
         "can_change": access.may("set_up_equipment_checks"),
         "current": _described(current, now) if current else None,
         "waiting": [_described(row, now) for row in rows if row.effective_at > now],
+        "starts_later": in_use and any(r.event == "SET" and r.effective_at > now for r in rows),
         "history": [_described(row, now) for row in reversed(rows)],
         "due_times": (
             schedules.next_due_times(rows, now, SHOWN_DUE_TIMES) if in_use and record.active else []

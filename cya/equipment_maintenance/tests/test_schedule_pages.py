@@ -162,6 +162,19 @@ class SchedulePageTests(ScheduleCase):
         self.assertContains(shown, "Set a schedule")
         self.assertNotContains(shown, 'id="end-heading"')
 
+    def test_a_first_schedule_that_waits_is_not_called_none(self):
+        never = "no check is ever due, overdue or missed"
+        self.assertContains(self.page(), never)
+        starts = timezone.now() + timedelta(days=30)
+        self.post_set(effective_at=starts.strftime("%Y-%m-%dT%H:%M"))
+        shown = self.page()
+        self.assertNotContains(shown, never)
+        self.assertContains(shown, "Nothing is due before the one below takes effect")
+        self.assertContains(shown, f"From {starts:%Y-%m-%d %H:%M}: Every month at 08:00")
+        self.assertContains(shown, "Next due")
+        self.post_end(end_effective_at=(starts + timedelta(days=60)).strftime("%Y-%m-%dT%H:%M"))
+        self.assertNotContains(self.page(), never)
+
     def test_the_form_opens_with_the_schedule_that_was_set(self):
         self.set(**KINDS["chosen days"], effective_at=None)
         shown = self.page().content.decode()
