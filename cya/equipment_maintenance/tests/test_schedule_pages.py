@@ -335,6 +335,36 @@ class SchedulePageTests(ScheduleCase):
         self.assertNotContains(shown, "Next due")
         self.assertNotContains(shown, 'class="admin-form"')
 
+    def with_groups(self, *groups):
+        """The crew member's own groups in the module, whatever the starting grants are."""
+        held = patch("cya.maintenance.check_policy.user_groups", return_value=frozenset(groups))
+        self.enterContext(held)
+        self.enterContext(
+            patch(
+                "cya.equipment_maintenance.asset_pages.user_groups",
+                return_value=frozenset(groups),
+            )
+        )
+
+    def test_with_only_view_the_asset_links_to_it(self):
+        self.with_groups("view")
+        link = f"/equipment-maintenance/assets/{self.asset_id}/checklist/schedule/"
+        self.assertContains(self.request(asset_pages.asset_detail, self.crew), link)
+        shown = self.page(self.crew)
+        self.assertContains(shown, "Back to Cardiac monitor 3")
+        with open_equipment_checks(False):
+            self.assertNotContains(self.request(asset_pages.asset_detail, self.crew), link)
+
+    def test_with_only_check_equipment_it_offers_no_page_that_is_refused(self):
+        """The asset's page needs view (MAZ-1), so nothing there can link; nor does this page."""
+        self.with_groups("check_equipment")
+        self.assertEqual(self.request(asset_pages.asset_detail, self.crew).status_code, 403)
+        shown = self.page(self.crew)
+        self.assertContains(shown, "Cardiac monitor 3")
+        self.assertNotContains(shown, 'href="/equipment-maintenance/')
+        with open_equipment_checks(False), self.assertRaises(Http404):
+            self.page(self.crew)
+
     def test_the_asset_and_its_checklist_link_to_it_only_while_open(self):
         link = f"/equipment-maintenance/assets/{self.asset_id}/checklist/schedule/"
         self.assertContains(self.request(checklist_pages.checklist_settings), link)
