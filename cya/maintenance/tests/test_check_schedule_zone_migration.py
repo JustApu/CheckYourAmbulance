@@ -3,6 +3,11 @@
 A core test, because the zone change itself comes with Vehicle checks.
 """
 
+# ruff: noqa: E402
+from cya.testing.installed import require_full_install_for_tests
+
+require_full_install_for_tests()
+
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import tag

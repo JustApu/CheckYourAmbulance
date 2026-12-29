@@ -19,7 +19,7 @@ from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.equipment_maintenance import checklist_commands, schedules
 from cya.equipment_maintenance.models import SCHEDULE_FIELDS, EquipmentCheckSchedule
-from cya.equipment_maintenance.tests.test_schedule_pages import SchedulePageTests as PageCase
+from cya.equipment_maintenance.tests import test_schedule_pages
 from cya.equipment_maintenance.tests.test_schedules import CHICAGO, DAILY, KINDS, ZoneScheduleCase
 from cya.maintenance import assets
 from cya.routing import schema, zone_changes
@@ -210,7 +210,8 @@ class ZoneChangeTests(ZoneScheduleCase):
 
 
 class ZoneHistoryPageTests(ZoneScheduleCase):
-    request, page = PageCase.request, PageCase.page
+    request = test_schedule_pages.SchedulePageTests.request
+    page = test_schedule_pages.SchedulePageTests.page
 
     def test_the_history_says_that_the_zone_changed(self):
         self.set()
