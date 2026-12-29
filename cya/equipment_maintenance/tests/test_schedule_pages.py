@@ -4,6 +4,7 @@ from datetime import time, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from django.http import Http404
 from django.test import RequestFactory, SimpleTestCase
@@ -66,7 +67,9 @@ class SchedulePageTests(ScheduleCase):
         base = f"/equipment-maintenance/assets/{self.asset_id}/checklist/schedule/"
         request = getattr(RequestFactory(), method)(base + path, data)
         request.cya_user = user or self.admin
-        return view(request, data.get("asset_id", self.asset_id))
+        # As the middleware does for the agency: a test before this one may have left another zone.
+        with timezone.override(ZoneInfo(self.org.station_zone)):
+            return view(request, data.get("asset_id", self.asset_id))
 
     def page(self, user=None, **query):
         return self.request(pages.schedule, user, **query)
