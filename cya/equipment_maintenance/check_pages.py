@@ -539,8 +539,12 @@ def asset_check(request, asset_id):
                         or (due is None and page_state["done"].get(item_id, False))
                     ),
                     "show_late_limit": bool(
-                        due and due["late_limit_at"] and (due["state"] == "OVERDUE" or paused)
+                        due
+                        and due["late_limit_at"]
+                        and due["state"] in {"DUE", "OVERDUE"}
+                        and (due["state"] == "OVERDUE" or paused)
                     ),
+                    "hide_due_label": bool(paused and due and due["state"] in {"DUE", "OVERDUE"}),
                     "history": history.get(item_id, ()),
                     "operation_id": admin_pages.new_operation_id(),
                     "acknowledges_check_id": (

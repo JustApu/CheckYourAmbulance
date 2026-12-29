@@ -2,7 +2,7 @@
 
 # ruff: noqa: E402
 import json
-from datetime import timedelta
+from datetime import time, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -18,14 +18,16 @@ from django.utils import timezone
 
 from cya.authorization.commands import change_role
 from cya.core import admin_pages
-from cya.equipment_maintenance import asset_pages, check_pages, checklist_commands
+from cya.equipment_maintenance import asset_pages, check_pages, checklist_commands, schedules
 from cya.equipment_maintenance.models import EquipmentChecklistVersionItem
 from cya.maintenance import assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.grants import set_role_groups
+from cya.obligations import asset_obligations
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, test_agency_modules
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
+from cya.testing.equipment_checks import confirm
 from cya.vehicle_checks import facade as vehicle_checks
 
 
@@ -165,7 +167,7 @@ class EquipmentCheckPageTests(EquipmentCheckPageCase):
         set_role_groups(
             module=EQUIPMENT_MAINTENANCE,
             role_id="SUPERVISOR",
-            expected_groups={"view"},
+            expected_groups={"view", "check_equipment", "manage_checks"},
             groups={"manage_checks"},
             organization_id=str(self.org.pk),
             actor_id=str(self.admin.pk),
@@ -210,8 +212,10 @@ class EquipmentCheckPageTests(EquipmentCheckPageCase):
 
     def test_check_only_service_status_post_is_refused_for_crew_and_other_actions(self):
         path = reverse("equipment-asset", args=[self.asset_id])
-        denied_get = self.get(asset_pages.asset_detail, self.crew, path, asset_id=self.asset_id)
-        self.assertEqual(denied_get.status_code, 403)
+        page = self.get(asset_pages.asset_detail, self.crew, path, asset_id=self.asset_id)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Check this asset")
+        self.assertNotContains(page, 'name="action" value="set_status"')
         response = self.post(
             asset_pages.asset_detail,
             self.crew,
@@ -238,62 +242,66 @@ class EquipmentCheckPageTests(EquipmentCheckPageCase):
         )
         self.assertEqual(forbidden.status_code, 403)
 
+        no_grant = self.make_user("equipment-no-grant")
+        change_role(
+            organization_id=str(self.org.pk),
+            actor_id=str(self.admin.pk),
+            target_id=str(no_grant.pk),
+            role="CREW",
+            action="REVOKE",
+            operation_id=str(uuid4()),
+            correlation_id=str(uuid4()),
+            request_attempt_id=str(uuid4()),
+        )
+        denied = self.get(asset_pages.asset_detail, no_grant, path, asset_id=self.asset_id)
+        self.assertEqual(denied.status_code, 403)
+
     def test_paused_due_items_hide_due_labels_and_counts_but_keep_late_check_action(self):
-        publication = self.publish_checklist(
-            [
-                {
-                    "name": "Battery",
-                    "instructions": "Check the spare battery.",
-                    "kind": "condition",
-                    "draft_item_id": str(uuid4()),
-                }
-            ]
+        start = timezone.now().replace(hour=5, minute=0, second=0, microsecond=0) + timedelta(
+            days=1
         )
-        opened = self.open_session()
-        assets.set_equipment_asset_status(
-            asset_id=self.asset_id,
-            revision=1,
-            status="OUT_OF_SERVICE",
-            reason="Awaiting a replacement battery",
-            **admin_pages.context_ids(self.admin),
-        )
-        item_id = str(
-            EquipmentChecklistVersionItem.objects.get(
-                version_id=publication.body["version_id"]
-            ).item_id
-        )
-        due_at = timezone.now() - timedelta(days=1)
-        late_limit_at = timezone.now() + timedelta(days=2)
-        page_state = {
-            "due": {
-                item_id: {
-                    "state": "OVERDUE",
-                    "display_text": "Overdue",
-                    "due_at": due_at,
-                    "late_limit_at": late_limit_at,
-                }
-            },
-            "due_times": (
-                {
-                    "due_at": due_at,
-                    "left": (item_id,),
-                    "missed": (item_id,),
-                    "suspended": (),
-                    "completed_unable": (),
-                    "exempt": (),
-                    "paused": True,
-                },
-            ),
-            "done": {},
-            "latest": {},
-        }
-        path = (
-            reverse("equipment-asset-check", args=[self.asset_id])
-            + f"?session={opened.body['session_id']}"
-        )
-        with patch.object(
-            check_pages.vehicle_checks, "asset_check_page_state", return_value=page_state
+        with patch("django.utils.timezone.now", return_value=start):
+            publication = self.publish_checklist(
+                [
+                    {
+                        "name": "Battery",
+                        "instructions": "Check the spare battery.",
+                        "kind": "condition",
+                        "draft_item_id": str(uuid4()),
+                    }
+                ]
+            )
+            confirm(
+                schedules.set_check_schedule,
+                user=self.admin,
+                asset_id=self.asset_id,
+                checklist_id=publication.body["checklist_id"],
+                expected_revision=0,
+                repeat="daily",
+                first_date=start.date(),
+                due_time=time(7),
+                window_seconds=3600,
+                grace_seconds=3600,
+                **admin_pages.context_ids(self.admin),
+            )
+            opened = self.open_session()
+        with (
+            patch("django.utils.timezone.now", return_value=start + timedelta(hours=4)),
+            patch("cya.live_updates.publish.publish_asset_update"),
         ):
+            record = assets.asset_contexts(self.admin, [self.asset_id])[self.asset_id]
+            assets.set_equipment_asset_status(
+                asset_id=self.asset_id,
+                revision=record.revision,
+                status="OUT_OF_SERVICE",
+                reason="Awaiting a replacement battery",
+                **admin_pages.context_ids(self.admin),
+            )
+        path = reverse("equipment-asset-check", args=[self.asset_id]) + (
+            f"?session={opened.body['session_id']}"
+        )
+        with patch("django.utils.timezone.now", return_value=start + timedelta(hours=5)):
+            asset_obligations.reconcile_asset(str(self.org.pk), self.asset_id)
             page = self.get(check_pages.asset_check, self.crew, path, asset_id=self.asset_id)
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Scheduled checks are paused")
