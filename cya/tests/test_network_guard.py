@@ -5,10 +5,10 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
-from unittest import mock
+from unittest import TestSuite, mock
 
 from django.conf import settings
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, tag
 from django.test.runner import ParallelTestSuite
 
 from cya.testing import runner
@@ -81,6 +81,34 @@ class GuardLifecycleTests(SimpleTestCase):
         after = [socket.socket.connect, socket.socket.sendto] + [getattr(socket, n) for n in names]
         self.assertEqual([a is b for a, b in zip(before, after, strict=True)], [True] * len(before))
         guard.uninstall()  # a second uninstall is a no-op
+
+
+class ParallelOrderTests(SimpleTestCase):
+    """The classes that undo migrations start early, so that none runs alone at the end (#838)."""
+
+    def test_they_start_after_the_test_cases_and_before_the_rest(self):
+        class Plain(TestCase):
+            def test_it(self):
+                pass
+
+        class Committed(TransactionTestCase):
+            def test_it(self):
+                pass
+
+        @tag("migration_rollback")
+        class Undoes(TransactionTestCase):
+            def test_it(self):
+                pass
+
+        class Second(Committed):
+            pass
+
+        found = [TestSuite([kind("test_it")]) for kind in (Plain, Committed, Second, Undoes)]
+        suite = runner.OfflineParallelTestSuite(found, processes=2)
+        self.assertEqual(
+            [type(next(iter(each))) for each in suite.subsuites],
+            [Plain, Undoes, Committed, Second],
+        )
 
 
 class WorkerGuardTests(SimpleTestCase):
