@@ -309,10 +309,13 @@ def _service(user, record, managed_in_inventory, query):
         upcoming = schedules.next_due_times(rows, now, 1)
     exempt = _exempt(organization_id, record.id, now, query)
     try:
-        offset = max(0, min(int(query.get("history", "0")), 1_000_000))
+        offset = int(query.get("history", "0"))
     except ValueError:
         offset = 0
-    changes = assets.status_page(organization_id, record.id, offset=offset, limit=HISTORY_SIZE + 1)
+    offset, total, changes = assets.status_page(
+        organization_id, record.id, offset=offset, limit=HISTORY_SIZE
+    )
+    older = offset + HISTORY_SIZE
 
     def link(**values):
         """A link to this page with another part of one list; the rest of the query stays."""
@@ -330,11 +333,10 @@ def _service(user, record, managed_in_inventory, query):
     changeable = record.status in ("IN_SERVICE", "OUT_OF_SERVICE") and not managed_in_inventory
     return {
         "history": [
-            {**change._asdict(), "label": STATUS_LABELS[change.status]}
-            for change in changes[:HISTORY_SIZE]
+            {**change._asdict(), "label": STATUS_LABELS[change.status]} for change in changes
         ],
         "first_number": offset + 1,
-        "older_link": len(changes) > HISTORY_SIZE and link(history=offset + HISTORY_SIZE),
+        "older_link": older < total and link(history=older),
         "newer_link": offset > 0 and link(history=max(0, offset - HISTORY_SIZE)),
         "paused": record.status in asset_status.PAUSED,
         "next": upcoming[0] if upcoming else None,

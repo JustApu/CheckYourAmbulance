@@ -1940,7 +1940,9 @@ class EquipmentStatusTests(PropertyCase):
             self.assertEqual(self.row(asset_id).status, "OUT_OF_SERVICE")
             self.refuses("ASSET_IN_INVENTORY", asset_id, "IN_SERVICE")
             self.change(assets.set_status, asset_id, status="IN_SERVICE", reason="Secret reason")
-            found = equipment_assets.status_page(str(self.org.pk), asset_id, offset=0, limit=10)
+            found = equipment_assets.status_page(
+                str(self.org.pk), asset_id, offset=0, limit=10
+            ).changes
         self.assertEqual(
             [(change.status, change.reason) for change in found],
             [("IN_SERVICE", ""), ("OUT_OF_SERVICE", "Synthetic"), ("IN_SERVICE", "")],
@@ -1980,7 +1982,9 @@ class EquipmentStatusTests(PropertyCase):
         with self.using(EQUIPMENT_MAINTENANCE):
             for status in ("IN_SERVICE", "OUT_OF_SERVICE"):
                 self.refuses("ASSET_PERMANENTLY_ISSUED", asset_id, status)
-            [change] = equipment_assets.status_page(str(self.org.pk), asset_id, offset=0, limit=1)
+            [change] = equipment_assets.status_page(
+                str(self.org.pk), asset_id, offset=0, limit=1
+            ).changes
         self.assertEqual((change.status, change.reason), ("PERMANENTLY_ISSUED", ""))
 
     def test_the_database_takes_only_such_a_change(self):

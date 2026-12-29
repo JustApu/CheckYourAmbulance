@@ -39,7 +39,7 @@ def status_history(organization_id, asset_id, since):
 
 
 def status_page(organization_id, asset_id, *, offset, limit):
-    """At most ``limit`` of them, the newest first."""
+    """(offset, total, at most ``limit`` of them, the newest first); the offset is kept in the list."""
     return _hook("status_page")(organization_id, asset_id, offset, limit)
 
 
