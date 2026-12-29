@@ -103,7 +103,7 @@ class StatusCase(AssetOwedCase):
         rows = assets.status_page(
             organization_id or str(self.org.pk), self.asset_id, offset=0, limit=100
         )
-        return rows[::-1]
+        return rows.changes[::-1]
 
     def change(self, command, *when, actor=None, reason="Synthetic", **values):
         revision = self.record_now().revision
@@ -626,7 +626,12 @@ class PageTests(StatusCase):
         self.assertIn('<ol start="41"', page)
         for query in ("?history=x", "?history=-5"):
             self.assertIn("Synthetic 45.", self.page(0, 12, query=query).content.decode())
-        self.assertEqual(self.page(0, 12, query="?history=" + "9" * 30).status_code, 200)
+        # Past the end, however far: the oldest change, and no link to anything older.
+        for past in (45, 46, 1_000_000, int("9" * 30)):
+            page = self.page(0, 12, query=f"?history={past}").content.decode()
+            self.assertIn('<ol start="46"', page)
+            self.assertIsNone(self.follow(page, "Show older changes of status"))
+            self.assertEqual(self.follow(page, "Show newer changes of status"), "?history=25")
 
     def test_a_refusal_keeps_what_was_entered(self):
         page = self.page(0, 5, **self.form(revision="99", reason="Battery"))

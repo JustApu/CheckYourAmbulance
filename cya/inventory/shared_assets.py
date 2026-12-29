@@ -77,6 +77,12 @@ class StatusChange(NamedTuple):
     reason: str  # only of a change made in Equipment maintenance
 
 
+class StatusPage(NamedTuple):
+    offset: int  # of the first change here
+    total: int
+    changes: tuple
+
+
 PLACE_HIDDEN = "Place not visible"
 STORAGE_HIDDEN = "Storage location not visible"
 
@@ -216,11 +222,15 @@ def status_histories(organization_id, asset_ids, since):
 
 
 def status_page(organization_id, asset_id, offset, limit):
-    """At most ``limit`` changes of the asset's status, the newest first."""
+    """At most ``limit`` changes of the asset's status, the newest first.
+
+    An offset past the end gives the last change, so that no link leads outside the list.
+    """
     rows = _status_events(organization_id, asset_id=asset_id).order_by("-sequence")
-    return tuple(
-        _status_change(*row) for row in rows.values_list(*_CHANGE)[offset : offset + limit]
-    )
+    total = rows.count()
+    offset = max(0, min(offset, total - 1))
+    rows = rows.values_list(*_CHANGE)[offset : offset + limit]
+    return StatusPage(offset, total, tuple(_status_change(*row) for row in rows))
 
 
 def status_until(organization_id, asset_id, statuses, before):
