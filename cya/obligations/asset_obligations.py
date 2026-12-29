@@ -337,7 +337,7 @@ def reconcile_asset(organization_id, asset_id, *, horizon=None, lookback=None, d
     raise ReconcileConflict(f"asset {asset_id} kept changing")
 
 
-def keep_up_to_date(organization_id, asset_id):
+def keep_up_to_date(organization_id, asset_id, *, horizon=None):
     """reconcile_asset for a command that is about this asset; a failure never stops that command.
 
     What a failure leaves out, the next run of the job creates.
@@ -345,7 +345,7 @@ def keep_up_to_date(organization_id, asset_id):
     if not (equipment_checks_open() and module_is_subscribed(EQUIPMENT_MAINTENANCE)):
         return
     try:
-        reconcile_asset(organization_id, asset_id)
+        reconcile_asset(organization_id, asset_id, horizon=horizon)
     except Exception:
         logger.exception("the obligations of an asset were not brought up to date")
 

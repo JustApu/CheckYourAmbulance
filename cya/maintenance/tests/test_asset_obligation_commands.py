@@ -126,12 +126,15 @@ class ReconcileTests(AssetOwedCase):
         )
         self.assertEqual(str(row.asset_item_version_id), self.power["asset_item_version_id"])
 
-    def test_a_template_creates_what_each_new_checklist_owes(self):
+    def test_a_template_creates_for_every_asset_what_opens_before_the_next_run(self):
         ids = partial(admin_pages.context_ids, self.admin)
-        pump = assets.create_equipment_asset(
-            values={"asset_tag": "PUMP-9", "name": "Suction pump"}, **ids()
-        ).body["asset_id"]
-        with self.at(0):
+        pumps = [
+            assets.create_equipment_asset(
+                values={"asset_tag": tag, "name": "Suction pump"}, **ids()
+            ).body["asset_id"]
+            for tag in ("PUMP-8", "PUMP-9")
+        ]
+        with self.at(0, 5):
             template = check_templates.save_template(
                 user=self.admin,
                 name="Pump",
@@ -150,39 +153,23 @@ class ReconcileTests(AssetOwedCase):
                 user=self.admin,
                 template_id=template["template_id"],
                 expected_revision=1,
-                asset_ids=[pump],
+                asset_ids=pumps,
                 skipped={},
                 first_date=self.first_day,
                 **ids(),
             )
-        rows = Obligation.all_subjects.filter(asset_id=pump).order_by("due_at")
-        self.assertEqual([row.due_at for row in rows], [self.when(0, 7), self.when(1, 7)])
 
-    def test_applying_a_template_leaves_to_the_job_what_takes_too_long(self):
-        ids = partial(admin_pages.context_ids, self.admin)
-        pumps = [
-            assets.create_equipment_asset(
-                values={"asset_tag": tag, "name": "Suction pump"}, **ids()
-            ).body["asset_id"]
-            for tag in ("PUMP-8", "PUMP-9")
-        ]
-        template = check_templates.save_template(
-            user=self.admin, name="Pump", items=[{"name": "Case", "kind": "condition"}], **ids()
-        ).body
-        with (
-            patch.object(check_templates, "monotonic", side_effect=[0, 9, 10]),
-            patch.object(check_templates, "asset_schedule_changed") as changed,
-        ):
-            applied = check_templates.apply_template(
-                user=self.admin,
-                template_id=template["template_id"],
-                expected_revision=1,
-                asset_ids=pumps,
-                skipped={},
-                **ids(),
-            ).body
-        self.assertEqual(set(applied["checklists"]), set(pumps))
-        self.assertEqual(changed.call_count, 1)
+        def due(pump):
+            rows = Obligation.all_subjects.filter(asset_id=pump).order_by("due_at")
+            return [row.due_at for row in rows]
+
+        for pump in pumps:
+            self.assertEqual(due(pump), [self.when(0, 7)])
+        # The hourly job adds what opens later, up to 48 hours ahead.
+        with self.at(0, 6):
+            asset_obligations.run_asset_generation(self.org.pk)
+        for pump in pumps:
+            self.assertEqual(due(pump), [self.when(day, 7) for day in range(3)])
 
     def test_a_run_with_nothing_to_do_writes_nothing(self):
         self.set_schedule(0)

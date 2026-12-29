@@ -254,8 +254,8 @@ from `cya/equipment_maintenance/owed.py`.
   weeks is created in time too. The version in force when the window opens decides the items.
 - **When it runs:** in `generate_obligations`, right after a schedule or checklist is changed, and
   before a check of the asset is recorded. A failure in the last two is logged and does not stop the
-  command; the next run repairs it. Applying a checklist template spends at most 10 seconds on this and
-  leaves the other assets to the job.
+  command; the next run repairs it. Applying a checklist template creates, for each asset, only what
+  opens within 2 hours; the hourly job creates the rest before it opens.
 - **Changes:** an obligation whose window has not opened is replaced or retired when the schedule or
   checklist changes. One whose window has opened is left alone (its change is issue #839).
 - **Without the module (EQC-17):** nothing runs. After the return, a due time from that moment on is
