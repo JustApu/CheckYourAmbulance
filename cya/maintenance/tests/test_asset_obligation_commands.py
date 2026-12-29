@@ -6,6 +6,7 @@ from cya.testing.installed import require_module_for_tests
 require_module_for_tests("equipment_maintenance")
 
 from datetime import UTC, datetime, time, timedelta
+from functools import partial
 from io import StringIO
 from unittest.mock import patch
 
@@ -23,7 +24,7 @@ from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.deficiencies import suspension
 from cya.deficiencies.models import Deficiency
-from cya.equipment_maintenance import schedules
+from cya.equipment_maintenance import checklist_commands, schedules
 from cya.maintenance import assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.models import MaintenanceRule
@@ -230,6 +231,37 @@ class ModuleBreakTests(AssetOwedCase):
         with self.broken((0, 1), (1, 12)):
             self.reconcile(1, 12)
         self.assertEqual(self.effective(), [(2, 7, 0), (3, 7, 0)])
+
+    def test_a_window_that_opened_in_the_break_takes_the_version_of_the_return(self):
+        """It was created before the break, and a version set earlier took effect during it."""
+        self.set_schedule(0, window_seconds=4 * 3600)
+        old = self.row(1, 7)
+        # The version takes effect at 04:00, after the window opened at 03:00.
+        later = partial(checklist_commands.publish_checklist_draft, effective_at=self.when(1, 4))
+        with self.at(0, 1), patch.object(checklist_commands, "publish_checklist_draft", later):
+            newer = self.edited(*self.monitor)
+        self.assertEqual(self.row(1, 7).pk, old.pk)
+        with self.broken((0, 12), (1, 5)):
+            self.reconcile(1, 5)
+            row = self.row(1, 7)
+            self.assertNotEqual(row.pk, old.pk)
+            self.assertEqual(
+                (str(row.asset_item_version_id), row.early_at),
+                (newer[0]["asset_item_version_id"], self.when(1, 5)),
+            )
+            self.assertEqual(self.reconcile(1, 5).status, "UNCHANGED")
+            # A later run leaves it alone once someone has checked it.
+            with self.at(1, 6):
+                self.passes(newer[0])
+            self.assertEqual(self.reconcile(1, 6, 30).status, "UNCHANGED")
+
+    def test_a_break_longer_ago_than_the_lookback_is_still_settled(self):
+        self.set_schedule(0)
+        with self.broken((0, 1), (1, 12)):
+            self.reconcile(9, 12)
+        self.assertNotIn((0, 7, 0), self.effective())
+        self.assertNotIn((1, 7, 0), self.effective())
+        self.assertIn((9, 7, 0), self.effective())
 
     def test_one_that_opened_before_the_break_is_still_owed(self):
         self.set_schedule(0)
@@ -550,6 +582,17 @@ class CompletionTests(DueCase):
 
     def test_an_invalidation_takes_the_completion_with_it(self):
         self.lost(self.invalidate, "INVALIDATED", "DUE")
+
+    def test_a_later_check_counts_as_well_as_for_a_vehicle(self):
+        """The item was inspected after all. Without that check, the completion counts again."""
+        self.complete()
+        later = self.check(0, 7, 30)
+        self.assertEqual(later["obligation_id"], self.unable["obligation_id"])
+        state = self.due(0, 0, 7, 30).states[self.power["asset_item_id"]]
+        self.assertEqual(state.outcome, "PASSED")
+        with self.at(0, 7, 40):
+            self.invalidate(later["check_id"])
+        self.assertEqual(len(self.due(0, 0, 7, 40).completed_unable), 1)
 
     def test_the_same_operation_completes_once(self):
         context = self.context(self.supervisor)

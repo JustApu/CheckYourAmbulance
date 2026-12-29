@@ -259,7 +259,9 @@ from `cya/equipment_maintenance/owed.py`.
   checklist changes. One whose window has opened is left alone (its change is issue #839).
 - **Without the module (EQC-17):** nothing runs. After the return, a due time from that moment on is
   owed also if its window opened in between. One that opened and was due in between is not owed, and
-  is retired if it had been created before.
+  is retired if it had been created before. One created before the break that is still owed keeps the
+  opening of its schedule, unless another version or schedule is in force at the return; then it is
+  replaced. Nobody can check in between, so the earlier opening decides nothing.
 - `generate_obligations` does this only for an agency that has Equipment maintenance and only while
   equipment checks are open (issue #845). `--vehicle` leaves assets out. For an asset, the printed
   line starts with the id of the asset and the time of the run.

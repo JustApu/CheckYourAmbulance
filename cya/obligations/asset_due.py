@@ -197,6 +197,10 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
 
     Without ``since`` it starts with the newest due time whose window had opened. What was no
     longer owed is left out. Only what was recorded by ``at`` counts (§19.3).
+
+    A window that opened while the agency did not have the module keeps the opening of its schedule.
+    No page reads this then, and nobody can check, so it decides nothing before the return. A
+    report about a moment inside such a break has to leave that time out itself (EQC-17).
     """
     organization_id, asset_id = str(organization_id), str(asset_id)
     at = timezone.now() if at is None else at

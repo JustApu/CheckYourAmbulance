@@ -15,6 +15,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
@@ -53,7 +54,7 @@ logger = logging.getLogger(__name__)
 
 COMMAND_TYPE = "ASSET_OBLIGATIONS_RECONCILE"
 REASONS = {
-    "CHANGED": "Superseded before its window opened: the schedule or the checklist changed.",
+    "CHANGED": "Superseded before anyone could check it: the schedule or the checklist changed.",
     "NO_LONGER_OWED": "Retired before its window opened: the schedule no longer owes it.",
     "MODULE_BREAK": "Retired: due while the agency did not have Equipment maintenance (EQC-17).",
 }
@@ -103,10 +104,12 @@ class AssetPlan:
 
 def _tails(organization_id, asset_id, start, gap):
     """{(item, due time): its latest selection}, for due times from ``start`` on or in the break."""
+    due = Q(due_at__gte=start)
     if gap is not None:
-        start = min(start, gap[0])
+        # Only the break itself, so that an old one does not make every later run read more.
+        due |= Q(due_at__gte=gap[0], due_at__lt=gap[1])
     rows = ObligationSelection.all_subjects.filter(
-        organization_id=organization_id, asset_id=asset_id, due_at__gte=start
+        due, organization_id=organization_id, asset_id=asset_id
     ).select_related("selected_obligation")
     return {(str(row.asset_item_id), row.due_at): row for row in rows.order_by("sequence")}
 
@@ -122,6 +125,20 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, gap=N
         )
     }
     tails = _tails(organization_id, asset_id, start, gap)
+    checked = set(
+        CheckObligationLink.objects.filter(
+            organization_id=organization_id,
+            obligation_id__in=[
+                tail.selected_obligation_id
+                for tail in tails.values()
+                if tail.selected_obligation_id
+            ],
+        ).values_list("obligation_id", flat=True)
+    )
+
+    def opened_in_break(old):
+        return gap is not None and gap[0] <= old.early_at < gap[1] and old.pk not in checked
+
     actions = []
     for key, row in wanted.items():
         tail = tails.get(key)
@@ -131,7 +148,8 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, gap=N
         old = tail.selected_obligation
         if old is None:
             actions.append(Action("REPLACE", *key, row, str(tail.pk), tail.sequence))
-        elif old.early_at > now and (
+        # One that opened in the break is owed from the return on, under what is in force then.
+        elif (old.early_at > now or opened_in_break(old)) and (
             str(old.asset_item_version_id),
             str(old.check_schedule_id),
         ) != (row.version_id, row.schedule_id):
@@ -145,14 +163,8 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, gap=N
             continue
         if now < old.early_at <= end:
             ended.append((key, tail, "NO_LONGER_OWED"))
-        elif gap and gap[0] <= old.early_at and old.due_at < gap[1]:
+        elif opened_in_break(old) and old.due_at < gap[1]:
             ended.append((key, tail, "MODULE_BREAK"))
-    checked = set(
-        CheckObligationLink.objects.filter(
-            organization_id=organization_id,
-            obligation_id__in=[tail.selected_obligation_id for _key, tail, _reason in ended],
-        ).values_list("obligation_id", flat=True)
-    )
     actions += [
         Action(
             "RETIRE",
