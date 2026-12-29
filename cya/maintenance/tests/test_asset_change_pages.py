@@ -146,6 +146,7 @@ class StepTests(StepCase):
         self.assertEqual(page.status_code, 409)
         text, again = self.text(page)
         self.assertIn("Nothing was changed.", text)
+        self.assertNotIn("Nothing has been changed yet.", text)
         self.assertIn("This is not what the page showed", text)
         self.assertNotEqual(again["effect"], fields["effect"])
         self.assertEqual(EquipmentCheckSchedule.objects.count(), 1)
@@ -155,6 +156,7 @@ class StepTests(StepCase):
         when = f"{self.first_day}T07:30"
         text, _fields = self.text(self.post("end", 0, 1, end_effective_at=when))
         self.assertIn(f"It applies from {self.first_day} 07:30.", text)
+        self.assertIn("What it does to checks that are open then", text)
         self.assertIn("if nothing else is checked before then", text)
 
     def test_with_nothing_open_it_says_so(self):
@@ -174,8 +176,9 @@ class StepTests(StepCase):
         self.draft("Filter", keep=[self.power["asset_item_id"]])
         text, fields = self.text(self.post("publish", 0, 7, 30))
         self.assertIn("It has 2 items.", text)
-        self.assertIn("New: Filter.", text)
-        self.assertIn("Removed: ", text)
+        self.assertRegex(
+            text, r"New: 1 item\. A new item is owed .+ applies\. Filter Removed: 1 item\."
+        )
         self.assertIn("becomes Missed.", text)
         page = self.post("publish", 0, 7, 40, effect=fields["effect"])
         self.assertEqual(page.status_code, 302)
@@ -193,6 +196,7 @@ class StepTests(StepCase):
 
     def test_many_items_are_counted_and_can_be_opened(self):
         self.draft(*[f"Item {number}" for number in range(8)])
+        self.assertContains(self.post("publish", 0, 1), "<summary>Show the 8 new items</summary>")
         with self.at(0, 1), patch.object(checklist_commands, "refuse_other_effect"):
             draft = EquipmentChecklistDraft.objects.get(asset_id=self.asset_id)
             checklist_commands.publish_checklist_draft(

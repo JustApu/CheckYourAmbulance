@@ -22,7 +22,7 @@ STALE_EFFECT = (
     "change is different. Look at it again."
 )
 NOT_SENT_AGAIN = {"csrfmiddlewaretoken", "operation_id", "effect"}
-NAMED = 5  # Up to this many items are named in the sentence itself.
+NAMED = 5  # Up to this many items are named at once.
 
 
 @dataclass(frozen=True)
@@ -35,11 +35,18 @@ class Confirmation:
     summary: tuple[str, ...]
     button: str
     after: str = ""  # what holds for every later due time
+    items: tuple[dict, ...] = ()  # of ``items_listed``
+
+
+def items_listed(names, **words):
+    """Names for the template, which shows a long list only when it is opened."""
+    return {"count": len(names), "names": names, "inline": len(names) <= NAMED, **words}
 
 
 def _items(item_ids, names):
-    found = sorted((names.get(item_id, "A new item") for item_id in item_ids), key=str.casefold)
-    return {"count": len(found), "names": found, "inline": len(found) <= NAMED}
+    return items_listed(
+        sorted((names.get(item_id, "A new item") for item_id in item_ids), key=str.casefold)
+    )
 
 
 def _outcomes(effect, names):
