@@ -311,6 +311,21 @@ class ApplyPageTests(PageCase):
         self.assertContains(page, "Suction pump 1: it already has a checklist", status_code=409)
         self.assertFalse(EquipmentChecklistOpen.objects.filter(asset_id=self.first).exists())
 
+    def test_a_chosen_asset_that_was_retired_after_the_preview_is_named(self):
+        (third,) = self.pumps(1)
+        self.retire(third)
+        preview = self.send("preview", [self.first, self.second, third])
+        skipped = self.hidden(preview, "skipped")
+        self.retire(self.second)
+        page = self.confirm([self.first, self.second], skipped=skipped)
+        self.assertContains(page, "One of the assets changed after the preview", status_code=409)
+        # The one that was retired meanwhile, and the one that the preview had left out.
+        self.assertContains(page, ": it is retired or written off", count=2, status_code=409)
+        self.assertContains(page, "Suction pump 1: it is retired", status_code=409)
+        self.assertContains(page, f'value="{self.first}" checked', status_code=409)
+        self.assertNotContains(page, f'value="{self.second}"', status_code=409)
+        self.assertEqual(EquipmentChecklistOpen.objects.count(), 1)
+
     def test_with_nothing_to_start_there_is_no_button(self):
         preview = self.send("preview", [self.asset_id])
         self.assertContains(preview, "None of the chosen assets can start a checklist.")

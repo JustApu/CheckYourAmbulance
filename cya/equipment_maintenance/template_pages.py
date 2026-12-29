@@ -394,10 +394,23 @@ def _ids(values):
     return ids if ids == list(values) and len(set(ids)) == len(ids) else None
 
 
+def _skipped(post):
+    """{asset id: why} of the assets that the preview left out."""
+    return dict(value.partition(":")[::2] for value in post.getlist("skipped"))
+
+
 def _choose_page(request, access, template, *, failed=None):
     """Choose the assets, and the first date of a schedule. After a refusal with what was sent."""
     organization_id = str(template.organization_id)
     fleet = assets.asset_subjects(organization_id, active_only=True)
+    # An asset that was chosen and is retired by now is named too, with the reason (EQC-6).
+    sent = [*request.POST.getlist("asset"), *_skipped(request.POST)]
+    active = {subject.pk for subject in fleet}
+    fleet += [
+        subject
+        for subject in assets.asset_subjects(organization_id, _ids(sent) or ())
+        if subject.pk not in active
+    ]
     why = check_templates.left_out(organization_id, fleet)
     context = {
         "title": f"Apply {template.name}",
@@ -457,7 +470,6 @@ def template_apply(request, template_id):
         return _choose_page(request, access, row, failed=_refused_date(refusal))
 
     if stage == "apply":
-        skipped = dict(value.partition(":")[::2] for value in post.getlist("skipped"))
         failed = _run(
             request,
             check_templates.apply_template,
@@ -465,7 +477,7 @@ def template_apply(request, template_id):
             template_id=str(template_id),
             expected_revision=_whole(post.get("revision", "")),
             asset_ids=chosen,
-            skipped=skipped,
+            skipped=_skipped(post),
             first_date=first_date,
         )
         if failed:
