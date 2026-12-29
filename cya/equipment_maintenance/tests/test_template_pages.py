@@ -557,7 +557,9 @@ class AccessTests(PageCase):
                 page = self.request(view, *args, user=self.crew)
                 self.assertEqual(page.status_code, 200)
                 links = re.findall(r'href="(/equipment-maintenance/[^"]*)"', page.content.decode())
-                self.assertTrue(links)
+                # Their menu: these two entries, and none of the module's other pages (MAZ-6).
+                for entry in (SETUP, "/equipment-maintenance/problems/"):
+                    self.assertIn(entry, links)
                 self.assertEqual([link for link in links if not allowed.match(link)], [])
 
     def test_an_unavailable_database_changes_nothing_it_cannot_confirm(self):
