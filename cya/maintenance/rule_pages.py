@@ -81,6 +81,8 @@ def module_nav(module, groups, current="", *, top=False):
         pages.append(("setup", "Templates and warnings"))
     if "contracts" in groups:
         pages.append(("contracts", "Contracts"))
+    if kind == "asset" and "manage_checks" in groups:
+        pages.append(("checklist-templates", "Checklist templates"))
     return {
         "label": MODULE_LABELS[module],
         "workspaces": [

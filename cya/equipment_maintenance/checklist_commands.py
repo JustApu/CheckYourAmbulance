@@ -1,9 +1,10 @@
-"""Audited setup commands for an asset's flat checklist (SPEC §11.12 EQC-2 to EQC-5)."""
+"""Audited setup commands for an asset's flat checklist (SPEC §11.12 EQC-2 to EQC-6)."""
 
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from cya.accounts.fields import new_id
+from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id, load_state
 from cya.authorization.locking import locked_identities
 from cya.authorization.persistence import DatabaseRoleBackend, digest
@@ -22,7 +23,9 @@ from cya.equipment_maintenance.models import (
     EquipmentChecklistVersion,
     EquipmentChecklistVersionItem,
     EquipmentChecklistVersionPublication,
+    EquipmentCheckSchedule,
 )
+from cya.equipment_maintenance.schedule_values import schedule_columns, schedule_from_json
 from cya.maintenance import assets
 from cya.maintenance.check_policy import check_access
 
@@ -33,6 +36,14 @@ _KIND_FIELDS = {
     "measurement": {"unit", "minimum", "maximum"},
     "expiration_date": set(),
 }
+# What an item's kind adds to it, as a draft, a template and a version call it.
+KIND_COLUMNS = (
+    "expected_count",
+    "count_unit",
+    "measurement_unit",
+    "measurement_min",
+    "measurement_max",
+)
 _ALLOWED = _COMMON | {"item_id", "draft_item_id"} | set().union(*_KIND_FIELDS.values())
 
 
@@ -207,9 +218,13 @@ def save_checklist_draft(
     expected_revision=0,
     expected_draft_id=None,
     items,
+    leave_out_schedule=False,
     **context,
 ):
-    """Save the complete ordered item set, refusing stale and cross-checklist identities."""
+    """Save the complete ordered item set, refusing stale and cross-checklist identities.
+
+    A draft keeps the schedule that a copy brought until it is left out.
+    """
     org = str(context["organization_id"])
     intent = {
         "asset_id": asset_id,
@@ -218,6 +233,7 @@ def save_checklist_draft(
         "expected_revision": expected_revision,
         "expected_draft_id": expected_draft_id,
         "items": items,
+        "leave_out_schedule": leave_out_schedule,
     }
 
     def build(actor):
@@ -231,7 +247,7 @@ def save_checklist_draft(
             raise CommandRefused("INVALID_CHECKLIST_REFERENCE") from None
         if type(expected_revision) is not int or expected_revision < 0:
             raise CommandRefused("INVALID_CHECKLIST_REVISION")
-        if not isinstance(items, list):
+        if not isinstance(items, list) or type(leave_out_schedule) is not bool:
             raise CommandRefused("INVALID_CHECKLIST_ITEMS")
         _lock_asset(org, asset_id)
         opened = (
@@ -338,6 +354,7 @@ def save_checklist_draft(
                 "items": normalized,
                 "removed_item_ids": sorted(removed_ids),
                 "removed_draft_item_ids": sorted(removed_draft_ids),
+                "schedule": draft.schedule if draft and not leave_out_schedule else None,
                 "recorded_at": receipt.recorded_at,
                 "command": receipt,
                 "actor_user": current_actor.user,
@@ -355,6 +372,7 @@ def save_checklist_draft(
                         "items",
                         "removed_item_ids",
                         "removed_draft_item_ids",
+                        "schedule",
                         "recorded_at",
                         "command",
                         "actor_user",
@@ -375,6 +393,7 @@ def save_checklist_draft(
                     "checklist_id": current_checklist,
                     "draft_id": draft_id,
                     "revision": next_revision,
+                    "schedule_left_out": bool(draft and draft.schedule and leave_out_schedule),
                 },
             },
         )
@@ -390,10 +409,75 @@ def save_checklist_draft(
     )
 
 
+def agency_zone(organization_id):
+    """The zone that a new schedule keeps, read from the row that the command holds."""
+    return Organization.objects.select_for_update().get(pk=organization_id).station_zone
+
+
+def _evidence(receipt, actor):
+    return {
+        "organization_id": receipt.organization_id,
+        "recorded_at": receipt.recorded_at,
+        "command": receipt,
+        "actor_user": actor.user,
+    }
+
+
+def write_version(
+    *,
+    asset_id,
+    checklist_id,
+    version_id,
+    revision,
+    effective_at,
+    items,
+    schedule,
+    zone,
+    evidence,
+):
+    """Write one version with its items. The first one starts the checklist, and its schedule."""
+    pin = {"checklist_id": checklist_id, "asset_id": asset_id}
+    organization_id = evidence["organization_id"]
+    if revision == 1:
+        EquipmentChecklist.objects.create(id=checklist_id, asset_id=asset_id, **evidence)
+        EquipmentChecklistOpen.objects.create(**pin, **evidence)
+    EquipmentChecklistVersion.objects.create(
+        id=version_id, revision=revision, effective_at=effective_at, **pin, **evidence
+    )
+    placed = [(item.get("item_id") or new_id(), item) for item in items]
+    EquipmentChecklistItem.objects.bulk_create(
+        EquipmentChecklistItem(id=item_id, kind=item["kind"], **pin, **evidence)
+        for item_id, item in placed
+        if not item.get("item_id")
+    )
+    EquipmentChecklistVersionItem.objects.bulk_create(
+        EquipmentChecklistVersionItem(
+            organization_id=organization_id,
+            version_id=version_id,
+            item_id=item_id,
+            position=position,
+            **pin,
+            **{name: item[name] for name in ("name", "instructions", "kind")},
+            **{name: item.get(name) for name in KIND_COLUMNS},
+        )
+        for position, (item_id, item) in enumerate(placed, start=1)
+    )
+    EquipmentChecklistVersionPublication.objects.create(version_id=version_id, **pin, **evidence)
+    if schedule is not None:
+        EquipmentCheckSchedule.objects.create(
+            revision=1,
+            event="SET",
+            effective_at=effective_at,
+            **pin,
+            **schedule_columns(schedule, zone),
+            **evidence,
+        )
+
+
 def publish_checklist_draft(
     *, asset_id, expected_revision, expected_draft_id=None, effective_at=None, **context
 ):
-    """Publish a nonempty draft as an immutable, ordered version."""
+    """Publish a nonempty draft as an immutable, ordered version, with the schedule it brings."""
     org = str(context["organization_id"])
     effective_key = effective_at.isoformat() if isinstance(effective_at, datetime) else effective_at
     intent = {
@@ -464,6 +548,8 @@ def publish_checklist_draft(
             if item.get("item_id") and item["item_id"] not in item_ids:
                 raise CommandRefused("INVALID_CHECKLIST_ITEM_ID")
         revision = (latest.revision if latest else 0) + 1
+        schedule = schedule_from_json(draft.schedule) if draft.schedule else None
+        zone = agency_zone(org)
 
         def apply(receipt, current_actor):
             effective = published_effective or receipt.recorded_at
@@ -471,72 +557,16 @@ def publish_checklist_draft(
                 raise CommandRefused("EFFECTIVE_TIME_IN_PAST")
             if latest is not None and effective <= latest.effective_at:
                 raise CommandRefused("SCHEDULED_VERSION_BLOCKS_EARLIER")
-            if checklist_id is None:
-                EquipmentChecklist.objects.create(
-                    id=new_checklist_id,
-                    organization_id=org,
-                    asset_id=asset_id,
-                    recorded_at=receipt.recorded_at,
-                    command=receipt,
-                    actor_user=current_actor.user,
-                )
-                EquipmentChecklistOpen.objects.create(
-                    checklist_id=new_checklist_id,
-                    organization_id=org,
-                    asset_id=asset_id,
-                    recorded_at=receipt.recorded_at,
-                    command=receipt,
-                    actor_user=current_actor.user,
-                )
-            version = EquipmentChecklistVersion.objects.create(
-                id=version_id,
-                organization_id=org,
-                checklist_id=new_checklist_id,
+            write_version(
                 asset_id=asset_id,
+                checklist_id=new_checklist_id,
+                version_id=version_id,
                 revision=revision,
                 effective_at=effective,
-                recorded_at=receipt.recorded_at,
-                command=receipt,
-                actor_user=current_actor.user,
-            )
-            for position, item in enumerate(draft.items, start=1):
-                item_id = item.get("item_id")
-                if item_id is None:
-                    item_id = new_id()
-                    EquipmentChecklistItem.objects.create(
-                        id=item_id,
-                        organization_id=org,
-                        checklist_id=new_checklist_id,
-                        asset_id=asset_id,
-                        kind=item["kind"],
-                        recorded_at=receipt.recorded_at,
-                        command=receipt,
-                        actor_user=current_actor.user,
-                    )
-                EquipmentChecklistVersionItem.objects.create(
-                    organization_id=org,
-                    version_id=version.id,
-                    checklist_id=new_checklist_id,
-                    item_id=item_id,
-                    asset_id=asset_id,
-                    position=position,
-                    name=item["name"],
-                    instructions=item["instructions"],
-                    kind=item["kind"],
-                    expected_count=item.get("expected_count"),
-                    count_unit=item.get("count_unit"),
-                    measurement_unit=item.get("measurement_unit"),
-                    measurement_min=item.get("measurement_min"),
-                    measurement_max=item.get("measurement_max"),
-                )
-            EquipmentChecklistVersionPublication.objects.create(
-                version_id=version.id,
-                organization_id=org,
-                checklist_id=new_checklist_id,
-                asset_id=asset_id,
-                recorded_at=receipt.recorded_at,
-                command=receipt,
-                actor_user=current_actor.user,
+                items=draft.items,
+                schedule=schedule,
+                zone=zone,
+                evidence=_evidence(receipt, current_actor),
             )
             draft.delete()
 
@@ -556,6 +586,7 @@ def publish_checklist_draft(
                     "asset_id": asset_id,
                     "checklist_id": new_checklist_id,
                     "revision": revision,
+                    "schedule": draft.schedule,
                 },
             },
         )

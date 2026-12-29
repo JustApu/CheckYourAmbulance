@@ -301,11 +301,40 @@ owed for a due time until issue #838, so a change has no effect on checks yet (i
 - **Rights.** The page is for everyone who may see checks of assets; *manage checks* may change the
   schedule. A retired asset's schedule and that of an ended checklist can be read and not changed.
 - **For later issues.** `next_due_times` and `in_force` answer from the revisions.
-  `schedule_columns` and `schedule_of` convert between a schedule and its columns, for a copy or a
-  template (issue #835). Records of issue #838 pin a revision with its asset or its checklist by
+  `schedule_values.py` converts between a schedule, its columns and its JSON. Records of issue #838 pin a revision with its asset or its checklist by
   the keys `eq_sch_asset_pin` and `eq_sch_checklist_pin`.
 - **Migrations.** `0003_check_schedule` adds the table and `0004_check_schedule_rules` its keys and
   triggers. They cannot be reversed while the table holds a row.
+
+## Checklist templates and copies
+
+[Issue #835](https://github.com/JustApu/CheckYourAmbulance/issues/835) starts checklists from a
+template for several assets, or from another asset's (SPEC §11.12 EQC-6). These templates are not
+the rule templates of `equipment-maintenance/setup/templates/`, which make maintenance rules.
+
+- **Templates.** `check_templates.py` keeps a template as revisions in `equipment_check_template`:
+  a name, whether it is in use, items in a set order and an optional schedule without a first date.
+  Every change is a new revision, and a template is never deleted.
+- **Applying.** One command gives each chosen asset its own checklist: version 1, new item
+  identities and, if the template has one, the schedule with the chosen first date, all in force at
+  once. It takes the two lists of the preview: the assets that start, and those left out with the
+  reason (a checklist, a draft, or retired). Under the locks of the agency and the assets it works
+  out the second list again and refuses everything when it differs, when the template changed, or
+  when it is out of use. At most 100 assets at a time, as for rule templates.
+- **Copying.** `checklist_copies.py` makes the first draft of an asset from the newest version of
+  another asset's checklist in use, also one that still waits, and also of a retired asset. An ended
+  checklist is no source. If the schedule is kept, the draft holds it with its new first date until
+  the draft is published, or until it is left out on the checklist page. It is the schedule in
+  force, or the first one that waits. The command refuses when the version or schedule is no longer
+  the one that the page showed.
+- **Months.** How few days lie between two due dates can depend on the first date. A template is
+  checked as if it counted from a 1 January, and applying checks it again with the real date.
+- **Rights.** Every page and command needs *manage checks*. Someone with that and without *view* is
+  offered no link to a page that would be refused.
+- **Migrations.** `0005_check_templates` adds the table and the draft's schedule, and
+  `0006_check_template_rules` the triggers. It also lets the triggers of checklists and schedules
+  accept the receipts of these commands. They cannot be reversed while a template exists or a draft
+  holds a schedule.
 
 ## Pages
 

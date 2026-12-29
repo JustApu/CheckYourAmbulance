@@ -31,9 +31,14 @@ PAGES = frozenset(
         "equipment-assets",
         "equipment-check-schedule",
         "equipment-checklist",
+        "equipment-checklist-copy",
         "equipment-maintenance",
         "equipment-maintenance-apply",
         "equipment-maintenance-asset",
+        "equipment-maintenance-checklist-template",
+        "equipment-maintenance-checklist-template-apply",
+        "equipment-maintenance-checklist-template-new",
+        "equipment-maintenance-checklist-templates",
         "equipment-maintenance-contract-history",
         "equipment-maintenance-contract-new",
         "equipment-maintenance-contract",
@@ -91,6 +96,7 @@ MUTABLE_TABLES = frozenset({"equipment_checklist_draft", "equipment_checklist_op
 VERSIONED_TABLES = frozenset(
     {
         "equipment_check_schedule",
+        "equipment_check_template",
         "equipment_checklist_version",
         "equipment_checklist_version_item",
     }
@@ -99,6 +105,7 @@ VERSIONED_TABLES = frozenset(
 # first so retained-history triggers and their tenant-pinned keys do not block cleanup.
 TEST_TRUNCATE_TABLES = (
     "equipment_check_schedule",
+    "equipment_check_template",
     "equipment_checklist_version_item",
     "equipment_checklist_version_publication",
     "equipment_checklist_version",

@@ -1,0 +1,14 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% include "equipment_maintenance/_setup_messages.html" %}
+<p>A template starts the checklists of several assets at once, for example of all portable suction units. After that each checklist belongs to its asset: a later change here changes none of them.</p>
+{% if templates %}
+<div class="table-scroll" role="region" aria-label="Checklist templates" tabindex="0">
+<table aria-label="Checklist templates">
+<thead><tr><th scope="col">Template</th><th scope="col">Items</th><th scope="col">Schedule</th><th scope="col">In use</th><th scope="col">Apply</th></tr></thead>
+<tbody>{% for row in templates %}<tr><td><a href="{{ row.url }}">{{ row.template.name }}</a></td><td>{{ row.items }}</td><td>{{ row.schedule|default:"None" }}</td><td>{% if row.template.active %}Yes{% else %}No{% endif %}</td><td>{% if row.template.active %}<a class="button" href="{{ row.apply_url }}" aria-label="Apply {{ row.template.name }} to assets">Apply to assets</a>{% endif %}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+{% else %}<p>No checklist templates yet.</p>{% endif %}
+<p><a class="button{% if not templates %} primary{% endif %}" href="{% url 'equipment-maintenance-checklist-template-new' %}">Add a checklist template</a></p>
+{% endblock %}

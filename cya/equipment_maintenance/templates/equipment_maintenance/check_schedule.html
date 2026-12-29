@@ -41,25 +41,7 @@
 <input type="hidden" name="operation_id" value="{{ operation_ids.set }}">
 <input type="hidden" name="checklist_id" value="{{ references.checklist_id }}">
 <input type="hidden" name="expected_revision" value="{{ references.expected_revision }}">
-<p><label for="repeat">Repeats</label><br><select id="repeat" name="repeat"{% include "maintenance/_invalid.html" with name="repeat" %}>{% for key, label in repeats %}<option value="{{ key }}"{% if form.repeat == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
-<fieldset{% include "maintenance/_invalid.html" with name="weekdays" %}>
-<legend>Days, for chosen days of the week</legend>
-{% for number, name in day_names %}<label><input type="checkbox" name="weekdays" value="{{ number }}"{% if number in form.weekdays %} checked{% endif %}> {{ name }}</label> {% endfor %}
-</fieldset>
-<p><label for="every">Number of days or months, for a set number</label><br><input id="every" name="every" value="{{ form.every }}" inputmode="numeric" size="8"{% include "maintenance/_invalid.html" with name="every" %}></p>
-<p><label for="first_date">First date</label><br><input id="first_date" type="date" name="first_date" value="{{ form.first_date }}" min="{{ first_dates.0 }}" max="{{ first_dates.1 }}" required{% include "maintenance/_invalid.html" with name="first_date" help="first-help" %}><br><span id="first-help">Days and months are counted from this date. Nothing is due before it.</span></p>
-<p><label for="due_time">Due at</label><br><input id="due_time" type="time" name="due_time" value="{{ form.due_time }}" step="60" required{% include "maintenance/_invalid.html" with name="due_time" %}></p>
-<fieldset{% include "maintenance/_invalid.html" with name="window_seconds" help="usual-help" %}>
-<legend>On time from, before it is due</legend>
-<p><label for="window_amount">Time before</label><br><input id="window_amount" name="window_amount" value="{{ form.window_amount }}" inputmode="numeric" size="8"></p>
-<p><label for="window_unit">Unit of the time before</label><br><select id="window_unit" name="window_unit">{% for key, label, seconds in units %}<option value="{{ key }}"{% if form.window_unit == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
-</fieldset>
-<fieldset{% include "maintenance/_invalid.html" with name="grace_seconds" help="usual-help" %}>
-<legend>On time until, after it is due</legend>
-<p><label for="grace_amount">Time after</label><br><input id="grace_amount" name="grace_amount" value="{{ form.grace_amount }}" inputmode="numeric" size="8"></p>
-<p><label for="grace_unit">Unit of the time after</label><br><select id="grace_unit" name="grace_unit">{% for key, label, seconds in units %}<option value="{{ key }}"{% if form.grace_unit == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
-</fieldset>
-<p id="usual-help">Leave a time empty for the usual one: 1 hour when two due dates can be 1 or 2 days apart, 1 day when the fewest is 3 to 13 days, and 3 days when it is more.</p>
+{% include "equipment_maintenance/_schedule_fields.html" %}
 <p><label for="effective_at">Applies from (optional)</label><br><input id="effective_at" type="datetime-local" name="effective_at" value="{{ form.effective_at }}"{% if not end_failed and error_field == "effective_at" %} aria-invalid="true" aria-describedby="form-error effective-help"{% else %} aria-describedby="effective-help"{% endif %}><br><span id="effective-help">Leave it empty for at once. Nothing is owed for earlier times.</span></p>
 <p><button type="submit" class="button primary">Save schedule</button></p>
 </form>

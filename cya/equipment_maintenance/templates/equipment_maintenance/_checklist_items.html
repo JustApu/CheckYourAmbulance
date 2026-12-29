@@ -1,0 +1,53 @@
+<div class="checklist-items">{% for item in items %}<fieldset class="card checklist-item">
+<legend>Item position {{ forloop.counter }}</legend>
+{% if add_help and not item.item_id and not item.draft_item_id %}<p>{{ add_help }}</p>{% endif %}
+<input type="hidden" name="item_id" value="{{ item.item_id }}">
+<input type="hidden" name="draft_item_id" value="{{ item.draft_item_id }}">
+<p>
+<label for="item-position-{{ forloop.counter }}">Position</label>
+<br>
+<input id="item-position-{{ forloop.counter }}" type="number" name="position" min="1" step="1" value="{{ item.position }}" required>
+</p>
+<p>
+<label for="item-name-{{ forloop.counter }}">Item name</label>
+<br>
+<input id="item-name-{{ forloop.counter }}" type="text" name="item_name" maxlength="200" value="{{ item.name|default:'' }}" {% if item.item_id or item.draft_item_id %}required{% endif %}>
+</p>
+<p>
+<label for="item-instructions-{{ forloop.counter }}">Instructions (optional)</label>
+<br>
+<textarea id="item-instructions-{{ forloop.counter }}" name="instructions" maxlength="2000" rows="3">{{ item.instructions|default:'' }}</textarea>
+</p>
+<p>
+<label for="item-kind-{{ forloop.counter }}">Kind</label>
+<br>
+<select id="item-kind-{{ forloop.counter }}" name="kind">
+<option value="condition"{% if item.kind == "condition" or not item.kind %} selected{% endif %}>Condition, record Passed or Failed</option>
+<option value="count"{% if item.kind == "count" %} selected{% endif %}>Count, compare with an exact number</option>
+<option value="measurement"{% if item.kind == "measurement" %} selected{% endif %}>Measurement, record a value</option>
+<option value="expiration_date"{% if item.kind == "expiration_date" %} selected{% endif %}>Expiration date, record the date</option>
+</select>
+</p>
+<p>
+<label for="item-count-{{ forloop.counter }}">Expected count (count items)</label>
+<br>
+<input id="item-count-{{ forloop.counter }}" type="number" name="expected_count" min="0" step="1" value="{{ item.expected_count }}">
+</p>
+<p>
+<label for="item-unit-{{ forloop.counter }}">Unit (count or measurement items)</label>
+<br>
+<input id="item-unit-{{ forloop.counter }}" type="text" name="unit" maxlength="40" value="{{ item.unit|default:'' }}">
+</p>
+<p>
+<label for="item-minimum-{{ forloop.counter }}">Lowest measurement (optional)</label>
+<br>
+<input id="item-minimum-{{ forloop.counter }}" type="number" name="minimum" step="0.001" value="{{ item.minimum }}">
+</p>
+<p>
+<label for="item-maximum-{{ forloop.counter }}">Highest measurement (optional)</label>
+<br>
+<input id="item-maximum-{{ forloop.counter }}" type="number" name="maximum" step="0.001" value="{{ item.maximum }}">
+</p>{% if item.item_id or item.draft_item_id %}<p>
+<label>
+<input type="checkbox" name="remove_item" value="{{ item.item_id|default:item.draft_item_id }}"> Remove this item{% if add_help %} from the draft{% endif %}</label>
+</p>{% endif %}</fieldset>{% endfor %}</div>

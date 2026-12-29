@@ -15,7 +15,7 @@ from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
 from cya.equipment_maintenance import schedules
-from cya.equipment_maintenance.checklist_pages import _asset
+from cya.equipment_maintenance.checklist_pages import _asset, module_menu, sees_module
 from cya.equipment_maintenance.models import (
     FIRST_DATES,
     MAX_EVERY,
@@ -23,18 +23,16 @@ from cya.equipment_maintenance.models import (
     EquipmentChecklistEnd,
     EquipmentChecklistOpen,
 )
+from cya.equipment_maintenance.schedule_words import DAY_NAMES, schedule_words
 from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.check_schedule import DAY, HOUR, starting_window
-from cya.maintenance.rule_pages import module_nav
-from cya.routing.modules import EQUIPMENT_MAINTENANCE
 from cya.shell import navigation
 from cya.shell.views import deny_section
 
 logger = logging.getLogger(__name__)
 SHOWN_DUE_TIMES = 3
 MINUTE = 60
-DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 REPEATS = (
     ("daily", "Every day"),
     ("days_of_week", "On chosen days of the week"),
@@ -118,29 +116,6 @@ class _Unreadable(ValueError):
         self.field = field
 
 
-# Words
-
-
-def duration_text(seconds):
-    """Whole days, hours or minutes in words; a schedule set here has no seconds."""
-    if not seconds:
-        return "no time"
-    for unit, size in (("day", DAY), ("hour", HOUR), ("minute", MINUTE), ("second", 1)):
-        if seconds % size == 0:
-            amount = seconds // size
-            return f"{amount} {unit}" + ("" if amount == 1 else "s")
-    raise AssertionError("unreachable: every number of seconds divides by one")
-
-
-def repetition_text(row):
-    if row.repeat == "daily":
-        return "Every day"
-    if row.repeat == "days_of_week":
-        *others, last = [DAY_NAMES[day] for day in schedules.schedule_of(row).repetition.weekdays]
-        return f"Every {', '.join(others)} and {last}" if others else f"Every {last}"
-    return f"Every {row.every} {row.repeat}" if row.every > 1 else f"Every {row.repeat[:-1]}"
-
-
 def _described(row, ended=None):
     values = {
         "revision": row.revision,
@@ -150,13 +125,7 @@ def _described(row, ended=None):
         "reason": row.reason,
     }
     if row.event == "SET":
-        values.update(
-            repetition=repetition_text(row),
-            first_date=row.first_date.isoformat(),
-            due_time=row.due_time.isoformat("minutes"),
-            window=duration_text(row.window_seconds),
-            grace=duration_text(row.grace_seconds),
-        )
+        values.update(schedule_words(row))
     return values
 
 
@@ -208,17 +177,20 @@ def _local_datetime(raw):
         raise _Unreadable("effective_at") from None
 
 
-def _posted_schedule(post):
-    """The command's values from the form.
+def posted_first_date(post):
+    try:
+        return date.fromisoformat(post.get("first_date", "").strip())
+    except ValueError:
+        raise _Unreadable("first_date") from None
+
+
+def posted_repetition(post, first_date):
+    """The values of ``build_schedule`` from the form, which counts from this first date.
 
     An empty time before or after is the starting one of EQC-8 for this repetition. A time that
     was entered is never replaced.
     """
     text = {name: post.get(name, "").strip() for name in SET_FIELDS}
-    try:
-        first_date = date.fromisoformat(text["first_date"])
-    except ValueError:
-        raise _Unreadable("first_date") from None
     try:
         due_time = time.fromisoformat(text["due_time"])
     except ValueError:
@@ -229,7 +201,6 @@ def _posted_schedule(post):
         "every": _whole(text["every"], "every") if text["every"] else None,
         "first_date": first_date,
         "due_time": due_time,
-        "effective_at": _local_datetime(text["effective_at"]),
     }
     seconds = {}
     for name in ("window", "grace"):
@@ -239,14 +210,16 @@ def _posted_schedule(post):
         seconds[name] = _whole(amount, f"{name}_seconds") * SECONDS[unit] if amount else None
     if None in seconds.values():
         # Refuses a repetition that has no starting time, with the field that is wrong.
-        schedule = schedules.build_schedule(
-            **{name: value for name, value in values.items() if name != "effective_at"},
-            window_seconds=0,
-            grace_seconds=0,
-        )
+        schedule = schedules.build_schedule(**values, window_seconds=0, grace_seconds=0)
         usual = starting_window(schedule.repetition)
         seconds = {name: usual if value is None else value for name, value in seconds.items()}
     return {**values, "window_seconds": seconds["window"], "grace_seconds": seconds["grace"]}
+
+
+def _posted_schedule(post):
+    """The command's values from the form of this page."""
+    effective_at = _local_datetime(post.get("effective_at", "").strip())
+    return {**posted_repetition(post, posted_first_date(post)), "effective_at": effective_at}
 
 
 # Pages
@@ -281,8 +254,6 @@ def _page(request, asset_id, *, failed=None, form=None, end=None):
     access, record = request._equipment_check_access, request._equipment_check_asset
     organization_id = str(request.cya_user.organization_id)
     checklist_id, in_use = _checklist(organization_id, asset_id)
-    # Check equipment does not bring view (MAZ-1), and the asset's page and the menu need it.
-    sees_module = "view" in access.groups
     rows = schedules.revisions(organization_id, checklist_id) if checklist_id else []
     now = timezone.now()
     current = schedules.in_force(rows, now)
@@ -325,10 +296,8 @@ def _page(request, asset_id, *, failed=None, form=None, end=None):
         "reload_required": bool(failed) and (stale or sent != fresh),
         "notice": NOTICES.get(request.GET.get("result")) if request.method == "GET" else None,
         "operation_ids": {name: admin_pages.new_operation_id() for name in ("set", "end")},
-        "sees_module": sees_module,
-        "cya_module_nav": (
-            module_nav(EQUIPMENT_MAINTENANCE, access.groups, "assets") if sees_module else None
-        ),
+        "sees_module": sees_module(access),
+        "cya_module_nav": module_menu(access, "assets"),
     }
     return render(request, "equipment_maintenance/check_schedule.html", context, status=status)
 
@@ -341,8 +310,11 @@ def _failed(refusal):
     return (409 if code in CONFLICTS else 400), message, field, code in STALE
 
 
-def _run(request, command, **values):
-    """None when the command ran, or what `_page` shows for its refusal."""
+def _run(request, command, *, refused=_failed, **values):
+    """None when the command ran, or what the page shows for its refusal.
+
+    ``refused`` words a refusal; without it, one of a schedule.
+    """
     operation_id = admin_pages.operation_id_from(request)
     if operation_id is None:
         return 400, RELOAD, None, True
@@ -356,7 +328,7 @@ def _run(request, command, **values):
     except CommandDenied:
         return 403, "Not permitted.", None, False
     except CommandRefused as refusal:
-        return _failed(refusal)
+        return refused(refusal)
     except OperationConflict:
         return 409, RELOAD, None, True
     except admin_pages.UNAVAILABLE as error:

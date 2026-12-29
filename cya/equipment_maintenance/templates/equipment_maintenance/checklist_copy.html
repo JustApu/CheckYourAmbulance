@@ -1,0 +1,37 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'equipment-checklist' asset_id %}">Back to the checklist of {{ record.name }}</a></p>
+{% include "equipment_maintenance/_setup_messages.html" %}
+{% include "equipment_maintenance/_vehicle_note.html" %}
+{% if taken %}<div class="banner" role="status"><div><p>This asset already has a checklist or a draft of one, so nothing can be copied to it.</p></div></div>
+{% elif not record.active %}<div class="banner" role="status"><div><p>This asset is retired or written off, so no checklist can be started for it.</p></div></div>
+{% elif not sources %}<p>No other asset has a checklist to copy.</p>
+{% else %}
+<form method="get" class="admin-form">
+<p><label for="source">Asset to copy from</label><br><select id="source" name="source">{% for asset in sources %}<option value="{{ asset.id }}"{% if asset.id == chosen %} selected{% endif %}>{{ asset.name }}{% if not asset.active %} (retired){% endif %}</option>{% endfor %}</select></p>
+<p><button type="submit" class="button{% if not source %} primary{% endif %}">Show its checklist</button></p>
+</form>
+{% if unknown_source %}<div class="banner" role="status"><div><p>That asset has no checklist in use. Choose another one.</p></div></div>{% endif %}
+{% if source %}<section aria-labelledby="source-heading">
+<h2 id="source-heading">Checklist of {{ source.name }}</h2>
+<p>Version {{ source.revision }}{% if source.takes_effect %}, which takes effect {{ source.takes_effect|station_time }}{% endif %}</p>
+{% include "equipment_maintenance/_items_shown.html" with items=source.items %}
+<p>The copy is a draft of this asset's own checklist. It takes no check, date, problem or history, and a later change to one changes nothing in the other.</p>
+<form method="post" class="admin-form" aria-labelledby="source-heading">
+{% csrf_token %}
+<input type="hidden" name="operation_id" value="{{ operation_id }}">
+<input type="hidden" name="source" value="{{ source.id }}">
+<input type="hidden" name="source_version_id" value="{{ source.version_id }}">
+<input type="hidden" name="schedule_id" value="{{ source.schedule_id }}">
+{% if source.schedule %}<fieldset>
+<legend>Schedule</legend>
+<p>{{ source.schedule }}</p>
+<p><label><input type="checkbox" name="keep_schedule" value="1"{% if keep_schedule %} checked{% endif %}> Keep this schedule, with a new first date</label></p>
+<p><label for="first_date">New first date</label><br><input id="first_date" type="date" name="first_date" value="{{ first_date }}" min="{{ first_dates.0 }}" max="{{ first_dates.1 }}"{% include "maintenance/_invalid.html" with name="first_date" %}></p>
+</fieldset>{% endif %}
+<p><button type="submit" class="button primary">Copy to a draft</button></p>
+</form>
+</section>{% endif %}
+{% endif %}
+{% endblock %}
