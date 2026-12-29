@@ -9,6 +9,7 @@ from django.db.models import Exists, OuterRef
 
 from cya.checks.models import CheckEvent, CheckObligationLink
 from cya.obligations.models import Obligation, ObligationSelection
+from cya.obligations.module_breaks import module_breaks
 from cya.routing.registries import registered_hooks
 
 
@@ -56,7 +57,11 @@ def selected_obligation_id(obligation):
 
 
 def open_obligation(organization_id, asset_id, item_id, now):
-    """The obligation of the newest window that has opened, or None once it can't be completed."""
+    """The obligation of the newest window that has opened, or None once it can't be completed.
+
+    One that was due while the agency did not have the module is passed over, also while no run of
+    the job has retired it yet (EQC-17).
+    """
     applies = (
         ObligationSelection.all_subjects.filter(
             organization_id=organization_id,
@@ -67,17 +72,16 @@ def open_obligation(organization_id, asset_id, item_id, now):
         .order_by("-sequence")
         .values("selected_obligation_id")[:1]
     )
-    obligation = (
-        Obligation.all_subjects.filter(
-            organization_id=organization_id,
-            asset_id=asset_id,
-            asset_item_id=item_id,
-            early_at__lte=now,
-            pk=applies,
-        )
-        .order_by("-early_at", "-due_at")
-        .first()
+    rows = Obligation.all_subjects.filter(
+        organization_id=organization_id,
+        asset_id=asset_id,
+        asset_item_id=item_id,
+        early_at__lte=now,
+        pk=applies,
     )
+    for ended, resumed in module_breaks():
+        rows = rows.exclude(early_at__gte=ended, early_at__lt=resumed, due_at__lt=resumed)
+    obligation = rows.order_by("-early_at", "-due_at").first()
     if obligation is None:
         return None
     limits = registered_hooks("ASSET_PROBLEMS")["limits"](organization_id, [obligation])

@@ -46,7 +46,8 @@ from cya.obligations.generation import (
     lookback_hours,
 )
 from cya.obligations.models import Obligation, ObligationSelection
-from cya.routing.modules import EQUIPMENT_MAINTENANCE, current_break, module_is_subscribed
+from cya.obligations.module_breaks import break_of, module_breaks
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, module_is_subscribed
 from cya.routing.registries import registered_hooks
 from tools.command_identity import worker_operation_id
 
@@ -102,29 +103,29 @@ class AssetPlan:
         return {"selected": of("SELECT"), "replaced": of("REPLACE"), "retired": of("RETIRE")}
 
 
-def _tails(organization_id, asset_id, start, gap):
-    """{(item, due time): its latest selection}, for due times from ``start`` on or in the break."""
+def _tails(organization_id, asset_id, start, breaks):
+    """{(item, due time): its latest selection}, for due times from ``start`` on or in a break."""
     due = Q(due_at__gte=start)
-    if gap is not None:
+    for ended, resumed in breaks:
         # Only the break itself, so that an old one does not make every later run read more.
-        due |= Q(due_at__gte=gap[0], due_at__lt=gap[1])
+        due |= Q(due_at__gte=ended, due_at__lt=resumed)
     rows = ObligationSelection.all_subjects.filter(
         due, organization_id=organization_id, asset_id=asset_id
     ).select_related("selected_obligation")
     return {(str(row.asset_item_id), row.due_at): row for row in rows.order_by("sequence")}
 
 
-def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, gap=None):
+def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, breaks=()):
     """What to write so that the stored selections say what the asset owes; reads only."""
     start, end = now - timedelta(hours=lookback), now + timedelta(hours=horizon)
-    since = gap[1] if gap else None
+    since = breaks[-1][1] if breaks else None
     wanted = {
         (row.item_id, row.due_at): row
         for row in registered_hooks("ASSET_PROBLEMS")["owed"](
             organization_id, asset_id, now=now, start=start, end=end, since=since
         )
     }
-    tails = _tails(organization_id, asset_id, start, gap)
+    tails = _tails(organization_id, asset_id, start, breaks)
     checked = set(
         CheckObligationLink.objects.filter(
             organization_id=organization_id,
@@ -136,9 +137,6 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, gap=N
         ).values_list("obligation_id", flat=True)
     )
 
-    def opened_in_break(old):
-        return gap is not None and gap[0] <= old.early_at < gap[1] and old.pk not in checked
-
     actions = []
     for key, row in wanted.items():
         tail = tails.get(key)
@@ -149,7 +147,7 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, gap=N
         if old is None:
             actions.append(Action("REPLACE", *key, row, str(tail.pk), tail.sequence))
         # One that opened in the break is owed from the return on, under what is in force then.
-        elif (old.early_at > now or opened_in_break(old)) and (
+        elif (old.early_at > now or (break_of(old, breaks) and old.pk not in checked)) and (
             str(old.asset_item_version_id),
             str(old.check_schedule_id),
         ) != (row.version_id, row.schedule_id):
@@ -161,9 +159,10 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, gap=N
         old = tail.selected_obligation
         if key in wanted or old is None:
             continue
+        in_break = break_of(old, breaks)
         if now < old.early_at <= end:
             ended.append((key, tail, "NO_LONGER_OWED"))
-        elif opened_in_break(old) and old.due_at < gap[1]:
+        elif in_break and old.due_at < in_break[1]:
             ended.append((key, tail, "MODULE_BREAK"))
     actions += [
         Action(
@@ -310,7 +309,7 @@ def reconcile_asset(organization_id, asset_id, *, horizon=None, lookback=None, d
     options = {
         "horizon": horizon_hours() if horizon is None else horizon,
         "lookback": lookback_hours() if lookback is None else lookback,
-        "gap": current_break(EQUIPMENT_MAINTENANCE),
+        "breaks": module_breaks(),
     }
     _check_hours(options["horizon"], MAX_HORIZON_HOURS, "horizon")
     _check_hours(options["lookback"], MAX_LOOKBACK_HOURS, "lookback")

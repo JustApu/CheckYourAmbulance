@@ -35,6 +35,9 @@ def _init_guarded_worker(counter, *args, **kwargs):
     ParallelTestSuite.init_worker(counter, *args, **kwargs)
 
 
+UNDOES_MIGRATIONS = "migration_rollback"  # the tag of the test classes that do
+
+
 def longest_first(subsuites):
     """The test classes in the order they start, with those that undo migrations early.
 
@@ -47,7 +50,7 @@ def longest_first(subsuites):
         tests = list(subsuite)
         if all(isinstance(test, TestCase) for test in tests):
             return 0
-        return 1 if any("migration_rollback" in getattr(test, "tags", ()) for test in tests) else 2
+        return 1 if any(UNDOES_MIGRATIONS in getattr(test, "tags", ()) for test in tests) else 2
 
     return sorted(subsuites, key=place)
 

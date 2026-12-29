@@ -5,7 +5,6 @@ from cya.testing.installed import require_module_for_tests
 
 require_module_for_tests("equipment_maintenance")
 
-from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
 from functools import partial
 from io import StringIO
@@ -31,7 +30,7 @@ from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.models import MaintenanceRule
 from cya.maintenance.tests.test_asset_check_commands import AssetCheckCommandCase
 from cya.maintenance.tests.test_asset_problem_database import MODULES
-from cya.obligations import asset_due, asset_obligations
+from cya.obligations import asset_due, asset_obligations, module_breaks
 from cya.obligations.models import Obligation, ObligationSelection
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.agency_case import other_agency
@@ -77,15 +76,14 @@ class AssetOwedCase(AssetCheckCommandCase):
         with self.at(*when):
             return asset_obligations.reconcile_asset(self.org.pk, self.asset_id, **options)
 
-    @contextmanager
-    def broken(self, ended, resumed):
-        """The agency did not have the module from `ended` until `resumed`."""
-        gap = {"return_value": (self.when(*ended), self.when(*resumed))}
-        with (
-            patch.object(asset_obligations, "current_break", **gap),
-            patch.object(asset_due, "current_break", **gap),
-        ):
-            yield
+    def broken(self, *moments):
+        """The agency did not have the module from the 1st moment to the 2nd, 3rd to 4th, ..."""
+        found = [self.when(*moment) for moment in moments]
+        return patch.object(
+            module_breaks,
+            "current_breaks",
+            return_value=tuple(zip(found[::2], found[1::2], strict=True)),
+        )
 
     def effective(self, pin=None):
         """[(day, hour, minute) due] of what the item owes now, in order."""
@@ -265,6 +263,48 @@ class ModuleBreakTests(AssetOwedCase):
         self.assertNotIn((0, 7, 0), self.effective())
         self.assertNotIn((1, 7, 0), self.effective())
         self.assertIn((9, 7, 0), self.effective())
+
+    def test_two_breaks_with_no_run_between_them_are_both_settled(self):
+        self.set_schedule(0)
+        with self.broken((0, 1), (0, 12), (0, 18), (1, 12)):
+            # Neither break is owed, before and after the run that settles them.
+            for _ in range(2):
+                due = asset_due.due_times(
+                    self.org.pk,
+                    self.asset_id,
+                    self.when(5, 12),
+                    since=self.when(0),
+                    until=self.when(1, 12),
+                )
+                self.assertEqual(due, [])
+                self.reconcile(5, 12)
+        self.assertNotIn((0, 7, 0), self.effective())
+        self.assertNotIn((1, 7, 0), self.effective())
+        self.assertIn((5, 7, 0), self.effective())
+
+    def test_what_is_due_between_two_breaks_stays_owed(self):
+        self.set_schedule(0, window_seconds=4 * 3600)
+        with self.broken((0, 1), (0, 5), (0, 8), (0, 12)):
+            self.reconcile(0, 12)
+            self.assertIn((0, 7, 0), self.effective())
+            opened = asset_due.due_times(self.org.pk, self.asset_id, self.when(0, 12))[0]
+            self.assertEqual(opened.due_at, self.when(0, 7))
+            state = opened.states[self.power["asset_item_id"]]
+            self.assertEqual(state.obligation.early_at, self.when(0, 5))
+
+    def test_a_check_never_counts_for_a_due_time_in_the_break(self):
+        """The run before the check failed, so the due time is still stored as owed."""
+        self.set_schedule(0)
+        with self.broken((0, 1), (0, 12)):
+            with (
+                self.at(0, 12, 30),
+                patch.object(asset_obligations, "reconcile_asset", side_effect=RuntimeError),
+                self.assertLogs(asset_obligations.logger, "ERROR"),
+            ):
+                self.assertIsNone(self.passes(self.power)["obligation_id"])
+            self.assertIn((0, 7, 0), self.effective())
+            self.reconcile(0, 13)
+        self.assertNotIn((0, 7, 0), self.effective())
 
     def test_one_that_opened_before_the_break_is_still_owed(self):
         self.set_schedule(0)

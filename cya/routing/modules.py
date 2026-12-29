@@ -499,16 +499,16 @@ def current_modules():
 def resumed_at(agency_id, module_key):
     """When the agency subscribed to the module again after ending it, or None when it has had
     the module without a break, or does not have it now (SPEC TEN-7, OQ-98)."""
-    found = last_break(agency_id, module_key)
-    return found[1] if found else None
+    found = breaks(agency_id, module_key)
+    return found[-1][1] if found else None
 
 
-def last_break(agency_id, module_key):
-    """(when the agency ended the module, when it had it again) for the last such break; None
-    when it has had the module without one, or does not have it now."""
+def breaks(agency_id, module_key):
+    """((when the agency ended the module, when it had it again), ...), the oldest first. The
+    last one has None as its end when the agency does not have the module now."""
     from cya.routing.models import AgencyModuleChange
 
-    since = ended = None
+    found = []
     rows = (
         AgencyModuleChange.objects.using(ROUTING_ALIAS)
         .filter(agency_id=str(agency_id), module=module_key)
@@ -516,11 +516,12 @@ def last_break(agency_id, module_key):
         .values_list("subscribed", "recorded_at")
     )
     for subscribed, recorded_at in rows:
-        if not subscribed:
-            since, ended = None, ended if ended and since is None else recorded_at
-        elif ended and since is None:
-            since = recorded_at
-    return (ended, since) if ended and since else None
+        going_on = found and found[-1][1] is None
+        if not subscribed and not going_on:
+            found.append((recorded_at, None))
+        elif subscribed and going_on:
+            found[-1] = (found[-1][0], recorded_at)
+    return tuple(found)
 
 
 def current_resumed_at(module_key):
@@ -533,12 +534,13 @@ def current_resumed_at(module_key):
     return resumed_at(selection.agency_id, module_key)
 
 
-def current_break(module_key):
-    """last_break for the selected agency; None for the test agency or with no agency."""
+def current_breaks(module_key):
+    """The breaks of the selected agency that are over; none for the test agency or with no
+    agency."""
     selection = selected()
     if selection is None or _is_test_agency(selection):
-        return None
-    return last_break(selection.agency_id, module_key)
+        return ()
+    return tuple(each for each in breaks(selection.agency_id, module_key) if each[1] is not None)
 
 
 def has_module(modules, module_key):

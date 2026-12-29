@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import TestSuite, mock
 
 from django.conf import settings
-from django.test import SimpleTestCase, TestCase, TransactionTestCase, tag
+from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.test.runner import ParallelTestSuite
 
 from cya.testing import runner
@@ -95,8 +95,10 @@ class ParallelOrderTests(SimpleTestCase):
             def test_it(self):
                 pass
 
-        @tag("migration_rollback")
         class Undoes(TransactionTestCase):
+            # Not with @tag: tools/ci_lanes.py would take this module for a migration test.
+            tags = {runner.UNDOES_MIGRATIONS}
+
             def test_it(self):
                 pass
 
