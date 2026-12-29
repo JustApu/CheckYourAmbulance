@@ -18,7 +18,8 @@ MANIFEST = {
     # Shared check subjects are exposed through the Vehicle checks facade. This integration test
     # exercises that public face for an equipment-only agency.
     "uses": {"vehicle_checks": ("cya.equipment_maintenance.tests.test_check_subject_facade",)},
-    "integration_tests": (),
+    # Its fixtures include a checklist template, whose pages the test opens.
+    "integration_tests": ("cya.view_as.test_routes",),
     "host_checks": {"serial": ("cya.equipment_maintenance",)},
     "notes": (
         (

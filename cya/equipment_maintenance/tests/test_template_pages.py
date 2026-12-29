@@ -21,7 +21,10 @@ from cya.equipment_maintenance.models import (
     EquipmentCheckTemplate,
 )
 from cya.equipment_maintenance.tests.test_templates import TemplateCase
+from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.check_schedule import DAY
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, test_agency_modules
+from cya.testing.agency_case import other_agency
 from cya.testing.equipment_checks import open_equipment_checks
 
 SETUP = "/equipment-maintenance/setup/checklist-templates/"
@@ -515,6 +518,23 @@ class AccessTests(PageCase):
         for view in (pages.template, pages.template_apply, pages.checklist_copy):
             with self.subTest(view.__name__), self.assertRaises(Http404):
                 self.request(view, uuid4())
+
+    def test_nothing_of_another_agency_is_shown(self):
+        org, user = other_agency()
+        self.enterContext(test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(org.pk)))
+        bootstrap_maintenance_access(str(org.pk), EQUIPMENT_MAINTENANCE)
+        views = self.views()
+        for view, *args in views[2:]:
+            for method in ("get", "post"):
+                with self.subTest(view.__name__, method=method), self.assertRaises(Http404):
+                    self.request(view, *args, user=user, method=method)
+        self.assertContains(
+            self.request(pages.template_list, user=user), "No checklist templates yet."
+        )
+        theirs = self.new_asset("THEIRS", "Their pump", user=user)
+        page = self.request(pages.checklist_copy, theirs, user=user, source=self.asset_id)
+        self.assertContains(page, "No other asset has a checklist to copy.")
+        self.assertNotContains(page, "Cardiac monitor 3")
 
     def test_the_menu_and_the_checklist_lead_to_them(self):
         (pump,) = self.pumps(1)
