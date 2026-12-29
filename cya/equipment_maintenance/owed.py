@@ -56,6 +56,12 @@ class Limits:
     revision: int  # of its schedule
     kept: bool
 
+    @property
+    def closed_at(self):
+        """From when a check no longer counts for it."""
+        times = (self.missed_at, self.ended_at, self.replaced_at)
+        return min((at for at in times if at is not None), default=None)
+
 
 def _history(organization_id, checklist_id, change=None):
     ended = EquipmentChecklistEnd.objects.filter(

@@ -105,11 +105,6 @@ def _by_key(states):
     return {(str(each.row.asset_item_id), each.row.due_at): each for each in states}
 
 
-def _until(each):
-    ends = (each.limits.missed_at, each.limits.ended_at, each.limits.replaced_at)
-    return min((at for at in ends if at is not None), default=None)
-
-
 def change_effect(organization_id, asset_id, change, now):
     """The Effect of a ``Change`` that nobody has made yet; reads only."""
     organization_id, asset_id = str(organization_id), str(asset_id)
@@ -142,8 +137,8 @@ def change_effect(organization_id, asset_id, change, now):
         elif old is None:
             outcome = (NEW, None, True)
         else:
-            until = _until(new)
-            outcome = (OWED, until, until != _until(old))
+            until = new.limits.closed_at
+            outcome = (OWED, until, until != old.limits.closed_at)
         found[due_at, *outcome].append(item_id)
     outcomes = [
         Outcome(due_at, kind, until, changed, tuple(sorted(items)))

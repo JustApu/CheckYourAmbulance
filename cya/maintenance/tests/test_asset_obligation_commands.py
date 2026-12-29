@@ -473,6 +473,16 @@ class DueCase(AssetOwedCase):
         with self.at(*when):
             return self.record(pin, actor, outcome=outcome, **values)
 
+    def check_after_a_failed_run(self, *when, **values):
+        """The asset is not brought up to date before this check, so it finds no obligation."""
+        with (
+            patch.object(asset_obligations, "reconcile_asset", side_effect=RuntimeError),
+            self.assertLogs(asset_obligations.logger, "ERROR"),
+        ):
+            made = self.check(*when, **values)
+        self.assertIsNone(made["obligation_id"])
+        return made
+
     def due(self, day, *when):
         """The due time of that day as it was at that moment."""
         [found] = asset_due.due_times(
@@ -553,6 +563,56 @@ class StateTests(DueCase):
         )
         # As it was known before the correction.
         self.assertEqual(self.due(0, 1, 0).states[self.power["asset_item_id"]].outcome, "FAILED")
+
+    def test_a_check_made_before_its_obligation_existed_counts_by_its_time(self):
+        """The run before the check failed; a later one creates what the check was made for."""
+        self.check_after_a_failed_run(4, 5, 30, pin=self.leads)
+        made = self.check_after_a_failed_run(4, 6, 30, outcome="FAILED")
+        self.assertIsNone(self.due(4, 4, 7))
+        self.reconcile(4, 7)
+        self.assertEqual(self.state(4, 4, 7), "SATISFIED")
+        satisfied = self.due(4, 4, 7).states[self.power["asset_item_id"]]
+        self.assertEqual(satisfied.completed_at, self.when(4, 6, 30))
+        # Nobody knew of the due time before the run that created it.
+        self.assertIsNone(self.due(4, 4, 6, 45))
+        # Not for the due time before it, and not when it was made before the window.
+        self.assertEqual(self.state(3, 4, 7), "MISSED")
+        self.assertEqual(self.state(4, 4, 7, pin=self.leads), "DUE")
+        # So a further check stands on its own.
+        self.assertIsNone(self.check(4, 7, 5)["obligation_id"])
+        # The result in force counts, as for a check with a link.
+        with self.at(4, 7, 10):
+            self.correct_check(made["check_id"], outcome="PASSED", explanation="Synthetic")
+        for when, outcome in (((4, 7), "FAILED"), ((4, 7, 10), "PASSED")):
+            state = self.due(4, *when).states[self.power["asset_item_id"]]
+            self.assertEqual((state.outcome, state.completed_at), (outcome, self.when(4, 6, 30)))
+
+    def test_a_failed_run_after_a_change_of_schedule_links_nothing_to_the_old_one(self):
+        """The old due time is over when the new schedule opens a window, created or not."""
+        with patch.object(checklist_commands, "asset_schedule_changed"):
+            self.set_schedule(0, 6, 30, revision=1, due_time=time(9))
+        self.assertIsNone(self.row(0, 9))
+        self.check_after_a_failed_run(0, 8, 30)
+        self.assertNotEqual(self.state(0, 0, 8, 45), "SATISFIED")
+        self.reconcile(0, 9)
+        [due] = asset_due.due_times(
+            self.org.pk,
+            self.asset_id,
+            self.when(0, 9),
+            since=self.when(0, 9),
+            until=self.when(0, 9),
+        )
+        self.assertEqual(str(due.states[self.power["asset_item_id"]].state), "SATISFIED")
+        self.assertNotEqual(self.state(0, 0, 9), "SATISFIED")
+
+    def test_an_invalidated_one_made_before_its_obligation_does_not_count(self):
+        made = self.check_after_a_failed_run(4, 6, 30)
+        self.reconcile(4, 7)
+        with self.at(4, 7, 10):
+            self.invalidate(made["check_id"])
+        self.assertEqual(self.state(4, 4, 7), "SATISFIED")
+        self.assertEqual(self.state(4, 4, 7, 10), "DUE")
+        self.assertIsNotNone(self.check(4, 7, 20)["obligation_id"])
 
     def test_an_invalidated_check_no_longer_counts_and_another_can(self):
         first = self.check(0, 6)
@@ -680,6 +740,39 @@ class CompletionTests(DueCase):
         self.assertEqual(found.left, (self.leads["asset_item_id"],))
         self.assertEqual(self.status(problem_id), before)
         self.refuses("OBLIGATION_ALREADY_DETERMINED", self.complete)
+
+    def test_one_made_before_its_obligation_existed_is_completed_and_corrected(self):
+        early = self.check_after_a_failed_run(4, 5, 30, pin=self.leads, outcome="UNABLE_TO_INSPECT")
+        made = self.check_after_a_failed_run(4, 6, 30, outcome="UNABLE_TO_INSPECT")
+        self.reconcile(4, 7)
+        item, leads = self.power["asset_item_id"], self.leads["asset_item_id"]
+        of = {key: state.obligation.id for key, state in self.due(4, 4, 7).states.items()}
+        for wrong in (
+            {"check_id": early["check_id"], "obligation_id": of[leads]},
+            {"check_id": made["check_id"], "obligation_id": of[leads]},
+        ):
+            self.refuses("INELIGIBLE_CHECK", lambda wrong=wrong: self.complete(4, 7, **wrong))
+        self.complete(4, 7, check_id=made["check_id"], obligation_id=of[item])
+        self.assertEqual(self.due(4, 4, 7).completed_unable, (item,))
+        with self.at(4, 7, 10):
+            self.correct_check(made["check_id"], outcome="PASSED", explanation="Synthetic")
+        after = self.due(4, 4, 7, 10)
+        self.assertEqual((after.completed_unable, after.states[item].outcome), ((), "PASSED"))
+        self.refuses(
+            "INELIGIBLE_CHECK",
+            lambda: self.complete(4, 7, 20, check_id=made["check_id"], obligation_id=of[item]),
+        )
+
+    def test_one_made_after_a_change_of_schedule_does_not_complete_the_old_due_time(self):
+        """No run succeeded since the change, so only the old obligation exists."""
+        old = self.unable["obligation_id"]
+        with patch.object(checklist_commands, "asset_schedule_changed"):
+            self.set_schedule(0, 6, 30, revision=1, due_time=time(9))
+        made = self.check_after_a_failed_run(0, 8, 30, outcome="UNABLE_TO_INSPECT")
+        self.refuses(
+            "INELIGIBLE_CHECK",
+            lambda: self.complete(0, 8, 40, check_id=made["check_id"], obligation_id=old),
+        )
 
     def test_only_manage_checks_completes(self):
         before = AuditEvent.objects.filter(outcome="DENIED").count()

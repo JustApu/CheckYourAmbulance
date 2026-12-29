@@ -9,7 +9,7 @@ from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
 from cya.authorization.policy import unable_self_completion_allowed
-from cya.checks.asset_links import is_satisfied, linked_obligation, selected_obligation_id
+from cya.checks.asset_links import counts_for, is_satisfied, selected_obligation_id
 from cya.checks.models import CheckEvent, CheckRecord, DeterminationCheck
 from cya.conditions.evaluator import latest_obligation_determination
 from cya.conditions.models import ObligationDetermination
@@ -92,7 +92,7 @@ def complete_unable_asset_obligation(
             raise UnableCompletionError("NOT_FOUND", "check_id")
         if (
             check.outcome != "UNABLE_TO_INSPECT"
-            or linked_obligation(organization_id, check.pk) != obligation_id
+            or not counts_for(check, obligation)
             or not _stands(check)
         ):
             raise UnableCompletionError("INELIGIBLE_CHECK", "check_id")
@@ -106,7 +106,7 @@ def complete_unable_asset_obligation(
         # What was taken back, or replaced and applies again, may be completed anew.
         if prior is not None and prior.determination_type not in ("INVALIDATED", "SUPERSEDED"):
             raise UnableCompletionError("OBLIGATION_ALREADY_DETERMINED")
-        if is_satisfied(organization_id, obligation_id):
+        if is_satisfied(obligation):
             raise UnableCompletionError("OBLIGATION_ALREADY_SATISFIED")
 
         def apply(receipt, current):

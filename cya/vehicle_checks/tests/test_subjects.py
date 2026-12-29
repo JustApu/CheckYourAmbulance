@@ -109,16 +109,16 @@ class CheckSubjectTests(SimpleTestCase):
             ),
             "cya/checks/asset_links.py": (
                 (
-                    "ObligationSelection.filter",
-                    "which obligation of an asset applies; the filter names the asset",
+                    "CheckRecord.filter",
+                    "checks older than their obligation; the filter names the assets",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "the checks that count for an obligation; the filter names the asset",
                 ),
                 (
                     "ObligationSelection.filter",
                     "which obligation of an asset applies; the filter names the asset",
-                ),
-                (
-                    "Obligation.filter",
-                    "the open obligation of an asset; the filter names the asset",
                 ),
             ),
             "cya/conditions/asset_uti.py": (

@@ -254,7 +254,10 @@ from `cya/equipment_maintenance/owed.py`.
   weeks is created in time too. The version in force when the window opens decides the items.
 - **When it runs:** in `generate_obligations`, right after a schedule or checklist is changed, and
   before a check of the asset is recorded. A failure in the last two is logged and does not stop the
-  command; the next run repairs it. Applying a checklist template creates, for each asset, only what
+  command; the next run repairs it. A check recorded after such a failure has no link, and none is
+  added, because a link says that the obligation was in effect then. Once the obligation exists, the
+  check counts for it by its time (`asset_links.made_before`): in `due_times`, for the next check,
+  and for the completion of an *Unable to Inspect*. Applying a checklist template creates, for each asset, only what
   opens within 2 hours; the hourly job creates the rest before it opens.
 - **Changes:** an obligation whose window has not opened is replaced or retired when the schedule or
   checklist changes. One whose window has opened keeps its row. Whether it is still owed is

@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
+from cya.checks.asset_links import made_before
 from cya.checks.models import (
     CheckEvent,
     CheckObligationLink,
@@ -103,14 +104,14 @@ def tails(organization_id, asset_id, at, since, until, item_id=None):
     )
 
 
-def _linked_checks(organization_id, asset_id, obligations, supports, at):
+def _checks(organization_id, asset_id, obligations, before, supports, at):
     """Evidence of the checks that counted at ``at``, each with the time of its first check."""
     links = list(
         CheckObligationLink.objects.filter(
             organization_id=organization_id, obligation_id__in=obligations, recorded_at__lte=at
         ).values_list("check_record_id", "check_record__root_check_id", "obligation_id")
     )
-    roots = {root_id for _check_id, root_id, _obligation_id in links}
+    roots = {root_id for _check_id, root_id, _obligation_id in links} | set(before)
     rows = {
         str(row.pk): row
         for row in CheckRecord.all_subjects.filter(
@@ -150,6 +151,11 @@ def _linked_checks(organization_id, asset_id, obligations, supports, at):
         )
         if not tip.invalidated
     }
+    links += [
+        (tip.check_id, root_id, before[root_id])
+        for tip in tips.values()
+        if (root_id := rows[tip.check_id].root_check_id) in before
+    ]
     found = []
     for check_id, root_id, obligation_id in links:
         tip = tips.get(str(check_id))
@@ -243,7 +249,14 @@ def item_states(organization_id, asset_id, rows, at, breaks, change=None):
         .order_by("recorded_at", "determination_id")
         .values_list("check_record_id", "determination__obligation_id", "determination_id")
     }
-    checks = _linked_checks(organization_id, asset_id, obligations, supports, at)
+    limits = registered_hooks("ASSET_PROBLEMS")["limits"](organization_id, rows, change=change)
+    before = made_before(organization_id, rows, limits, at=at)
+    checks = _checks(organization_id, asset_id, obligations, before, supports, at)
+    checked = {check.obligation_id for check in checks}
+    if any(limits[pk].replaced_at for pk in checked):
+        limits = registered_hooks("ASSET_PROBLEMS")["limits"](
+            organization_id, rows, checked=checked, change=change
+        )
     evidence = {
         "determinations": determinations,
         "checks": checks,
@@ -253,9 +266,6 @@ def item_states(organization_id, asset_id, rows, at, breaks, change=None):
     for name, found in evidence.items():
         for row in found:
             of[name][row.obligation_id].append(row)
-    limits = registered_hooks("ASSET_PROBLEMS")["limits"](
-        organization_id, rows, checked={check.obligation_id for check in checks}, change=change
-    )
     found = []
     for row in rows:
         pk = str(row.pk)
@@ -401,8 +411,8 @@ def open_state(organization_id, asset_id, item_id, now):
     if not found:
         return None
     newest = max(found, key=lambda each: (each.opened_at, each.row.due_at))
-    closed = (newest.limits.missed_at, newest.limits.ended_at, newest.limits.replaced_at)
-    return None if any(at is not None and at <= now for at in closed) else newest
+    closed_at = newest.limits.closed_at
+    return newest if closed_at is None or now < closed_at else None
 
 
 def _owed_at(state, instant):

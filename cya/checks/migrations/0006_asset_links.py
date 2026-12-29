@@ -35,11 +35,27 @@ COMPLETION = "cya_determination_check_bi"
 _ROLES = "  AND (JSON_CONTAINS(NEW.actor_roles_at_time,'\"SUPERVISOR\"')"
 
 
+_LINK = " JOIN check_obligation_link l ON l.check_id=c.id AND l.obligation_id=d.obligation_id\n"
+# A check of an asset can be older than the obligation that it was made for (asset_links.made_before).
+_COUNTS = """ JOIN check_record root ON root.id=c.root_check_id
+ JOIN obligation o ON o.id=d.obligation_id AND (EXISTS (SELECT 1 FROM check_obligation_link l
+   WHERE l.check_id=c.id AND l.obligation_id=o.id)
+  OR o.asset_id=c.asset_id AND o.asset_item_id=c.asset_item_id
+   AND root.recorded_at>=o.early_at AND root.recorded_at<o.recorded_at
+   AND NOT EXISTS (SELECT 1 FROM check_obligation_link l WHERE l.check_id=root.id))
+"""
+
+
 def _completion():
     text = RULES.TRIGGERS[COMPLETION]
-    if text.count(_ROLES) != 1:
-        raise RuntimeError(f"{COMPLETION}: expected one {_ROLES!r}")
-    return text.replace(_ROLES, _ROLES.replace("AND (", "AND (c.asset_id IS NOT NULL OR "))
+    for old, new in (
+        (_LINK, _COUNTS),
+        (_ROLES, _ROLES.replace("AND (", "AND (c.asset_id IS NOT NULL OR ")),
+    ):
+        if text.count(old) != 1:
+            raise RuntimeError(f"{COMPLETION}: expected one {old!r}")
+        text = text.replace(old, new)
+    return text
 
 
 def refuse_reverse_with_rows(apps, schema_editor):
