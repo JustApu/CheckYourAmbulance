@@ -31,7 +31,7 @@ from cya.shell import navigation
 from cya.shell.views import deny_section
 from cya.vehicle_checks import facade as vehicle_checks
 
-REFUSED = "The change was not made. Reload this page before trying again."
+REFUSED = "The change was not made. Review the form and try again."
 logger = logging.getLogger(__name__)
 
 
@@ -129,6 +129,7 @@ def asset_check(request, asset_id):
     error, status = None, 200
     conflict = None
     conflict_item_id = None
+    posted = request.POST if request.method == "POST" else None
     if request.method == "POST":
         is_json = request.content_type == "application/json"
         posted = request.POST
@@ -313,7 +314,13 @@ def asset_check(request, asset_id):
                 if is_json:
                     return JsonResponse({"status": "REJECTED", "code": "RETRY_LATER"}, status=503)
                 error, status = REFUSED, 503
-            except (CommandRefused, OperationConflict, ValueError):
+            except CommandRefused as refused:
+                if is_json:
+                    return JsonResponse(
+                        {"status": "REJECTED", "code": refused.reason_code}, status=409
+                    )
+                error, status = _refusal_message(refused.reason_code), 409
+            except (OperationConflict, ValueError):
                 if is_json:
                     return JsonResponse({"status": "REJECTED", "code": "NOT_ACCEPTED"}, status=409)
                 error, status = REFUSED, 409
@@ -455,6 +462,13 @@ def asset_check(request, asset_id):
                         conflict["check_id"] if conflict and conflict_item_id == item_id else ""
                     ),
                     "history_only": item_id not in current_item_ids,
+                    "form_values": (
+                        posted
+                        if posted is not None
+                        and posted.get("action") == "record"
+                        and posted.get("item_id") == item_id
+                        else {}
+                    ),
                 }
             )
     latest_due = page_state["due_times"][-1] if page_state["due_times"] else None
@@ -513,3 +527,16 @@ def asset_check(request, asset_id):
         },
         status=status,
     )
+
+
+def _refusal_message(code):
+    return {
+        "INVALID_OBSERVATION": "Enter a valid count, measurement, or date for this item.",
+        "INVALID_OUTCOME": "Choose a result that matches the value recorded for this item.",
+        "EXPLANATION_REQUIRED": "Add a reason before saving Unable to inspect.",
+        "DEFICIENCY_REQUIRED": "Choose an existing problem or complete the new problem details.",
+        "DEFICIENCY_NOT_ALLOWED": "Problem details can only be saved with Failed or Unable to inspect.",
+        "ASSET_RETIRED": "This asset is retired or written off, so no new check can be recorded.",
+        "CHECKLIST_CHANGED": "The checklist changed. Review the current checklist before trying again.",
+        "CHECKLIST_ENDED": "This session uses a checklist that has ended. Start a current session before recording a result.",
+    }.get(code, REFUSED)

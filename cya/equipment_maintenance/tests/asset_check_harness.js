@@ -82,3 +82,165 @@ function page() {
 }
 
 console.log("Equipment check live-update regressions passed: initial connection, hints and reconnect reconciliation.");
+
+async function formActionRegression() {
+  const posted = [];
+  const line = {textContent: "", setAttribute() {}, appendChild() {}};
+  const fields = [
+    {name: "action", value: "record", type: "hidden", disabled: false},
+    {name: "operation_id", value: "operation-1", type: "hidden", disabled: false},
+    {name: "session_id", value: "session-1", type: "hidden", disabled: false},
+    {name: "item_id", value: "item-1", type: "hidden", disabled: false},
+    {name: "outcome", value: "PASSED", type: "submit", disabled: false},
+  ];
+  const listeners = {};
+  const form = {
+    action: fields[0],
+    dataset: {},
+    getAttribute(name) { return name === "action" ? "/assets/check/" : null; },
+    querySelector(selector) {
+      if (selector === "[data-save-message]") { return line; }
+      const match = selector.match(/^\[name="?([^\]"]+)/);
+      return match ? fields.find(field => field.name === match[1]) || null : null;
+    },
+    querySelectorAll() { return fields; },
+    addEventListener(name, callback) { listeners[name] = callback; },
+    closest() { return null; },
+  };
+  const stored = new Map();
+  const window = {
+    location: {protocol: "https:", host: "example.invalid", href: "https://example.invalid/check/", reload() {}, assign() {}},
+    cyaShell: {},
+    addEventListener() {}, setTimeout() {},
+  };
+  const document = {
+    hidden: false,
+    getElementById() { return null; },
+    querySelector() { return null; },
+    querySelectorAll(selector) { return selector === "form[method=post]" ? [form] : []; },
+    addEventListener() {},
+    createElement() { return {dataset: {}, setAttribute() {}, appendChild() {}, addEventListener() {}}; },
+    createTextNode() { return {}; },
+  };
+  class BrowserFormData {
+    constructor(_form, submitter) { this.values = fields.filter(field => field.type !== "submit" || field === submitter); }
+    forEach(callback) { this.values.forEach(field => callback(field.value, field.name)); }
+  }
+  const context = {
+    window, document, FormData: BrowserFormData, URL,
+    fetch(url, options) {
+      posted.push({url, payload: JSON.parse(options.body)});
+      return Promise.resolve({ok: false, status: 409, json: () => Promise.resolve({status: "REJECTED", code: "NOT_ACCEPTED"})});
+    },
+    sessionStorage: {
+      getItem(key) { return stored.get(key) || null; },
+      setItem(key, value) { stored.set(key, value); },
+      removeItem(key) { stored.delete(key); },
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(root, "cya/shell/templates/shell/command_flow.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(script, "utf8"), context);
+  listeners.submit({preventDefault() {}, submitter: fields[4]});
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].url, "/assets/check/", "a form field named action must not replace the form's URL");
+}
+
+formActionRegression().then(() => console.log("Equipment check form action regression passed."), error => {
+  console.error(error);
+  process.exitCode = 1;
+});
+
+async function unconfirmedRetryRegression() {
+  const stored = new Map(), posted = [], timers = [], documentListeners = {}, buttons = [];
+  let reloads = 0;
+  const live = {dataset: {url: "/ws/v1/assets/synthetic/live/"}, textContent: ""};
+  const fields = [
+    {name: "action", value: "record", type: "hidden", disabled: false},
+    {name: "operation_id", value: "same-operation", type: "hidden", disabled: false},
+    {name: "session_id", value: "session-1", type: "hidden", disabled: false},
+    {name: "item_id", value: "item-1", type: "hidden", disabled: false},
+    {name: "quantity", value: "2", type: "text", disabled: false},
+  ];
+  const line = {textContent: "", setAttribute() {}, appendChild() {}};
+  const listeners = {};
+  const form = {
+    action: fields[0], dataset: {},
+    getAttribute(name) { return name === "action" ? null : null; },
+    querySelector(selector) {
+      if (selector === "[data-save-message]") { return line; }
+      const match = selector.match(/^\[name="?([^\]"]+)/);
+      return match ? fields.find(field => field.name === match[1]) || null : null;
+    },
+    querySelectorAll() { return fields; },
+    addEventListener(name, callback) { listeners[name] = callback; },
+    closest() { return null; },
+  };
+  class BrowserFormData {
+    constructor(_form) { this.values = fields.filter(field => field.type !== "submit"); }
+    forEach(callback) { this.values.forEach(field => callback(field.value, field.name)); }
+  }
+  let attempt = 0;
+  class FakeWebSocket {
+    constructor() {}
+  }
+  const window = {
+    location: {protocol: "https:", host: "example.invalid", href: "https://example.invalid/check/?session=session-1", reload() { reloads += 1; }, assign() {}},
+    cyaShell: {}, WebSocket: FakeWebSocket,
+    addEventListener() {}, setTimeout(callback) { timers.push(callback); },
+  };
+  const document = {
+    hidden: false,
+    getElementById(id) { return id === "equipment-check-live" ? live : null; },
+    querySelector() { return null; },
+    querySelectorAll(selector) { return selector === "form[method=post]" ? [form] : []; },
+    addEventListener(name, callback) { documentListeners[name] = callback; },
+    createElement() {
+      const button = {addEventListener(_name, callback) { this.handler = callback; }};
+      buttons.push(button);
+      return button;
+    },
+    createTextNode() { return {}; },
+  };
+  const context = {
+    window, document, FormData: BrowserFormData, URL, WebSocket: FakeWebSocket,
+    fetch(url, options) {
+      posted.push({url, payload: JSON.parse(options.body)});
+      attempt += 1;
+      if (attempt === 1) {
+        return Promise.resolve({ok: false, status: 503, json: () => Promise.resolve({status: "REJECTED", code: "RETRY_LATER"})});
+      }
+      return Promise.resolve({ok: true, status: 200, json: () => Promise.resolve({status: "COMMITTED", result: {}})});
+    },
+    sessionStorage: {
+      getItem(key) { return stored.get(key) || null; },
+      setItem(key, value) { stored.set(key, value); },
+      removeItem(key) { stored.delete(key); },
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(root, "cya/shell/templates/shell/command_flow.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(script, "utf8"), context);
+  listeners.submit({preventDefault() {}, submitter: null});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].payload.operation_id, "same-operation");
+  assert.ok(stored.has("cya-equipment-check-unconfirmed"), "the exact request survives a page reload");
+  document.hidden = true;
+  documentListeners.visibilitychange();
+  document.hidden = false;
+  documentListeners.visibilitychange();
+  assert.equal(reloads, 0, "visibility reconciliation cannot discard an unconfirmed retry");
+  assert.equal(buttons.length, 1);
+  buttons[0].handler();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(posted.length, 2);
+  assert.equal(posted[1].payload.operation_id, posted[0].payload.operation_id, "retry uses the same operation id");
+}
+
+unconfirmedRetryRegression().then(() => console.log("Equipment check unconfirmed retry regression passed."), error => {
+  console.error(error);
+  process.exitCode = 1;
+});

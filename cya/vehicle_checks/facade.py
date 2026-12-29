@@ -420,11 +420,22 @@ def asset_check_page_state(organization_id, asset_id, item_ids, *, session_id=No
         }
 
     latest = {}
-    for item_id, row in newest_checks(organization_id, asset_id).items():
+    newest = newest_checks(organization_id, asset_id)
+    from cya.accounts.models import User
+
+    actor_names = {
+        str(user_id): display_name
+        for user_id, display_name in User.objects.filter(
+            organization_id=organization_id,
+            pk__in={row.actor_user_id for row in newest.values()},
+        ).values_list("pk", "display_name")
+    }
+    for item_id, row in newest.items():
         if item_id in wanted:
             latest[item_id] = {
                 "id": str(row.pk),
                 "outcome": row.outcome,
+                "actor_display_name": actor_names.get(str(row.actor_user_id), "Former crew member"),
                 "recorded_at": row.recorded_at,
                 "quantity": row.quantity,
                 "measurement": (
@@ -439,6 +450,7 @@ def asset_check_page_state(organization_id, asset_id, item_ids, *, session_id=No
 
 def asset_check_page_history(organization_id, asset_id, item_ids):
     """Read-only check history for Equipment maintenance, including corrections and place."""
+    from cya.accounts.models import User
     from cya.checks.models import CheckEvent, CheckRecord
 
     organization_id, asset_id = str(organization_id), str(asset_id)
@@ -450,6 +462,13 @@ def asset_check_page_history(organization_id, asset_id, item_ids):
     )
     if not rows:
         return {}
+    actors = {
+        str(user_id): display_name
+        for user_id, display_name in User.objects.filter(
+            organization_id=organization_id,
+            pk__in={row.actor_user_id for row in rows},
+        ).values_list("pk", "display_name")
+    }
     invalidated = set(
         str(value)
         for value in CheckEvent.objects.filter(
@@ -465,6 +484,7 @@ def asset_check_page_history(organization_id, asset_id, item_ids):
                 "id": str(row.pk),
                 "root_id": str(row.root_check_id),
                 "actor_id": str(row.actor_user_id),
+                "actor_display_name": actors.get(str(row.actor_user_id), "Former crew member"),
                 "recorded_at": row.recorded_at,
                 "outcome": row.outcome,
                 "quantity": row.quantity,

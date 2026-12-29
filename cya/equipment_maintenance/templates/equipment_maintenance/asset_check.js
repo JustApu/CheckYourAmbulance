@@ -9,6 +9,42 @@
   });
   var liveState = document.getElementById("equipment-check-live");
   var savesInFlight = 0, refreshOwed = false, authReloadOwed = false;
+  var pendingStorageKey = "cya-equipment-check-unconfirmed";
+
+  function pendingSaves() {
+    try {
+      var value = JSON.parse(sessionStorage.getItem(pendingStorageKey) || "{}");
+      return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    } catch (error) { return {}; }
+  }
+
+  function rememberPending(form, entry) {
+    if (!entry || !entry.payload) { return; }
+    var saved = pendingSaves();
+    saved[formKey(form)] = {payload: entry.payload, url: entry.url || form.getAttribute("action") || window.location.href};
+    try { sessionStorage.setItem(pendingStorageKey, JSON.stringify(saved)); } catch (error) { /* the visible Retry remains available */ }
+  }
+
+  function forgetPending(form) {
+    var saved = pendingSaves();
+    delete saved[formKey(form)];
+    try {
+      if (Object.keys(saved).length) { sessionStorage.setItem(pendingStorageKey, JSON.stringify(saved)); }
+      else { sessionStorage.removeItem(pendingStorageKey); }
+    } catch (error) { /* a completed page can still be refreshed */ }
+  }
+
+  function hasUnconfirmed() {
+    return Array.from(document.querySelectorAll("form[method=post]")).some(function (form) {
+      return form.__cyaSaveEntry && form.__cyaSaveEntry.status === "unconfirmed";
+    });
+  }
+
+  function hasReviewPending() {
+    return Array.from(document.querySelectorAll("form[method=post]")).some(function (form) {
+      return form.dataset.reviewRequired === "true";
+    });
+  }
 
   function formKey(form) {
     return ["action", "session_id", "item_id", "check_id"].map(function (name) {
@@ -57,9 +93,38 @@
     if (liveState) { liveState.textContent = "Updated check information. Your unsaved entries were restored for review."; }
   }
 
+  function restorePendingSaves() {
+    var saved = pendingSaves();
+    Object.keys(saved).forEach(function (key) {
+      var record = saved[key];
+      if (!record || !record.payload || typeof record.payload !== "object") { return; }
+      var form = Array.from(document.querySelectorAll("form[method=post]")).find(function (candidate) {
+        return formKey(candidate) === key;
+      });
+      if (!form) { return; }
+      form.querySelectorAll("input, select, textarea").forEach(function (field) {
+        if (field.name && Object.prototype.hasOwnProperty.call(record.payload, field.name)) {
+          field.value = record.payload[field.name];
+        }
+      });
+      var entry = {payload: record.payload, url: record.url, status: "unconfirmed", text: "The request may or may not have been recorded."};
+      form.__cyaSaveEntry = entry;
+      showRetry(form, entry);
+    });
+  }
+
   function refreshPage() {
-    if (document.hidden || savesInFlight) { refreshOwed = true; return; }
+    if (document.hidden || savesInFlight || hasUnconfirmed() || hasReviewPending()) {
+      refreshOwed = true;
+      if (liveState && (hasUnconfirmed() || hasReviewPending())) {
+        liveState.textContent = hasUnconfirmed() ?
+          "Updated check information is waiting. Retry the unconfirmed save before refreshing this page." :
+          "Updated check information is waiting. Review the message on the form before refreshing this page.";
+      }
+      return;
+    }
     preserveDrafts();
+    refreshOwed = false;
     window.location.reload();
   }
 
@@ -114,7 +179,7 @@
     retry.addEventListener("click", function () { send(form, entry, null, true); });
     line.appendChild(document.createTextNode(" "));
     line.appendChild(retry);
-    form.querySelectorAll("input, select, textarea").forEach(function (control) { control.disabled = true; });
+    form.querySelectorAll("input, select, textarea, button[type=submit]").forEach(function (control) { control.disabled = true; });
   }
 
   function send(form, entry, payload, retrying) {
@@ -123,17 +188,21 @@
     line.setAttribute("role", "status");
     setPending(form, true);
     savesInFlight += 1;
-    var request = retrying ? flow.retry(entry, form.action || window.location.href) :
-      flow.send(entry, form.action || window.location.href, payload);
+    var url = entry.url || form.getAttribute("action") || window.location.href;
+    entry.url = url;
+    var request = retrying ? flow.retry(entry, url) : flow.send(entry, url, payload);
+    entry.status = "pending";
+    rememberPending(form, entry);
     request.then(function (answer) {
       savesInFlight = Math.max(0, savesInFlight - 1);
       setPending(form, false);
       if (answer.kind === "committed") {
+        forgetPending(form);
         line.textContent = "Saved. Refreshing the equipment check page.";
         if (window.cyaShell.toast) { window.cyaShell.toast("Equipment check saved."); }
         var item = form.closest("li[id^='item-']");
         if (item && ["record", "correct", "invalidate"].indexOf(entry.payload.action) >= 0) {
-          sessionStorage.setItem("cya-equipment-check-focus", item.id);
+          try { sessionStorage.setItem("cya-equipment-check-focus", item.id); } catch (error) { /* focus is a convenience */ }
         }
         var target = new URL(window.location.href);
         if (["record", "correct", "invalidate"].indexOf(entry.payload.action) >= 0) {
@@ -149,6 +218,7 @@
         return;
       }
       if (answer.kind === "conflict") {
+        forgetPending(form);
         enableFields(form);
         var newest = answer.body.newest || {};
         var acknowledgement = form.querySelector("[name=acknowledges_check_id]");
@@ -156,35 +226,53 @@
         var operation = form.querySelector("[name=operation_id]");
         if (operation) { operation.value = newOperationId(); }
         var actor = newest.actor && newest.actor.display_name || "Another crew member";
-        line.textContent = actor + " recorded " + String(newest.outcome || "a check").toLowerCase().replace(/_/g, " ") +
-          " at " + (newest.server_recorded_at || "a later time") + ". Nothing was saved from this attempt. Review the earlier result, then submit again if you still want to record yours.";
+        var outcomeWords = {PASSED: "Passed", FAILED: "Failed", UNABLE_TO_INSPECT: "Unable to inspect"};
+        var when = newest.server_recorded_at ? new Date(newest.server_recorded_at).toLocaleString() : "a later time";
+        line.textContent = actor + " recorded " + (outcomeWords[newest.outcome] || "a check") +
+          " at " + when + ". Nothing was saved from this attempt. Review the earlier result, then submit again if you still want to record yours.";
         line.setAttribute("role", "alert");
         form.__cyaSaveEntry = null;
+        form.dataset.reviewRequired = "true";
         if (authReloadOwed || refreshOwed) {
+          line.appendChild(document.createTextNode(" Updated check information is available after you review this result."));
           authReloadOwed = false;
           refreshOwed = false;
-          refreshPage();
         }
         return;
       }
       if (answer.kind === "unconfirmed") {
+        entry.status = "unconfirmed";
+        rememberPending(form, entry);
         showRetry(form, entry);
         return;
       }
+      forgetPending(form);
       enableFields(form);
-      line.textContent = answer.code === "FORBIDDEN" ?
-        "You are no longer permitted to save this change. Reload the page." :
-        "The change was not accepted. Review the values and reload before trying again.";
+      var refusalWords = {
+        FORBIDDEN: "You are no longer permitted to save this change. Your entries are still here.",
+        EXPLANATION_REQUIRED: "Add a reason before saving Unable to inspect. Your entries are still here.",
+        DEFICIENCY_REQUIRED: "Choose an existing problem or complete the new problem details. Your entries are still here.",
+        INVALID_OBSERVATION: "Enter a valid count, measurement, or date for this item. Your entries are still here.",
+        INVALID_OUTCOME: "Choose a result that matches the value recorded for this item. Your entries are still here.",
+        DEFICIENCY_NOT_ALLOWED: "Problem details can only be saved with Failed or Unable to inspect. Your entries are still here.",
+        ASSET_RETIRED: "This asset is retired or written off, so no new check can be recorded. Your entries are still here.",
+        CHECKLIST_CHANGED: "The checklist changed. Review the current checklist before trying again. Your entries are still here."
+      };
+      line.textContent = refusalWords[answer.code] || "The change was not accepted. Review the values and try again. Your entries are still here.";
       line.setAttribute("role", "alert");
       form.__cyaSaveEntry = null;
-      if (authReloadOwed || (refreshOwed && answer.kind === "conflict")) {
+      form.dataset.reviewRequired = "true";
+      if (authReloadOwed || refreshOwed) {
+        line.appendChild(document.createTextNode(" Updated check information is available after you review this result."));
         authReloadOwed = false;
         refreshOwed = false;
-        refreshPage();
-      } else if (refreshOwed && answer.kind !== "unconfirmed") {
-        refreshOwed = false;
-        refreshPage();
       }
+    }, function () {
+      savesInFlight = Math.max(0, savesInFlight - 1);
+      setPending(form, false);
+      entry.status = "unconfirmed";
+      rememberPending(form, entry);
+      showRetry(form, entry);
     });
   }
 
@@ -192,6 +280,7 @@
     form.addEventListener("submit", function (event) {
       if (form.dataset.pending === "true") { event.preventDefault(); return; }
       event.preventDefault();
+      form.dataset.reviewRequired = "false";
       var payload = payloadFor(form, event.submitter);
       var entry = {payload: null, status: "idle"};
       form.__cyaSaveEntry = entry;
@@ -208,6 +297,7 @@
   }
 
   restoreDrafts();
+  restorePendingSaves();
 
   if (liveState && liveState.dataset.url && window.WebSocket) {
     var socket = null, backoff = 1000, stopped = false, reconnectNeeded = false;
@@ -237,7 +327,7 @@
         if (stopped) { return; }
         if (event.code === 4401 || event.code === 4403) {
           stopped = true;
-          liveState.textContent = "Your sign-in or equipment-check access changed. Reloading this page.";
+          liveState.textContent = "Your sign-in or equipment-check access changed.";
           if (savesInFlight) { authReloadOwed = true; }
           else { refreshPage(); }
           return;
@@ -249,10 +339,13 @@
       };
     }
     window.addEventListener("pagehide", function () { stopped = true; });
+    var wasHidden = document.hidden;
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden) {
-        if (refreshOwed) { refreshOwed = false; refreshPage(); }
-        else { refreshPage(); }
+      if (document.hidden) {
+        wasHidden = true;
+      } else if (wasHidden) {
+        wasHidden = false;
+        refreshPage();
       }
     });
     connect();
