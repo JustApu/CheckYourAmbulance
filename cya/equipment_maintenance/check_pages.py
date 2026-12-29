@@ -1,0 +1,515 @@
+"""Crew-facing pages for checking the items of an equipment asset (EQC-7, #840)."""
+
+import json
+import logging
+import uuid
+from zoneinfo import ZoneInfo
+
+from django.http import Http404, HttpResponseRedirect, JsonResponse
+from django.shortcuts import render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+
+from cya.accounts.returns import sign_in_redirect
+from cya.core import admin_pages
+from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
+from cya.equipment_maintenance.models import (
+    EquipmentChecklistOpen,
+    EquipmentChecklistVersion,
+    EquipmentChecklistVersionItem,
+    EquipmentChecklistVersionPublication,
+)
+from cya.equipment_maintenance.schedules import next_due_times, revisions
+from cya.maintenance import asset_problems, assets
+from cya.maintenance.check_gate import equipment_checks_page
+from cya.maintenance.check_policy import check_access
+from cya.maintenance.rule_pages import module_nav
+from cya.routing.modules import EQUIPMENT_MAINTENANCE
+from cya.shell import navigation
+from cya.shell.views import deny_section
+from cya.vehicle_checks import facade as vehicle_checks
+
+REFUSED = "The change was not made. Reload this page before trying again."
+logger = logging.getLogger(__name__)
+
+
+def _user(request):
+    user = request.cya_user
+    if user is None:
+        if request.method == "POST" and request.content_type == "application/json":
+            return (
+                None,
+                None,
+                JsonResponse({"status": "REJECTED", "code": "AUTHENTICATION_REQUIRED"}, status=401),
+            )
+        return None, None, sign_in_redirect(request)
+    access = check_access(user)
+    if not access.may("see_equipment_checks"):
+        if request.method == "POST" and request.content_type == "application/json":
+            return None, None, JsonResponse({"status": "REJECTED", "code": "FORBIDDEN"}, status=403)
+        return (
+            None,
+            None,
+            deny_section(request, user, navigation.roles_for(user), "VIEW_EQUIPMENT_MAINTENANCE"),
+        )
+    return user, access, None
+
+
+def _asset(request, asset_id):
+    try:
+        value = str(uuid.UUID(str(asset_id)))
+    except (ValueError, TypeError, AttributeError):
+        raise Http404 from None
+    record = assets.asset_contexts(request.cya_user, [value]).get(value)
+    if record is None:
+        raise Http404
+    return value, record
+
+
+def _quantity(value):
+    """Turn a short whole-number form value into the command's integer type."""
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 7:
+        return int(value)
+    return value or None
+
+
+def _version(organization_id, asset_id, now):
+    opened = EquipmentChecklistOpen.objects.filter(
+        organization_id=organization_id, asset_id=asset_id
+    ).first()
+    published = EquipmentChecklistVersionPublication.objects.filter(
+        organization_id=organization_id, asset_id=asset_id
+    )
+    if opened is not None:
+        published = published.filter(checklist_id=opened.checklist_id)
+    return (
+        EquipmentChecklistVersion.objects.filter(
+            organization_id=organization_id,
+            effective_at__lte=now,
+            pk__in=published.values("version_id"),
+        )
+        .order_by("-effective_at", "-revision")
+        .first()
+    )
+
+
+def _next_window(organization_id, checklist_id, now, zone):
+    rows = revisions(organization_id, checklist_id)
+    upcoming = [due for due in next_due_times(rows, now, 20) if due.opens_at > now]
+    if not upcoming:
+        return None
+    due = upcoming[0]
+    return {
+        "due_at": due.due_at,
+        "opens_at": due.opens_at,
+        "grace_until": due.grace_until,
+        "zone": zone,
+        "due_local": due.due_at.astimezone(ZoneInfo(zone)),
+        "opens_local": due.opens_at.astimezone(ZoneInfo(zone)),
+    }
+
+
+@never_cache
+@equipment_checks_page
+@require_http_methods(["GET", "HEAD", "POST"])
+def asset_check(request, asset_id):
+    """A flat, read-only-first checklist; only an authorized checker gets session actions."""
+    user, access, response = _user(request)
+    if response:
+        return response
+    try:
+        asset_id, record = _asset(request, asset_id)
+    except Http404:
+        if request.method == "POST" and request.content_type == "application/json":
+            return JsonResponse({"status": "REJECTED", "code": "ASSET_NOT_FOUND"}, status=404)
+        raise
+    now = timezone.now()
+    error, status = None, 200
+    conflict = None
+    conflict_item_id = None
+    if request.method == "POST":
+        is_json = request.content_type == "application/json"
+        posted = request.POST
+        if is_json:
+            try:
+                if len(request.body) > 256 * 1024:
+                    raise ValueError("request too large")
+                body = json.loads(request.body.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                return JsonResponse({"status": "REJECTED", "code": "MALFORMED_REQUEST"}, status=400)
+            if not isinstance(body, dict) or any(
+                not isinstance(value, str) for value in body.values()
+            ):
+                return JsonResponse({"status": "REJECTED", "code": "MALFORMED_REQUEST"}, status=400)
+            from django.http import QueryDict
+
+            posted = QueryDict("", mutable=True)
+            posted.update(body)
+        action = posted.get("action", "")
+        operation_id = posted.get("operation_id")
+        try:
+            parsed_operation = uuid.UUID(operation_id or "")
+        except (ValueError, TypeError, AttributeError):
+            parsed_operation = None
+        operation_id = (
+            operation_id
+            if parsed_operation is not None
+            and parsed_operation.version == 4
+            and str(parsed_operation) == operation_id
+            else None
+        )
+        command = {
+            "start": vehicle_checks.open_asset_check_session,
+            "reopen": vehicle_checks.reopen_asset_check_session,
+            "end": vehicle_checks.end_asset_check_session,
+            "record": vehicle_checks.record_asset_check_for_page,
+            "correct": vehicle_checks.correct_asset_check_for_page,
+            "invalidate": vehicle_checks.invalidate_asset_check_for_page,
+        }.get(action)
+        if action == "start":
+            values = {"asset_id": asset_id}
+        elif action == "record":
+            session_id_posted = posted.get("session_id", "")
+            version_id = posted.get("equipment_version_id", "")
+            item_id = posted.get("item_id", "")
+            item_row = EquipmentChecklistVersionItem.objects.filter(
+                organization_id=user.organization_id,
+                asset_id=asset_id,
+                version_id=version_id,
+                item_id=item_id,
+            ).first()
+            outcome = posted.get("failure_outcome") or posted.get("outcome") or None
+            deficiency = None
+            if outcome in {"FAILED", "UNABLE_TO_INSPECT"}:
+                existing_id = posted.get("existing_deficiency_id", "").strip()
+                deficiency = (
+                    {"existing_id": existing_id}
+                    if existing_id
+                    else {
+                        "create": {
+                            "category_id": posted.get("category_id", ""),
+                            "severity": posted.get("severity", ""),
+                            "summary": posted.get("summary", ""),
+                            "description": posted.get("description", ""),
+                        }
+                    }
+                )
+            measurement = None
+            if item_row and item_row.kind == "measurement":
+                measurement = {
+                    "value": posted.get("measurement_value", ""),
+                    "unit": item_row.measurement_unit,
+                }
+            values = {
+                "asset_id": asset_id,
+                "item_id": item_id,
+                "equipment_version_id": version_id,
+                "session_id": session_id_posted or None,
+                "outcome": outcome,
+                "quantity": _quantity(posted.get("quantity", "")),
+                "measurement": measurement,
+                "observed_date": posted.get("observed_date") or None,
+                "explanation": posted.get("explanation") or None,
+                "basis_check_id": posted.get("basis_check_id") or None,
+                "acknowledges_check_id": posted.get("acknowledges_check_id") or None,
+                "deficiency": deficiency,
+            }
+            conflict_item_id = item_id
+        elif action == "correct":
+            check_id = posted.get("check_id", "")
+            expected_tip = posted.get("expected_tip_check_id", "")
+            measurement_value = posted.get("measurement_value") or None
+            values = {
+                "check_id": check_id,
+                "expected_tip_check_id": expected_tip,
+                "outcome": posted.get("outcome") or None,
+                "quantity": _quantity(posted.get("quantity", "")),
+                "measurement": (
+                    {"value": measurement_value, "unit": posted.get("measurement_unit")}
+                    if measurement_value is not None
+                    else None
+                ),
+                "observed_date": posted.get("observed_date") or None,
+                "explanation": posted.get("explanation") or None,
+            }
+        elif action == "invalidate":
+            values = {
+                "check_id": posted.get("check_id", ""),
+                "explanation": posted.get("explanation", ""),
+            }
+        else:
+            values = {"session_id": posted.get("session_id", "")}
+        needs_session_permission = action in {"start", "reopen", "end", "record"}
+        if (command is None or not operation_id) or (
+            needs_session_permission
+            and (
+                not access.may("open_join_inspection_session")
+                or (action in {"start", "record"} and not record.active)
+            )
+        ):
+            if command is not None and not operation_id:
+                if is_json:
+                    return JsonResponse(
+                        {"status": "REJECTED", "code": "MALFORMED_REQUEST"}, status=400
+                    )
+                error, status = "Reload the page and try again.", 400
+            else:
+                if is_json:
+                    return JsonResponse({"status": "REJECTED", "code": "FORBIDDEN"}, status=403)
+                error, status = "Choose a valid equipment check action.", 403
+        else:
+            try:
+                context = admin_pages.context_ids(user)
+                context["operation_id"] = operation_id
+                result = command(
+                    **values,
+                    **context,
+                )
+                if result.operation_reused:
+                    if is_json:
+                        return JsonResponse(
+                            {"status": "REJECTED", "code": "OPERATION_REUSED"}, status=409
+                        )
+                    raise OperationConflict("operation id was already used")
+                if is_json:
+                    return JsonResponse(
+                        {
+                            "status": "COMMITTED",
+                            "operation_id": operation_id,
+                            "result": result.body,
+                        }
+                    )
+                if action in {"start", "reopen"}:
+                    return HttpResponseRedirect(
+                        f"{request.path}?session={result.body['session_id']}"
+                    )
+                if action == "record":
+                    return HttpResponseRedirect(
+                        f"{request.path}?session={values['session_id']}&saved=1"
+                    )
+                return HttpResponseRedirect(f"{request.path}?saved=1")
+            except CommandDenied:
+                if is_json:
+                    return JsonResponse({"status": "REJECTED", "code": "FORBIDDEN"}, status=403)
+                return deny_section(
+                    request,
+                    user,
+                    navigation.roles_for(user),
+                    "CHECK_EQUIPMENT_EQUIPMENT_MAINTENANCE",
+                )
+            except vehicle_checks.CheckConflict as found:
+                if is_json:
+                    return JsonResponse({"status": "CONFLICT", "newest": found.newest}, status=409)
+                conflict = found.newest
+                error = (
+                    "Another person recorded a newer check for this item. Review the result below, "
+                    "then save again if your result should still be recorded."
+                )
+                status = 409
+            except admin_pages.UNAVAILABLE as unavailable:
+                logger.error("equipment check action unavailable (%s)", type(unavailable).__name__)
+                if is_json:
+                    return JsonResponse({"status": "REJECTED", "code": "RETRY_LATER"}, status=503)
+                error, status = REFUSED, 503
+            except (CommandRefused, OperationConflict, ValueError):
+                if is_json:
+                    return JsonResponse({"status": "REJECTED", "code": "NOT_ACCEPTED"}, status=409)
+                error, status = REFUSED, 409
+    current_version = _version(str(user.organization_id), asset_id, now)
+    open_checklist = EquipmentChecklistOpen.objects.filter(
+        organization_id=user.organization_id, asset_id=asset_id
+    ).first()
+    session_id = request.GET.get("session")
+    sessions = (
+        vehicle_checks.asset_check_page_sessions(str(user.organization_id), asset_id, str(user.pk))
+        if access.may("open_join_inspection_session")
+        else ()
+    )
+    for session in sessions:
+        session["operation_id"] = admin_pages.new_operation_id()
+    own_session = next((row for row in sessions if row["id"] == session_id), None)
+    version = current_version
+    if own_session:
+        version = EquipmentChecklistVersion.objects.filter(
+            organization_id=user.organization_id,
+            asset_id=asset_id,
+            pk=own_session["version_id"],
+        ).first()
+    session_id = own_session["id"] if own_session else None
+    session_state = own_session["state"] if own_session else None
+    checklist_in_use = bool(
+        open_checklist and version and open_checklist.checklist_id == version.checklist_id
+    )
+    can_manage_session = access.may("open_join_inspection_session")
+    can_start_session = bool(
+        can_manage_session and record.active and current_version and open_checklist
+    )
+    can_record = bool(
+        can_manage_session
+        and session_id
+        and session_state == "OPEN"
+        and record.active
+        and checklist_in_use
+    )
+    show_pinned_version_notice = bool(
+        own_session and current_version and version and current_version.pk != version.pk
+    )
+    items = []
+    item_labels = {}
+    page_state = {"due": {}, "due_times": (), "done": {}, "latest": {}}
+    history = {}
+    if version is not None:
+        source = EquipmentChecklistVersionItem.objects.filter(
+            organization_id=user.organization_id,
+            version_id=version.pk,
+            asset_id=asset_id,
+        ).order_by("position")
+        current_rows = list(source)
+        current_item_ids = {str(row.item_id) for row in current_rows}
+    else:
+        current_rows, current_item_ids = [], set()
+    published_versions = EquipmentChecklistVersion.objects.filter(
+        organization_id=user.organization_id,
+        asset_id=asset_id,
+        effective_at__lte=now,
+        pk__in=EquipmentChecklistVersionPublication.objects.filter(
+            organization_id=user.organization_id, asset_id=asset_id
+        ).values("version_id"),
+    )
+    if own_session and version is not None:
+        published_versions = published_versions.filter(
+            checklist_id=version.checklist_id, revision__lte=version.revision
+        )
+    revision_by_version = dict(published_versions.values_list("pk", "revision"))
+    historical_rows = list(
+        EquipmentChecklistVersionItem.objects.filter(
+            organization_id=user.organization_id,
+            asset_id=asset_id,
+            version_id__in=revision_by_version,
+        ).order_by("version_id", "position")
+    )
+    latest_item_rows = {}
+    for row in historical_rows:
+        item_id = str(row.item_id)
+        previous = latest_item_rows.get(item_id)
+        if (
+            previous is None
+            or revision_by_version[row.version_id] >= revision_by_version[previous.version_id]
+        ):
+            latest_item_rows[item_id] = row
+    item_rows = [*current_rows]
+    item_rows.extend(
+        row
+        for item_id, row in sorted(
+            latest_item_rows.items(),
+            key=lambda pair: (revision_by_version[pair[1].version_id], pair[1].position),
+        )
+        if item_id not in current_item_ids
+    )
+    item_ids = [str(row.item_id) for row in item_rows]
+    item_labels = {str(row.item_id): row.name for row in item_rows}
+    if item_ids:
+        page_state = vehicle_checks.asset_check_page_state(
+            str(user.organization_id), asset_id, item_ids, session_id=session_id, at=now
+        )
+        history = vehicle_checks.asset_check_page_history(
+            str(user.organization_id), asset_id, item_ids
+        )
+        for item_history in history.values():
+            replaced = {
+                row["predecessor_check_id"] for row in item_history if row["predecessor_check_id"]
+            }
+            for check in item_history:
+                check["is_tip"] = check["id"] not in replaced
+                check["operation_id"] = admin_pages.new_operation_id()
+                check["can_correct"] = access.may("correct_check", author_id=check["actor_id"])
+                check["can_invalidate"] = access.may(
+                    "invalidate_others_check", author_id=check["actor_id"]
+                )
+        for row in item_rows:
+            item_id = str(row.item_id)
+            due = page_state["due"].get(item_id)
+            latest = page_state["latest"].get(item_id)
+            items.append(
+                {
+                    "id": item_id,
+                    "name": row.name,
+                    "instructions": row.instructions,
+                    "kind": row.kind,
+                    "expected_count": row.expected_count,
+                    "unit": row.count_unit or row.measurement_unit,
+                    "minimum": row.measurement_min,
+                    "maximum": row.measurement_max,
+                    "latest": latest,
+                    "due": due,
+                    "done": bool(
+                        due
+                        and due["state"] == "SATISFIED"
+                        or (due is None and page_state["done"].get(item_id, False))
+                    ),
+                    "history": history.get(item_id, ()),
+                    "operation_id": admin_pages.new_operation_id(),
+                    "acknowledges_check_id": (
+                        conflict["check_id"] if conflict and conflict_item_id == item_id else ""
+                    ),
+                    "history_only": item_id not in current_item_ids,
+                }
+            )
+    latest_due = page_state["due_times"][-1] if page_state["due_times"] else None
+    exempt_items = (
+        [item_labels.get(item_id, "Item") for item_id in latest_due["exempt"]] if latest_due else []
+    )
+    paused = bool(latest_due and latest_due["paused"])
+    next_window = (
+        _next_window(
+            str(user.organization_id),
+            str(version.checklist_id),
+            now,
+            user.organization.station_zone,
+        )
+        if version is not None and open_checklist
+        else None
+    )
+    return render(
+        request,
+        "equipment_maintenance/asset_check.html",
+        {
+            "title": f"Check equipment · {record.name}",
+            "record": record,
+            "asset_id": asset_id,
+            "items": items,
+            "version": version,
+            "session_id": session_id,
+            "session_state": session_state,
+            "show_pinned_version_notice": show_pinned_version_notice,
+            "sessions": sessions,
+            "session_operations": {
+                "start": admin_pages.new_operation_id(),
+                "end": admin_pages.new_operation_id(),
+                "reopen": admin_pages.new_operation_id(),
+            },
+            "error": error,
+            "saved": request.GET.get("saved") == "1",
+            "result": request.GET.get("result", ""),
+            "operation_id": admin_pages.new_operation_id(),
+            "open_problems": asset_problems.shown(user, asset_id=asset_id),
+            "problem_options": vehicle_checks.asset_problem_choices(str(user.organization_id), now),
+            "can_check": can_start_session,
+            "can_manage_session": can_manage_session,
+            "can_start_session": can_start_session,
+            "can_record": can_record,
+            "can_see_schedule": access.may("see_equipment_checks"),
+            "schedule_url": reverse("equipment-check-schedule", args=[asset_id])
+            if access.may("see_equipment_checks")
+            else None,
+            "due_times": page_state["due_times"],
+            "latest_due": latest_due,
+            "exempt_items": exempt_items,
+            "paused": paused,
+            "next_window": next_window,
+            "cya_module_nav": module_nav(EQUIPMENT_MAINTENANCE, access.groups, "assets"),
+        },
+        status=status,
+    )

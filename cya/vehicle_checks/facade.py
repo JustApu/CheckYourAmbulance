@@ -7,6 +7,7 @@ from typing import NamedTuple
 
 from django.apps import apps
 
+from cya.checks.conflicts import CheckConflict  # noqa: F401
 from cya.deficiencies.transitions import (  # noqa: F401
     ACTIVE_STATUSES,
     CLOSED_ADMINISTRATOR,
@@ -362,6 +363,190 @@ def asset_schedule_changed(organization_id, asset_id, *, horizon=None):
     from cya.obligations.asset_obligations import keep_up_to_date
 
     keep_up_to_date(organization_id, asset_id, horizon=horizon)
+
+
+def asset_check_page_state(organization_id, asset_id, item_ids, *, session_id=None, at=None):
+    """Authoritative item state for Equipment maintenance's check page (EQC-7, EQC-9).
+
+    The caller owns the asset page and has checked who may see it. This public face keeps the
+    check and obligation models inside Vehicle checks while returning only the item facts the
+    Equipment maintenance adapter needs. A view without a session never creates or joins one.
+    """
+    from cya.checks.asset_checks import newest_checks
+    from cya.obligations.asset_due import due_times, session_items
+
+    organization_id, asset_id = str(organization_id), str(asset_id)
+    wanted = {str(value) for value in item_ids}
+    due_by_item = {}
+    due_rows = []
+    for due in due_times(organization_id, asset_id, at):
+        left = tuple(due.left)
+        missed = tuple(due.missed)
+        suspended = tuple(due.suspended)
+        completed_unable = tuple(due.completed_unable)
+        due_rows.append(
+            {
+                "due_at": due.due_at,
+                "checked": due.checked,
+                "left": left,
+                "missed": missed,
+                "suspended": suspended,
+                "completed_unable": completed_unable,
+                # EQC-12 status support adds these to DueTime. Keep this read face compatible
+                # while the status work is stacked and make the public shape stable for callers.
+                "exempt": tuple(getattr(due, "exempt", ())),
+                # EQC-12 pauses the whole asset, unlike ``exempt`` which is per item.
+                "paused": bool(getattr(due, "paused", False)),
+            }
+        )
+        for item_id, state in due.states.items():
+            if item_id in wanted:
+                due_by_item[item_id] = {
+                    "state": state.state,
+                    "outcome": state.outcome,
+                    "display_text": state.display_text,
+                    "due_at": due.due_at,
+                    "early_at": state.obligation.early_at,
+                    "grace_at": state.obligation.grace_at,
+                    "late_limit_at": state.obligation.late_limit_at,
+                }
+
+    done = {}
+    if session_id is not None:
+        done = {
+            item_id: row.done
+            for item_id, row in session_items(organization_id, str(session_id), at).items()
+            if item_id in wanted
+        }
+
+    latest = {}
+    for item_id, row in newest_checks(organization_id, asset_id).items():
+        if item_id in wanted:
+            latest[item_id] = {
+                "id": str(row.pk),
+                "outcome": row.outcome,
+                "recorded_at": row.recorded_at,
+                "quantity": row.quantity,
+                "measurement": (
+                    {"value": str(row.measurement_value), "unit": row.measurement_unit}
+                    if row.measurement_value is not None
+                    else None
+                ),
+                "observed_date": row.observed_date,
+            }
+    return {"due": due_by_item, "due_times": tuple(due_rows), "done": done, "latest": latest}
+
+
+def asset_check_page_history(organization_id, asset_id, item_ids):
+    """Read-only check history for Equipment maintenance, including corrections and place."""
+    from cya.checks.models import CheckEvent, CheckRecord
+
+    organization_id, asset_id = str(organization_id), str(asset_id)
+    wanted = {str(value) for value in item_ids}
+    rows = list(
+        CheckRecord.all_subjects.filter(
+            organization_id=organization_id, asset_id=asset_id, asset_item_id__in=wanted
+        ).order_by("recorded_at", "id")
+    )
+    if not rows:
+        return {}
+    invalidated = set(
+        str(value)
+        for value in CheckEvent.objects.filter(
+            organization_id=organization_id,
+            event_type="INVALIDATION",
+            root_check_id__in={row.root_check_id for row in rows},
+        ).values_list("root_check_id", flat=True)
+    )
+    found = {item_id: [] for item_id in wanted}
+    for row in rows:
+        found[str(row.asset_item_id)].append(
+            {
+                "id": str(row.pk),
+                "root_id": str(row.root_check_id),
+                "actor_id": str(row.actor_user_id),
+                "recorded_at": row.recorded_at,
+                "outcome": row.outcome,
+                "quantity": row.quantity,
+                "measurement": (
+                    {"value": str(row.measurement_value), "unit": row.measurement_unit}
+                    if row.measurement_value is not None
+                    else None
+                ),
+                "observed_date": row.observed_date,
+                "explanation": row.explanation,
+                "place_kind": row.place_kind,
+                "place_location_id": str(row.place_location_id) if row.place_location_id else None,
+                "place_vehicle_id": str(row.place_vehicle_id) if row.place_vehicle_id else None,
+                "place_name": row.place_name,
+                "predecessor_check_id": (
+                    str(row.predecessor_check_id) if row.predecessor_check_id else None
+                ),
+                "invalidated": str(row.root_check_id) in invalidated,
+            }
+        )
+    return found
+
+
+def asset_check_page_sessions(organization_id, asset_id, actor_id):
+    """Sessions the current person joined, with their authoritative current state."""
+    from cya.inspections.models import InspectionSession, SessionParticipant
+    from cya.inspections.projections import current_state
+
+    participant_ids = SessionParticipant.objects.filter(
+        organization_id=organization_id, user_id=actor_id
+    ).values("session_id")
+    rows = InspectionSession.all_subjects.filter(
+        organization_id=organization_id, asset_id=asset_id, pk__in=participant_ids
+    ).order_by("-opened_at", "-id")
+    return tuple(
+        {
+            "id": str(row.pk),
+            "version_id": str(row.equipment_version_id),
+            "opened_at": row.opened_at,
+            "state": current_state(row).state,
+            "resume_deadline_at": current_state(row).resume_deadline_at,
+        }
+        for row in rows
+    )
+
+
+def open_asset_check_session(*, asset_id, **context):
+    """Equipment maintenance's public command face for an asset session (EQC-7)."""
+    from cya.inspections.asset_sessions import open_or_join_asset_session
+
+    return open_or_join_asset_session(asset_id=asset_id, **context)
+
+
+def reopen_asset_check_session(*, session_id, **context):
+    from cya.inspections.asset_sessions import reopen_asset_session
+
+    return reopen_asset_session(session_id=session_id, **context)
+
+
+def end_asset_check_session(*, session_id, state="CLOSED", **context):
+    from cya.inspections.asset_sessions import end_asset_session
+
+    return end_asset_session(session_id=session_id, state=state, **context)
+
+
+def record_asset_check_for_page(*, asset_id, **values):
+    """The asset check command used by Equipment maintenance's own HTTP route."""
+    from cya.checks.asset_checks import record_asset_check
+
+    return record_asset_check(asset_id=asset_id, **values)
+
+
+def correct_asset_check_for_page(*, check_id, **values):
+    from cya.checks.asset_checks import correct_asset_check
+
+    return correct_asset_check(check_id=check_id, **values)
+
+
+def invalidate_asset_check_for_page(*, check_id, **values):
+    from cya.checks.asset_checks import invalidate_asset_check
+
+    return invalidate_asset_check(check_id=check_id, **values)
 
 
 def asset_problem_step_fields(step):

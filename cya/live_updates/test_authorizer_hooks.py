@@ -15,7 +15,7 @@ from cya.notifications import recipients
 from cya.routing.registries import registered_hooks
 from cya.shell.navigation import ALL_ROLES
 
-AUTH_TIME = int(time.time())
+NOW = int(time.time())
 
 
 def user_found(found=True):
@@ -30,7 +30,7 @@ def user_found(found=True):
 class RegisteredTests(SimpleTestCase):
     def test_the_authorizers_and_the_crew_hook_are_registered_and_callable(self):
         authorizers = registered_hooks("LIVE_UPDATE_AUTHORIZERS")
-        for name in ("vehicle", "session_participant"):
+        for name in ("vehicle", "asset", "session_participant"):
             with self.subTest(name=name):
                 self.assertTrue(callable(authorizers[name]))
         self.assertTrue(callable(registered_hooks("NOTIFICATION_RECIPIENTS")["VEHICLE_CREW"]))
@@ -46,7 +46,13 @@ class FailClosedTests(SimpleTestCase):
 
     def test_a_missing_vehicle_authorizer_refuses_the_socket(self):
         with mock.patch.object(auth, "registered_hooks", return_value={}):
-            self.assertIsNone(auth._current_access("user-1", "vehicle-1", AUTH_TIME))
+            self.assertIsNone(auth._current_access("user-1", "vehicle-1", NOW))
+
+    def test_a_missing_asset_authorizer_refuses_the_socket(self):
+        with mock.patch.object(auth, "registered_hooks", return_value={}):
+            self.assertIsNone(
+                auth._current_access("user-1", "asset-1", NOW, subject_kind="asset")
+            )
 
     def test_a_missing_session_authorizer_refuses_the_participant(self):
         with mock.patch.object(auth, "registered_hooks", return_value={}):
@@ -66,7 +72,10 @@ class FailClosedTests(SimpleTestCase):
                     mock.patch.object(auth, "registered_hooks", side_effect=error),
                     self.assertLogs("cya.live_updates.auth", "ERROR"),
                 ):
-                    self.assertIsNone(auth._current_access("user-1", "vehicle-1", AUTH_TIME))
+                    self.assertIsNone(auth._current_access("user-1", "vehicle-1", NOW))
+                    self.assertIsNone(
+                        auth._current_access("user-1", "asset-1", NOW, subject_kind="asset")
+                    )
                 with (
                     mock.patch.object(auth, "registered_hooks", side_effect=error),
                     self.assertLogs("cya.live_updates.auth", "ERROR"),
@@ -85,9 +94,27 @@ class FailClosedTests(SimpleTestCase):
                 calls.clear()
                 with mock.patch.object(auth, "registered_hooks", return_value={"vehicle": vehicle}):
                     self.assertEqual(
-                        auth._current_access("user-1", "vehicle-1", AUTH_TIME), expected
+                        auth._current_access("user-1", "vehicle-1", NOW), expected
                     )
                 self.assertEqual(calls, [("org-1", "vehicle-1")])
+
+    def test_asset_authorizer_gets_the_current_user_and_asset_scope(self):
+        user = SimpleNamespace(pk="user-1", organization_id="org-1")
+        with mock.patch.object(auth, "User") as model:
+            model.objects.select_related.return_value.filter.return_value.first.return_value = user
+            with mock.patch.object(auth, "roles_for", return_value=ALL_ROLES):
+                seen = []
+
+                def asset(current_user, organization_id, asset_id):
+                    seen.append((current_user, organization_id, asset_id))
+                    return True
+
+                with mock.patch.object(auth, "registered_hooks", return_value={"asset": asset}):
+                    access = auth._current_access(
+                        "user-1", "asset-1", NOW, subject_kind="asset"
+                    )
+        self.assertEqual(access, ("user-1", "org-1"))
+        self.assertEqual(seen, [(user, "org-1", "asset-1")])
 
     def test_the_session_participant_authorizer_gets_the_same_arguments(self):
         seen = []
@@ -109,13 +136,13 @@ class RefusalBeforeTheHookTests(SimpleTestCase):
         with mock.patch.object(auth, "registered_hooks", return_value=hooks):
             patcher = user_found(found=False)
             try:
-                self.assertIsNone(auth._current_access("user-1", "vehicle-1", AUTH_TIME))
+                self.assertIsNone(auth._current_access("user-1", "vehicle-1", NOW))
             finally:
                 patcher.stop()
             patcher = user_found()
             try:
                 with mock.patch.object(auth, "roles_for", return_value=frozenset()):
-                    self.assertIsNone(auth._current_access("user-1", "vehicle-1", AUTH_TIME))
+                    self.assertIsNone(auth._current_access("user-1", "vehicle-1", NOW))
             finally:
                 patcher.stop()
         asked.assert_not_called()
@@ -156,4 +183,4 @@ class LoadedAuthorizerTests(SimpleTestCase):
             mock.patch.object(auth, "registered_hooks", return_value={"vehicle": broken}),
             self.assertRaises(RuntimeError),
         ):
-            auth._current_access("user-1", "vehicle-1", AUTH_TIME)
+            auth._current_access("user-1", "vehicle-1", NOW)

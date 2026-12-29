@@ -205,8 +205,8 @@ class CheckSubjectTests(SimpleTestCase):
             ),
             "cya/deficiencies/commands.py": (
                 (
-                    "Deficiency.values_list",
-                    "an asset's problem has no vehicle page to tell, so this publishes nothing",
+                    "Deficiency.filter",
+                    "the changed problem's subject determines whether to publish an asset hint",
                 ),
                 (
                     "Deficiency.select_related",
@@ -409,6 +409,16 @@ class CheckSubjectTests(SimpleTestCase):
                 (
                     "Deficiency",
                     "linked problems of both kinds, only when the caller shows them by policy",
+                ),
+            ),
+            "cya/vehicle_checks/facade.py": (
+                (
+                    "CheckRecord.filter",
+                    "the asset check page history is scoped to this organization's asset and items",
+                ),
+                (
+                    "InspectionSession.filter",
+                    "the requesting user's participated sessions for this asset",
                 ),
             ),
         }

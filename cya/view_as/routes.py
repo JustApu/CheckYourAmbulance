@@ -85,7 +85,7 @@ URL_ROUTE_NAMES = frozenset(
     }
 ) | frozenset(registries.merged_set("URL_NAMES"))
 
-WEBSOCKET_ROUTE_NAMES = frozenset({"vehicle-live-updates"})
+WEBSOCKET_ROUTE_NAMES = frozenset({"vehicle-live-updates", "asset-live-updates"})
 
 # These routes are the target user's readable application surface. URL methods other than GET
 # and HEAD are refused by ViewAsMiddleware. The refused routes cover downloads, authentication

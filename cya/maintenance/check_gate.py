@@ -19,7 +19,7 @@ Tests open it with ``cya.testing.equipment_checks.open_equipment_checks``.
 
 from functools import wraps
 
-from django.http import Http404
+from django.http import Http404, JsonResponse
 
 _OPEN = False
 
@@ -34,6 +34,10 @@ def equipment_checks_page(view):
     @wraps(view)
     def gated(request, *args, **kwargs):
         if not equipment_checks_open():
+            if request.method == "POST" and request.content_type == "application/json":
+                return JsonResponse(
+                    {"status": "REJECTED", "code": "CHECKS_UNAVAILABLE"}, status=404
+                )
             raise Http404
         return view(request, *args, **kwargs)
 

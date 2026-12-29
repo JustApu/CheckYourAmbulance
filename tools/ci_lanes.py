@@ -186,6 +186,7 @@ CORE_UI_TESTS = {
 SHELL_FULL_TEMPLATES = frozenset(
     {
         "cya/shell/templates/shell/reorder.js",  # included by cross-module reorder pages
+        "cya/shell/templates/shell/command_flow.js",  # included by cross-module check pages
         "cya/shell/templates/shell/base.html",
         "cya/shell/templates/shell/save_state.html",
         "cya/shell/templates/shell/brand_mark.html",  # in every page header (issue #194)
