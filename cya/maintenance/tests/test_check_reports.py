@@ -17,6 +17,7 @@ from django.test import RequestFactory
 from django.utils import timezone
 from openpyxl import load_workbook
 
+from cya.attention.readiness import fleet_readiness
 from cya.conditions import asset_uti
 from cya.core import admin_pages
 from cya.core.models import AuditEvent, CommandReceipt
@@ -202,11 +203,15 @@ class DueReportTests(ReportCase):
             for row in self.rows("due", *when, **values)
         ]
 
-    def states(self, *when, pin=None, **values):
+    def name(self, pin):
+        [name] = check_reports.item_names(
+            self.org.pk, {(pin["asset_item_version_id"], pin["asset_item_id"])}
+        ).values()
+        return name
+
+    def states(self, *when, **values):
         """{day due: state} of the power check."""
-        name = check_reports.item_names(
-            self.org.pk, {(self.power["asset_item_version_id"], self.power["asset_item_id"])}
-        ).popitem()[1]
+        name = self.name(self.power)
         return {
             row["due_at"]: row["state"]
             for row in self.rows("due", *when, **values)
@@ -244,12 +249,17 @@ class DueReportTests(ReportCase):
         self.check(1, 9, outcome="FAILED")
         self.check(2, 7, outcome="UNABLE_TO_INSPECT")
         crew = self.crew.display_name
-        rows = [row[1:] for row in self.due(2, 7, 30) if row[0] == self.due(0, 7)[0][0]]
-        leads = [row[2] for row in self.due(2, 7, 30) if row[0] != self.due(0, 7)[0][0]]
-        both = {*rows}
-        self.assertIn((self.day(0), "Done on time", "Passed", "07:00", crew), both)
-        self.assertIn((self.day(1), "Done late", "Failed", "09:00", crew), both)
-        self.assertIn((self.day(2), "Due", "Unable to Inspect", "07:00", crew), both)
+        found = self.due(2, 7, 30)
+        power = [row[1:] for row in found if row[0] == self.name(self.power)]
+        leads = [row[2] for row in found if row[0] == self.name(self.leads)]
+        self.assertEqual(
+            power,
+            [
+                (self.day(2), "Due", "Unable to Inspect", "07:00", crew),
+                (self.day(1), "Done late", "Failed", "09:00", crew),
+                (self.day(0), "Done on time", "Passed", "07:00", crew),
+            ],
+        )
         self.assertEqual(leads, ["Due", "Missed", "Missed"])
 
     def test_a_correction_keeps_the_time_and_person_of_the_first_check(self):
@@ -474,6 +484,36 @@ class ProblemsReportTests(ReportCase):
             self.report(self.admin, deadline=self.when(0, 12))
         self.assertEqual(self.column("overdue", "problems", 0, 11), [""])
         self.assertEqual(self.column("overdue", "problems", 0, 13), ["Overdue"])
+
+
+class VehicleTests(ReportCase):
+    def test_the_readiness_of_vehicles_counts_nothing_of_an_asset_on_one(self):
+        """RPT-5, RPT-5a: not now, and not as of an earlier time."""
+
+        def readiness():
+            now = self.when(2, 12)
+            return [
+                fleet_readiness(str(self.org.pk), as_of=as_of, now=now)
+                for as_of in (None, self.when(2))
+            ]
+
+        with self.at(0, 5):
+            revision = assets.asset_contexts(self.admin, [self.asset_id])[self.asset_id].revision
+            assets.move_equipment_asset(
+                asset_id=self.asset_id,
+                revision=revision,
+                place_kind="VEHICLE",
+                vehicle_id=str(self.vehicles[0].pk),
+                **self.context(self.admin),
+            )
+        before = readiness()
+        self.assertIn(str(self.vehicles[0].pk), {row.vehicle_id for row in before[0].vehicles})
+        self.check(0, 7, outcome="FAILED")
+        self.check(1, 7, outcome="UNABLE_TO_INSPECT")
+        self.reconcile(2, 9)
+        states = {row["state"] for row in self.rows("due", 2, 9)}
+        self.assertEqual(states, {"Done on time", "Missed", "Overdue"})
+        self.assertEqual(readiness(), before)
 
 
 class AccessTests(ReportCase):

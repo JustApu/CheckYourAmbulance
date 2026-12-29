@@ -366,6 +366,38 @@ the rule templates of `equipment-maintenance/setup/templates/`, which make maint
   accept the receipts of these commands. They cannot be reversed while a template exists or a draft
   holds a schedule.
 
+## Reports of equipment checks
+
+[Issue #844](https://github.com/JustApu/CheckYourAmbulance/issues/844) lists and exports what was
+checked on assets, what was due, and their problems (SPEC RPT-12, MRP-1, EQC-16).
+
+- **A page of its own.** *Check reports* at `equipment-maintenance/check-reports/` needs *check
+  equipment* or *view*, so someone who only checks can open it. The reports below need *view* and
+  stay as they are. Until issue #845 opens equipment checks, the page and its export answer 404.
+- **Four reports.** *Checks* has a row for each saved result, with its correction or invalidation
+  named beside it. *Due, late and missed* has a row for each item and due time. *Checks by person*
+  counts checks and items for each person and asset, without a quota (RPT-4). *Problems* has a row
+  for each problem.
+- **States are never put together (RPT-7).** Done on time, done late, missed, overdue, suspended,
+  each cause of being exempt, and *Not done, checks paused* for what was left when the asset went
+  out of service each have their own words, and so have the results. There is no compliance figure.
+  An exempt due time is listed once it has passed, because the asset may be back before that.
+- **As of a moment (REG-4, REG-6).** Only what was recorded by then counts. What was corrected or
+  invalidated later is shown as it was, and the page and the first line of a file say so. For
+  *Checks*, later corrections can be included. Nothing is owed for any time that the agency did not
+  have the module (EQC-17).
+- **The place at the time.** A check keeps the place where it was made. For a due time without a
+  check, and for a problem, it is the last place recorded by that moment. Today's rights decide who
+  may see its name, as in the asset's place history, so a filter by place finds no hidden one.
+- **Where it is read.** `check_reports.py` adds names and filters to three reads of the shared
+  records: `cya/checks/asset_history.py`, `cya/obligations/asset_history.py` and
+  `cya/deficiencies/asset_history.py`. `states_of` in `cya/obligations/asset_due.py` works out the
+  states of many assets with as many queries as for one. No report, figure or readiness of vehicles
+  reads any of it (RPT-5, RPT-5a).
+- **Size.** *Due, late and missed* starts 31 days back when no first day is chosen, and says so.
+  More than 20,000 stored records or 5,000 rows are refused with a request to narrow the filters;
+  nothing is cut off silently.
+
 ## Pages
 
 Both modules use the same views and templates. A route passes its module to the view, which works in
@@ -381,6 +413,7 @@ of one module never leads to a record of the other.
 | Add, change, end or restart a rule | manage rules |
 | Templates and warnings; apply a template | manage rules |
 | Filtered reports and their CSV/Excel exports | view; costs are included only with costs |
+| Check reports of equipment and their CSV/Excel exports | check equipment or view |
 
 Daily work and setup are separate entries of the module's navigation, and setup is shown only to
 those who may use it (MDUE-7). The filter by place names a place as the asset pages do, so a
