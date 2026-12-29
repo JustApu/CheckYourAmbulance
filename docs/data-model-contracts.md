@@ -279,6 +279,24 @@ own command (`EQUIPMENT_CHECK_SCHEDULE_SET`, `EQUIPMENT_CHECK_SCHEDULE_END`). No
 deleted. Composite keys with `organization_id` tie a row to its checklist and asset, and to the
 revision before it.
 
+#### Equipment check templates and copies (issue #835, SPEC §11.12 EQC-6)
+
+`equipment_check_template` is a versioned table: each row is one revision of a template, named by
+`template_key` and numbered from 1. It holds the name, whether the template is in use, the items as
+JSON (as a draft keeps them, without an identity) and an optional schedule as JSON without a first
+date. The commands validate both with the functions that check a draft and a schedule. The insert
+trigger holds the order of revisions, needs at least one item, and ties each row to the receipt of
+`EQUIPMENT_CHECK_TEMPLATE_SAVE` or `EQUIPMENT_CHECK_TEMPLATE_SET_ACTIVE`. No row is updated or
+deleted. No other table refers to a template: the receipt and audit record of
+`EQUIPMENT_CHECK_TEMPLATE_APPLY` name the revision that was applied.
+
+That one receipt writes the checklist, open pointer, item identities, version 1, its publication
+and the first schedule revision of every asset. `EQUIPMENT_CHECKLIST_COPY` writes only a first
+draft. `equipment_checklist_draft.schedule` holds the schedule that a copy brings, with its first
+date; a CHECK allows it only while the draft has no checklist. Publishing that draft writes
+schedule revision 1 under the `EQUIPMENT_CHECKLIST_PUBLISH` receipt. The schedule trigger accepts
+the receipts of publishing and applying for revision 1 only.
+
 #### Problems about an asset (issue #836, SPEC §11.12 EQC-11)
 
 An asset's problem uses the tables of a vehicle's. `deficiency` names exactly one of a vehicle and
