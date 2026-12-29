@@ -8,6 +8,7 @@ from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
@@ -28,7 +29,8 @@ from cya.vehicle_checks.facade import asset_due_times
 
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 50
-EXEMPT_DAYS = 31
+EXEMPT_DAYS = 31  # one period of exempt due times; a schedule has at most one due time a day
+HISTORY_SIZE = 20
 INVALID = "The change could not be confirmed. Reload the page before trying again."
 REFUSALS = {
     "ASSET_TAG_EXISTS": "Another asset already has that asset ID.",
@@ -247,8 +249,60 @@ def asset_new(request):
     )
 
 
-def _service(user, record, managed_in_inventory):
-    """Whether the asset is in service, and what that does to its checks (EQC-12 to EQC-14)."""
+def _instant(text):
+    """An aware time from a link of the page, or None."""
+    try:
+        found = parse_datetime(text)
+    except ValueError:
+        return None
+    return found if found is not None and timezone.is_aware(found) else None
+
+
+def _exempt(organization_id, asset_id, changes, now, query):
+    """One period of exempt due times and the end of the one before it, or None if there is none.
+
+    Every exempt due time is in one of the periods (EQC-12), and each is short (NFR-6). A period ends
+    in or at the end of a time in which the asset was out of service, so the time between those,
+    however long, is passed over. The first one shows the newest.
+    """
+    pauses = asset_status.pauses(changes)
+
+    def last_end(before):
+        """The last moment up to ``before`` that a pause reaches."""
+        ends = [min(before, p.ended_at or before) for p in pauses if p.recorded_at <= before]
+        return max(ends, default=None)
+
+    asked = _instant(query.get("exempt", ""))
+    end = last_end(min(asked, now) if asked else now)
+    if end is None:
+        return None
+    start = end - timedelta(days=EXEMPT_DAYS)
+    found = [
+        {
+            "due_at": due.due_at,
+            "text": due.states[due.exempt[0]].display_text,
+            "items": len(due.exempt),
+        }
+        for due in reversed(asset_due_times(organization_id, asset_id, now, since=start, until=end))
+        if due.exempt and due.due_at > start
+    ]
+    earlier = last_end(start)
+    if not (found or earlier or asked):
+        return None
+    return {
+        "rows": found,
+        "start": start,
+        "end": end,
+        "earlier": earlier and earlier.isoformat(),
+        "asked": asked is not None,
+    }
+
+
+def _service(user, record, managed_in_inventory, query):
+    """Whether the asset is in service, and what that does to its checks (EQC-12 to EQC-14).
+
+    ``query``: that of the request, which says how far back the two lists of the past go.
+    """
     access = check_access(user)
     if not access.may("see_equipment_checks"):
         return None
@@ -261,28 +315,38 @@ def _service(user, record, managed_in_inventory):
     if opened is not None and record.active:
         rows = schedules.revisions(organization_id, opened.checklist_id)
         upcoming = schedules.next_due_times(rows, now, 1)
-    due_times = asset_due_times(
-        organization_id, record.id, now, since=now - timedelta(days=EXEMPT_DAYS), until=now
-    )
-    exempt = [
-        {
-            "due_at": due.due_at,
-            "text": due.states[due.exempt[0]].display_text,
-            "items": len(due.exempt),
-        }
-        for due in reversed(due_times)
-        if due.exempt
-    ]
+    exempt = _exempt(organization_id, record.id, changes, now, query)
+    try:
+        offset = max(0, min(int(query.get("history", "0")), len(changes) - 1))
+    except ValueError:
+        offset = 0
+    newest_first = changes[::-1]
+
+    def link(**values):
+        """A link to this page with another part of one list; the rest of the query stays."""
+        found = query.copy()
+        found.pop("saved", None)
+        for name, value in values.items():
+            found.pop(name, None)
+            if value:
+                found[name] = value
+        return "?" + found.urlencode()
+
+    if exempt:
+        exempt["earlier_link"] = exempt["earlier"] and link(exempt=exempt["earlier"])
+        exempt["latest_link"] = exempt["asked"] and link(exempt=None)
     changeable = record.status in ("IN_SERVICE", "OUT_OF_SERVICE") and not managed_in_inventory
     return {
         "history": [
             {**change._asdict(), "label": STATUS_LABELS[change.status]}
-            for change in reversed(changes)
+            for change in newest_first[offset : offset + HISTORY_SIZE]
         ],
+        "first_number": offset + 1,
+        "older_link": offset + HISTORY_SIZE < len(changes) and link(history=offset + HISTORY_SIZE),
+        "newer_link": offset > 0 and link(history=max(0, offset - HISTORY_SIZE)),
         "paused": record.status in asset_status.PAUSED,
         "next": upcoming[0] if upcoming else None,
         "exempt": exempt,
-        "exempt_days": EXEMPT_DAYS,
         "may_change": changeable and access.may("set_equipment_service_status"),
         "target": "IN_SERVICE" if record.status == "OUT_OF_SERVICE" else "OUT_OF_SERVICE",
     }
@@ -406,7 +470,9 @@ def asset_detail(request, asset_id):
             "history": history,
             "custody": custody,
             "status_label": STATUS_LABELS.get(record.status, record.status),
-            "service": _service(user, record, record.in_inventory and inventory_options["enabled"]),
+            "service": _service(
+                user, record, record.in_inventory and inventory_options["enabled"], request.GET
+            ),
             "inventory_options": inventory_options,
             "equipment_editable": not (
                 inventory_options["enabled"]

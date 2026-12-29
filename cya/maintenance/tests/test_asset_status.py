@@ -5,7 +5,9 @@ from cya.testing.installed import require_module_for_tests
 
 require_module_for_tests("equipment_maintenance")
 
-from datetime import datetime, timedelta
+import re
+from datetime import date, datetime, timedelta
+from html import unescape
 from types import SimpleNamespace
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -440,8 +442,8 @@ class CommandTests(StatusCase):
 
 
 class PageTests(StatusCase):
-    def page(self, *when, user=None, **post):
-        factory, url = RequestFactory(), "/equipment-maintenance/assets/x/"
+    def page(self, *when, user=None, query="", **post):
+        factory, url = RequestFactory(), "/equipment-maintenance/assets/x/" + query
         request = factory.post(url, post) if post else factory.get(url)
         request.cya_user = user or self.admin
         with self.at(*when), timezone.override(ZoneInfo("UTC")):
@@ -473,6 +475,74 @@ class PageTests(StatusCase):
         self.assertIn("This asset is in service.", page)
         self.assertIn("Exempt — out of service (2 items)", page)
         self.assertNotIn("then.", page.split("Next due:")[1].split("</p>")[0])
+
+    def follow(self, page, words):
+        """The query of the page's link with these words, or None."""
+        found = re.search(rf'<a href="(\?[^"#]*)#[\w-]+">{words}</a>', page)
+        return found and unescape(found[1])
+
+    def exempt_days(self, *when):
+        """The days of the exempt due times on the page and on each earlier one, page by page."""
+        found, query = [], ""
+        while query is not None:
+            page = self.page(*when, query=query).content.decode()
+            shown = page.split('aria-labelledby="exempt-due">')[1:]
+            dates = re.findall(r"<li>(\d{4}-\d\d-\d\d) 07:00: Exempt", shown[0]) if shown else []
+            found.append([(date.fromisoformat(day) - self.first_day).days for day in dates])
+            query = self.follow(page, "Show earlier exempt due times")
+        return found
+
+    def test_every_exempt_due_time_can_be_reached(self):
+        """EQC-12 names them without a limit; each page has at most 31 days of them (NFR-6)."""
+        self.passed(0, 7)
+        self.out(0, 12)
+        for day in range(0, 71):
+            self.reconcile(day, 13)
+        while_out = self.exempt_days(70, 9)
+        self.assertEqual([day for page in while_out for day in page], list(range(70, 0, -1)))
+        self.assertEqual([len(page) for page in while_out], [31, 31, 8])
+        self.back(70, 12)
+        # The first page has the newest ones, however long ago that was.
+        self.assertEqual(
+            [day for page in self.exempt_days(300, 9) for day in page], list(range(70, 0, -1))
+        )
+
+    def test_the_time_between_two_pauses_is_passed_over(self):
+        self.out(0, 6)
+        self.reconcile(0, 6, 30)
+        self.back(0, 12)
+        self.out(200, 6)
+        self.reconcile(200, 6, 30)
+        self.assertEqual(self.exempt_days(200, 9), [[200], [0]])
+        latest = self.page(200, 9, query="?exempt=2000-01-01T00:00:00%2B00:00&saved=1")
+        self.assertNotIn('id="exempt-due"', latest.content.decode())
+        for query in ("?exempt=x", "?exempt=2026-13-01", "?exempt=9999-01-01T00:00:00Z"):
+            page = self.page(200, 9, query=query).content.decode()
+            self.assertEqual(page.count("07:00: Exempt"), 1, query)
+
+    def test_the_history_has_pages(self):
+        """NFR-6: 20 changes at a time, and all of them can be reached."""
+        for number in range(1, 46):
+            self.change(
+                assets.set_equipment_asset_status,
+                *(0, 9, number),
+                status=OUT if number % 2 else IN,
+                reason=f"Synthetic {number:02}.",
+            )
+        seen, query, sizes = [], "", []
+        while query is not None:
+            page = self.page(0, 12, query=query).content.decode()
+            rows = re.findall(r"<li>[^<]*</li>", page.split('aria-labelledby="status-history">')[1])
+            sizes.append(len([row for row in rows if "service" in row]))
+            seen += re.findall(r"Synthetic (\d\d)\.", page)
+            query = self.follow(page, "Show older changes of status")
+        self.assertEqual(sizes, [20, 20, 6])  # with the first status, which has no reason
+        self.assertEqual([int(number) for number in seen], list(range(45, 0, -1)))
+        self.assertEqual(self.follow(page, "Show newer changes of status"), "?history=20")
+        self.assertIn('<ol start="41"', page)
+        for query in ("?history=x", "?history=-5"):
+            self.assertIn("Synthetic 45.", self.page(0, 12, query=query).content.decode())
+        self.assertEqual(self.page(0, 12, query="?history=" + "9" * 30).status_code, 200)
 
     def test_a_refusal_keeps_what_was_entered(self):
         page = self.page(0, 5, **self.form(revision="99", reason="Battery"))
