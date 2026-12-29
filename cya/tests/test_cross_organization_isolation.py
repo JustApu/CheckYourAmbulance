@@ -719,7 +719,9 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
                     if name not in READ_ONLY_MAINTENANCE:
                         data = {"csrfmiddlewaretoken": self.foreign_token}
                         self.assertEqual(self.foreign.post(path, data).status_code, 404)
-            self.assertEqual(visited, 42)
+            # Two of them are checklist templates of assets, closed to every agency until issue
+            # #845; the module's own tests try them open, with another agency's template.
+            self.assertEqual(visited, 44)
             for module in ("vehicle", "equipment"):
                 page = self.foreign.get(f"/{module}-maintenance/")
                 self.assertNotContains(page, "Isolation service")
