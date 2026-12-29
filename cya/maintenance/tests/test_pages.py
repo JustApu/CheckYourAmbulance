@@ -147,13 +147,17 @@ class MaintenancePageTests(GrantCase):
     def test_check_equipment_alone_opens_no_maintenance_page(self):
         """MAZ-1, MAZ-5: no rule, work, file or service vendor, and no link that is refused."""
         home = HOMES[EQUIPMENT_MAINTENANCE]
+        self.assertNotContains(self.client_for("crew").get("/"), home)
         with open_equipment_checks():
             self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks")
             crew = self.client_for("crew")
             for url in (home, f"{home}assets/", f"{home}work/", f"{home}vendors/"):
                 with self.subTest(url=url):
                     self.assertEqual(crew.get(url).status_code, 403)
-            self.assertNotContains(crew.get("/"), home)
+            # The one link leads to the page this person may open (issue #836).
+            self.assertNotContains(crew.get("/"), f'href="{home}"')
+            self.assertContains(crew.get("/"), f'href="{home}problems/"')
+            self.assertEqual(crew.get(f"{home}problems/").status_code, 200)
             self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks", "view")
             self.assertEqual(crew.get(f"{home}vendors/").status_code, 200)
             self.assertContains(crew.get("/"), f'href="{home}"')

@@ -464,7 +464,7 @@ class RaceTests(SuspensionMixin, VerificationBase):
 
     def test_a_suspension_committed_first_is_ended_by_the_waiting_closure(self):
         deficiency_id = self.pending({"item_id": str(self.suction.pk)})
-        with self.hold("cya.deficiencies.suspension.resolve_items"):
+        with self.hold("cya.deficiencies.suspension.resolve_subject_items"):
             suspended, passed = self.run_ordered(
                 lambda: self.suspend(deficiency_id),
                 lambda: self.verify(deficiency_id),
