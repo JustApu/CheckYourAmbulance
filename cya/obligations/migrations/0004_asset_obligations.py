@@ -16,6 +16,10 @@ from cya.core.role_widening import replace_trigger
 RULES = importlib.import_module("cya.obligations.migrations.0002_database_rules")
 ID_TYPE = "char(36) CHARACTER SET ascii COLLATE ascii_bin"
 TABLES = {"obligation": "obligation", "obligationselection": "obligation_selection"}
+# AlterField would write the column without the check that belongs to its type, also when undone.
+_LATE = (
+    "ALTER TABLE `obligation` MODIFY `late_seconds` integer UNSIGNED {} CHECK (`late_seconds` >= 0)"
+)
 KEYS = (
     ("cya_obl_previous_asset_fk", "previous_selection_id", "obligation_selection"),
     ("cya_obl_selected_asset_fk", "selected_obligation_id", "obligation"),
@@ -171,10 +175,16 @@ class Migration(migrations.Migration):
             ),
         ),
         _nullable("obligation", "item", "cya_checklists.item"),
-        migrations.AlterField(
-            model_name="obligation",
-            name="late_seconds",
-            field=models.PositiveIntegerField(null=True),
+        migrations.RunSQL(
+            sql=_LATE.format("NULL"),
+            reverse_sql=_LATE.format("NOT NULL"),
+            state_operations=[
+                migrations.AlterField(
+                    model_name="obligation",
+                    name="late_seconds",
+                    field=models.PositiveIntegerField(null=True),
+                )
+            ],
         ),
         _nullable("obligation", "requirement_version", "cya_obligations.requirementversion"),
         _nullable("obligation", "vehicle", "cya_checklists.vehicle"),

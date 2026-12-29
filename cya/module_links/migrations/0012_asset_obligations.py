@@ -168,16 +168,7 @@ TRIGGERS = {
         " WHERE c.id=NEW.check_id AND c.organization_id=NEW.organization_id);\n"
         "DECLARE v_at, v_opens, v_next DATETIME(6);\n"
         "DECLARE v_revision INT UNSIGNED;\n"
-        # Of every link, as the trigger after this one asks of a vehicle's: verify_audit_schema
-        # wants the receipt tested by a guard of its own.
-        + _refuse(
-            "NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id\n"
-            " AND r.organization_id=NEW.organization_id AND r.recorded_at=NEW.recorded_at\n"
-            " AND r.actor_user_id=NEW.actor_user_id\n"
-            " AND r.command_type IN ('CHECK_RECORD','CHECK_CORRECTION'))",
-            "check obligation link scope mismatch",
-        )
-        + "IF v_asset IS NOT NULL THEN\n"
+        "IF v_asset IS NOT NULL THEN\n"
         "SELECT a.id INTO v_locked FROM property_asset a\n"
         " WHERE a.id=v_asset AND a.organization_id=NEW.organization_id FOR UPDATE;\n"
         "SELECT root.recorded_at, o.asset_item_id, o.early_at, o.next_opens_at, s.checklist_id,\n"

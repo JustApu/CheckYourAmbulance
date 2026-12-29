@@ -15,6 +15,12 @@ from cya.core.role_widening import replace_trigger
 RULES = importlib.import_module("cya.checks.migrations.0003_database_rules")
 NAME = "cya_check_obligation_link_bi"
 _SCOPE = "BEGIN IF NOT EXISTS (SELECT 1 FROM check_record c JOIN obligation o"
+# Of every link, also one of an asset. verify_audit_schema wants a guard of its own for the receipt.
+_RECEIPT = """BEGIN IF NOT EXISTS (SELECT 1 FROM command_receipt r WHERE r.id=NEW.command_id
+ AND r.organization_id=NEW.organization_id AND r.recorded_at=NEW.recorded_at
+ AND r.actor_user_id=NEW.actor_user_id AND r.command_type IN ('CHECK_RECORD','CHECK_CORRECTION'))
+THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'check obligation link scope mismatch'; END IF;
+"""
 
 
 def _changed():
@@ -25,8 +31,9 @@ def _changed():
     return text.replace(
         _SCOPE,
         _SCOPE.replace(
-            "IF NOT",
-            "IF (SELECT a.asset_id FROM check_record a WHERE a.id=NEW.check_id) IS NULL AND NOT",
+            "BEGIN IF NOT",
+            _RECEIPT
+            + "IF (SELECT a.asset_id FROM check_record a WHERE a.id=NEW.check_id) IS NULL AND NOT",
         ),
     )
 
