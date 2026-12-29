@@ -378,6 +378,27 @@ def asset_check_history(organization_id, at, **filters):
     return asset_checks(organization_id, at, **filters)
 
 
+def asset_due_history(organization_id, at, **filters):
+    """What assets owed and what was done for it, as it was at ``at``, for a report (RPT-12).
+
+    None when that is more than ``limit`` stored rows.
+    """
+    from cya.obligations.asset_due import TooManyRows
+    from cya.obligations.asset_history import asset_due
+
+    try:
+        return asset_due(organization_id, at, **filters)
+    except TooManyRows:
+        return None
+
+
+def asset_due_states():
+    """{state: its name} of an asset's due time in a report."""
+    from cya.obligations.asset_history import STATES
+
+    return dict(STATES)
+
+
 def asset_problem_history(organization_id, at, **filters):
     """The problems of assets as they were at ``at``, for a report (RPT-12)."""
     from cya.deficiencies.asset_history import asset_problems

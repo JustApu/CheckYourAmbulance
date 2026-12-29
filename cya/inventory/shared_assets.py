@@ -168,24 +168,25 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
     ]
 
 
-def status_history(organization_id, asset_id):
-    """Each change of the asset's status, from its first status on, whoever made it.
+def status_histories(organization_id, asset_ids):
+    """{asset id: each change of its status, from its first status on, whoever made it}.
 
     For Equipment maintenance, which has checked its own permission. The reason of a change made in
     Inventory is left out: that of a permanent issue can say to whom (EQC-14).
     """
     if not _available(organization_id):
-        return ()
-    found = []
-    for pk, recorded_at, status, reason, command_type in (
-        PropertyAssetEvent.objects.filter(organization_id=organization_id, asset_id=asset_id)
+        return {}
+    found = {}
+    for asset_id, pk, recorded_at, status, reason, command_type in (
+        PropertyAssetEvent.objects.filter(organization_id=organization_id, asset_id__in=asset_ids)
         .order_by("sequence")
-        .values_list("pk", "recorded_at", "status", "reason", "command__command_type")
+        .values_list("asset_id", "pk", "recorded_at", "status", "reason", "command__command_type")
     ):
-        if not found or found[-1].status != status:
+        changes = found.setdefault(str(asset_id), [])
+        if not changes or changes[-1].status != status:
             here = command_type.startswith("EQUIPMENT_ASSET_")
-            found.append(StatusChange(str(pk), recorded_at, status, reason if here else ""))
-    return tuple(found)
+            changes.append(StatusChange(str(pk), recorded_at, status, reason if here else ""))
+    return {asset_id: tuple(changes) for asset_id, changes in found.items()}
 
 
 def recorded_place(organization_id, asset_id):

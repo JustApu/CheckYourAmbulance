@@ -7,6 +7,7 @@ their places and items are added here. No report about a vehicle reads any of th
 
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from django.utils import timezone
 
@@ -30,6 +31,7 @@ from cya.vehicle_checks import facade as checks
 
 LABELS = {
     "checks": "Checks",
+    "due": "Due, late and missed",
     "people": "Checks by person",
     "problems": "Problems",
 }
@@ -38,9 +40,12 @@ OUTCOMES = {
     "FAILED": "Failed",
     "UNABLE_TO_INSPECT": "Unable to Inspect",
 }
+DONE = {**OUTCOMES, "SUPERVISOR_COMPLETED": "Completed by supervisor — unable to inspect"}
+DUE_DAYS = 31  # when no first day is given
 STANDINGS = {"VALID": "", "CORRECTED": "Corrected", "INVALIDATED": "Invalidated"}
 FILTERS = {
     "checks": ("asset", "category", "place", "person", "result", "from", "to", "as_of", "later"),
+    "due": ("asset", "category", "place", "state", "from", "to", "as_of"),
     "people": ("asset", "category", "place", "person", "from", "to", "as_of"),
     "problems": ("asset", "category", "place", "status", "from", "to", "as_of"),
 }
@@ -59,6 +64,17 @@ COLUMNS = {
         ("due_at", "For the check due"),
         ("late", "Late"),
         ("standing", "Corrected or invalidated"),
+    ),
+    "due": (
+        ("asset", "Asset"),
+        ("category", "Category"),
+        ("place", "Place at the time"),
+        ("item", "Item"),
+        ("due_at", "Due"),
+        ("state", "State"),
+        ("result", "Result"),
+        ("checked_at", "Checked"),
+        ("person", "By"),
     ),
     "people": (
         ("person", "Person"),
@@ -135,7 +151,12 @@ def clean(kind, values, zone, now):
                 canonical_id(values[key])
             except ValueError:
                 raise InvalidFilter(key, "Choose one from the list.") from None
-    choices = {"result": OUTCOMES, "status": checks.asset_problem_statuses(), "later": {"1": ""}}
+    choices = {
+        "result": OUTCOMES,
+        "state": checks.asset_due_states(),
+        "status": checks.asset_problem_statuses(),
+        "later": {"1": ""},
+    }
     for key, allowed in choices.items():
         if key in values and values[key] not in allowed:
             raise InvalidFilter(key, "Choose one from the list.")
@@ -143,12 +164,16 @@ def clean(kind, values, zone, now):
     end = _local_date("to", values["to"]) if "to" in values else None
     if start and end and start > end:
         raise InvalidFilter("from", "The first day must not be later than the last day.")
+    at = _as_of(values["as_of"], zone, now) if "as_of" in values else now
+    if kind == "due" and start is None:
+        # Every due time since the first one is more than anyone asks for.
+        start = (end or at.astimezone(ZoneInfo(zone)).date()) - timedelta(days=DUE_DAYS)
     midnight = datetime.min.time()
     return {
         **values,
         "since": start and resolve_local(start, midnight, zone),
         "until": end and resolve_local(end + timedelta(days=1), midnight, zone),
-        "at": _as_of(values["as_of"], zone, now) if "as_of" in values else now,
+        "at": at,
     }
 
 
@@ -258,6 +283,53 @@ def _check_rows(user, given, known):
     ]
 
 
+def _due_rows(user, given, known):
+    """Each item and due time with its own state; nothing is added up to one figure (RPT-7)."""
+    organization_id = str(user.organization_id)
+    found = checks.asset_due_history(
+        organization_id,
+        given["at"],
+        asset_ids=known.wanted,
+        since=given["since"],
+        until=given["until"],
+        limit=MAX_SOURCE_ROWS,
+    )
+    if found is None:
+        raise ReportTooLarge("Narrow the filters and try again.")
+    if "state" in given:
+        found = [due for due in found if due.state == given["state"]]
+    found = dict(enumerate(found))
+    # A check has the place where it was made. Without one it is where the asset was when due.
+    places = assets.recorded_places(
+        user, {key: due.place for key, due in found.items() if due.place is not None}
+    )
+    places |= assets.places_at(
+        user,
+        {
+            key: (due.asset_id, min(due.due_at, given["at"]))
+            for key, due in found.items()
+            if due.place is None
+        },
+    )
+    if "place" in given:
+        found = {key: due for key, due in found.items() if places[key] == given["place"]}
+    names = item_names(organization_id, {(due.version_id, due.item_id) for due in found.values()})
+    states = checks.asset_due_states()
+    return [
+        {
+            **known.row(due.asset_id),
+            "place": places[key],
+            "item": names.get((due.version_id, due.item_id), ""),
+            "due_at": _time(due.due_at),
+            "state": states[due.state],
+            "result": DONE.get(due.result, ""),
+            "checked_at": _time(due.checked_at),
+            "person": due.actor_name,
+        }
+        for key, due in found.items()
+    ]
+
+
 def _people_rows(user, given, known):
     """Who checked which asset, how often and when; no quota or target (RPT-4)."""
     found, _places = _checks(user, given, known)
@@ -328,22 +400,29 @@ def _problem_rows(user, given, known):
     ]
 
 
-_ROWS = {"checks": _check_rows, "people": _people_rows, "problems": _problem_rows}
+_ROWS = {
+    "checks": _check_rows,
+    "due": _due_rows,
+    "people": _people_rows,
+    "problems": _problem_rows,
+}
 
 
-def _note(given):
+def _note(kind, values, given):
     """What the report counts, for the page and the first line of the file (REG-6)."""
+    at = _time(given["at"])
     if "as_of" not in given:
-        return f"As recorded by {_time(given['at'])}."
-    if "later" in given:
-        return (
-            f"Checks as of {_time(given['at'])}. Corrections and invalidations made after that are "
-            "included."
+        note = f"As recorded by {at}."
+    elif "later" in given:
+        note = f"Checks as of {at}. Corrections and invalidations made after that are included."
+    else:
+        note = (
+            f"As of {at}, with only what was recorded by then. What was corrected or invalidated "
+            "later is shown as it was."
         )
-    return (
-        f"As of {_time(given['at'])}, with only what was recorded by then. What was corrected or "
-        "invalidated later is shown as it was."
-    )
+    if kind == "due" and not values.get("from"):
+        note += f" Due times from {_time(given['since'])[:10]}, because no first day was chosen."
+    return note
 
 
 def run_report(user, kind, values, *, now=None):
@@ -356,7 +435,13 @@ def run_report(user, kind, values, *, now=None):
     rows = _bounded(_ROWS[kind](user, given, _Assets(user, given)), MAX_REPORT_ROWS)
     shown = {key: value for key, value in values.items() if value}
     return ReportResult(
-        ASSET_SCOPE, kind, shown, COLUMNS[kind], tuple(rows), len(rows), note=_note(given)
+        ASSET_SCOPE,
+        kind,
+        shown,
+        COLUMNS[kind],
+        tuple(rows),
+        len(rows),
+        note=_note(kind, values, given),
     )
 
 
@@ -376,6 +461,7 @@ def choices(user):
             .values_list("pk", "display_name")
         ],
         "result": list(OUTCOMES.items()),
+        "state": list(checks.asset_due_states().items()),
         "status": list(checks.asset_problem_statuses().items()),
     }
 

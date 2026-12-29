@@ -59,6 +59,7 @@ FIELDS = {
     "place": ("Place", "select", "All places"),
     "person": ("Person", "select", "Everyone"),
     "result": ("Result", "select", "Any result"),
+    "state": ("State", "select", "Any state"),
     "status": ("Status", "select", "Any status"),
     "from": ("From", "date", ""),
     "to": ("To", "date", ""),
@@ -66,7 +67,16 @@ FIELDS = {
     "later": ("Include later corrections and invalidations", "checkbox", ""),
 }
 TIMES = frozenset(
-    {"saved_at", "due_at", "first_at", "last_at", "reported_at", "deadline", "corrected_at"}
+    {
+        "saved_at",
+        "due_at",
+        "checked_at",
+        "first_at",
+        "last_at",
+        "reported_at",
+        "deadline",
+        "corrected_at",
+    }
     | {"closed_at"}
 )
 

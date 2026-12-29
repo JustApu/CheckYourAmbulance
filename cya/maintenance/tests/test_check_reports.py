@@ -7,6 +7,7 @@ require_module_for_tests("equipment_maintenance")
 
 import csv
 import io
+from datetime import time
 from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -16,11 +17,14 @@ from django.test import RequestFactory
 from django.utils import timezone
 from openpyxl import load_workbook
 
+from cya.conditions import asset_uti
+from cya.core import admin_pages
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.deficiencies import closure, commands
-from cya.equipment_maintenance import check_report_pages, check_reports
+from cya.deficiencies import closure, commands, suspension
+from cya.equipment_maintenance import check_report_pages, check_reports, check_templates
 from cya.maintenance import assets, reports
 from cya.maintenance.tests import test_asset_obligation_commands as base
+from cya.obligations import asset_obligations
 from cya.testing.agency_case import other_agency
 
 
@@ -181,6 +185,235 @@ class FuzzyInt(int):
         return self.low <= other <= self.high
 
     __hash__ = int.__hash__
+
+
+class DueReportTests(ReportCase):
+    def due(self, *when, **values):
+        """[(item, day due, state, result, checked, by)], the newest due time first."""
+        return [
+            (
+                row["item"],
+                row["due_at"][:10],
+                row["state"],
+                row["result"],
+                row["checked_at"][-5:],
+                row["person"],
+            )
+            for row in self.rows("due", *when, **values)
+        ]
+
+    def states(self, *when, pin=None, **values):
+        """{day due: state} of the power check."""
+        name = check_reports.item_names(
+            self.org.pk, {(self.power["asset_item_version_id"], self.power["asset_item_id"])}
+        ).popitem()[1]
+        return {
+            row["due_at"]: row["state"]
+            for row in self.rows("due", *when, **values)
+            if row["item"] == name
+        }
+
+    def on(self, day):
+        return f"{self.day(day)} 07:00"
+
+    def status(self, status, *when):
+        revision = assets.asset_contexts(self.admin, [self.asset_id])[self.asset_id].revision
+        with self.at(*when):
+            assets.set_equipment_asset_status(
+                asset_id=self.asset_id,
+                revision=revision,
+                reason="Synthetic",
+                status=status,
+                **self.context(self.admin),
+            )
+
+    def test_an_unmet_check_goes_through_its_states(self):
+        self.reconcile(0, 6)
+        for when, state in (
+            ((0, 5, 59), None),
+            ((0, 6), "Open, not due yet"),
+            ((0, 7), "Due"),
+            ((0, 9), "Overdue"),
+            ((1, 6), "Missed"),
+        ):
+            with self.subTest(when=when):
+                self.assertEqual(self.states(*when).get(self.on(0)), state)
+
+    def test_on_time_late_and_unable_are_told_apart(self):
+        self.check(0, 7)
+        self.check(1, 9, outcome="FAILED")
+        self.check(2, 7, outcome="UNABLE_TO_INSPECT")
+        crew = self.crew.display_name
+        rows = [row[1:] for row in self.due(2, 7, 30) if row[0] == self.due(0, 7)[0][0]]
+        leads = [row[2] for row in self.due(2, 7, 30) if row[0] != self.due(0, 7)[0][0]]
+        both = {*rows}
+        self.assertIn((self.day(0), "Done on time", "Passed", "07:00", crew), both)
+        self.assertIn((self.day(1), "Done late", "Failed", "09:00", crew), both)
+        self.assertIn((self.day(2), "Due", "Unable to Inspect", "07:00", crew), both)
+        self.assertEqual(leads, ["Due", "Missed", "Missed"])
+
+    def test_a_correction_keeps_the_time_and_person_of_the_first_check(self):
+        first = self.check(0, 7, outcome="UNABLE_TO_INSPECT")["check_id"]
+        with self.at(0, 9):
+            self.correct_check(first, actor=self.crew, outcome="PASSED", explanation="Seen")
+        [row] = [row for row in self.due(0, 10) if row[3]]
+        self.assertEqual(row[2:5], ("Done on time", "Passed", "07:00"))
+        [row] = [row for row in self.due(0, 10, as_of=self.local(0, 7, 30)) if row[3]]
+        self.assertEqual(row[2:5], ("Due", "Unable to Inspect", "07:00"))
+
+    def test_one_completed_after_unable_is_named_apart(self):
+        unable = self.check(0, 6, outcome="UNABLE_TO_INSPECT")
+        with self.at(0, 7):
+            asset_uti.complete_unable_asset_obligation(
+                obligation_id=unable["obligation_id"],
+                check_id=unable["check_id"],
+                explanation="Synthetic",
+                **self.context(self.admin),
+            )
+        [row] = [row for row in self.due(0, 8) if row[3]]
+        self.assertEqual(
+            row[2:],
+            (
+                "Done on time",
+                "Completed by supervisor — unable to inspect",
+                "07:00",
+                self.admin.display_name,
+            ),
+        )
+
+    def test_exempt_is_never_done_and_paused_is_not_overdue(self):
+        self.reconcile(0, 6)
+        self.status("OUT_OF_SERVICE", 0, 9)
+        self.assertEqual(self.states(0, 10)[self.on(0)], "Not done, checks paused")
+        # The next one is exempt only if the asset is still out then.
+        self.assertNotIn(self.on(1), self.states(1, 6, 30))
+        self.check(1, 7)
+        self.status("IN_SERVICE", 1, 9)
+        rows = {row[1:4] for row in self.due(1, 10)}
+        self.assertEqual(
+            rows,
+            {
+                (self.day(1), "Exempt — out of service", ""),
+                (self.day(0), "Missed", ""),
+            },
+        )
+
+    def test_a_suspended_item_has_its_own_state(self):
+        with self.at(0, 5):
+            problem_id = self.in_progress(item_id=self.power["asset_item_id"])
+            self.do(
+                suspension.suspend_checks,
+                problem_id,
+                explanation="Synthetic",
+                items=[{"item_id": self.power["asset_item_id"]}],
+            )
+        self.assertEqual(self.states(0, 9)[self.on(0)], "Known Problem — Check Suspended")
+
+    def test_nothing_is_owed_for_any_break_before_the_moment(self):
+        """Not only for the last one (EQC-17)."""
+        self.reconcile(0, 6)
+        self.reconcile(2, 0)
+        self.reconcile(4, 0)
+        with self.broken((0, 12), (1, 12), (2, 12), (3, 12)):
+            owed = {self.on(0): "Missed", self.on(2): "Missed", self.on(4): "Overdue"}
+            self.assertEqual(self.states(4, 9), owed)
+            # As of a moment between the two, what is due in the later one was still to come.
+            self.assertEqual(
+                self.states(4, 9, as_of=self.local(2, 9)),
+                {self.on(0): "Missed", self.on(2): "Overdue"},
+            )
+
+    def test_the_place_is_that_of_the_check_or_of_the_due_time(self):
+        self.check(0, 6)
+        self.move(0, 6, 30, name="Bay 1")
+        self.move(0, 8, name="Bay 2")
+        self.assertEqual(
+            {(row["result"], row["place"]) for row in self.rows("due", 0, 9)},
+            {("Passed", "Not recorded"), ("", "Bay 1")},
+        )
+        self.assertEqual(len(self.rows("due", 0, 9, place="Bay 1")), 1)
+        self.assertEqual(self.rows("due", 0, 9, place="Bay 2"), ())
+
+    def test_the_filters(self):
+        self.check(0, 7)
+        self.reconcile(1, 7)
+        for values, states in (
+            ({"asset": self.asset_id}, ["Due", "Due", "Done on time", "Missed"]),
+            ({"category": "None of these"}, []),
+            ({"state": "MISSED"}, ["Missed"]),
+            ({"state": "ON_TIME"}, ["Done on time"]),
+            ({"from": self.day(1)}, ["Due", "Due"]),
+            ({"to": self.day(0)}, ["Done on time", "Missed"]),
+        ):
+            with self.subTest(**values):
+                self.assertEqual(
+                    sorted(self.column("state", "due", 1, 7, **values)), sorted(states)
+                )
+        with self.assertRaises(check_reports.InvalidFilter):
+            self.run_report("due", 1, state="COMPLIANT")
+
+    def test_without_a_first_day_it_starts_a_month_back_and_says_so(self):
+        self.reconcile(0, 7)
+        shown = self.run_report("due", 31, 12)
+        self.assertIn(f"Due times from {self.day(0)}, because", shown.note)
+        self.assertEqual(self.states(31, 12)[self.on(0)], "Missed")
+        self.assertNotIn(self.on(0), self.states(32, 12))
+        self.assertNotIn("because", self.run_report("due", 32, 12, **{"from": self.day(0)}).note)
+
+    def test_too_many_are_refused(self):
+        with patch.object(check_reports, "MAX_SOURCE_ROWS", 1):
+            with self.assertRaises(reports.ReportTooLarge):
+                self.run_report("due", 1)
+
+    def second_asset(self):
+        """The id of a second asset that is due at the same time."""
+        with self.at(0, 5):
+            pump = assets.create_equipment_asset(
+                values={"asset_tag": "PUMP-8", "name": "Suction pump"}, **self.context(self.admin)
+            ).body["asset_id"]
+            template = check_templates.save_template(
+                user=self.admin,
+                name="Pump",
+                items=[{"name": "Case", "kind": "condition"}],
+                schedule={
+                    "repeat": "daily",
+                    "every": None,
+                    "weekdays": [],
+                    "due_time": time(7),
+                    "window_seconds": 3600,
+                    "grace_seconds": 3600,
+                },
+                **admin_pages.context_ids(self.admin),
+            ).body
+            check_templates.apply_template(
+                user=self.admin,
+                template_id=template["template_id"],
+                expected_revision=1,
+                asset_ids=[pump],
+                skipped={},
+                first_date=self.first_day,
+                **admin_pages.context_ids(self.admin),
+            )
+        return pump
+
+    def test_many_assets_take_as_many_queries_as_one(self):
+        """Each asset keeps its own states."""
+        self.check(0, 7)
+        self.check(0, 7, pin=self.leads, outcome="UNABLE_TO_INSPECT")
+        second = self.second_asset()
+        with self.at(0, 9):
+            asset_obligations.reconcile_asset(self.org.pk, second)
+        self.check(1, 7)
+        alone, queries = [], []
+        for asset_id in (self.asset_id, second):
+            with self.assertNumQueries(FuzzyInt(1, 60)) as one:
+                alone.append(self.rows("due", 1, 9, asset=asset_id))
+            queries.append(len(one.captured_queries))
+        with self.assertNumQueries(FuzzyInt(1, max(queries))):
+            rows = self.rows("due", 1, 9)
+        self.assertEqual([len(of) for of in alone], [4, 2])
+        for of in alone:
+            self.assertEqual([row for row in rows if row["asset"] == of[0]["asset"]], list(of))
 
 
 class PeopleReportTests(ReportCase):

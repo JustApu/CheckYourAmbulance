@@ -96,17 +96,25 @@ class SessionItem:
     state: ObligationState | None
 
 
-def tails(organization_id, asset_id, at, since, until, item_id=None):
-    """The obligations that applied at ``at``, by due time."""
+class TooManyRows(Exception):
+    """More was stored for the assets and due times that were asked for than may be read at once."""
+
+
+def tails(organization_id, asset_ids, at, since, until, item_id=None, limit=None):
+    """The obligations of these assets that applied at ``at``, by due time; of all with None."""
     rows = ObligationSelection.all_subjects.filter(
-        organization_id=organization_id, asset_id=asset_id, recorded_at__lte=at
+        organization_id=organization_id, asset_id__isnull=False, recorded_at__lte=at
     )
+    if asset_ids is not None:
+        rows = rows.filter(asset_id__in=asset_ids)
     if item_id is not None:
         rows = rows.filter(asset_item_id=item_id)
     if since is not None:
         rows = rows.filter(due_at__gte=since)
     if until is not None:
         rows = rows.filter(due_at__lte=until)
+    if limit is not None and rows.count() > limit:
+        raise TooManyRows
     applying = {
         (row.asset_item_id, row.due_at): row.selected_obligation
         for row in rows.select_related("selected_obligation").order_by("sequence")
@@ -117,7 +125,7 @@ def tails(organization_id, asset_id, at, since, until, item_id=None):
     )
 
 
-def _checks(organization_id, asset_id, obligations, before, supports, at):
+def _checks(organization_id, obligations, before, supports, at):
     """Evidence of the checks that counted at ``at``, each with the time of its first check."""
     links = list(
         CheckObligationLink.objects.filter(
@@ -129,7 +137,7 @@ def _checks(organization_id, asset_id, obligations, before, supports, at):
         str(row.pk): row
         for row in CheckRecord.all_subjects.filter(
             organization_id=organization_id,
-            asset_id=asset_id,
+            asset_id__in={row.asset_id for row in obligations.values()},
             root_check_id__in=roots,
             recorded_at__lte=at,
         )
@@ -188,16 +196,21 @@ def _checks(organization_id, asset_id, obligations, before, supports, at):
                 late_eligible=root.recorded_at > obligation.grace_at,
                 supervisor_determination_id=supports.get((tip.check_id, str(obligation_id))),
                 author_user_id=str(root.actor_user_id),
-                asset_id=asset_id,
+                asset_id=str(obligation.asset_id),
             )
         )
     return found
 
 
-def _suspensions(organization_id, asset_id, rows, at):
+def _suspensions(organization_id, rows, at):
+    of = defaultdict(list)
+    for obligation in rows:
+        of[obligation.asset_item_id].append(obligation)
     events = list(
         CheckSuspension.objects.filter(
-            organization_id=organization_id, asset_id=asset_id, recorded_at__lte=at
+            organization_id=organization_id,
+            asset_id__in={row.asset_id for row in rows},
+            recorded_at__lte=at,
         ).order_by("recorded_at", "id")
     )
     ended = {row.prior_suspension_id: row.recorded_at for row in events if row.action == "END"}
@@ -211,8 +224,7 @@ def _suspensions(organization_id, asset_id, rows, at):
         )
         for row in events
         if row.action == "START"
-        for obligation in rows
-        if obligation.asset_item_id == row.asset_item_id
+        for obligation in of[row.asset_item_id]
     ]
 
 
@@ -223,13 +235,14 @@ class ItemState:
     row: Obligation
     state: ObligationState
     limits: object
+    checks: tuple = ()  # evidence of those that count for it, the corrected result of each
 
     @property
     def opened_at(self):
         return self.state.obligation.early_at
 
 
-def item_states(organization_id, asset_id, rows, at, breaks, change=None):
+def item_states(organization_id, rows, at, breaks, change=None):
     """[ItemState] of these obligations at ``at``, without what was not owed then.
 
     ``change`` is one that nobody has made yet; see ``cya.equipment_maintenance.changes.Change``.
@@ -266,7 +279,7 @@ def item_states(organization_id, asset_id, rows, at, breaks, change=None):
         organization_id, rows, change=change, at=at
     )
     before = made_before(organization_id, rows, limits, at=at)
-    checks = _checks(organization_id, asset_id, obligations, before, supports, at)
+    checks = _checks(organization_id, obligations, before, supports, at)
     checked = {check.obligation_id for check in checks}
     if any(limits[pk].replaced_at for pk in checked):
         limits = registered_hooks("ASSET_PROBLEMS")["limits"](
@@ -275,16 +288,21 @@ def item_states(organization_id, asset_id, rows, at, breaks, change=None):
     evidence = {
         "determinations": determinations,
         "checks": checks,
-        "suspensions": _suspensions(organization_id, asset_id, rows, at),
+        "suspensions": _suspensions(organization_id, rows, at),
     }
     of = {name: defaultdict(list) for name in evidence}
     for name, found in evidence.items():
         for row in found:
             of[name][row.obligation_id].append(row)
-    pauses = [
-        PauseEvidence(each.id, each.status, each.recorded_at, each.ended_at, each.began_at)
-        for each in asset_status.pauses(asset_status.history(organization_id, asset_id))
-    ]
+    pauses = {
+        asset_id: [
+            PauseEvidence(each.id, each.status, each.recorded_at, each.ended_at, each.began_at)
+            for each in asset_status.pauses(changes)
+        ]
+        for asset_id, changes in asset_status.histories(
+            organization_id, {row.asset_id for row in rows}
+        ).items()
+    }
     found = []
     for row in rows:
         pk = str(row.pk)
@@ -303,16 +321,16 @@ def item_states(organization_id, asset_id, rows, at, breaks, change=None):
                 opened[row.pk],
                 row.due_at,
                 row.grace_at,
-                asset_id=asset_id,
+                asset_id=str(row.asset_id),
                 missed_at=limit.missed_at,
                 ended_at=limit.ended_at,
                 replaced_at=limit.replaced_at,
             ),
             at,
-            asset_pauses=pauses,
+            asset_pauses=pauses.get(str(row.asset_id), ()),
             **{name: found_of[pk] for name, found_of in of.items()},
         )
-        found.append(ItemState(row, state, limit))
+        found.append(ItemState(row, state, limit, tuple(of["checks"][pk])))
     done = already_checked(found)
     return [
         each
@@ -382,9 +400,9 @@ def newest_states(organization_id, asset_id, at, *, until=None, item_id=None):
         moments = list(_opened(organization_id, asset_id, at, breaks, item_id)[:count])
         since = min(due_at for _early_at, due_at in moments) - SAME_DATE if moments else None
         rows = tails(
-            organization_id, asset_id, at, since, until and until + SAME_DATE, item_id=item_id
+            organization_id, [asset_id], at, since, until and until + SAME_DATE, item_id=item_id
         )
-        found = item_states(organization_id, asset_id, rows, at, breaks)
+        found = item_states(organization_id, rows, at, breaks)
         opened = [each for each in found if each.opened_at <= at]
         # What was replaced or already checked is passed over, however often that happened.
         if opened or len(moments) < count:
@@ -411,16 +429,36 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
     if since is None:
         found = newest_states(organization_id, asset_id, at, until=until)
     else:
-        rows = tails(organization_id, asset_id, at, since - SAME_DATE, until and until + SAME_DATE)
-        found = item_states(organization_id, asset_id, rows, at, _known_breaks(at))
+        found = states_of(organization_id, [asset_id], at, since=since, until=until)
     states = defaultdict(dict)
     for each in found:
-        due_at = each.row.due_at
-        if (since is None or due_at >= since) and (until is None or due_at <= until):
-            states[due_at][str(each.row.asset_item_id)] = each.state
+        if until is None or each.row.due_at <= until:
+            states[each.row.due_at][str(each.row.asset_item_id)] = each.state
     changes = asset_status.history(organization_id, asset_id) if states else ()
     paused = asset_status.paused_at(changes, at) is not None
     return [DueTime(due_at, items, paused) for due_at, items in states.items()]
+
+
+def states_of(organization_id, asset_ids, at, *, since, until=None, limit=None):
+    """[ItemState] of what these assets, or all with None, owed at ``at`` for a range of due times.
+
+    By due time. The number of queries is the same for one asset and for many. More than ``limit``
+    stored rows raise ``TooManyRows``.
+    """
+    organization_id = str(organization_id)
+    rows = tails(
+        organization_id,
+        asset_ids,
+        at,
+        since - SAME_DATE,
+        until and until + SAME_DATE,
+        limit=limit,
+    )
+    return [
+        each
+        for each in item_states(organization_id, rows, at, _known_breaks(at))
+        if each.row.due_at >= since and (until is None or each.row.due_at <= until)
+    ]
 
 
 def open_state(organization_id, asset_id, item_id, now):

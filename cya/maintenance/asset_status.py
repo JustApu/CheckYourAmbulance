@@ -79,5 +79,10 @@ def closed_at(changes, due_at, at=None):
     return start
 
 
+def histories(organization_id, asset_ids):
+    """{asset id: its history}; an asset without one is not in it."""
+    return assets.status_histories(organization_id, asset_ids)
+
+
 def history(organization_id, asset_id):
     return assets.status_history(organization_id, asset_id)

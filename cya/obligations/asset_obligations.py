@@ -138,7 +138,7 @@ def build_asset_plan(organization_id, asset_id, now, *, horizon, lookback, break
     schedules = {str(row.check_schedule_id) for row in applying}
     done = {}
     if len(schedules | {row.schedule_id for row in wanted.values()}) > 1:
-        done = already_checked(item_states(organization_id, asset_id, applying, now, breaks))
+        done = already_checked(item_states(organization_id, applying, now, breaks))
     already = {key for key, row in wanted.items() if is_done(done, key[0], row)}
     wanted = {key: row for key, row in wanted.items() if key not in already}
     checked = set(
