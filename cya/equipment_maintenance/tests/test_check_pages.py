@@ -24,7 +24,6 @@ from cya.maintenance import assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.grants import set_role_groups
-from cya.obligations import asset_obligations
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, test_agency_modules
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
 from cya.testing.equipment_checks import confirm
@@ -302,7 +301,7 @@ class EquipmentCheckPageTests(EquipmentCheckPageCase):
             f"?session={opened.body['session_id']}"
         )
         with patch("django.utils.timezone.now", return_value=start + timedelta(hours=5)):
-            asset_obligations.reconcile_asset(str(self.org.pk), self.asset_id)
+            vehicle_checks.asset_schedule_changed(str(self.org.pk), self.asset_id)
             page = self.get(check_pages.asset_check, self.crew, path, asset_id=self.asset_id)
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Scheduled checks are paused")
