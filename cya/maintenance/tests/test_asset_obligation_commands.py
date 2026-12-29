@@ -5,6 +5,7 @@ from cya.testing.installed import require_module_for_tests
 
 require_module_for_tests("equipment_maintenance")
 
+from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
 from functools import partial
 from io import StringIO
@@ -76,13 +77,15 @@ class AssetOwedCase(AssetCheckCommandCase):
         with self.at(*when):
             return asset_obligations.reconcile_asset(self.org.pk, self.asset_id, **options)
 
+    @contextmanager
     def broken(self, ended, resumed):
         """The agency did not have the module from `ended` until `resumed`."""
-        return patch.object(
-            asset_obligations,
-            "current_break",
-            return_value=(self.when(*ended), self.when(*resumed)),
-        )
+        gap = {"return_value": (self.when(*ended), self.when(*resumed))}
+        with (
+            patch.object(asset_obligations, "current_break", **gap),
+            patch.object(asset_due, "current_break", **gap),
+        ):
+            yield
 
     def effective(self, pin=None):
         """[(day, hour, minute) due] of what the item owes now, in order."""
@@ -640,6 +643,46 @@ class CompletionTests(DueCase):
                 **self.context(self.admin),
             ),
         )
+
+
+class BreakStateTests(DueCase):
+    """EQC-17, as of any moment (§19.3). The rows were created before the break."""
+
+    def test_nothing_opens_during_the_break(self):
+        self.reconcile(0, 9)
+        with self.broken((0, 12), (1, 6, 30)):
+            for when, state in (
+                ((1, 6, 10), "UPCOMING"),
+                ((1, 6, 30), "CURRENT"),
+                ((1, 7), "DUE"),
+            ):
+                with self.subTest(when=when):
+                    self.assertEqual(self.state(1, *when), state)
+            # The due time before it stays the newest one that opened.
+            newest = asset_due.due_times(self.org.pk, self.asset_id, self.when(1, 6, 10))[0]
+            self.assertEqual(newest.due_at, self.when(0, 7))
+
+    def test_what_was_due_in_the_break_was_never_owed(self):
+        """Also before the first run after the return has retired it."""
+        self.reconcile(0, 9)
+        with self.broken((0, 12), (1, 12)):
+            for when in ((1, 6, 30), (1, 9), (1, 12)):
+                self.assertIsNone(self.state(1, *when))
+            self.reconcile(1, 12)
+            self.assertIsNone(self.state(1, 1, 13))
+
+    def test_a_moment_before_the_break_does_not_know_it(self):
+        self.reconcile(0, 9)
+        with self.broken((1, 5), (1, 8)):
+            self.assertEqual(self.state(1, 0, 12), "UPCOMING")
+            self.assertEqual(self.state(1, 1, 4, 59), "UPCOMING")
+            self.assertIsNone(self.state(1, 1, 5))
+
+    def test_what_opened_before_the_break_stays_owed_until_the_next_window(self):
+        self.reconcile(0, 9)
+        with self.broken((0, 6, 30), (0, 12)):
+            self.assertEqual(self.state(0, 0, 9), "OVERDUE")
+            self.assertEqual(self.state(0, 1, 6), "MISSED")
 
 
 class SessionItemTests(DueCase):

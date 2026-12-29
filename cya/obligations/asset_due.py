@@ -9,7 +9,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from cya.checks.models import (
@@ -32,6 +32,7 @@ from cya.obligations.state import (
     SuspensionEvidence,
     evaluate_obligation,
 )
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, current_break
 from cya.routing.registries import registered_hooks
 
 LEFT = frozenset({State.UPCOMING, State.CURRENT, State.DUE, State.OVERDUE})
@@ -192,19 +193,35 @@ def _suspensions(organization_id, asset_id, rows, at):
     ]
 
 
+def _opens_at(row, gap):
+    """When the row's window opened for the agency; None when it was due in the break itself."""
+    if gap is None or not gap[0] <= row.early_at < gap[1]:
+        return row.early_at
+    return gap[1] if row.due_at >= gap[1] else None
+
+
 def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
     """[DueTime] of what the asset owed at ``at``, for due times from ``since`` to ``until``.
 
     Without ``since`` it starts with the newest due time whose window had opened. What was no
     longer owed is left out. Only what was recorded by ``at`` counts (§19.3).
 
-    A window that opened while the agency did not have the module keeps the opening of its schedule.
-    No page reads this then, and nobody can check, so it decides nothing before the return. A
-    report about a moment inside such a break has to leave that time out itself (EQC-17).
+    Nothing opened while the agency did not have the module, whatever the stored rows say: a due time
+    after the return opens with it, and one before it was never owed (EQC-17). That is so for the last
+    break only, which is what a page needs. A report about an earlier time has to leave out every
+    break before it (issue #844).
     """
     organization_id, asset_id = str(organization_id), str(asset_id)
     at = timezone.now() if at is None else at
+    gap = current_break(EQUIPMENT_MAINTENANCE)
+    if gap is not None and at < gap[0]:
+        gap = None  # Not known yet: what is due in it was still to come.
     if since is None:
+        not_open = Q()
+        if gap is not None:
+            not_open = Q(early_at__gte=gap[0], early_at__lt=gap[1])
+            if at >= gap[1]:
+                not_open &= Q(due_at__lt=gap[1])
         since = (
             Obligation.all_subjects.filter(
                 Exists(
@@ -216,11 +233,14 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
                 asset_id=asset_id,
                 early_at__lte=at,
             )
+            .exclude(not_open)
             .order_by("-early_at", "-due_at")
             .values_list("due_at", flat=True)
             .first()
         )
     rows = _tails(organization_id, asset_id, at, since, until)
+    opens_at = {row.pk: _opens_at(row, gap) for row in rows}
+    rows = [row for row in rows if opens_at[row.pk] is not None]
     obligations = {row.pk: row for row in rows}
     determinations = [
         DeterminationEvidence(
@@ -270,7 +290,7 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
                 None,
                 None,
                 row.recorded_at,
-                row.early_at,
+                opens_at[row.pk],
                 row.due_at,
                 row.grace_at,
                 asset_id=asset_id,
