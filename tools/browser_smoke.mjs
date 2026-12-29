@@ -20,6 +20,10 @@ const shellScript = readFileSync(
   path.join(root, "cya/shell/templates/shell/shell.js"),
   "utf8",
 );
+const commandFlowScript = readFileSync(
+  path.join(root, "cya/shell/templates/shell/command_flow.js"),
+  "utf8",
+);
 const statusScript = readFileSync(
   path.join(root, "cya/operations/templates/operations/status.js"),
   "utf8",
@@ -92,7 +96,7 @@ function inspectionMarkup(userId, sessionId, timeZone = "America/New_York") {
   <dialog id="conflict-dialog" class="focus-managed-dialog" role="dialog" tabindex="-1" hidden><p id="conflict-text"></p><button id="conflict-cancel" type="button">Cancel</button><button id="conflict-proceed" type="button">Proceed</button></dialog>
   <dialog id="outcome-dialog" class="focus-managed-dialog" role="dialog" tabindex="-1" hidden><h2 id="outcome-title"></h2><form id="outcome-form"><textarea name="outcome_explanation"></textarea><select id="outcome-existing"></select><p id="outcome-matches"></p><p id="outcome-error"></p><fieldset id="outcome-create-fields"></fieldset><button id="outcome-cancel" type="button">Cancel</button></form></dialog>
   <script id="cya-config" type="application/json">${JSON.stringify(config)}</script>
-  <script>${timezoneScript}</script><script>${dialogScript}</script><script>window.WebSocket = class { constructor() { setTimeout(() => { if (this.onopen) this.onopen(); }, 0); } close() {} };</script><script>${checklistScript}</script></body></html>`;
+  <script>${shellScript}</script><script>${commandFlowScript}</script><script>${timezoneScript}</script><script>${dialogScript}</script><script>window.WebSocket = class { constructor() { setTimeout(() => { if (this.onopen) this.onopen(); }, 0); } close() {} };</script><script>${checklistScript}</script></body></html>`;
 }
 async function testChecklistTimezoneFallback(viewport) {
   const page = await browser.newPage({ viewport, timezoneId: "Pacific/Auckland" });

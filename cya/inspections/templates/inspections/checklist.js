@@ -208,8 +208,7 @@
   function post(url, payload) {
     return window.cyaShell.postCommand(url, payload, csrf);
   }
-  var rowSaveFlow = window.cyaShell && typeof window.cyaShell.createSaveFlow === "function" ?
-    window.cyaShell.createSaveFlow(post) : null;
+  var rowSaveFlow = window.cyaShell.createSaveFlow(post);
 
   // ---- item rows -------------------------------------------------------------------------
   function checkPayload(row, entry) {
@@ -283,11 +282,8 @@
   function send(row, entry) {
     render();
     savesInFlight += 1;
-    var answerPromise = rowSaveFlow ?
-      (entry.payload ? rowSaveFlow.retry(entry, config.urls.checks) :
-        rowSaveFlow.send(entry, config.urls.checks, checkPayload(row, entry))) :
-      (entry.payload ? post(config.urls.checks, entry.payload) :
-        (entry.payload = checkPayload(row, entry), post(config.urls.checks, entry.payload)));
+    var answerPromise = entry.payload ? rowSaveFlow.retry(entry, config.urls.checks) :
+      rowSaveFlow.send(entry, config.urls.checks, checkPayload(row, entry));
     answerPromise.then(function (answer) {
       savesInFlight -= 1;
       if (answer.kind !== "unconfirmed") { clearEntryAlert(entry); }
@@ -336,9 +332,6 @@
             answer.code === "SESSION_DEADLINE_PASSED" || answer.code === "PAPER_BATCH_INVALIDATED") {
           scheduleReload(0);
         }
-      } else {
-        entry.status = "unconfirmed";
-        entry.text = "The server did not answer. This may or may not have been recorded. Retry sends the same request.";
       }
       if (answer.kind !== "conflict") { focusIntent = null; }
       render();
