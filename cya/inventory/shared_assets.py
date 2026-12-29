@@ -24,6 +24,7 @@ from cya.routing.modules import (
     has_module,
     module_is_subscribed,
 )
+from cya.routing.registries import registered_hooks
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 PLACE_CHOICE_LIMIT = 1000
@@ -821,6 +822,10 @@ def set_equipment_asset_status(*, asset_id, revision, status, reason, **context)
         def apply(receipt, current):
             row.status = status
             property_assets._save(receipt, current, row, ["status"], "STATUS_CHANGED", reason)
+            event_id = PropertyAssetEvent.objects.values_list("pk", flat=True).get(command=receipt)
+            registered_hooks("ASSET_PROBLEMS")["status_changed"](
+                receipt, asset_id, status, event_id
+            )
 
         return property_assets._plan(
             asset_id, apply, {"status": status, "reason": reason}, {"status": status}

@@ -19,10 +19,12 @@ from cya.conditions.uti import UnableCompletionError
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
 from cya.equipment_maintenance import asset_pages
+from cya.equipment_maintenance.facade import still_visible
 from cya.maintenance import asset_status, assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.grants import set_role_groups
 from cya.maintenance.tests.test_asset_obligation_commands import AssetOwedCase
+from cya.notifications.models import NotificationOutbox
 from cya.obligations import asset_due
 from cya.obligations.models import ObligationSelection
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agency_modules
@@ -311,6 +313,59 @@ class CommandTests(StatusCase):
             with self.assertRaises(CommandDenied):
                 self.out(0, 5, actor=self.admin if closed else self.crew)
             self.assertEqual(AuditEvent.objects.filter(outcome="DENIED").count(), before + 1)
+
+    def told(self):
+        rows = NotificationOutbox.objects.filter(
+            event_type="equipment_asset.status_changed", channel="IN_APP"
+        )
+        return {row.recipient_user_id: row for row in rows}
+
+    def test_those_who_manage_checks_are_told_and_no_crew(self):
+        """NOT-9; never the person who did it."""
+        self.out(0, 5)
+        told = self.told()
+        self.assertEqual(set(told), {self.supervisor.pk})
+        row = told[self.supervisor.pk]
+        self.assertEqual(row.payload, {"asset_id": self.asset_id, "status": OUT})
+        self.assertEqual(row.deep_link, f"/equipment-maintenance/assets/{self.asset_id}/")
+        self.assertTrue(still_visible(row, self.supervisor))
+        self.supervisor.active = False
+        self.assertFalse(still_visible(row, self.supervisor))
+        self.back(0, 6, actor=self.supervisor)
+        self.assertIn(self.admin.pk, self.told())
+
+    def test_it_stays_among_the_assets_in_use(self):
+        """Its maintenance rules stay listed (MDUE-6); those of a retired asset do not."""
+        self.out(0, 5)
+        self.assertTrue(self.record_now().active)
+        self.retired(0, 6)
+        self.assertFalse(self.record_now().active)
+
+    def test_a_move_and_the_change_at_once(self):
+        """The one that comes second was made on an old page and is refused."""
+        revision = self.record_now().revision
+
+        def attempt(command, **values):
+            def run():
+                try:
+                    command(
+                        asset_id=self.asset_id,
+                        revision=revision,
+                        **values,
+                        **self.context(self.admin),
+                    )
+                except CommandRefused as refusal:
+                    return refusal.reason_code
+                return "DONE"
+
+            return run
+
+        found = self.at_once(
+            attempt(assets.set_equipment_asset_status, status=OUT, reason="Synthetic"),
+            attempt(assets.move_equipment_asset, place_kind="NAMED", place_name="Bench"),
+        )
+        self.assertEqual(sorted(found), ["DONE", "STALE_REVISION"])
+        self.assertEqual(self.record_now().revision, revision + 1)
 
     def test_a_repeated_operation_changes_it_once(self):
         context = self.context(self.admin)

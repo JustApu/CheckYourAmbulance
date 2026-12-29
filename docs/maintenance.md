@@ -328,6 +328,8 @@ service. It needs *manage checks* and a reason, and works under the locks of the
 It is refused for an asset in Inventory while the agency has Inventory (`ASSET_IN_INVENTORY`), for a
 permanently issued one (`ASSET_PERMANENTLY_ISSUED`) and for a retired or written-off one
 (`ASSET_CLOSED`). Nothing else changes the status: no failed check, problem or overdue check does.
+The change sends the notice [`equipment_asset.status_changed`](notifications.md#which-events-notify-and-whom).
+A change made in Inventory sends none; that module has its own events.
 
 The asset page shows, to who may see equipment checks, the status, what was exempt in the last 31
 days, the next due time and the history of the status. A reason is shown only of a change made here,
