@@ -11,7 +11,6 @@ from uuid import uuid4
 from django.test import RequestFactory
 from django.urls import reverse
 
-from cya.core.audit_commands import CommandRefused
 from cya.equipment_maintenance import check_pages
 from cya.equipment_maintenance.models import EquipmentChecklistVersionItem
 from cya.equipment_maintenance.tests.test_check_pages import EquipmentCheckPageCase
@@ -21,7 +20,7 @@ from cya.vehicle_checks import facade as vehicle_checks
 class CheckPageActionTests(EquipmentCheckPageCase):
     def setUp(self):
         super().setUp()
-        self.version_id = self.publish_checklist(
+        self.publication = self.publish_checklist(
             [
                 {
                     "name": "Power",
@@ -31,6 +30,7 @@ class CheckPageActionTests(EquipmentCheckPageCase):
                 }
             ]
         )
+        self.version_id = self.publication.body["version_id"]
         self.item_id = str(
             EquipmentChecklistVersionItem.objects.get(version_id=self.version_id).item_id
         )
@@ -98,36 +98,116 @@ class CheckPageActionTests(EquipmentCheckPageCase):
         values = {
             "action": "record",
             "operation_id": str(uuid4()),
-            **self.record(session_id, failure_outcome="UNABLE_TO_INSPECT", explanation=""),
-            "quantity": "17",
+            **self.record(session_id, outcome="FAILED", explanation=""),
             "summary": "Loose connector",
         }
         request = RequestFactory().post(path, values)
         request.cya_user = self.crew
-        with patch.object(
-            check_pages.vehicle_checks,
-            "record_asset_check_for_page",
-            side_effect=CommandRefused("EXPLANATION_REQUIRED"),
-        ):
-            response = check_pages.asset_check(request, self.asset_id)
-        self.assertEqual(response.status_code, 409)
-        self.assertContains(response, "Add a reason before saving Unable to inspect")
-        self.assertContains(response, 'name="quantity" inputmode="numeric" value="17"')
+        response = check_pages.asset_check(request, self.asset_id)
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(response, "Choose a problem category", status_code=400)
         self.assertContains(response, 'name="summary" maxlength="200" value="Loose connector"')
 
     def test_json_refusal_returns_the_specific_reason_code(self):
         session_id = self.committed("start")["session_id"]
-        with patch.object(
-            check_pages.vehicle_checks,
-            "record_asset_check_for_page",
-            side_effect=CommandRefused("EXPLANATION_REQUIRED"),
-        ):
-            response = self.send(
-                "record",
-                **self.record(session_id, failure_outcome="UNABLE_TO_INSPECT"),
-            )
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(json.loads(response.content)["code"], "EXPLANATION_REQUIRED")
+        response = self.send(
+            "record",
+            **self.record(session_id, outcome="FAILED"),
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content)["code"], "MALFORMED_REQUEST")
+        self.assertEqual(json.loads(response.content)["path"], "deficiency.create.category_id")
+
+    def test_json_invalid_count_returns_the_real_observation_code_and_path(self):
+        publication = self.publish_checklist(
+            [
+                {
+                    "name": "Battery packs",
+                    "instructions": "Count the packs.",
+                    "kind": "count",
+                    "expected_count": 2,
+                    "unit": "packs",
+                    "draft_item_id": str(uuid4()),
+                }
+            ],
+            previous=self.publication,
+            expected_revision=1,
+        )
+        session_id = self.committed("start")["session_id"]
+        count_item_id = str(
+            EquipmentChecklistVersionItem.objects.filter(version_id=publication.body["version_id"])
+            .order_by("position")
+            .first()
+            .item_id
+        )
+        response = self.send(
+            "record",
+            **self.record(
+                session_id,
+                equipment_version_id=publication.body["version_id"],
+                item_id=count_item_id,
+                quantity="abc",
+            ),
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(json.loads(response.content)["code"], "INVALID_OBSERVATION")
+        self.assertEqual(json.loads(response.content)["path"], "quantity")
+
+    def test_json_pass_with_a_short_count_returns_invalid_outcome(self):
+        publication = self.publish_checklist(
+            [
+                {
+                    "name": "Battery packs",
+                    "instructions": "Count the packs.",
+                    "kind": "count",
+                    "expected_count": 2,
+                    "unit": "packs",
+                    "draft_item_id": str(uuid4()),
+                }
+            ],
+            previous=self.publication,
+            expected_revision=1,
+        )
+        session_id = self.committed("start")["session_id"]
+        count_item_id = str(
+            EquipmentChecklistVersionItem.objects.filter(version_id=publication.body["version_id"])
+            .order_by("position")
+            .first()
+            .item_id
+        )
+        response = self.send(
+            "record",
+            **self.record(
+                session_id,
+                equipment_version_id=publication.body["version_id"],
+                item_id=count_item_id,
+                quantity=1,
+            ),
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(json.loads(response.content)["code"], "INVALID_OUTCOME")
+        self.assertEqual(json.loads(response.content)["path"], "outcome")
+
+    def test_check_history_keeps_the_named_place_at_the_time(self):
+        from cya.core import admin_pages
+        from cya.maintenance import assets
+
+        assets.move_equipment_asset(
+            asset_id=self.asset_id,
+            revision=1,
+            place_kind="NAMED",
+            place_name="North cabinet",
+            **admin_pages.context_ids(self.admin),
+        )
+        session_id = self.committed("start")["session_id"]
+        self.committed("record", **self.record(session_id))
+        page = self.get(
+            check_pages.asset_check,
+            self.crew,
+            reverse("equipment-asset-check", args=[self.asset_id]) + f"?session={session_id}",
+            asset_id=self.asset_id,
+        )
+        self.assertContains(page, "Place then: North cabinet")
 
     def test_the_checker_sees_the_named_author_of_an_earlier_check(self):
         session_id = self.committed("start")["session_id"]
@@ -151,8 +231,10 @@ class CheckPageActionTests(EquipmentCheckPageCase):
                     "unit": "packs",
                     "draft_item_id": str(uuid4()),
                 }
-            ]
-        ).body["version_id"]
+            ],
+            previous=self.publication,
+            expected_revision=1,
+        )
         session_id = self.committed("start")["session_id"]
         page = self.get(
             check_pages.asset_check,
@@ -161,6 +243,8 @@ class CheckPageActionTests(EquipmentCheckPageCase):
             asset_id=self.asset_id,
         )
         self.assertContains(page, "Expected count: 2 packs.")
+        self.assertContains(page, 'name="outcome" required')
+        self.assertNotContains(page, 'name="outcome" value="PASSED"')
 
     def test_a_second_person_is_warned_of_a_newer_check(self):
         """AC-77(5)."""

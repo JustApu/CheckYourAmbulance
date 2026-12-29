@@ -9,9 +9,9 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "../../..");
 const script = path.join(root, "cya/equipment_maintenance/templates/equipment_maintenance/asset_check.js");
 
-function page() {
-  const sockets = [], timers = [], stored = new Map();
-  const live = {dataset: {url: "/ws/v1/assets/synthetic/live/"}, textContent: ""};
+function page({userId = "user-1", initial = {}} = {}) {
+  const sockets = [], timers = [], stored = new Map(Object.entries(initial));
+  const live = {dataset: {url: "/ws/v1/assets/synthetic/live/", userId, timeZone: "America/New_York"}, textContent: ""};
   let reloads = 0;
   const window = {
     location: {
@@ -39,6 +39,8 @@ function page() {
       createElement() { throw new Error("unexpected element creation"); },
     },
     sessionStorage: {
+      get length() { return stored.size; },
+      key(index) { return Array.from(stored.keys())[index] || null; },
       getItem(key) { return stored.get(key) || null; },
       setItem(key, value) { stored.set(key, value); },
       removeItem(key) { stored.delete(key); },
@@ -51,10 +53,21 @@ function page() {
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(script, "utf8"), context);
   return {
-    live, sockets, timers,
+    live, sockets, timers, stored,
     get reloads() { return reloads; },
     runTimer() { const callback = timers.shift(); assert.ok(callback); callback(); },
   };
+}
+
+{
+  const run = page({
+    userId: "user-2",
+    initial: {
+      "cya-equipment-check-unconfirmed:user-1": JSON.stringify({old: {payload: {action: "record"}}}),
+      "cya-equipment-check-drafts:user-1": JSON.stringify([{key: "old", fields: [{name: "summary", value: "private", checked: false}]}]),
+    },
+  });
+  assert.equal(run.stored.size, 0, "another signed-in person's drafts and pending requests are discarded");
 }
 
 {
@@ -91,6 +104,7 @@ async function formActionRegression() {
     {name: "operation_id", value: "operation-1", type: "hidden", disabled: false},
     {name: "session_id", value: "session-1", type: "hidden", disabled: false},
     {name: "item_id", value: "item-1", type: "hidden", disabled: false},
+    {name: "csrfmiddlewaretoken", value: "synthetic-csrf", type: "hidden", disabled: false},
     {name: "outcome", value: "PASSED", type: "submit", disabled: false},
   ];
   const listeners = {};
@@ -133,6 +147,8 @@ async function formActionRegression() {
       return Promise.resolve({ok: false, status: 409, json: () => Promise.resolve({status: "REJECTED", code: "NOT_ACCEPTED"})});
     },
     sessionStorage: {
+      get length() { return stored.size; },
+      key(index) { return Array.from(stored.keys())[index] || null; },
       getItem(key) { return stored.get(key) || null; },
       setItem(key, value) { stored.set(key, value); },
       removeItem(key) { stored.delete(key); },
@@ -146,6 +162,7 @@ async function formActionRegression() {
   await Promise.resolve();
   assert.equal(posted.length, 1);
   assert.equal(posted[0].url, "/assets/check/", "a form field named action must not replace the form's URL");
+  assert.equal("csrfmiddlewaretoken" in posted[0].payload, false, "the retry payload does not retain a CSRF token");
 }
 
 formActionRegression().then(() => console.log("Equipment check form action regression passed."), error => {
@@ -156,7 +173,7 @@ formActionRegression().then(() => console.log("Equipment check form action regre
 async function unconfirmedRetryRegression() {
   const stored = new Map(), posted = [], timers = [], documentListeners = {}, buttons = [];
   let reloads = 0;
-  const live = {dataset: {url: "/ws/v1/assets/synthetic/live/"}, textContent: ""};
+  const live = {dataset: {url: "/ws/v1/assets/synthetic/live/", userId: "user-1", timeZone: "America/New_York"}, textContent: ""};
   const fields = [
     {name: "action", value: "record", type: "hidden", disabled: false},
     {name: "operation_id", value: "same-operation", type: "hidden", disabled: false},
@@ -215,6 +232,8 @@ async function unconfirmedRetryRegression() {
       return Promise.resolve({ok: true, status: 200, json: () => Promise.resolve({status: "COMMITTED", result: {}})});
     },
     sessionStorage: {
+      get length() { return stored.size; },
+      key(index) { return Array.from(stored.keys())[index] || null; },
       getItem(key) { return stored.get(key) || null; },
       setItem(key, value) { stored.set(key, value); },
       removeItem(key) { stored.delete(key); },
@@ -227,7 +246,7 @@ async function unconfirmedRetryRegression() {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(posted.length, 1);
   assert.equal(posted[0].payload.operation_id, "same-operation");
-  assert.ok(stored.has("cya-equipment-check-unconfirmed"), "the exact request survives a page reload");
+  assert.ok(stored.has("cya-equipment-check-unconfirmed:user-1"), "the exact request survives a page reload");
   document.hidden = true;
   documentListeners.visibilitychange();
   document.hidden = false;

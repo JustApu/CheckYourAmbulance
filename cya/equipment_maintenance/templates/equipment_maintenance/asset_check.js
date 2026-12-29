@@ -9,7 +9,27 @@
   });
   var liveState = document.getElementById("equipment-check-live");
   var savesInFlight = 0, refreshOwed = false, authReloadOwed = false;
-  var pendingStorageKey = "cya-equipment-check-unconfirmed";
+  var userKey = liveState && liveState.dataset.userId || "signed-out";
+  var pendingPrefix = "cya-equipment-check-unconfirmed:";
+  var draftsPrefix = "cya-equipment-check-drafts:";
+  var pendingStorageKey = pendingPrefix + userKey;
+  var draftsStorageKey = draftsPrefix + userKey;
+
+  function clearOtherUsersStorage() {
+    try {
+      var remove = [];
+      for (var index = 0; index < sessionStorage.length; index += 1) {
+        var key = sessionStorage.key(index);
+        if ((key === "cya-equipment-check-unconfirmed" || key === "cya-equipment-check-drafts" ||
+          (key && key.indexOf(pendingPrefix) === 0 && key !== pendingStorageKey) ||
+          (key && key.indexOf(draftsPrefix) === 0 && key !== draftsStorageKey))) {
+          remove.push(key);
+        }
+      }
+      remove.forEach(function (key) { sessionStorage.removeItem(key); });
+    } catch (error) { /* user-specific keys still prevent another user's request from being restored */ }
+  }
+  clearOtherUsersStorage();
 
   function pendingSaves() {
     try {
@@ -69,14 +89,14 @@
       });
       if (fields.length) { saved.push({key: formKey(form), fields: fields}); }
     });
-    try { sessionStorage.setItem("cya-equipment-check-drafts", JSON.stringify(saved)); } catch (error) { /* a reload still reconciles server state */ }
+    try { sessionStorage.setItem(draftsStorageKey, JSON.stringify(saved)); } catch (error) { /* a reload still reconciles server state */ }
   }
 
   function restoreDrafts() {
     var saved;
-    try { saved = JSON.parse(sessionStorage.getItem("cya-equipment-check-drafts") || "[]"); }
+    try { saved = JSON.parse(sessionStorage.getItem(draftsStorageKey) || "[]"); }
     catch (error) { saved = []; }
-    try { sessionStorage.removeItem("cya-equipment-check-drafts"); } catch (error) { /* storage can be unavailable */ }
+    try { sessionStorage.removeItem(draftsStorageKey); } catch (error) { /* storage can be unavailable */ }
     if (!Array.isArray(saved) || !saved.length) { return; }
     saved.forEach(function (entry) {
       var form = Array.from(document.querySelectorAll("form[method=post]")).find(function (candidate) {
@@ -103,7 +123,7 @@
       });
       if (!form) { return; }
       form.querySelectorAll("input, select, textarea").forEach(function (field) {
-        if (field.name && Object.prototype.hasOwnProperty.call(record.payload, field.name)) {
+        if (field.name && field.name !== "csrfmiddlewaretoken" && Object.prototype.hasOwnProperty.call(record.payload, field.name)) {
           field.value = record.payload[field.name];
         }
       });
@@ -153,7 +173,9 @@
   function payloadFor(form, submitter) {
     var data = submitter ? new FormData(form, submitter) : new FormData(form);
     var payload = {};
-    data.forEach(function (value, key) { if (typeof value === "string") { payload[key] = value; } });
+    data.forEach(function (value, key) {
+      if (typeof value === "string" && key !== "csrfmiddlewaretoken") { payload[key] = value; }
+    });
     return payload;
   }
 
@@ -227,7 +249,7 @@
         if (operation) { operation.value = newOperationId(); }
         var actor = newest.actor && newest.actor.display_name || "Another crew member";
         var outcomeWords = {PASSED: "Passed", FAILED: "Failed", UNABLE_TO_INSPECT: "Unable to inspect"};
-        var when = newest.server_recorded_at ? new Date(newest.server_recorded_at).toLocaleString() : "a later time";
+        var when = newest.station_recorded_at || "a later time";
         line.textContent = actor + " recorded " + (outcomeWords[newest.outcome] || "a check") +
           " at " + when + ". Nothing was saved from this attempt. Review the earlier result, then submit again if you still want to record yours.";
         line.setAttribute("role", "alert");

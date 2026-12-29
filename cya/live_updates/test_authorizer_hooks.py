@@ -50,9 +50,7 @@ class FailClosedTests(SimpleTestCase):
 
     def test_a_missing_asset_authorizer_refuses_the_socket(self):
         with mock.patch.object(auth, "registered_hooks", return_value={}):
-            self.assertIsNone(
-                auth._current_access("user-1", "asset-1", NOW, subject_kind="asset")
-            )
+            self.assertIsNone(auth._current_access("user-1", "asset-1", NOW, subject_kind="asset"))
 
     def test_a_missing_session_authorizer_refuses_the_participant(self):
         with mock.patch.object(auth, "registered_hooks", return_value={}):
@@ -93,9 +91,7 @@ class FailClosedTests(SimpleTestCase):
             with self.subTest(allowed=allowed):
                 calls.clear()
                 with mock.patch.object(auth, "registered_hooks", return_value={"vehicle": vehicle}):
-                    self.assertEqual(
-                        auth._current_access("user-1", "vehicle-1", NOW), expected
-                    )
+                    self.assertEqual(auth._current_access("user-1", "vehicle-1", NOW), expected)
                 self.assertEqual(calls, [("org-1", "vehicle-1")])
 
     def test_asset_authorizer_gets_the_current_user_and_asset_scope(self):
@@ -110,9 +106,7 @@ class FailClosedTests(SimpleTestCase):
                     return True
 
                 with mock.patch.object(auth, "registered_hooks", return_value={"asset": asset}):
-                    access = auth._current_access(
-                        "user-1", "asset-1", NOW, subject_kind="asset"
-                    )
+                    access = auth._current_access("user-1", "asset-1", NOW, subject_kind="asset")
         self.assertEqual(access, ("user-1", "org-1"))
         self.assertEqual(seen, [(user, "org-1", "asset-1")])
 

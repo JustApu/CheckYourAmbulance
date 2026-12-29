@@ -13,6 +13,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from cya.accounts.returns import sign_in_redirect
+from cya.checks.commands import CheckError
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
 from cya.equipment_maintenance.models import (
@@ -22,12 +23,14 @@ from cya.equipment_maintenance.models import (
     EquipmentChecklistVersionPublication,
 )
 from cya.equipment_maintenance.schedules import next_due_times, revisions
+from cya.inspections.commands import SessionError
 from cya.maintenance import asset_problems, assets
 from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 from cya.shell import navigation
+from cya.shell.templatetags.station_time import local_strftime
 from cya.shell.views import deny_section
 from cya.vehicle_checks import facade as vehicle_checks
 
@@ -302,7 +305,16 @@ def asset_check(request, asset_id):
                 )
             except vehicle_checks.CheckConflict as found:
                 if is_json:
-                    return JsonResponse({"status": "CONFLICT", "newest": found.newest}, status=409)
+                    newest = dict(found.newest)
+                    recorded_at = newest.get("server_recorded_at")
+                    if recorded_at is not None:
+                        station_recorded_at = recorded_at.astimezone(
+                            ZoneInfo(user.organization.station_zone)
+                        )
+                        newest["station_recorded_at"] = local_strftime(
+                            station_recorded_at, "%Y-%m-%d %H:%M"
+                        )
+                    return JsonResponse({"status": "CONFLICT", "newest": newest}, status=409)
                 conflict = found.newest
                 error = (
                     "Another person recorded a newer check for this item. Review the result below, "
@@ -320,6 +332,19 @@ def asset_check(request, asset_id):
                         {"status": "REJECTED", "code": refused.reason_code}, status=409
                     )
                 error, status = _refusal_message(refused.reason_code), 409
+            except CheckError as refused:
+                if is_json:
+                    return JsonResponse(
+                        {"status": "REJECTED", "code": refused.code, "path": refused.path},
+                        status=refused.status,
+                    )
+                error, status = _refusal_message(refused.code, refused.path), refused.status
+            except SessionError as refused:
+                if is_json:
+                    return JsonResponse(
+                        {"status": "REJECTED", "code": refused.code}, status=409
+                    )
+                error, status = _refusal_message(refused.code), 409
             except (OperationConflict, ValueError):
                 if is_json:
                     return JsonResponse({"status": "REJECTED", "code": "NOT_ACCEPTED"}, status=409)
@@ -424,6 +449,30 @@ def asset_check(request, asset_id):
         history = vehicle_checks.asset_check_page_history(
             str(user.organization_id), asset_id, item_ids
         )
+        visible_place = record.place_kind != "NOT_VISIBLE"
+        vehicle_ids = {
+            check["place_vehicle_id"]
+            for rows in history.values()
+            for check in rows
+            if check["place_vehicle_id"]
+        }
+        vehicle_places = vehicle_checks.vehicle_contexts(str(user.organization_id), vehicle_ids)
+        place_options = assets.equipment_place_options(user) if visible_place else {}
+        storage_places = {
+            place["id"]: place["name"] for place in place_options.get("storage", ())
+        }
+        for item_history in history.values():
+            for check in item_history:
+                check["place_display"] = _history_place(
+                    check,
+                    visible=visible_place,
+                    vehicle_places=vehicle_places,
+                    storage_places=storage_places,
+                )
+                if check["measurement"]:
+                    check["measurement"]["value"] = _short_decimal(
+                        check["measurement"]["value"]
+                    )
         for item_history in history.values():
             replaced = {
                 row["predecessor_check_id"] for row in item_history if row["predecessor_check_id"]
@@ -439,6 +488,8 @@ def asset_check(request, asset_id):
             item_id = str(row.item_id)
             due = page_state["due"].get(item_id)
             latest = page_state["latest"].get(item_id)
+            if latest and latest.get("measurement"):
+                latest["measurement"]["value"] = _short_decimal(latest["measurement"]["value"])
             items.append(
                 {
                     "id": item_id,
@@ -493,6 +544,8 @@ def asset_check(request, asset_id):
             "title": f"Check equipment · {record.name}",
             "record": record,
             "asset_id": asset_id,
+            "user_id": str(user.pk),
+            "station_zone": user.organization.station_zone,
             "items": items,
             "version": version,
             "session_id": session_id,
@@ -529,7 +582,15 @@ def asset_check(request, asset_id):
     )
 
 
-def _refusal_message(code):
+def _refusal_message(code, path=None):
+    if code == "INVALID_OBSERVATION":
+        return {
+            "quantity": "Enter a whole-number count for this item.",
+            "measurement": "Enter a valid measurement for this item.",
+            "observed_date": "Enter a valid date read from this item.",
+        }.get(path, "Enter a valid count, measurement, or date for this item.")
+    if code == "MALFORMED_REQUEST" and path == "deficiency.create.category_id":
+        return "Choose a problem category and complete the problem details before saving this result."
     return {
         "INVALID_OBSERVATION": "Enter a valid count, measurement, or date for this item.",
         "INVALID_OUTCOME": "Choose a result that matches the value recorded for this item.",
@@ -539,4 +600,31 @@ def _refusal_message(code):
         "ASSET_RETIRED": "This asset is retired or written off, so no new check can be recorded.",
         "CHECKLIST_CHANGED": "The checklist changed. Review the current checklist before trying again.",
         "CHECKLIST_ENDED": "This session uses a checklist that has ended. Start a current session before recording a result.",
+        "SESSION_IN_PROGRESS": "A check session is already in progress. Join that session before starting another.",
+        "SESSION_DEADLINE_PASSED": "This session has reached its resume deadline. Start a new check session.",
+        "NO_CHECKLIST": "There is no published checklist in use for this asset.",
+        "SESSION_UNAVAILABLE": "This check session is no longer available. Review the page and try again.",
+        "NOT_FOUND": "This check session or item is no longer available.",
     }.get(code, REFUSED)
+
+
+def _short_decimal(value):
+    text = str(value)
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _history_place(check, *, visible, vehicle_places, storage_places):
+    if not visible:
+        return {
+            "VEHICLE": "a vehicle",
+            "STORAGE": "a storage location",
+            "NAMED": "a place",
+        }.get(check["place_kind"], "not recorded")
+    if check["place_kind"] == "NAMED" and check["place_name"]:
+        return check["place_name"]
+    if check["place_kind"] == "VEHICLE":
+        place = vehicle_places.get(check["place_vehicle_id"])
+        return place.display_name if place else "a vehicle"
+    if check["place_kind"] == "STORAGE":
+        return storage_places.get(check["place_location_id"], "a storage location")
+    return "not recorded"
