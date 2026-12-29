@@ -93,6 +93,11 @@ class VehicleObligationsSurviveTests(UndoMixin, ObligationCase):
         self.assertEqual(set(earlier["triggers"]), set(TRIGGERS))
         for table in TABLES:
             self.assertNotIn("asset", str(earlier[table]))
+        # The check that belongs to the type of the column stays, both ways.
+        for found, null in ((latest, "DEFAULT NULL"), (earlier, "NOT NULL")):
+            [column] = [row for row in found["obligation"] if row.startswith("`late_seconds`")]
+            self.assertIn(null, column)
+            self.assertIn("CHECK (`late_seconds` >= 0)", column)
         self.assertEqual(self.definitions(), latest)
 
 
