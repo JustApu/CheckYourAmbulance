@@ -25,6 +25,14 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
     return _hook("subjects")(organization_id, asset_ids, active_only=active_only, lock=lock)
 
 
+def recorded_place(organization_id, asset_id):
+    """Where the asset's record says it is, as the place columns of a check (EQC-10).
+
+    For a record only: a page that shows it hides what the person may not see (EQA-4).
+    """
+    return _hook("recorded_place")(organization_id, asset_id)
+
+
 def asset_options(user, *, active_only=True, limit=100, offset=0):
     return _hook("options")(user, active_only=active_only, limit=limit, offset=offset)
 

@@ -386,6 +386,7 @@ class SharedRecordMarkTests(SimpleTestCase):
             {
                 "contexts",
                 "subjects",
+                "recorded_place",
                 "options",
                 "place_history",
                 "inventory_add_options",
@@ -635,6 +636,17 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
         run.assert_not_called()
         with open_equipment_checks():
             run, _out = self.run_job("notify_overdue", have=(modules.EQUIPMENT_MAINTENANCE,))
+        run.assert_called_once()
+
+        # So do its sessions, which the same job ends (issue #837).
+        for have, called in ((NONE, 0), ((modules.VEHICLE_CHECKS,), 1)):
+            run, _out = self.run_job("close_inactive_sessions", have=have)
+            self.assertEqual(run.call_count, called)
+        equipment = (modules.EQUIPMENT_MAINTENANCE,)
+        run, _out = self.run_job("close_inactive_sessions", have=equipment)
+        run.assert_not_called()
+        with open_equipment_checks():
+            run, _out = self.run_job("close_inactive_sessions", have=equipment)
         run.assert_called_once()
 
         # The one maintenance worker runs if either subject module is subscribed.

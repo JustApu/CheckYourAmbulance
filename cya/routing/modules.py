@@ -363,7 +363,8 @@ JOB_MODULES = MappingProxyType(
         "cleanup_purged_deficiency_photo_copies": CORE,
         "export_deficiency_photo_purges": CORE,
         "generate_obligations": VEHICLE_CHECKS,
-        "close_inactive_sessions": VEHICLE_CHECKS,
+        # Sessions about vehicles, and about assets once equipment checks are open.
+        "close_inactive_sessions": CHECK_SETTINGS,
         "notify_check_due": VEHICLE_CHECKS,
         "notify_expiration_warnings": VEHICLE_CHECKS,
         # Overdue problems of vehicles, and of assets once equipment checks are open.

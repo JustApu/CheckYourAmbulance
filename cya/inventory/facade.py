@@ -120,6 +120,13 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
     )
 
 
+def asset_recorded_place(organization_id, asset_id):
+    """The place in the asset's record now, for a check that stores it; None if it is unknown."""
+    from cya.inventory import shared_assets
+
+    return shared_assets.recorded_place(organization_id, asset_id)
+
+
 def asset_record_options(user, *, active_only=True, limit=500, offset=0):
     """Bounded identity/place choices for Equipment maintenance."""
     from cya.inventory import shared_assets

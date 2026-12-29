@@ -88,6 +88,20 @@ class InitialOnlyTests(TestCase):
             live["property_asset"].discard(column)
         for column in ("place_kind", "place_vehicle_id", "place_name"):
             live["property_asset_event"].discard(column)
+        # Inspections 0004 and checks 0005 (#837) add the asset that a session or a check is about.
+        for column in ("asset_id", "equipment_checklist_id", "equipment_version_id"):
+            live["inspection_session"].discard(column)
+        for column in (
+            "asset_id",
+            "asset_item_id",
+            "asset_item_version_id",
+            "observed_date",
+            "place_kind",
+            "place_location_id",
+            "place_name",
+            "place_vehicle_id",
+        ):
+            live["check_record"].discard(column)
         with mock.patch.object(migration_reset, "_live_columns", return_value=live):
             self.assertIsNone(switch_record(connection))
         self.assertEqual(recorded(), INITIAL_ONLY)

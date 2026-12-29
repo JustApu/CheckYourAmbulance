@@ -153,6 +153,21 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
     ]
 
 
+def recorded_place(organization_id, asset_id):
+    """The asset's place under the names a check has for it; the caller holds the asset's lock."""
+    if not _available(organization_id):
+        return None
+    row = (
+        PropertyAsset.objects.filter(organization_id=organization_id, pk=asset_id)
+        .values_list("place_kind", "location_id", "place_vehicle_id", "place_name")
+        .first()
+    )
+    if row is None:
+        return None
+    names = ("place_kind", "place_location_id", "place_vehicle_id", "place_name")
+    return dict(zip(names, row, strict=True))
+
+
 def asset_record_contexts(user, asset_ids):
     """Return identity and place for only the requested assets in this organization."""
     organization_id = str(user.organization_id)
