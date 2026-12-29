@@ -12,6 +12,7 @@ from datetime import datetime
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
+from cya.checks.asset_links import made_before
 from cya.checks.models import (
     CheckEvent,
     CheckObligationLink,
@@ -99,14 +100,14 @@ def _tails(organization_id, asset_id, at, since, until):
     )
 
 
-def _linked_checks(organization_id, asset_id, obligations, supports, at):
+def _checks(organization_id, asset_id, obligations, before, supports, at):
     """Evidence of the checks that counted at ``at``, each with the time of its first check."""
     links = list(
         CheckObligationLink.objects.filter(
             organization_id=organization_id, obligation_id__in=obligations, recorded_at__lte=at
         ).values_list("check_record_id", "check_record__root_check_id", "obligation_id")
     )
-    roots = {root_id for _check_id, root_id, _obligation_id in links}
+    roots = {root_id for _check_id, root_id, _obligation_id in links} | set(before)
     rows = {
         str(row.pk): row
         for row in CheckRecord.all_subjects.filter(
@@ -146,6 +147,11 @@ def _linked_checks(organization_id, asset_id, obligations, supports, at):
         )
         if not tip.invalidated
     }
+    links += [
+        (tip.check_id, root_id, before[root_id])
+        for tip in tips.values()
+        if (root_id := rows[tip.check_id].root_check_id) in before
+    ]
     found = []
     for check_id, root_id, obligation_id in links:
         tip = tips.get(str(check_id))
@@ -254,16 +260,17 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
         .order_by("recorded_at", "determination_id")
         .values_list("check_record_id", "determination__obligation_id", "determination_id")
     }
+    limits = registered_hooks("ASSET_PROBLEMS")["limits"](organization_id, rows) if rows else {}
+    before = made_before(organization_id, rows, limits, at=at)
     evidence = {
         "determinations": determinations,
-        "checks": _linked_checks(organization_id, asset_id, obligations, supports, at),
+        "checks": _checks(organization_id, asset_id, obligations, before, supports, at),
         "suspensions": _suspensions(organization_id, asset_id, rows, at),
     }
     of = {name: defaultdict(list) for name in evidence}
     for name, found in evidence.items():
         for row in found:
             of[name][row.obligation_id].append(row)
-    limits = registered_hooks("ASSET_PROBLEMS")["limits"](organization_id, rows) if rows else {}
     states = defaultdict(dict)
     for row in rows:
         pk = str(row.pk)

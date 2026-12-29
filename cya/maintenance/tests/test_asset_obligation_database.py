@@ -372,6 +372,30 @@ class LinkTests(AssetObligationDatabaseCase):
                 call = lambda hours=hours: self.linked(row, hours)  # noqa: E731
                 self.refuses(call, refusal) if refusal else self.takes(call)
 
+    def test_it_is_of_the_command_that_recorded_the_check(self):
+        row, _ = self.owed()
+
+        def link(**other):
+            stamp = self.stamped("CHECK_RECORD", self.hour(11))
+            check = self.check(self.power, stamp=stamp)
+            return self.link(check, row, {**stamp, **other})
+
+        def receipt(command_type):
+            with transaction.atomic():
+                return self.stamped(command_type, self.hour(11))["command"]
+
+        self.takes(link)
+        for other in (
+            {"actor_user": self.admin},
+            {"recorded_at": self.hour(11) + TICK},
+            {"command": receipt("CHECK_RECORD")},
+            {"command": receipt("ASSET_STATUS_PROBE")},
+        ):
+            with self.subTest(other=list(other)):
+                self.refuses(
+                    lambda other=other: link(**other), "check obligation link scope mismatch"
+                )
+
     def test_it_is_about_the_same_item_and_has_one_obligation(self):
         row, _ = self.owed()
         other, _ = self.owed(opens=34)
@@ -466,9 +490,11 @@ class LinkTests(AssetObligationDatabaseCase):
 
 
 class CompletionTests(AssetObligationDatabaseCase):
-    def complete(self, row, check, actor=None, roles=None):
+    UNABLE = {"outcome": "UNABLE_TO_INSPECT", "explanation": "Synthetic reason"}
+
+    def complete(self, row, check, actor=None, roles=None, hours=13):
         """The command decides who may; the database asks for no built-in role (MAZ-6)."""
-        with patch("django.utils.timezone.now", return_value=self.hour(13)):
+        with patch("django.utils.timezone.now", return_value=self.hour(hours)):
             stamp = self.stamp("SUPERVISOR_COMPLETE_UNABLE", actor, roles)
         ObligationDetermination.objects.create(
             obligation_id=row.pk,
@@ -481,10 +507,73 @@ class CompletionTests(AssetObligationDatabaseCase):
 
     def test_unable_to_inspect_is_completed_on_its_linked_check(self):
         row, _ = self.owed()
-        reason = {"outcome": "UNABLE_TO_INSPECT", "explanation": "Synthetic reason"}
-        unable = self.linked(row, 11, **reason)
+        unable = self.linked(row, 11, **self.UNABLE)
         self.takes(lambda: self.complete(row, unable))
         other, _ = self.owed(self.leads)
         self.refuses(lambda: self.complete(other, unable), "invalid supervisor completion")
         passed = self.linked(other, 11, self.leads)
         self.refuses(lambda: self.complete(other, passed), "invalid supervisor completion")
+
+    def test_a_check_older_than_its_obligation_completes_it_only_in_its_time(self):
+        """The run before the check failed, so it has no link (asset_links.made_before)."""
+
+        def made(hours, pin=None, **values):
+            return self.check(pin or self.power, at=self.hour(hours), **self.UNABLE, **values)
+
+        early, unable, other, late = made(9), made(11), made(11, self.leads), made(34)
+        row, _ = self.owed(hours=40)
+        newer = made(41)
+        for check, refusal in (
+            (early, "invalid supervisor completion"),
+            (other, "invalid supervisor completion"),
+            (late, "check is in the next window"),
+            (newer, "check is in the next window"),
+        ):
+            with self.subTest(refusal=refusal, at=check.recorded_at):
+                self.refuses(lambda check=check: self.complete(row, check, hours=50), refusal)
+        self.takes(lambda: self.complete(row, unable, hours=50))
+
+    def test_a_check_younger_than_its_obligation_needs_a_link(self):
+        row, _ = self.owed()
+        unlinked = self.check(self.power, at=self.hour(11), **self.UNABLE)
+        self.refuses(lambda: self.complete(row, unlinked), "invalid supervisor completion")
+
+    def test_nor_after_the_schedule_ended(self):
+        before, after = (
+            self.check(self.power, at=self.hour(hours), **self.UNABLE) for hours in (11, 12.5)
+        )
+        self.end_schedule(12)
+        row, _ = self.owed(hours=40)
+        self.refuses(
+            lambda: self.complete(row, after, hours=50), "check is after a change of schedule"
+        )
+        self.takes(lambda: self.complete(row, before, hours=50))
+
+    def test_nor_after_another_schedule_opened_a_window(self):
+        """The run that creates the obligation creates that of the new schedule too."""
+        before, after = (
+            self.check(self.power, at=self.hour(hours), **self.UNABLE) for hours in (29, 31)
+        )
+        changed = self.set_schedule(20, revision=1)
+        row, _ = self.owed(hours=40)
+        self.owed(opens=30, hours=40, check_schedule_id=changed.pk)
+        self.refuses(
+            lambda: self.complete(row, after, hours=50), "check is after a change of schedule"
+        )
+        self.takes(lambda: self.complete(row, before, hours=50))
+
+    def test_nor_after_the_item_left_the_checklist(self):
+        session = self.start(**self.subject(self.monitor))
+        with patch("django.utils.timezone.now", return_value=self.hour(0.8)):
+            self.publish_only_power()
+        checks = {
+            name: self.check(pin, at=self.hour(1), session=session, **self.UNABLE)
+            for name, pin in {"power": self.power, "leads": self.leads}.items()
+        }
+        power, _ = self.owed(opens=0.5, hours=2)
+        leads, _ = self.owed(self.leads, opens=0.5, hours=2)
+        self.refuses(
+            lambda: self.complete(leads, checks["leads"]),
+            "check item is no longer on the checklist",
+        )
+        self.takes(lambda: self.complete(power, checks["power"]))

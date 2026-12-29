@@ -362,6 +362,17 @@ has no vehicle, item, requirement version, kit or `late_seconds`, and is always 
   time. The database refuses a link to another asset or item, to an obligation that is not selected,
   before the window, from the next window on, and after the schedule or checklist ended or the item
   was removed. The time of the first check of the chain counts.
+- A check of an asset that was recorded before its obligation existed, after a failed run, has no link and
+  gets none. It counts by the time of its first check: inside the window as it opened, before the
+  obligation was recorded and before the due time ended (`asset_links.made_before`). A
+  `determination_check` accepts it on the same terms, and the database refuses it when it is too late, as
+  it does for a link. A read as of a moment before the obligation was
+  recorded shows neither.
+- Both database rules know one limit only in part. Which window a later schedule opened first follows
+  from its calendar and time zone, which SQL cannot compute, so they read it from the obligations of
+  that schedule. While a failed run has left those out, only the command decides, from the history of
+  the schedule (`asset_links.open_obligation`). The database does not refuse when they are missing: the
+  first window can lie weeks ahead, and a valid check would be lost.
 - `obligation_determination` of an asset has no vehicle. The roles that may complete one are a policy
   (MAZ-6), so the command decides and the trigger's role test is for vehicles only.
 

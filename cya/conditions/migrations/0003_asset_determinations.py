@@ -23,6 +23,18 @@ PLACES = (
         " (JSON_CONTAINS(NEW.actor_roles_at_time,'\"SUPERVISOR\"')",
     ),
     ("AND NEW.vehicle_id=o.vehicle_id", "AND NEW.vehicle_id<=>o.vehicle_id"),
+    # A check of an asset can be older than the obligation that it was made for, and then has no link
+    # (asset_links.made_before).
+    (
+        "  JOIN check_obligation_link l ON l.check_id=c.id AND l.obligation_id=NEW.obligation_id\n"
+        "   AND l.recorded_at<=NEW.recorded_at\n",
+        "  JOIN check_record root ON root.id=c.root_check_id\n"
+        "   AND (EXISTS (SELECT 1 FROM check_obligation_link l WHERE l.check_id=c.id\n"
+        "     AND l.obligation_id=NEW.obligation_id AND l.recorded_at<=NEW.recorded_at)\n"
+        "    OR o.asset_id=c.asset_id AND o.asset_item_id=c.asset_item_id\n"
+        "     AND root.recorded_at>=o.early_at AND root.recorded_at<o.recorded_at\n"
+        "     AND NOT EXISTS (SELECT 1 FROM check_obligation_link l WHERE l.check_id=root.id))\n",
+    ),
     # An asset's obligation that was replaced may apply again, and then be completed.
     (
         " OR (p.determination_type='SUPERSEDED'\n",
@@ -56,6 +68,7 @@ def refuse_reverse_with_rows(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
+        ("cya_checks", "0005_asset_checks"),
         ("cya_conditions", "0002_database_rules"),
         ("cya_obligations", "0004_asset_obligations"),
     ]
