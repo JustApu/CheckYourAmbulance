@@ -19,7 +19,6 @@ from cya.equipment_maintenance.change_pages import (
     STALE_EFFECT,
     Confirmation,
     confirm_page,
-    due_after,
     item_names,
 )
 from cya.equipment_maintenance.checklist_pages import _asset, sees_module
@@ -379,14 +378,12 @@ def _change(request, asset_id, command, values, confirmation, result):
         return None, _run(request, command, **values, effect="") or failed
     organization_id = str(request.cya_user.organization_id)
     checklist_id = effect.change.checklist_id
-    rows = [*schedules.revisions(organization_id, checklist_id), effect.change.schedule]
     page = confirm_page(
         request,
         access,
         confirmation(effect.change.schedule),
         effect,
         names=item_names(organization_id, checklist_id),
-        due_times=due_after(effect, rows),
         stale=stale,
     )
     return page, None

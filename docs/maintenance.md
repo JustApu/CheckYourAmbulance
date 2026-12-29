@@ -309,12 +309,14 @@ schedule of an asset's checklist (SPEC §11.12 EQC-8). What it owes is in
   shows what becomes of the checks that are open: how many items stay owed and until when, become
   Missed, are no longer owed or are owed at once, and the next due times. For a change that applies
   later, it is the state at that time if nothing else is checked before. The form carries a digest of
-  the change that was asked for, the revision of the schedule and this effect. The command works both out again under its lock
-  and refuses with `STALE_EFFECT` when the digest is another one; the page then shows the change
-  anew. A command without a digest goes through only when nothing that is open changes.
+  all that is shown: the change that was asked for, this effect and the next due times. The command
+  works it out again under its lock and refuses with `STALE_EFFECT` when the digest is another one;
+  the page then shows the change anew. A command without a digest goes through only when nothing
+  that is open changes.
 - **For later issues.** `next_due_times` and `in_force` answer from the revisions.
-  `schedule_values.py` converts between a schedule, its columns and its JSON. Records of issue #838 pin a revision with its asset or its checklist by
-  the keys `eq_sch_asset_pin` and `eq_sch_checklist_pin`.
+  `schedule_values.py` converts between a schedule, its columns and its JSON. Records of issue #838
+  pin a revision with its asset or its checklist by the keys `eq_sch_asset_pin` and
+  `eq_sch_checklist_pin`.
 - **Migrations.** `0003_check_schedule` adds the table and `0004_check_schedule_rules` its keys and
   triggers. They cannot be reversed while the table holds a row.
 

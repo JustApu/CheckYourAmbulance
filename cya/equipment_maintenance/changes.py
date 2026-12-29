@@ -1,11 +1,15 @@
 """A change of a schedule or checklist that nobody has made yet, and its effect (CFG-6, EQC-9)."""
 
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime
 
 from cya.core.audit_commands import CommandRefused
+from cya.equipment_maintenance.check_windows import local_date
 from cya.equipment_maintenance.models import EquipmentCheckSchedule
+from cya.maintenance.check_schedule import DueTime
 from cya.vehicle_checks.facade import asset_change_effect
+
+SHOWN_DUE_TIMES = 3
 
 
 @dataclass(frozen=True)
@@ -31,6 +35,8 @@ class Change:
     schedule: EquipmentCheckSchedule | None = None  # not saved
     items: tuple[str, ...] | None = None  # a new item has an id that nothing else has
     asked: dict = field(default_factory=dict)
+    # The next ones from when it applies, as the page shows them, each with its local date.
+    due_times: tuple[tuple[DueTime, date], ...] = ()
 
     def of(self, history):
         """The history as it would be after this change."""
@@ -43,14 +49,21 @@ class Change:
 
 
 def effect_of(organization_id, change, now):
-    """What the change would do to what the asset owes.
+    """What the change would do to what the asset owes, now and next."""
+    # Not at the top: the commands of the schedule use this module.
+    from cya.equipment_maintenance.schedules import next_due_times, revisions
 
-    It is asked for under the schedule that is known now: the page shows the next due times of it.
-    """
-    revision = EquipmentCheckSchedule.objects.filter(
-        organization_id=organization_id, checklist_id=change.checklist_id
-    ).count()
-    change = replace(change, asked={**change.asked, "schedule_revision": revision})
+    if change.schedule is not None or change.items is not None:
+        rows = revisions(organization_id, change.checklist_id)
+        if change.schedule is not None:
+            rows.append(change.schedule)
+        if rows and rows[-1].event == "SET":
+            at = max(now, change.effective_at)
+            due_times = tuple(
+                (due, local_date(rows[-1], due.due_at))
+                for due in next_due_times(rows, at, SHOWN_DUE_TIMES)
+            )
+            change = replace(change, due_times=due_times)
     return asset_change_effect(organization_id, change.asset_id, change, now)
 
 

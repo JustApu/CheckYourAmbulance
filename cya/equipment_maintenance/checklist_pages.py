@@ -21,7 +21,6 @@ from cya.equipment_maintenance.change_pages import (
     STALE_EFFECT,
     Confirmation,
     confirm_page,
-    due_after,
     item_names,
 )
 from cya.equipment_maintenance.models import (
@@ -35,7 +34,6 @@ from cya.equipment_maintenance.models import (
 )
 from cya.equipment_maintenance.schedule_values import as_row, schedule_from_json
 from cya.equipment_maintenance.schedule_words import schedule_text
-from cya.equipment_maintenance.schedules import revisions
 from cya.maintenance import assets
 from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
@@ -367,14 +365,12 @@ def _change(request, asset_id, command, values, words, result):
     user, access = request._equipment_check_user
     organization_id = str(user.organization_id)
     checklist_id = effect.change.checklist_id
-    rows = [] if effect.change.items is None else revisions(organization_id, checklist_id)
     page = confirm_page(
         request,
         access,
         words(effect.change),
         effect,
         names=item_names(organization_id, checklist_id),
-        due_times=due_after(effect, rows),
         stale=stale,
     )
     return page, None

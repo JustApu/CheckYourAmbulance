@@ -59,14 +59,14 @@ class Effect:
 
     @property
     def digest(self):
-        """Of the change that was asked for and what it does.
-
-        The next due times follow from it too: ``asked`` holds the new values and the revision of
-        the schedule that was in force.
-        """
+        """Of all that the page shows: what was asked for, what it does, and the next due times."""
         return digest(
             [
                 [self.change.asset_id, self.change.checklist_id, self.change.asked],
+                [
+                    [due.due_at.isoformat(), due.opens_at.isoformat(), due.grace_until.isoformat()]
+                    for due, _day in self.change.due_times
+                ],
                 [
                     [each.due_at.isoformat(), each.kind, each.until and each.until.isoformat()]
                     + sorted(each.items)

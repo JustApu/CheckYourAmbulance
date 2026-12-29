@@ -10,12 +10,10 @@ from dataclasses import dataclass
 from django.shortcuts import render
 
 from cya.core import admin_pages
-from cya.equipment_maintenance.check_windows import local_date
 from cya.equipment_maintenance.models import (
     EquipmentChecklistVersion,
     EquipmentChecklistVersionItem,
 )
-from cya.equipment_maintenance.schedules import next_due_times
 from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
@@ -24,7 +22,6 @@ STALE_EFFECT = (
     "change is different. Look at it again."
 )
 NOT_SENT_AGAIN = {"csrfmiddlewaretoken", "operation_id", "effect"}
-SHOWN_DUE_TIMES = 3
 NAMED = 5  # Up to this many items are named in the sentence itself.
 
 
@@ -74,29 +71,26 @@ def item_names(organization_id, checklist_id, *, version_id=None):
     return {str(item_id): name for _version_id, item_id, name in ordered}
 
 
-def due_after(effect, rows):
-    """The next due times from when the change applies, under these revisions of the schedule."""
-    if not rows or rows[-1].event != "SET":
-        return []
+def _due_times(effect):
     return [
         {
             "due_at": due.due_at,
             "opens_at": due.opens_at,
             "grace_until": due.grace_until,
-            "checked": effect.checked.get(local_date(rows[-1], due.due_at)),
+            "checked": effect.checked.get(day),
         }
-        for due in next_due_times(rows, effect.at, SHOWN_DUE_TIMES)
+        for due, day in effect.change.due_times
     ]
 
 
-def confirm_page(request, access, confirmation, effect, *, names, due_times=(), stale=False):
+def confirm_page(request, access, confirmation, effect, *, names, stale=False):
     """Show the effect, with a form that makes the change exactly as it was sent."""
     context = {
         "title": confirmation.title,
         "confirmation": confirmation,
         "later": effect.at if effect.at > effect.now else None,
         "outcomes": _outcomes(effect, names),
-        "due_times": due_times,
+        "due_times": _due_times(effect),
         "sent": [
             (name, value)
             for name, values in request.POST.lists()

@@ -451,6 +451,16 @@ class EffectTests(ChangeCase):
                 )
         self.do_shown(shown.digest, 0, 5, due=time(12))
 
+    def test_a_next_due_time_that_has_passed_since_is_shown_again(self):
+        """Its whole window lies in between, so neither moment has an outcome for it (CFG-6)."""
+        before = self.shown(0, 3, due=time(4), window_seconds=1800, grace_seconds=0)
+        self.assertFalse(before.outcomes)
+        self.assertEqual([due.due_at.hour for due, _day in before.change.due_times], [4, 4, 4])
+        values = {"due": time(4), "window_seconds": 1800, "grace_seconds": 0}
+        self.assertFalse(self.shown(0, 5, **values).outcomes)
+        self.refuses_as_stale(lambda: self.do_shown(before.digest, 0, 5, **values))
+        self.do_shown(before.digest, 0, 3, 20, **values)
+
     def test_without_an_effect_it_goes_through_only_when_nothing_open_changes(self):
         self.refuses_as_stale(lambda: self.do_shown(None, 0, 7, 10, due=time(12)))
         self.do_shown(None, 0, 5, due=time(12))
