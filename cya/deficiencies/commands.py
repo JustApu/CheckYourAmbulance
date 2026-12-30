@@ -635,17 +635,27 @@ def _seen_event(projection, deficiency_id, expected_event_id):
 
 
 def publish_changed(organization_id, deficiency_id, event_id):
-    """Publish the identifier-only live hint once the event has committed.
-
-    Only a vehicle's pages listen for one, so an asset's problem publishes none.
-    """
-    from cya.live_updates.publish import publish_vehicle_update
-
-    vehicle_id = Deficiency.all_subjects.values_list("vehicle_id", flat=True).get(
-        organization_id=organization_id, pk=deficiency_id
+    """Publish the identifier-only live hint for the changed problem's subject."""
+    subject = (
+        Deficiency.all_subjects.filter(organization_id=organization_id, pk=deficiency_id)
+        .values("asset_id", "vehicle_id")
+        .get()
     )
+    if subject["asset_id"] is not None:
+        from cya.live_updates.publish import publish_asset_update
+
+        publish_asset_update(
+            organization_id=str(organization_id),
+            asset_id=str(subject["asset_id"]),
+            event_id=str(event_id),
+            kind="problem.changed",
+        )
+        return
+    vehicle_id = subject["vehicle_id"]
     if vehicle_id is None:
         return
+    from cya.live_updates.publish import publish_vehicle_update
+
     publish_vehicle_update(
         organization_id=organization_id,
         vehicle_id=str(vehicle_id),

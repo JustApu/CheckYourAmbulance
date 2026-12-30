@@ -391,6 +391,7 @@ class SharedRecordMarkTests(SimpleTestCase):
                 "recorded_place",
                 "options",
                 "place_history",
+                "check_place_labels",
                 "inventory_add_options",
                 "equipment_place_options",
                 "duplicate_serial_in_model",

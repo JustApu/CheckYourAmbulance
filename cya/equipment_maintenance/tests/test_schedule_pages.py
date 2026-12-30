@@ -370,10 +370,13 @@ class SchedulePageTests(ScheduleCase):
         with open_equipment_checks(False):
             self.assertNotContains(self.request(asset_pages.asset_detail, self.crew), link)
 
-    def test_with_only_check_equipment_it_offers_no_page_that_is_refused(self):
-        """The asset's page needs view (MAZ-1), so nothing there can link; nor does this page."""
+    def test_with_only_check_equipment_it_offers_the_check_only_asset_page(self):
+        """Check-only access shows the asset and check entry without maintenance details (MAZ-1)."""
         self.with_groups("check_equipment")
-        self.assertEqual(self.request(asset_pages.asset_detail, self.crew).status_code, 403)
+        asset_page = self.request(asset_pages.asset_detail, self.crew)
+        self.assertEqual(asset_page.status_code, 200)
+        self.assertContains(asset_page, "Check this asset")
+        self.assertNotContains(asset_page, "Maintenance of this asset")
         shown = self.page(self.crew)
         self.assertContains(shown, "Cardiac monitor 3")
         # What this person may open of the module (issues #836 and #844).

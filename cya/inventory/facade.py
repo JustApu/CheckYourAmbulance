@@ -178,6 +178,12 @@ def asset_places_at(user, moments):
     return shared_assets.places_at(user, moments)
 
 
+def asset_check_place_labels(user, asset_id, checks):
+    from cya.inventory import shared_assets
+
+    return shared_assets.asset_check_place_labels(user, asset_id, checks)
+
+
 def inventory_add_options(user):
     from cya.inventory import shared_assets
 

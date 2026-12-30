@@ -186,6 +186,7 @@ CORE_UI_TESTS = {
 SHELL_FULL_TEMPLATES = frozenset(
     {
         "cya/shell/templates/shell/reorder.js",  # included by cross-module reorder pages
+        "cya/shell/templates/shell/command_flow.js",  # included by cross-module check pages
         "cya/shell/templates/shell/base.html",
         "cya/shell/templates/shell/save_state.html",
         "cya/shell/templates/shell/brand_mark.html",  # in every page header (issue #194)
@@ -207,6 +208,7 @@ CORE_BROWSER_CSS = frozenset({"cya/shell/templates/shell/shell.css"})
 # Core client scripts with an offline Node harness that reads their source.
 CORE_SCRIPT_HARNESSES = {
     "cya/shell/templates/shell/reorder.js": "cya/inventory/tests/dashboard_reorder_harness.js",
+    "cya/shell/templates/shell/command_flow.js": "cya/shell/tests/command_flow_harness.js",
     # Routing has no focused UI suite, so a change here runs the full suite as well (#438).
     "cya/routing/templates/routing/console_copy.js": "cya/routing/tests/console_copy_harness.js",
     "cya/routing/templates/routing/troubleshoot_scope.js": (

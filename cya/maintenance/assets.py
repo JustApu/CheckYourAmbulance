@@ -85,6 +85,11 @@ def places_at(user, moments):
     return _hook("places_at")(user, moments)
 
 
+def check_place_labels(user, asset_id, checks):
+    """Names of places saved with checks, limited by the shared asset-place policy."""
+    return _hook("check_place_labels")(user, asset_id, checks)
+
+
 def inventory_add_options(user):
     return _hook("inventory_add_options")(user)
 

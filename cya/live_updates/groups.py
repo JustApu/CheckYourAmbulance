@@ -22,6 +22,11 @@ def vehicle_group(agency_id, organization_id, vehicle_id):
     return _name("vehicle", agency_id, organization_id, vehicle_id)
 
 
+def asset_group(agency_id, organization_id, asset_id):
+    """A separate identifier-only group for one equipment asset."""
+    return _name("asset", agency_id, organization_id, asset_id)
+
+
 def session_group(agency_id, organization_id, session_id):
     return _name("session", agency_id, organization_id, session_id)
 

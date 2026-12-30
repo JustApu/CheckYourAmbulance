@@ -13,7 +13,9 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from django.db import connection
 from django.test import RequestFactory, SimpleTestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from cya.checks.models import CheckObligationLink
@@ -21,7 +23,7 @@ from cya.conditions import asset_uti
 from cya.conditions.uti import UnableCompletionError
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent
-from cya.equipment_maintenance import asset_pages
+from cya.equipment_maintenance import asset_pages, check_pages
 from cya.equipment_maintenance.facade import still_visible
 from cya.maintenance import asset_status, assets
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
@@ -33,6 +35,8 @@ from cya.obligations.models import ObligationSelection
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.agency_case import other_agency
 from cya.testing.equipment_checks import open_equipment_checks
+from cya.vehicle_checks import facade as vehicle_checks
+from cya.vehicle_checks.facade import CheckConflict, CheckError
 
 OUT, IN = "OUT_OF_SERVICE", "IN_SERVICE"
 
@@ -338,6 +342,194 @@ class ExemptTests(StatusCase):
         self.assertEqual([change.status for change in self.history()], [IN, OUT])
 
 
+class CheckingPageTests(StatusCase):
+    """The page for checks while the asset is out of service, from its real obligations (EQC-12)."""
+
+    def checking(self, *when):
+        request = RequestFactory().get(f"/equipment-maintenance/assets/{self.asset_id}/check/")
+        request.cya_user = self.crew
+        with self.at(*when):
+            page = check_pages.asset_check(request, self.asset_id)
+        self.assertEqual(page.status_code, 200)
+        text = page.content.decode()
+        return text, re.findall(r"<strong>Status</strong> ([^<]*)</p>", text)
+
+    def test_what_was_already_due_is_paused_and_can_still_be_done(self):
+        self.assertEqual(self.checking(0, 9)[1], ["Overdue", "Overdue"])
+        self.out(0, 7, 30)
+        text, shown = self.checking(0, 9)
+        self.assertEqual(shown, ["Scheduled check paused"] * 2)
+        self.assertEqual(text.count("It can be completed late until"), 2)
+        self.assertIn("It is exempt if the asset is still out of service then.", text)
+        self.assertNotIn("Overdue", text)
+        self.assertNotIn("Latest open due time", text)
+        self.passed(0, 9)
+        text, shown = self.checking(0, 10)
+        self.assertEqual(sorted(shown), ["Done", "Scheduled check paused"])
+        self.assertEqual(text.count("It can be completed late until"), 1)
+
+    def test_the_next_due_time_does_not_hide_the_one_that_is_open(self):
+        """Obligations are stored ahead; one whose window is not open yet is not the item's state."""
+        for when, word in (((0, 7), "Due"), ((0, 9), "Overdue"), ((1, 5, 59), "Overdue")):
+            text, shown = self.checking(*when)
+            self.assertEqual(shown, [word] * 2, when)
+            self.assertIn("2 items remain", text)
+        self.passed(0, 9)
+        self.assertEqual(sorted(self.checking(0, 10)[1]), ["Done", "Overdue"])
+
+    def test_no_state_is_shown_as_its_code(self):
+        self.out(1, 5)
+        for when in ((0, 5), (0, 6, 30), (0, 7), (0, 9), (1, 5, 30), (1, 6, 30), (1, 9)):
+            for shown in self.checking(*when)[1]:
+                self.assertNotRegex(shown, r"^[A-Z_]+$", when)
+
+    def test_an_exempt_due_time_is_named_and_offers_nothing_late(self):
+        self.out(0, 5)
+        text, shown = self.checking(0, 9)
+        self.assertEqual(shown, ["Exempt — out of service"] * 2)
+        self.assertIn("Exempt for this due time:", text)
+        self.assertNotIn("It can be completed late until", text)
+
+    def test_after_the_return_the_next_due_time_is_shown_as_usual(self):
+        self.out(0, 5)
+        self.back(1, 5)
+        text, shown = self.checking(1, 9)
+        self.assertEqual(shown, ["Overdue", "Overdue"])
+        self.assertNotIn("Scheduled checks are paused", text)
+
+
+class CheckingPageLiveTests(StatusCase):
+    """A second person looking at the page is told of each change to a check (EQC-7)."""
+
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+
+        async def group_send(_group, message):
+            self.sent.append(message)
+
+        self.enterContext(
+            patch(
+                "cya.live_updates.publish.get_channel_layer",
+                return_value=SimpleNamespace(group_send=group_send),
+            )
+        )
+
+    def told(self, call):
+        """What the call answered, and the checks' messages it sent."""
+        self.sent.clear()
+        answer = call()
+        return answer, [m for m in self.sent if m["kind"].startswith("check.")]
+
+    def test_a_recorded_corrected_and_invalidated_check_is_announced_once(self):
+        with self.at(0, 6, 30):
+            check, recorded = self.told(self.fails)
+        with self.at(0, 6, 40):
+            _, corrected = self.told(
+                lambda: self.correct_check(check["check_id"], outcome="PASSED")
+            )
+        with self.at(0, 6, 50):
+            _, invalidated = self.told(lambda: self.invalidate(check["check_id"]))
+        for kind, messages in (
+            ("check.recorded", recorded),
+            ("check.corrected", corrected),
+            ("check.invalidated", invalidated),
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual([message["kind"] for message in messages], [kind])
+                self.assertEqual(
+                    set(messages[0]), {"type", "organization_id", "asset_id", "event_id", "kind"}
+                )
+                self.assertEqual(messages[0]["organization_id"], str(self.org.pk))
+                self.assertEqual(messages[0]["asset_id"], self.asset_id)
+        self.assertEqual(recorded[0]["event_id"], check["check_id"])
+
+    def test_a_repeated_and_a_refused_check_are_not_announced(self):
+        context = self.context(self.crew)
+        with self.at(0, 6, 30):
+            first, sent = self.told(lambda: self.record(context=context, outcome="PASSED"))
+            self.assertEqual(len(sent), 1)
+            again, sent = self.told(lambda: self.record(context=context, outcome="PASSED"))
+            self.assertEqual((again["check_id"], sent), (first["check_id"], []))
+
+            def conflict():
+                with self.assertRaises(CheckConflict):
+                    self.passes(actor=self.partner)
+
+            self.assertEqual(self.told(conflict)[1], [])
+            wrong = lambda: self.correct_check(first["check_id"], actor=self.partner)  # noqa: E731
+
+            def denied():
+                with self.assertRaises((CommandDenied, CheckError)):
+                    wrong()
+
+            self.assertEqual(self.told(denied)[1], [])
+
+
+class CheckingPageBoundTests(StatusCase):
+    """The page costs the same however long the asset has been checked (NFR-6)."""
+
+    def page(self, *when, query=""):
+        path = f"/equipment-maintenance/assets/{self.asset_id}/check/{query}"
+        request = RequestFactory().get(path)
+        request.cya_user = self.crew
+        with self.at(*when), CaptureQueriesContext(connection) as queries:
+            page = check_pages.asset_check(request, self.asset_id)
+        self.assertEqual(page.status_code, 200)
+        return page.content.decode(), len(queries)
+
+    def session(self, *when, end=True):
+        with self.at(*when):
+            opened = self.open()["session_id"]
+            if end:
+                self.close(opened)
+        return opened
+
+    def test_the_sessions_are_the_open_one_and_the_last_few(self):
+        for day in range(2):
+            self.session(day, 6)
+        before = self.page(2, 5)[1]
+        for day in range(2, 8):
+            self.session(day, 6)
+        text, after = self.page(8, 5)
+        self.assertEqual(text.count("Resume check from"), 5)
+        self.assertLessEqual(after - before, 6)  # one state read (2 queries) for each of 3 more
+        current = self.session(8, 6, end=False)
+        rows = vehicle_checks.asset_check_page_sessions(
+            str(self.org.pk), self.asset_id, str(self.crew.pk)
+        )
+        self.assertEqual(len(rows), 5)
+        self.assertEqual((rows[0]["id"], rows[0]["state"]), (current, "OPEN"))
+
+    def test_the_history_has_pages_and_the_first_costs_the_same(self):
+        with self.at(0, 6):
+            old = self.fails()["check_id"]
+        self.passed(1, 6)
+        before = self.page(1, 7)[1]
+        for day in range(2, 14):
+            self.passed(day, 6)
+        with self.at(14, 6):
+            self.correct_check(old, outcome="PASSED")
+        item = str(self.power["asset_item_id"])
+        rows = vehicle_checks.asset_check_page_history(str(self.org.pk), self.asset_id, [item])
+        self.assertEqual(len(rows[item]), 10)
+        self.assertNotIn(old, [row["id"] for row in rows[item]])
+        self.assertEqual(rows[item][-1]["predecessor_check_id"], old)
+
+        text, after = self.page(14, 7)
+        self.assertLessEqual(after, before + 1)
+        seen = text
+        for _ in range(3):
+            link = re.search(r'<a [^>]*href="([^"]+)"[^>]*>Older checks', text)
+            if link is None:
+                break
+            text = self.page(14, 7, query="?" + unescape(link[1]).split("?", 1)[1].split("#")[0])[0]
+            seen += text
+        self.assertIn(self.when(1, 6).strftime("%Y-%m-%d"), seen)  # the second check ever
+        # The first one was corrected on a newer page: the older page must not offer it again.
+        self.assertNotIn(f'name="expected_tip_check_id" value="{old}"', seen)
+
+
 class RetiredTests(StatusCase):
     def test_due_and_undone_is_missed_and_later_ones_are_not_owed(self):
         self.passed(0, 6, 10)
@@ -432,6 +624,16 @@ class CommandTests(StatusCase):
         self.assertFalse(still_visible(row, self.supervisor))
         self.back(0, 6, actor=self.supervisor)
         self.assertIn(self.admin.pk, self.told())
+
+    def test_status_change_publishes_an_identifier_only_asset_update(self):
+        with patch("cya.live_updates.publish.publish_asset_update") as publish:
+            self.out(0, 5)
+        publish.assert_called_once()
+        values = publish.call_args.kwargs
+        self.assertEqual(values["organization_id"], str(self.org.pk))
+        self.assertEqual(values["asset_id"], self.asset_id)
+        self.assertEqual(values["kind"], "status.changed")
+        self.assertTrue(values["event_id"])
 
     def test_it_stays_among_the_assets_in_use(self):
         """Its maintenance rules stay listed (MDUE-6); those of a retired asset do not."""
