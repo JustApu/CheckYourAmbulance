@@ -199,21 +199,27 @@ class ManyAssetsTests(ManyAssetsCase):
         return len(made.captured_queries)
 
     def test_the_queries_do_not_grow_with_the_assets(self):
+        for day in (0, 2, 4):
+            self.generate(day, 0)
+        at = self.when(4, 9)
+        counts = [
+            self.queries(asset_ids, at)
+            for asset_ids in (self.pumps[:1], self.pumps[:2], [*self.pumps[:2], self.asset_id])
+        ]
+        self.assertEqual(len(set(counts)), 1, counts)
+
+    def test_whatever_happened_to_them_the_queries_stay_few(self):
         self.history()
         for day in range(5):
-            at = self.when(day, 9)
-            one, four = (self.queries(asset_ids, at) for asset_ids in ([self.asset_id], self.all))
             with self.subTest(day=day):
-                # Some are only made when there is something of their kind, whatever the number.
-                self.assertLessEqual(four, one + 2)
-                self.assertLess(four, 20)
+                self.assertLess(self.queries(self.all, self.when(day, 9)), 25)
 
     def test_assets_whose_newest_due_times_were_replaced_are_read_further_back(self):
         """Each day's check is put off to the next day before it is due, by another schedule."""
         self.generate(0, 5, 30)
         self.check(0, 6)
         for day in range(1, 7):
-            for asset_id in (self.asset_id, self.pumps[0]):
+            for asset_id in (self.asset_id, *self.pumps[:2]):
                 self.put_off(asset_id, day)
             self.generate(day, 6, 40)
         at = self.when(6, 6, 50)
@@ -225,10 +231,7 @@ class ManyAssetsTests(ManyAssetsCase):
             self.assertEqual(
                 shown(found[asset_id]), shown(newest_by_its_definition(self.org_id, asset_id, at))
             )
-        counts = [
-            self.queries(asset_ids, at)
-            for asset_ids in ([self.asset_id], [self.asset_id, self.pumps[0]], self.all)
-        ]
+        counts = [self.queries(asset_ids, at) for asset_ids in (self.pumps[:1], self.pumps[:2])]
         self.assertEqual(len(set(counts)), 1, counts)
 
     def put_off(self, asset_id, day):

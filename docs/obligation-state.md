@@ -111,13 +111,15 @@ A vehicle's evidence never has these times, so these two states never occur for 
 
 `cya/obligations/asset_due.py` has two reads, each for any number of assets: `newest_of`, from the newest
 due time that was open and owed or done, and `states_of`, for a period. The functions for one asset call
-the same two, so there is one calculation. The number of queries does not grow with the assets.
-`newest_of` reads the newest four due times of each asset, found through the index on asset and due time.
-An asset for which none of these counts, because each was replaced or already checked, is read again
-further back. What else is read starts for each asset at its own moment, so an old one does not make the
-others longer; assets with moments near each other share a start (`asset_status.shared_starts`), at most
-twice as far back as they need, so that a query has few conditions. Both take a limit for many assets: more stored rows are refused with `TooManyRows`, and
-nothing is cut off.
+the same two, so there is one calculation, and the number of queries does not grow with the assets.
+
+- `newest_of` reads from about the fourth newest due time of each asset on. It finds that in the index on
+  asset and due time: first in the last days, and further back only for the assets that need it. An asset
+  for which none of these counts, because each was replaced or already checked, is read again further back.
+- Each asset is read from its own moment on, so one that owed something long ago does not make the others
+  longer. Assets with moments near each other share a start (`asset_status.shared_starts`), at most twice
+  as far back as they need, so that a query has few conditions.
+- Both take a limit: more stored rows are refused with `TooManyRows`, and nothing is cut off.
 
 ### Out of service, issued and retired (issue #841)
 
