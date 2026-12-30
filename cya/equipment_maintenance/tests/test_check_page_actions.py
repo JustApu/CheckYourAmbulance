@@ -104,9 +104,9 @@ class CheckPageActionTests(EquipmentCheckPageCase):
                     "name": "Measurement",
                     "instructions": "",
                     "kind": "measurement",
-                    "measurement_unit": "V",
-                    "measurement_min": "1",
-                    "measurement_max": "2",
+                    "unit": "V",
+                    "minimum": "1",
+                    "maximum": "2",
                     "draft_item_id": str(uuid4()),
                 },
                 {
