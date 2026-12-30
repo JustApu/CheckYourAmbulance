@@ -247,6 +247,7 @@ class ItemState:
     row: Obligation
     state: ObligationState
     limits: object
+    checks: tuple = ()  # evidence of those that count for it, the corrected result of each
 
     @property
     def opened_at(self):
@@ -342,7 +343,7 @@ def item_states(organization_id, rows, at, breaks, change=None):
             asset_pauses=pauses.get(str(row.asset_id), ()),
             **{name: found_of[pk] for name, found_of in of.items()},
         )
-        found.append(ItemState(row, state, limit))
+        found.append(ItemState(row, state, limit, tuple(of["checks"][pk])))
     done = already_checked(found)
     return [
         each
