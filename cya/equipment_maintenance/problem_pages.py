@@ -464,15 +464,13 @@ def _problem_page(request, user, access, problem_id, step, failure):
         row["form"] = form("end-suspension", "suspension_id", row["suspension_id"])
     for row in found["scope"]:
         row.label = named.get((str(row.asset_item_version_id), str(row.asset_item_id)), "Item")
+        row.removed = not row.satisfied and str(row.asset_item_id) not in found["in_force"]
     verify_url = None
     if (
         subject
         and subject[0].active
         and access.may("record_independent_check")
-        and any(
-            not row.satisfied and str(row.asset_item_id) in found["in_force"]
-            for row in found["scope"]
-        )
+        and any(not row.satisfied and not row.removed for row in found["scope"])
     ):
         page = reverse("equipment-asset-check", args=[asset_id])
         verify_url = f"{page}?verifies={header.pk}"
@@ -490,6 +488,7 @@ def _problem_page(request, user, access, problem_id, step, failure):
             "asset": subject[0] if subject else None,
             "about_item": about,
             "verify_url": verify_url,
+            "scope_item_removed": any(row.removed for row in found["scope"]),
             "follow_up_prefill": local_input(found["follow_up_prefill"]),
             "maintenance_work": asset_work_of_problem(user, problem_id),
             "affected": sorted(

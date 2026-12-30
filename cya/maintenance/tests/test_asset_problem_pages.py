@@ -393,6 +393,21 @@ class VerificationPageTests(ProblemPageCase):
         self.save(session, self.checks(page)[self.power], "PASSED")
         self.assertContains(self.check_page(problem_id)[1], "2 items still need")
 
+    def test_an_item_that_left_the_checklist_is_explained(self):
+        """Its scope stays, so only an Administrator can close the problem (EQC-11)."""
+        only_an_administrator = "only an Administrator can close this problem"
+        problem_id = self.repaired()
+        page = self.as_(self.crew).get(url("", problem_id))
+        self.assertNotContains(page, only_an_administrator)
+        self.new_version(self.leads)
+        address, checks = self.check_page(problem_id)
+        self.assertEqual(set(self.checks(checks)), {self.leads})
+        self.save(address, self.checks(checks)[self.leads], "PASSED")
+        page = self.as_(self.crew).get(url("", problem_id))
+        self.assertContains(page, "no longer on the checklist</li>", count=1)
+        self.assertContains(page, only_an_administrator)
+        self.assertNotContains(page, "verifies=")
+
     def test_who_is_offered_the_check_and_of_which_problem(self):
         problem_id = self.repaired()
         self.groups("CREW", "view")
