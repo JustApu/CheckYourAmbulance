@@ -145,6 +145,8 @@ TIME_FILTER = re.compile(r"\{\{\s*([\w.]+)\|time\b")
 LOCAL_TIME_VALUES = {
     ("operations/templates/operations/admin_assignments.html", "s.wall_time"),
     ("operations/templates/operations/admin_bindings.html", "s.wall_time"),
+    ("operations/templates/operations/admin_schedules.html", "row.current.wall_time"),
+    ("operations/templates/operations/admin_schedules.html", "later.wall_time"),
 }
 # A |date with no format renders an instant in Django's DATE_FORMAT, without the repeated-hour mark.
 BARE_DATE_FILTER = re.compile(r"\|date\b(?!:)")
@@ -506,6 +508,7 @@ class NavigationTests(ShellTestCase):
                 "Vehicles",
                 "Compartments and systems",
                 "Checklist templates",
+                "Check schedules",
                 "Item alternate names",
                 "Vehicle files",
             ],

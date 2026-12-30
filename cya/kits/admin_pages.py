@@ -14,6 +14,7 @@ from cya.core.admin_pages import (  # noqa: F401  the shared helpers keep their 
     LOCAL_DATETIME,
     REUSED,
     allowed,
+    can,
     local_effective_at,
     new_operation_id,
     operation_id_from,

@@ -2,11 +2,12 @@
 
 import json
 import re
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import time
 from uuid import uuid4
 
 from django.conf import settings
+from django.utils import timezone
 
 from cya.accounts.models import Organization
 from cya.authorization.backend import load_state
@@ -56,10 +57,50 @@ def _append(org_id, slot, revision, rule, receipt, actor):
     )
 
 
+class ScheduleRefused(ValueError):
+    """The revision cannot be appended to the slot as it stands; the message says why."""
+
+
+def _request(slot, rule, effective_now, expected_revision):
+    """What identifies one request. The operator command's digest is unchanged."""
+    request = {"slot": slot, **_values(rule)}
+    if effective_now:
+        request["effective_at"] = "now"
+    if expected_revision is not None:
+        request["expected_revision"] = expected_revision
+    return request
+
+
+def _refuse_stale_or_unchanged(prior, new, expected_revision):
+    if (prior.revision if prior else 0) != expected_revision:
+        raise ScheduleRefused(
+            "That slot name is already used"
+            if expected_revision == 0
+            else "The schedule changed since this page was opened; review it and try again"
+        )
+    if prior and replace(prior.as_rule(), effective_at=new.effective_at) == new:
+        raise ScheduleRefused("The schedule already has those values")
+
+
 def publish_rule(
-    *, organization_id, actor_id, slot, rule, operation_id, correlation_id, request_attempt_id
+    *,
+    organization_id,
+    actor_id,
+    slot,
+    rule,
+    operation_id,
+    correlation_id,
+    request_attempt_id,
+    effective_now=False,
+    expected_revision=None,
 ):
-    """Append a revision under current admin authorization, retaining all history."""
+    """Append a revision under current admin authorization, retaining all history.
+
+    With effective_now the server sets the effective instant when it records the revision, so
+    rule.effective_at is ignored and a resubmitted request replays. expected_revision, when
+    given, is the slot's latest revision the caller saw (0: the slot must be new); a revision
+    that changes nothing is then refused too.
+    """
     _slot(slot)
     if not isinstance(rule, Rule):
         raise ValueError("rule must be a validated Rule")
@@ -84,13 +125,16 @@ def publish_rule(
             .order_by("-revision")
             .first()
         )
-        if prior and rule.effective_at <= prior.effective_at:
-            raise ValueError("A revision must take effect after the previous revision")
         revision = prior.revision + 1 if prior else 1
+        new = replace(rule, effective_at=timezone.now()) if effective_now else rule
+        if expected_revision is not None:
+            _refuse_stale_or_unchanged(prior, new, expected_revision)
+        if prior and new.effective_at <= prior.effective_at:
+            raise ScheduleRefused("A revision must take effect after the previous revision")
         return Plan(
             response_body={"slot": slot, "revision": revision},
             apply=lambda receipt, current: _append(
-                organization_id, slot, revision, rule, receipt, current
+                organization_id, slot, revision, new, receipt, current
             ),
             prior_snapshot={
                 "schema_version": 1,
@@ -100,7 +144,7 @@ def publish_rule(
             else None,
             new_snapshot={
                 "schema_version": 1,
-                "values": {"slot": slot, "revision": revision, **_values(rule)},
+                "values": {"slot": slot, "revision": revision, **_values(new)},
             },
         )
 
@@ -108,7 +152,7 @@ def publish_rule(
         organization_id=organization_id,
         operation_id=operation_id,
         command_type="SCHEDULE_PUBLISH",
-        request_digest=digest({"slot": slot, **_values(rule)}),
+        request_digest=digest(_request(slot, rule, effective_now, expected_revision)),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
         authorize=authorize,

@@ -33,6 +33,7 @@ from cya.operations import (
     crew_views,
     item_requirement_views,
     override_admin_views,
+    schedule_admin_views,
     template_admin_views,
     vehicle_admin_views,
 )
@@ -136,6 +137,11 @@ urlpatterns = [
         "administration/deficiency-configuration/",
         deficiency_configuration_views.configuration_page,
         name="deficiency-configuration",
+    ),
+    path(
+        "administration/check-schedules/",
+        schedule_admin_views.schedules,
+        name="check-schedules",
     ),
     path(
         "administration/crew-assignments/",
