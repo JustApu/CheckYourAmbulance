@@ -17,6 +17,7 @@ from django.test import RequestFactory
 from django.utils import timezone
 from openpyxl import load_workbook
 
+from cya.accounts.models import User
 from cya.attention.readiness import fleet_readiness
 from cya.conditions import asset_uti
 from cya.core import admin_pages
@@ -536,10 +537,10 @@ class AccessTests(ReportCase):
         super().setUp()
         self.check(0, 7)
 
-    def get(self, view, user=None, groups=None, **values):
+    def get(self, view, user=None, groups=None, when=(1,), **values):
         request = RequestFactory().get("/equipment-maintenance/check-reports/", values)
         request.cya_user = user or self.admin
-        with self.at(1), timezone.override(ZoneInfo("UTC")):
+        with self.at(*when), timezone.override(ZoneInfo("UTC")):
             if groups is None:
                 return view(request)
             with patch("cya.maintenance.check_policy.user_groups", return_value=frozenset(groups)):
@@ -622,6 +623,21 @@ class AccessTests(ReportCase):
         self.assertEqual(self.export(operation_id=operation_id).status_code, 409)
         self.assertEqual(self.export(operation_id="nonsense").status_code, 400)
         self.assertEqual(self.export(format="pdf").status_code, 400)
+
+    def test_the_same_request_later_gives_the_file_of_the_first_time(self):
+        for kind in check_reports.LABELS:
+            with self.subTest(kind=kind):
+                asked = {"report": kind, "operation_id": str(uuid4())}
+                first = self.export(**asked)
+                self.assertEqual(self.export(when=(1, 0, 30), **asked).content, first.content)
+        asked = {"operation_id": str(uuid4())}
+        first = self.export(**asked)
+        self.check(1, 7)
+        self.assertEqual(self.export(when=(2,), **asked).content, first.content)
+        self.assertNotEqual(self.export(when=(2,)).content, first.content)
+        # A name is read as it is now, so the file would be another one.
+        User.objects.filter(pk=self.crew.pk).update(display_name="Renamed")
+        self.assertEqual(self.export(when=(2,), **asked).status_code, 409)
 
     def test_a_refused_export_is_recorded(self):
         self.assertEqual(self.export(result="nonsense").status_code, 400)

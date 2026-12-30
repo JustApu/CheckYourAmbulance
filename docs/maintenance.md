@@ -423,6 +423,8 @@ checked on assets, what was due, and their problems (SPEC RPT-12, MRP-1, EQC-16)
 - **Size.** *Due, late and missed* starts 31 days back when no first day is chosen, and says so.
   More than 20,000 stored records or 5,000 rows are refused with a request to narrow the filters;
   nothing is cut off silently.
+- **An export asked again.** The same request answers with the file of the first time, as of that
+  moment. When a name in it has changed since, it is refused with a request to run the report again.
 
 ## Pages
 

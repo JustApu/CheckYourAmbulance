@@ -7,6 +7,7 @@ with only *check equipment* (MAZ-6).
 import hashlib
 import json
 import logging
+from datetime import datetime
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -213,7 +214,7 @@ def _authorize(organization_id, actor_id):
 
 
 def _sha256(result):
-    content = [result.kind, result.columns, result.rows]
+    content = [result.kind, result.note, result.columns, result.rows]
     encoded = json.dumps(content, ensure_ascii=False, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()
 
@@ -248,8 +249,9 @@ def export(request):
     produced = {}
 
     def prepare(actor):
+        now = timezone.now()
         try:
-            result = check_reports.run_report(actor.user, kind, values, now=timezone.now())
+            result = check_reports.run_report(actor.user, kind, values, now=now)
         except reports.ReportAccessDenied:
             raise CommandDenied(actor) from None
         except reports.ReportTooLarge:
@@ -257,7 +259,13 @@ def export(request):
         except reports.ReportError as error:
             raise CommandRefused(error.args[0]) from None
         produced["result"] = result
-        body = {"report": kind, "format": name, "rows": result.total, "sha256": _sha256(result)}
+        body = {
+            "report": kind,
+            "format": name,
+            "rows": result.total,
+            "at": now.isoformat(),
+            "sha256": _sha256(result),
+        }
         return Plan(
             response_body=body,
             apply=lambda receipt, current: None,
@@ -279,7 +287,9 @@ def export(request):
             prepare=prepare,
         )
         if outcome.replayed and not outcome.operation_reused:
-            produced["result"] = check_reports.run_report(user, kind, values)
+            # The same answer again: as of the moment of the first one, whatever was recorded since.
+            at = datetime.fromisoformat(outcome.body["at"])
+            produced["result"] = check_reports.run_report(user, kind, values, now=at)
     except CommandDenied:
         return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
     except CommandRefused as refusal:
