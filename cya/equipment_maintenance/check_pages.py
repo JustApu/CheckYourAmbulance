@@ -335,9 +335,9 @@ def asset_check(request, asset_id):
                         f"{request.path}?session={result.body['session_id']}"
                     )
                 if action == "record" and values["verification_for_deficiency_id"]:
-                    return HttpResponseRedirect(
-                        f"{request.path}?verifies={values['verification_for_deficiency_id']}&saved=1"
-                    )
+                    page = reverse("equipment-asset-check", args=[asset_id])
+                    verified = values["verification_for_deficiency_id"]
+                    return HttpResponseRedirect(f"{page}?verifies={verified}&saved=1")
                 if action == "record":
                     return HttpResponseRedirect(
                         f"{request.path}?session={values['session_id']}&saved=1"
