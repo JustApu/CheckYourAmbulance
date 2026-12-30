@@ -13,7 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from cya.equipment_maintenance import asset_list, asset_pages
-from cya.maintenance import assets, check_gate
+from cya.maintenance import assets
 from cya.maintenance.access import user_groups
 from cya.maintenance.tests.test_asset_problem_commands import CHECK
 from cya.maintenance.tests.test_asset_states import StatesCase
@@ -147,15 +147,6 @@ class AssetListTests(RoutingAuditCleanup, StatesCase):
             test_agency_modules({INVENTORY}),
         ):
             self.assertEqual(client.get(self.url).status_code, 404)
-
-    def test_while_equipment_checks_are_closed_the_list_is_as_it_was(self):
-        self.generate(0, 5, 30)
-        client = self.as_(self.admin)
-        with self.at(0, 9), patch.object(check_gate, "_OPEN", False):
-            page = client.get(self.url, {"state": "overdue"})
-        self.assertContains(page, "PUMP-7")
-        for text in ("Last fully checked", "Overdue", "Filter the assets", "No checklist"):
-            self.assertNotContains(page, text)
 
     def test_another_agency_s_assets_are_never_listed(self):
         other, stranger = other_agency()

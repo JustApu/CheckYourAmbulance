@@ -15,7 +15,7 @@ from django.urls import reverse
 from cya.accounts.models import User
 from cya.equipment_maintenance import check_alerts, facade
 from cya.equipment_maintenance.models import EquipmentCheckAlert, EquipmentCheckAlertEvent
-from cya.maintenance import assets, check_gate
+from cya.maintenance import assets
 from cya.maintenance.alerts import AlertReport
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.tests.test_asset_states import StatesCase
@@ -119,12 +119,10 @@ class OverdueTests(AlertCase):
         # The other assets of the same email are still told.
         self.assertEqual(len(self.visible(self.pumps[0], self.admin, 0, 14)), 1)
 
-    def test_who_lost_the_permission_and_a_closed_gate_get_nothing(self):
+    def test_who_lost_the_permission_gets_nothing(self):
         self.groups("SUPPLY_OFFICER", "view", "check_equipment", "manage_checks")
         self.run_job(0, 9)
         self.assertEqual(len(self.visible(self.asset_id, self.officer, 0, 10)), 1)
-        with patch.object(check_gate, "_OPEN", False):
-            self.assertEqual(self.visible(self.asset_id, self.officer, 0, 10), [])
         self.groups("SUPPLY_OFFICER", "view", "check_equipment")
         self.assertEqual(self.visible(self.asset_id, self.officer, 0, 10), [])
 
@@ -141,9 +139,7 @@ class OverdueTests(AlertCase):
         self.set_status(self.pumps[1], assets.retire_equipment_asset, 0, 10)
         self.assertEqual(self.visible(self.pumps[1], self.admin, 0, 11), [])
 
-    def test_nothing_while_closed_without_the_module_or_of_another_agency(self):
-        with patch.object(check_gate, "_OPEN", False):
-            self.run_job(0, 9)
+    def test_nothing_without_the_module_or_of_another_agency(self):
         with test_agency_modules({INVENTORY, VEHICLE_CHECKS}):
             self.run_job(0, 9)
         other, _user = other_agency()

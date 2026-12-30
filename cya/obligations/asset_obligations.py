@@ -27,7 +27,6 @@ from cya.conditions.models import ObligationDetermination
 from cya.core.audit_commands import Actor, CommandDenied, run_command
 from cya.core.audit_commands import Plan as CommandPlan
 from cya.deficiencies import subjects
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.obligations.asset_due import SAME_DATE, already_checked, is_done, item_states
 from cya.obligations.generation import (
     MAX_ATTEMPTS,
@@ -353,7 +352,7 @@ def keep_up_to_date(organization_id, asset_id, *, horizon=None):
 
     What a failure leaves out, the next run of the job creates.
     """
-    if not (equipment_checks_open() and module_is_subscribed(EQUIPMENT_MAINTENANCE)):
+    if not module_is_subscribed(EQUIPMENT_MAINTENANCE):
         return
     try:
         reconcile_asset(organization_id, asset_id, horizon=horizon)

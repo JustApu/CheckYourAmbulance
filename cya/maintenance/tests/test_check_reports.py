@@ -13,7 +13,6 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from django.http import Http404
 from django.test import RequestFactory
 from django.utils import timezone
 from openpyxl import load_workbook
@@ -747,9 +746,3 @@ class AccessTests(ReportCase):
         self.assertIn("'=1+1", rows[2])
         book = load_workbook(io.BytesIO(self.export(format="xlsx").content))
         self.assertIn("'=1+1", [cell.value for cell in book.active[3]])
-
-    def test_until_equipment_checks_are_open_nothing_is_reachable(self):
-        with patch("cya.maintenance.check_gate._OPEN", False):
-            for view in (check_report_pages.report_page, check_report_pages.export):
-                with self.assertRaises(Http404):
-                    self.get(view)

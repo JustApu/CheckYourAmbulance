@@ -4,7 +4,6 @@ from django.core.management.base import BaseCommand, CommandError
 
 from cya.accounts.models import Organization
 from cya.authorization.backend import canonical_id
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.obligations.asset_obligations import run_asset_generation
 from cya.obligations.generation import (
     MAX_HORIZON_HOURS,
@@ -71,11 +70,7 @@ class Command(BaseCommand):
                     not_before=current_resumed_at(VEHICLE_CHECKS),
                     **hours,
                 )
-            if (
-                not options["vehicle"]
-                and module_is_subscribed(EQUIPMENT_MAINTENANCE)
-                and equipment_checks_open()
-            ):
+            if not options["vehicle"] and module_is_subscribed(EQUIPMENT_MAINTENANCE):
                 assets = run_asset_generation(str(org.pk), dry_run=dry_run, **hours)
                 summary.results += assets.results
                 summary.failures += assets.failures

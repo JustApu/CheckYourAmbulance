@@ -1,14 +1,20 @@
-"""Open equipment checks for a test (SPEC 22.0.0 §2.1d; cya.maintenance.check_gate)."""
+"""Help for tests of equipment checks (SPEC 22.0.0 §11.12)."""
 
 import inspect
 from unittest import mock
 
 from cya.core.audit_commands import CommandRefused
+from cya.maintenance.access import CHECK_GROUPS
+from cya.maintenance.bootstrap import starting_grants
 
 
-def open_equipment_checks(is_open=True):
-    """A context manager; every thread of the test sees the change."""
-    return mock.patch("cya.maintenance.check_gate._OPEN", is_open)
+def before_equipment_checks():
+    """The starting grants of an agency that subscribed before equipment checks (MAZ-2)."""
+
+    def older(module):
+        return tuple(pair for pair in starting_grants(module) if pair[1] not in CHECK_GROUPS)
+
+    return mock.patch("cya.maintenance.bootstrap.starting_grants", older)
 
 
 def confirm(command, **values):

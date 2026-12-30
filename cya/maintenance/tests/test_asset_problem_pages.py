@@ -40,7 +40,6 @@ from cya.routing.modules import (
     test_agency_modules,
 )
 from cya.routing.tests import RoutingAuditCleanup
-from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 HIDDEN = r'type="hidden" name="([^"]+)" value="([^"]*)"'
@@ -518,15 +517,6 @@ class PageRightsTests(ProblemPageCase):
         client = self.as_(self.admin)
         asset_page = reverse("equipment-asset", args=[self.monitor[0]])
         self.assertContains(client.get(asset_page), "Report a problem")
-        with open_equipment_checks(False):
-            for page in pages:
-                with self.subTest(page=page):
-                    self.assertEqual(client.get(page).status_code, 404)
-                    token = client.cookies["csrftoken"].value
-                    posted = client.post(page, {"csrfmiddlewaretoken": token})
-                    self.assertEqual(posted.status_code, 404)
-            self.assertNotContains(client.get(asset_page), "Open problems")
-            self.assertNotContains(client.get(asset_page), url("s"))
         self.modules(VEHICLE_CHECKS, VEHICLE_MAINTENANCE)
         for page in pages:
             with self.subTest(page=page, without="module"):
@@ -691,11 +681,3 @@ class AssetWorkLinkTests(ProblemPageCase):
         other = self.report(asset_id=self.pump[0])
         self.refused_link("PROBLEM_NOT_FOUND", other)
         self.refused_link("PROBLEM_NOT_FOUND", str(uuid4()))
-        with open_equipment_checks(False):
-            self.refused_link("PROBLEM_NOT_FOUND", self.problem_id)
-
-    def test_links_are_hidden_while_equipment_checks_are_closed(self):
-        self.link(self.problem_id)
-        with open_equipment_checks(False):
-            page = self.as_(self.admin).get(self.page)
-            self.assertNotContains(page, self.problem_id)

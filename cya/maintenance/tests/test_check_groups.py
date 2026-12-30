@@ -1,16 +1,13 @@
-"""The groups for equipment checks, their gate and their policy (SPEC 22.0.0 §2.1d, MAZ-1 to
-MAZ-6, AC-58(1), issue #832)."""
+"""The groups for equipment checks and their policy (SPEC MAZ-1 to MAZ-6, AC-58(1), issue #832)."""
 
 import threading
 import time
-from http import HTTPStatus
 from io import StringIO
 from unittest import mock
 
-from django.core.management import CommandError, call_command
+from django.core.management import call_command
 from django.db import DatabaseError, connections, transaction
-from django.http import Http404, HttpResponse
-from django.test import RequestFactory, SimpleTestCase
+from django.test import SimpleTestCase
 
 from cya.accounts.models import Organization
 from cya.authorization.commands import change_role
@@ -22,7 +19,6 @@ from cya.core.models import AuditEvent, CommandReceipt
 from cya.maintenance import bootstrap, grants
 from cya.maintenance.access import module_groups, user_groups, with_included
 from cya.maintenance.bootstrap import bootstrap_maintenance_access, grant_check_groups
-from cya.maintenance.check_gate import equipment_checks_open, equipment_checks_page
 from cya.maintenance.check_policy import (
     ACTIONS,
     ADMINISTRATOR,
@@ -34,19 +30,15 @@ from cya.maintenance.check_policy import (
     CheckAccess,
     check_access,
 )
-from cya.maintenance.grants import set_role_groups
 from cya.maintenance.models import MaintenanceGrant
 from cya.maintenance.tests.test_grants import BOTH, GrantCase
 from cya.routing.module_changes import record_starting_grants
 from cya.routing.modules import (
-    CHECK_SETTINGS,
     EQUIPMENT_MAINTENANCE,
-    VEHICLE_CHECKS,
     VEHICLE_MAINTENANCE,
-    has_module,
     test_agency_modules,
 )
-from cya.testing.equipment_checks import open_equipment_checks
+from cya.testing.equipment_checks import before_equipment_checks
 
 CHECKS = {"check_equipment", "manage_checks"}
 OLDER = {"view", "record_work", "manage_rules", "costs", "contracts", "manage_equipment"}
@@ -136,72 +128,7 @@ class PolicyTests(SimpleTestCase):
                 access.may(action)
 
 
-class SharedSettingsGateTests(SimpleTestCase):
-    def test_the_shared_check_settings_follow_this_gate(self):
-        """EQC-17, §2.1d: the real switch, as ``cya.maintenance.apps`` registers it."""
-        for is_open in (False, True):
-            with self.subTest(is_open=is_open), open_equipment_checks(is_open):
-                self.assertIs(has_module({EQUIPMENT_MAINTENANCE}, CHECK_SETTINGS), is_open)
-                self.assertTrue(has_module({VEHICLE_CHECKS}, CHECK_SETTINGS))
-                self.assertTrue(has_module({VEHICLE_CHECKS, EQUIPMENT_MAINTENANCE}, CHECK_SETTINGS))
-                self.assertFalse(has_module({VEHICLE_MAINTENANCE}, CHECK_SETTINGS))
-
-
-class ClosedGateTests(GrantCase):
-    """§2.1d: until equipment checks are delivered, nothing of them shows."""
-
-    def test_the_groups_do_not_exist(self):
-        self.assertFalse(equipment_checks_open())
-        self.assertEqual(set(module_groups(EQUIPMENT_MAINTENANCE)), OLDER)
-        self.assertFalse(MaintenanceGrant.objects.filter(group__in=CHECKS).exists())
-        for group in CHECKS:
-            for change in ({"groups": [group]}, {"expected_groups": ["view", group]}):
-                values = {"expected_groups": ["view"], "groups": ["costs"], **change}
-                with self.subTest(change=change), self.assertRaises(CommandRefused) as caught:
-                    set_role_groups(
-                        module=EQUIPMENT_MAINTENANCE,
-                        role_id="SUPERVISOR",
-                        **values,
-                        **self.context(),
-                    )
-                self.assertEqual(caught.exception.reason_code, "INVALID_GRANT")
-
-    def test_nobody_may_do_anything(self):
-        for user in (self.admin, self.supervisor, self.crew):
-            for author in (None, str(user.pk), "someone-else"):
-                self.assertEqual(allowed(check_access(user), author_id=author), set())
-
-    def test_groups_given_while_it_was_open_count_for_nothing(self):
-        """Also not for "someone keeps every group" (MAZ-3), nor for a later change."""
-        with open_equipment_checks():
-            self.set_groups(EQUIPMENT_MAINTENANCE, "SUPERVISOR", "view", "manage_checks")
-            self.assertEqual(user_groups(self.supervisor, EQUIPMENT_MAINTENANCE), {"view", *CHECKS})
-        self.assertEqual(user_groups(self.supervisor, EQUIPMENT_MAINTENANCE), {"view"})
-        self.set_groups(EQUIPMENT_MAINTENANCE, "SUPERVISOR", "costs")
-        held = self.groups_of(EQUIPMENT_MAINTENANCE, "ADMINISTRATOR")
-        self.assertEqual(held, OLDER)
-        with self.assertRaises(CommandRefused) as caught:
-            self.set_groups(EQUIPMENT_MAINTENANCE, "ADMINISTRATOR", *held - {"costs"})
-        self.assertEqual(caught.exception.reason_code, "LAST_MAINTENANCE_ACCESS")
-        with open_equipment_checks():
-            self.assertEqual(
-                user_groups(self.supervisor, EQUIPMENT_MAINTENANCE), {"view", "costs", *CHECKS}
-            )
-
-    def test_a_page_answers_404(self):
-        page = equipment_checks_page(lambda request, asset_id: HttpResponse(asset_id))
-        request = RequestFactory().get("/")
-        with self.assertRaises(Http404):
-            page(request, "synthetic")
-        with open_equipment_checks():
-            self.assertEqual(page(request, "synthetic").status_code, HTTPStatus.OK)
-
-
-class OpenGateCase(GrantCase):
-    def setUp(self):
-        self.enterContext(open_equipment_checks())
-        super().setUp()
-
+class CheckGroupCase(GrantCase):
     def role_user(self, role):
         """The crew member with this built-in role; Crew itself is what everyone here has."""
         if role != "CREW":
@@ -220,7 +147,7 @@ class OpenGateCase(GrantCase):
         return self.crew
 
 
-class OpenGateGrantTests(OpenGateCase):
+class CheckGroupGrantTests(CheckGroupCase):
     def test_the_starting_grants_are_the_specs_table(self):
         """MAZ-2, AC-58(1)."""
         table = {
@@ -326,6 +253,10 @@ class ExistingAgencyTests(GrantCase):
         "CREW": {"check_equipment"},
     }
 
+    def setUp(self):
+        with before_equipment_checks():
+            super().setUp()
+
     def give(self):
         return grant_check_groups(str(self.org.pk))
 
@@ -334,16 +265,13 @@ class ExistingAgencyTests(GrantCase):
 
     def test_the_same_roles_get_them_once(self):
         others = {role: self.groups_of(EQUIPMENT_MAINTENANCE, role) for role in self.TABLE}
-        with open_equipment_checks():
-            self.assertFalse(any(self.checks_of(role) for role in self.TABLE))
-            result = self.give()
-            self.assertEqual(result.body["grants_created"], 7)
-            for role, groups in self.TABLE.items():
-                with self.subTest(role=role):
-                    self.assertEqual(
-                        self.groups_of(EQUIPMENT_MAINTENANCE, role), others[role] | groups
-                    )
-            self.assertFalse(self.groups_of(VEHICLE_MAINTENANCE, "SUPERVISOR") & CHECKS)
+        self.assertFalse(any(self.checks_of(role) for role in self.TABLE))
+        result = self.give()
+        self.assertEqual(result.body["grants_created"], 7)
+        for role, groups in self.TABLE.items():
+            with self.subTest(role=role):
+                self.assertEqual(self.groups_of(EQUIPMENT_MAINTENANCE, role), others[role] | groups)
+        self.assertFalse(self.groups_of(VEHICLE_MAINTENANCE, "SUPERVISOR") & CHECKS)
         event = AuditEvent.objects.filter(
             service_identity="maintenance.access.bootstrap",
             job_key='["equipment-checks-opened","equipment_maintenance"]',
@@ -351,61 +279,47 @@ class ExistingAgencyTests(GrantCase):
         self.assertIn(["CREW", "check_equipment"], event.new_snapshot["values"]["grants"])
 
     def test_a_repeat_changes_nothing_that_an_administrator_changed(self):
-        with open_equipment_checks():
-            self.give()
-            self.set_groups(EQUIPMENT_MAINTENANCE, "CREW")
-            self.set_groups(EQUIPMENT_MAINTENANCE, "VEHICLE_OFFICER", "manage_checks")
-            before = MaintenanceGrant.objects.count()
-            self.assertTrue(self.give().replayed)
-            self.assertEqual(MaintenanceGrant.objects.count(), before)
-            self.assertEqual(self.checks_of("CREW"), set())
-            self.assertEqual(self.checks_of("VEHICLE_OFFICER"), CHECKS)
+        self.give()
+        self.set_groups(EQUIPMENT_MAINTENANCE, "CREW")
+        self.set_groups(EQUIPMENT_MAINTENANCE, "VEHICLE_OFFICER", "manage_checks")
+        before = MaintenanceGrant.objects.count()
+        self.assertTrue(self.give().replayed)
+        self.assertEqual(MaintenanceGrant.objects.count(), before)
+        self.assertEqual(self.checks_of("CREW"), set())
+        self.assertEqual(self.checks_of("VEHICLE_OFFICER"), CHECKS)
 
     def test_what_an_administrator_set_before_it_ran_stays(self):
-        with open_equipment_checks():
-            self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "check_equipment")
-            self.set_groups(EQUIPMENT_MAINTENANCE, "CREW")
-            self.give()
-            self.assertEqual(self.checks_of("CREW"), set())
-            self.assertEqual(self.checks_of("SUPPLY_OFFICER"), {"check_equipment"})
+        self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "check_equipment")
+        self.set_groups(EQUIPMENT_MAINTENANCE, "CREW")
+        self.give()
+        self.assertEqual(self.checks_of("CREW"), set())
+        self.assertEqual(self.checks_of("SUPPLY_OFFICER"), {"check_equipment"})
 
     def test_a_role_with_every_other_group_gets_both(self):
         """Also without a grant of view, which the others include; not one that lacks a group."""
         full, almost, retired = (self.custom_role(f"Synthetic {n}") for n in range(3))
-        every_other = module_groups(EQUIPMENT_MAINTENANCE)
+        every_other = OLDER
         self.set_groups(EQUIPMENT_MAINTENANCE, full, *every_other)
         self.set_groups(EQUIPMENT_MAINTENANCE, almost, *set(every_other) - {"contracts"})
         self.set_groups(EQUIPMENT_MAINTENANCE, retired, *every_other)
         self.set_groups(EQUIPMENT_MAINTENANCE, "SUPPLY_OFFICER", *every_other)
         retire_custom_role(role_id=retired, **self.context())
-        with open_equipment_checks():
-            self.assertEqual(self.give().body["grants_created"], 10)
-            self.assertEqual(self.checks_of(full), CHECKS)
-            self.assertEqual(self.checks_of("SUPPLY_OFFICER"), CHECKS)
-            self.assertEqual(self.checks_of(almost), set())
-            self.assertEqual(self.checks_of(retired), set())
-
-    def test_nothing_is_recorded_while_equipment_checks_are_closed(self):
-        """A receipt would keep the agency from getting them once they open."""
-        receipts = CommandReceipt.objects.count()
-        self.assertIsNone(self.give())
-        with self.assertRaises(CommandError):
-            call_command(self.COMMAND)
-        self.assertEqual(CommandReceipt.objects.count(), receipts)
-        with open_equipment_checks():
-            self.assertEqual(self.give().body["grants_created"], 7)
+        self.assertEqual(self.give().body["grants_created"], 10)
+        self.assertEqual(self.checks_of(full), CHECKS)
+        self.assertEqual(self.checks_of("SUPPLY_OFFICER"), CHECKS)
+        self.assertEqual(self.checks_of(almost), set())
+        self.assertEqual(self.checks_of(retired), set())
 
     def test_the_command_of_the_release(self):
-        with open_equipment_checks():
-            for expected in ("grants=7\n", "grants=7; replayed the earlier run\n"):
-                out = StringIO()
-                call_command(self.COMMAND, stdout=out)
-                self.assertEqual(out.getvalue(), f"{self.org.pk}: {expected}")
+        for expected in ("grants=7\n", "grants=7; replayed the earlier run\n"):
+            out = StringIO()
+            call_command(self.COMMAND, stdout=out)
+            self.assertEqual(out.getvalue(), f"{self.org.pk}: {expected}")
 
     def test_the_command_leaves_an_agency_without_the_module_alone(self):
         receipts = CommandReceipt.objects.count()
         out = StringIO()
-        with open_equipment_checks(), test_agency_modules({VEHICLE_MAINTENANCE}):
+        with test_agency_modules({VEHICLE_MAINTENANCE}):
             call_command(self.COMMAND, stdout=out)
         self.assertIn("no Equipment maintenance", out.getvalue())
         self.assertEqual(CommandReceipt.objects.count(), receipts)
@@ -413,11 +327,9 @@ class ExistingAgencyTests(GrantCase):
     def test_an_agency_that_comes_back_gets_them(self):
         """Its first grants are from before, and a new subscription only replays them."""
         organization_id = str(self.org.pk)
+        self.assertEqual(self.checks_of("SUPERVISOR"), set())
         record_starting_grants(EQUIPMENT_MAINTENANCE, organization_id)
-        with open_equipment_checks():
-            self.assertEqual(self.checks_of("SUPERVISOR"), set())
-            record_starting_grants(EQUIPMENT_MAINTENANCE, organization_id)
-            self.assertEqual(self.checks_of("SUPERVISOR"), CHECKS)
+        self.assertEqual(self.checks_of("SUPERVISOR"), CHECKS)
 
     def test_twice_at_once_gives_them_once(self):
         barrier, given = threading.Barrier(2), []
@@ -429,14 +341,13 @@ class ExistingAgencyTests(GrantCase):
             finally:
                 connections.close_all()
 
-        with open_equipment_checks():
-            threads = [threading.Thread(target=give) for _ in range(2)]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join(30)
-            self.assertEqual(sorted(given), [False, True])
-            self.assertEqual(self.checks_of("CREW"), {"check_equipment"})
+        threads = [threading.Thread(target=give) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        self.assertEqual(sorted(given), [False, True])
+        self.assertEqual(self.checks_of("CREW"), {"check_equipment"})
 
     def race(self, first, second, reads):
         """``second`` starts while ``first`` is inside the lock; ``reads`` is what it calls there."""
@@ -481,11 +392,10 @@ class ExistingAgencyTests(GrantCase):
         def save():
             self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks", expected=expected)
 
-        with open_equipment_checks():
-            answers = self.race(save, self.give, (grants, "_latest"))
-            self.assertEqual(answers, ("DONE", "DONE"))
-            self.assertEqual(self.checks_of("CREW"), CHECKS)
-            self.assertEqual(self.checks_of("SUPPLY_OFFICER"), {"check_equipment"})
+        answers = self.race(save, self.give, (grants, "_latest"))
+        self.assertEqual(answers, ("DONE", "DONE"))
+        self.assertEqual(self.checks_of("CREW"), CHECKS)
+        self.assertEqual(self.checks_of("SUPPLY_OFFICER"), {"check_equipment"})
 
     def test_an_administrators_change_after_it_is_refused_as_stale(self):
         expected = self.groups_of(EQUIPMENT_MAINTENANCE, "CREW")
@@ -493,13 +403,12 @@ class ExistingAgencyTests(GrantCase):
         def save():
             self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks", expected=expected)
 
-        with open_equipment_checks():
-            answers = self.race(self.give, save, (bootstrap, "starting_grants"))
-            self.assertEqual(answers, ("DONE", "STALE_GROUPS"))
-            self.assertEqual(self.checks_of("CREW"), {"check_equipment"})
+        answers = self.race(self.give, save, (bootstrap, "starting_grants"))
+        self.assertEqual(answers, ("DONE", "STALE_GROUPS"))
+        self.assertEqual(self.checks_of("CREW"), {"check_equipment"})
 
 
-class OpenGatePolicyTests(OpenGateCase):
+class CheckGroupPolicyTests(CheckGroupCase):
     CHECKER = actions(CHECK, AUTHOR, AUTHOR_OR_MANAGE) | {"see_equipment_checks"}
     MANAGER = CHECKER | actions(MANAGE)
 

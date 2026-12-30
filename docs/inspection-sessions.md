@@ -211,8 +211,8 @@ participant may still reopen an ended one before its deadline, because its check
 (EQC-5, EQC-13). Reopening sends no notice (NOT-9).
 
 `close_inactive_sessions` ends sessions of both kinds. It runs for an agency with Vehicle checks or
-Equipment maintenance and leaves out the sessions of a module that the agency does not have, and
-those of assets while equipment checks are closed (SPEC §2.1d). Such a session has still ended by time.
+Equipment maintenance and leaves out the sessions of a module that the agency does not have. Such a
+session has still ended by time.
 
 Run offline tests against a disposable MariaDB 11.8 test database with
 `python manage.py test cya.inspections --noinput`; the full CI suite includes

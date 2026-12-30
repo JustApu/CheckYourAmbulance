@@ -35,5 +35,6 @@ class EquipmentMaintenanceRegistryTests(SimpleTestCase):
                 "asset-records",
                 modules.SUPPLIER_DIRECTORY,
                 modules.MAINTENANCE,
+                modules.CHECK_SETTINGS,
             },
         )

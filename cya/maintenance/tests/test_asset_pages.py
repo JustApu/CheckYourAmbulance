@@ -195,14 +195,10 @@ class AssetPageTests(AssetPageCase):
         )
         self.assertContains(self.client.get(url), "Voided: Another asset")
 
-    def test_a_reading_or_problem_sent_anyway_is_refused(self):
+    def test_a_reading_sent_anyway_is_refused(self):
         page = self.post(self.url("work-new", self.asset), {**WORK, "hours": "12"})
         self.assertEqual(page.status_code, 400)
         self.assertFalse(MaintenanceWorkVersion.objects.exists())
-        url = self.url("work", self.recorded())
-        data = {"do": "link", "problem": str(self.problem())}
-        page = self.post(url, {**data, "operation_id": str(uuid4())})
-        self.assertEqual(page.status_code, 400)
 
     def test_a_draft_is_saved_and_posted(self):
         self.post(self.url("work-new", self.asset), {**WORK, "do": "draft"})

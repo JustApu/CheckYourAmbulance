@@ -17,6 +17,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
+from cya.equipment_maintenance.item_words import limit_words
 from cya.equipment_maintenance.models import (
     EquipmentChecklistOpen,
     EquipmentChecklistVersion,
@@ -25,7 +26,6 @@ from cya.equipment_maintenance.models import (
 )
 from cya.equipment_maintenance.schedules import next_due_times, revisions
 from cya.maintenance import asset_problems, assets
-from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
@@ -137,7 +137,6 @@ def _verified_problem(user, asset_id, problem_id):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD", "POST"])
 def asset_check(request, asset_id):
     """A flat, read-only-first checklist; only an authorized checker gets session actions."""
@@ -621,8 +620,7 @@ def asset_check(request, asset_id):
                     "kind": row.kind,
                     "expected_count": row.expected_count,
                     "unit": row.count_unit or row.measurement_unit,
-                    "minimum": row.measurement_min,
-                    "maximum": row.measurement_max,
+                    "limits": limit_words(row.measurement_min, row.measurement_max),
                     "can_derive_result": row.kind in {"count", "expiration_date"}
                     or (
                         row.kind == "measurement"

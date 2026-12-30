@@ -1732,7 +1732,13 @@ Until it has run, deactivating or reactivating a vehicle is refused. Obligation 
 local/venv/bin/python manage.py for_agencies --all-agencies --include-suspended -- grant_equipment_check_groups
 ```
 
-It prints the number of grants for each agency and skips one without the module. It is one audited command for each agency with a fixed operation id, so rerunning it replays the first result and writes nothing, and what an Administrator changed since stays. Until it has run, nobody in such an agency can check equipment unless an Administrator gives the groups on the permissions page. An earlier release refuses the command, because equipment checks are not open there.
+It prints the number of grants for each agency and skips one without the module. It is one audited command for each agency with a fixed operation id, so rerunning it replays the first result and writes nothing, and what an Administrator changed since stays. Until it has run, nobody in such an agency can check equipment unless an Administrator gives the groups on the permissions page.
+
+The release notes of that release tell agencies with Equipment maintenance:
+
+> Equipment can now be checked in Equipment maintenance: each asset can have its own checklist, a schedule, checks, problems and reports. Two permission groups are new. *Check equipment* went to Crew, Supply Officers, Vehicle Officers, Supervisors and Administrators. *Manage checks* went to Supervisors and Administrators. Any other role that held every other group of the module got both. An Administrator can change this on the permissions page. Nothing is due and no email is sent until someone gives an asset a checklist with a schedule or an expiration date.
+
+The [guide to equipment checks](equipment-checks.md) can go with them.
 
 **Release step: the routing audit log** ([issue #368](https://github.com/JustApu/CheckYourAmbulance/issues/368)). The release that adds `routing_audit_event` (migration `cya_routing 0005`) changes the routing login's grants: from it on, the routing login must also hold `SELECT` and `INSERT` on that table, and the application refuses a routing connection whose login lacks them, so until they are installed every request fails. With traffic and the scheduled jobs stopped, as the schema owner: `migrate --database routing`, then `migrate_agencies` (each agency's record must list the new migration, or the agency is refused as behind). Then, as the DBA, `audit_runtime_grants --routing --user <routing account> --host <account host>`, with `--dry-run` first; rerunning it adds only the missing privilege. Then `verify_audit_runtime` in the runtime role, and `verify_audit_schema` as the schema owner with no agency selected, which from this release checks the routing database's audit log and its append-only triggers. Start traffic only after these pass.
 

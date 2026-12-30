@@ -9,7 +9,7 @@ from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.models import MaintenanceGrant
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
-from cya.testing.equipment_checks import open_equipment_checks
+from cya.testing.equipment_checks import before_equipment_checks
 from cya.testing.installed import requires_full_install
 
 BEFORE = [("cya_maintenance", "0017_contract_alerts")]
@@ -31,8 +31,7 @@ class EquipmentCheckGroupMigrationTests(InventoryAuditCleanup, AgencyCase):
         return list(MaintenanceGrant.objects.order_by("id").values())
 
     def test_it_is_not_reversed_while_a_grant_names_a_new_group(self):
-        with open_equipment_checks():
-            self.give_starting_grants()
+        self.give_starting_grants()
         before = self.rows()
         with self.assertRaisesRegex(RuntimeError, "cannot reverse the equipment check groups"):
             self.migrate(BEFORE)
@@ -40,7 +39,8 @@ class EquipmentCheckGroupMigrationTests(InventoryAuditCleanup, AgencyCase):
         self.assertEqual(self.rows(), before)
 
     def test_older_grants_go_back_and_forward_unchanged(self):
-        self.give_starting_grants()
+        with before_equipment_checks():
+            self.give_starting_grants()
         before = self.rows()
         try:
             self.migrate(BEFORE)

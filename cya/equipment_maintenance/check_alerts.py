@@ -30,7 +30,6 @@ from cya.equipment_maintenance.models import (
     EquipmentCheckSchedule,
 )
 from cya.maintenance import assets
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.maintenance.check_policy import check_access
 from cya.notifications.enqueue import MAX_RECIPIENTS, enqueue
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, module_is_subscribed
@@ -250,7 +249,7 @@ def _send(receipt, organization_id, event, payload, people):
 def notify_check_alerts(organization_id, report, *, now=None, resumed_at=None):
     """Record and hold what is new today; a repeat on the same day does nothing."""
     now = now or timezone.now()
-    if not equipment_checks_open() or not module_is_subscribed(EQUIPMENT_MAINTENANCE):
+    if not module_is_subscribed(EQUIPMENT_MAINTENANCE):
         return
     organization = Organization.objects.get(pk=organization_id)
     runs = []

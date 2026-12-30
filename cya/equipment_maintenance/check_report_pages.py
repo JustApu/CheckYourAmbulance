@@ -34,7 +34,6 @@ from cya.core.audit_commands import (
 )
 from cya.equipment_maintenance import check_reports
 from cya.maintenance import reports
-from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
@@ -168,7 +167,6 @@ def _page(request, user, access, kind, values, *, result=None, error="", wrong="
 
 
 @never_cache
-@equipment_checks_page
 @require_GET
 def report_page(request):
     user, access, refused = _enter(request)
@@ -245,7 +243,6 @@ def _plain(message, status):
 
 
 @never_cache
-@equipment_checks_page
 @require_GET
 def export(request):
     user, _access, refused = _enter(request)

@@ -46,7 +46,6 @@ from cya.routing.modules import test_agency_modules
 from cya.routing.registries import registered_objects
 from cya.routing.tests import RoutingAuditCleanup
 from cya.testing.agency_case import other_agency
-from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.installed import installed
 from cya.testing.role_http import real_collaborator_settings
 
@@ -465,7 +464,6 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         with (
             test_agency_modules(MAINTENANCE_MODULES),
             test_agency_modules(MAINTENANCE_MODULES, agency_id=str(self.org.pk)),
-            open_equipment_checks(),
         ):
             for module in sorted(MAINTENANCE_MODULES):
                 bootstrap_maintenance_access(str(self.org.pk), module)
@@ -744,7 +742,6 @@ class CrossOrganizationIsolationTests(InventoryIsolationFixtures, RoutingAuditCl
         with (
             test_agency_modules(MAINTENANCE_MODULES),
             test_agency_modules(MAINTENANCE_MODULES, agency_id=organization_id),
-            open_equipment_checks(),
         ):
             for module in sorted(MAINTENANCE_MODULES):
                 bootstrap_maintenance_access(organization_id, module)

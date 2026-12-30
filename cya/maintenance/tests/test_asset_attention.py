@@ -13,7 +13,7 @@ from django.urls import reverse
 
 from cya.checklists.models import Vehicle
 from cya.equipment_maintenance import asset_attention
-from cya.maintenance import assets, check_gate
+from cya.maintenance import assets
 from cya.maintenance.tests.test_asset_states import StatesCase
 from cya.routing.modules import (
     EQUIPMENT_MAINTENANCE,
@@ -89,10 +89,8 @@ class HomeTests(AttentionCase):
         self.assertContains(page, reverse("equipment-maintenance"))
         self.assertNotContains(page, SECTION)
 
-    def test_nothing_while_closed_or_without_the_module(self):
+    def test_nothing_without_the_module(self):
         self.generate(0, 5, 30)
-        with patch.object(check_gate, "_OPEN", False):
-            self.assertNotContains(self.page("/"), SECTION)
         self.modules(INVENTORY, VEHICLE_CHECKS)
         self.assertNotContains(self.page("/"), SECTION)
 
@@ -158,8 +156,6 @@ class VehiclePageTests(AttentionCase):
         self.put_on(self.pumps[0], self.vehicle)
         self.groups("CREW")
         self.assertNotContains(self.page(self.url), "Equipment on this vehicle")
-        with patch.object(check_gate, "_OPEN", False):
-            self.assertNotContains(self.page(self.url, self.admin), "Equipment on this vehicle")
         self.modules(VEHICLE_CHECKS)
         self.assertNotContains(self.page(self.url, self.admin), "Equipment on this vehicle")
 

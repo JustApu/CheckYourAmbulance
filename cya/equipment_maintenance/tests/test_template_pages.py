@@ -25,7 +25,6 @@ from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.check_schedule import DAY
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, test_agency_modules
 from cya.testing.agency_case import other_agency
-from cya.testing.equipment_checks import open_equipment_checks
 
 SETUP = "/equipment-maintenance/setup/checklist-templates/"
 BLANK = {
@@ -527,14 +526,6 @@ class AccessTests(PageCase):
             (pages.template_apply, key),
             (pages.checklist_copy, self.pumps(1)[0]),
         )
-
-    def test_closed_the_pages_do_not_exist(self):
-        views = self.views()
-        with open_equipment_checks(False):
-            for view, *args in views:
-                for method in ("get", "post"):
-                    with self.subTest(view.__name__, method=method), self.assertRaises(Http404):
-                        self.request(view, *args, method=method)
 
     def test_only_manage_checks_opens_them(self):
         posted = [view for view in self.views() if view[0] is not pages.template_list]

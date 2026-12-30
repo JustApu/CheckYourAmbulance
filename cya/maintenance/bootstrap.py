@@ -20,7 +20,6 @@ from cya.maintenance.access import (
     role_filter,
     with_included,
 )
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.maintenance.models import MaintenanceGrant
 from cya.routing.modules import CORE, EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE
 from tools.command_identity import worker_operation_id
@@ -44,12 +43,9 @@ STARTING_GRANTS = {
 
 
 def starting_grants(module):
-    """((role, group), ...) in a stable order, of the groups that the module has now."""
-    known = module_groups(module)
-    roles = {"ADMINISTRATOR": known, **STARTING_GRANTS[module]}
-    return tuple(
-        (role, group) for role, groups in roles.items() for group in groups if group in known
-    )
+    """((role, group), ...) in a stable order."""
+    roles = {"ADMINISTRATOR": module_groups(module), **STARTING_GRANTS[module]}
+    return tuple((role, group) for role, groups in roles.items() for group in groups)
 
 
 def bootstrap_maintenance_access(organization_id, module):
@@ -63,12 +59,8 @@ def grant_check_groups(organization_id):
     """*Check equipment* and *manage checks* for an agency that had the module before them (MAZ-2).
 
     They go to the roles that a new subscriber's agency gives them to, and to any other role that
-    holds every other group of the module now, so that somebody still holds them all (MAZ-3). None
-    while equipment checks are closed: nothing is recorded then, because a receipt would keep the
-    grants from being given once they open.
+    holds every other group of the module now, so that somebody still holds them all (MAZ-3).
     """
-    if not equipment_checks_open():
-        return None
     return _grant_once(
         organization_id,
         EQUIPMENT_MAINTENANCE,

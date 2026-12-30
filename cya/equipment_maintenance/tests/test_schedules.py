@@ -25,7 +25,7 @@ from cya.maintenance.check_schedule import DAY, HOUR
 from cya.routing import schema
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, test_agency_modules
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup, other_agency
-from cya.testing.equipment_checks import confirm, open_equipment_checks
+from cya.testing.equipment_checks import confirm
 
 DAILY = {
     "repeat": "daily",
@@ -55,7 +55,6 @@ class ScheduleCase(InventoryAuditCleanup, AgencyCase):
 
     def setUp(self):
         super().setUp()
-        self.enterContext(open_equipment_checks())
         self.enterContext(test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)))
         self.enterContext(test_agency_modules({EQUIPMENT_MAINTENANCE}))
         bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
@@ -304,9 +303,7 @@ class ScheduleCommandTests(ScheduleCase):
         )
         self.assertEqual(len(self.rows()), 1)
 
-    def test_nothing_changes_while_closed_or_without_the_module(self):
-        with open_equipment_checks(False), self.assertRaises(CommandDenied):
-            self.set()
+    def test_nothing_changes_without_the_module(self):
         with (
             test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
             test_agency_modules({INVENTORY}),

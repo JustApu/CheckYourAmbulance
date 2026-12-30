@@ -1,5 +1,3 @@
-from unittest import mock
-
 from cya.authorization.policy import POLICY, ROW_PARTS, permitted
 from cya.core.audit_commands import CommandDenied
 from cya.core.models import AuditEvent
@@ -24,10 +22,7 @@ class SharedCheckSettingsTests(AgencyCase):
         facade.seed_organization(self.org.pk, self.now)
 
     def test_equipment_only_agency_can_change_each_shared_problem_setting(self):
-        with (
-            test_agency_modules({EQUIPMENT_MAINTENANCE}),
-            mock.patch("cya.routing.modules._equipment_checks_open", return_value=True),
-        ):
+        with test_agency_modules({EQUIPMENT_MAINTENANCE}):
             category = configuration.configure_category(
                 category_id=None,
                 label="Asset check",
@@ -97,13 +92,17 @@ class SharedCheckSettingsTests(AgencyCase):
                 with self.subTest(call=call), self.assertRaises(CommandDenied):
                     call()
 
-    def test_equipment_only_closed_gate_denies_settings_actions_and_audits_command(self):
+    def test_without_either_module_the_actions_are_denied_and_the_command_is_audited(self):
         actions = (
             "configure_deficiency_categories_severities",
             "configure_problem_limits",
             "set_inspection_resume_limit",
         )
         with test_agency_modules({EQUIPMENT_MAINTENANCE}):
+            for action in actions:
+                with self.subTest(action=action):
+                    self.assertTrue(permitted(action, str(self.admin.pk), ("ADMINISTRATOR",)))
+        with test_agency_modules(set()):
             for action in actions:
                 with self.subTest(action=action):
                     self.assertFalse(permitted(action, str(self.admin.pk), ("ADMINISTRATOR",)))
@@ -126,14 +125,11 @@ class SharedCheckSettingsTests(AgencyCase):
                 before + 1,
             )
 
-    def test_shared_mark_uses_the_vehicle_module_or_the_open_equipment_gate(self):
-        with mock.patch("cya.routing.modules._equipment_checks_open", return_value=False):
-            self.assertTrue(has_module({VEHICLE_CHECKS}, CHECK_SETTINGS))
-            self.assertTrue(has_module({VEHICLE_CHECKS, EQUIPMENT_MAINTENANCE}, CHECK_SETTINGS))
-            self.assertFalse(has_module({EQUIPMENT_MAINTENANCE}, CHECK_SETTINGS))
-            self.assertFalse(has_module(set(), CHECK_SETTINGS))
-        with mock.patch("cya.routing.modules._equipment_checks_open", return_value=True):
-            self.assertTrue(has_module({EQUIPMENT_MAINTENANCE}, CHECK_SETTINGS))
+    def test_shared_mark_uses_either_module_with_checks(self):
+        self.assertTrue(has_module({VEHICLE_CHECKS}, CHECK_SETTINGS))
+        self.assertTrue(has_module({EQUIPMENT_MAINTENANCE}, CHECK_SETTINGS))
+        self.assertTrue(has_module({VEHICLE_CHECKS, EQUIPMENT_MAINTENANCE}, CHECK_SETTINGS))
+        self.assertFalse(has_module(set(), CHECK_SETTINGS))
 
     def test_existing_settings_pages_and_actions_use_the_shared_mark(self):
         routes = (

@@ -2,7 +2,6 @@
 
 from cya.accounts.models import User
 from cya.authorization.persistence import current_custom_role_ids, current_role_codes
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.maintenance.models import (
     EQUIPMENT_GROUPS,
     GRANT_GROUPS,
@@ -17,16 +16,10 @@ CHECK_GROUPS = frozenset({"check_equipment", "manage_checks"})
 
 
 def module_groups(module):
-    """The permission groups that a module has now.
-
-    Some exist in Equipment maintenance only, and the two for equipment checks do not exist
-    until equipment checks are open (§2.1d): no one has them, and no one can be given them.
-    """
+    """The permission groups that a module has. Some exist in Equipment maintenance only."""
     if module not in GRANT_MODULES:
         raise ValueError("not a maintenance module")
     hidden = set() if module == EQUIPMENT_MAINTENANCE else set(EQUIPMENT_GROUPS)
-    if not equipment_checks_open():
-        hidden |= CHECK_GROUPS
     return tuple(group for group in GRANT_GROUPS if group not in hidden)
 
 

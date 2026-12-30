@@ -185,6 +185,7 @@ class CheckPageActionTests(EquipmentCheckPageCase):
             reverse("equipment-asset-check", args=[self.asset_id]) + f"?session={session_id}",
             asset_id=self.asset_id,
         )
+        self.assertContains(page, "Expected: at least 1 and at most 2 V.", count=1)
         html = page.content.decode()
         for kind, check_id in check_ids.items():
             match = re.search(

@@ -4,7 +4,6 @@ from django.core.management.base import BaseCommand
 
 from cya.accounts.models import Organization
 from cya.deficiencies.overdue import notify_overdue
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.routing.modules import (
     EQUIPMENT_MAINTENANCE,
     VEHICLE_CHECKS,
@@ -26,9 +25,7 @@ class Command(BaseCommand):
                 (VEHICLE_CHECKS, False, ""),
                 (EQUIPMENT_MAINTENANCE, True, "equipment "),
             ):
-                if not module_is_subscribed(module) or (
-                    about_asset and not equipment_checks_open()
-                ):
+                if not module_is_subscribed(module):
                     continue
                 report = notify_overdue(
                     str(org.pk),

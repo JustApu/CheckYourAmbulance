@@ -15,7 +15,6 @@ from cya.maintenance.tests.test_grants import BOTH, GrantCase
 from cya.routing.catalog import MODULE_KEYS
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE, test_agency_modules
 from cya.shell import navigation
-from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.installed import requires_full_install
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
@@ -109,59 +108,50 @@ class MaintenancePageTests(GrantCase):
         self.assertContains(page, words, status_code=409)
         self.assertEqual(user_groups(self.supervisor, VEHICLE_MAINTENANCE), set(every))
 
-    def test_the_groups_for_equipment_checks_show_only_once_they_are_open(self):
-        """§2.1d, MAZ-1: Save shows and sends them like any other group."""
+    def test_the_groups_for_equipment_checks_show(self):
+        """MAZ-1: Save shows and sends them like any other group."""
         client = self.client_for("admin")
-        closed = client.get(ACCESS)
-        self.assertNotContains(closed, "Check equipment")
-        self.assertNotContains(closed, "Manage checks")
-        self.assertContains(closed, "Any other permission brings View with it.")
-        with open_equipment_checks():
-            opened = client.get(ACCESS)
-            self.assertContains(opened, "Check equipment")
-            self.assertContains(opened, "Manage checks brings Check equipment with it.")
-            form = self.form(client, EQUIPMENT_MAINTENANCE, "CREW")
-            self.assertNotIn("current", form)
-            form["groups"] = ["manage_checks"]
-            self.assertRedirects(client.post(ACCESS, form), f"{ACCESS}?saved=1")
-            self.assertEqual(
-                self.groups_of(EQUIPMENT_MAINTENANCE, "CREW"), {"check_equipment", "manage_checks"}
-            )
-            again = self.form(client, VEHICLE_MAINTENANCE, "CREW")
-            again["groups"] = ["check_equipment"]
-            self.assertContains(
-                client.post(ACCESS, again), "The form was not valid", status_code=400
-            )
+        opened = client.get(ACCESS)
+        self.assertContains(opened, "Check equipment")
+        self.assertContains(opened, "Manage checks brings Check equipment with it.")
+        form = self.form(client, EQUIPMENT_MAINTENANCE, "CREW")
+        self.assertEqual(form["current"], ["check_equipment"])  # its starting grant (MAZ-2)
+        form["groups"] = ["manage_checks"]
+        self.assertRedirects(client.post(ACCESS, form), f"{ACCESS}?saved=1")
+        self.assertEqual(
+            self.groups_of(EQUIPMENT_MAINTENANCE, "CREW"), {"check_equipment", "manage_checks"}
+        )
+        again = self.form(client, VEHICLE_MAINTENANCE, "CREW")
+        again["groups"] = ["check_equipment"]
+        self.assertContains(client.post(ACCESS, again), "The form was not valid", status_code=400)
 
-    def test_the_shared_check_settings_open_with_equipment_checks(self):
-        """EQC-17, §2.1d: with only Equipment maintenance, for an Administrator and nobody else."""
+    def test_the_shared_check_settings_open_with_equipment_maintenance(self):
+        """EQC-17: with only Equipment maintenance, for an Administrator and nobody else."""
         url = reverse("deficiency-configuration")
         only = {EQUIPMENT_MAINTENANCE}
         with test_agency_modules(only), test_agency_modules(only, agency_id=str(self.org.pk)):
             admin, supervisor = self.client_for("admin"), self.client_for("supervisor")
-            self.assertEqual(admin.get(url).status_code, 404)
-            with open_equipment_checks():
-                self.assertEqual(admin.get(url).status_code, 200)
-                self.assertEqual(supervisor.get(url).status_code, 403)
+            self.assertEqual(admin.get(url).status_code, 200)
+            self.assertEqual(supervisor.get(url).status_code, 403)
 
     def test_check_equipment_alone_opens_no_maintenance_page(self):
         """MAZ-1, MAZ-5: no rule, work, file or service vendor, and no link that is refused."""
         home = HOMES[EQUIPMENT_MAINTENANCE]
+        self.set_groups(EQUIPMENT_MAINTENANCE, "CREW")
         self.assertNotContains(self.client_for("crew").get("/"), home)
-        with open_equipment_checks():
-            self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks")
-            crew = self.client_for("crew")
-            for url in (home, f"{home}work/", f"{home}vendors/"):
-                with self.subTest(url=url):
-                    self.assertEqual(crew.get(url).status_code, 403)
-            # The one link leads to the list of what to check (EQC-16), beside the problems.
-            self.assertNotContains(crew.get("/"), f'href="{home}"')
-            self.assertContains(crew.get("/"), f'href="{home}assets/"')
-            for url in (f"{home}assets/", f"{home}problems/"):
-                self.assertEqual(crew.get(url).status_code, 200)
-            self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks", "view")
-            self.assertEqual(crew.get(f"{home}vendors/").status_code, 200)
-            self.assertContains(crew.get("/"), f'href="{home}"')
+        self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks")
+        crew = self.client_for("crew")
+        for url in (home, f"{home}work/", f"{home}vendors/"):
+            with self.subTest(url=url):
+                self.assertEqual(crew.get(url).status_code, 403)
+        # The one link leads to the list of what to check (EQC-16), beside the problems.
+        self.assertNotContains(crew.get("/"), f'href="{home}"')
+        self.assertContains(crew.get("/"), f'href="{home}assets/"')
+        for url in (f"{home}assets/", f"{home}problems/"):
+            self.assertEqual(crew.get(url).status_code, 200)
+        self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks", "view")
+        self.assertEqual(crew.get(f"{home}vendors/").status_code, 200)
+        self.assertContains(crew.get("/"), f'href="{home}"')
 
     def test_other_roles_are_refused_and_audited(self):
         for name in ("supervisor", "crew"):
@@ -184,7 +174,7 @@ class MaintenancePageTests(GrantCase):
                 self.assertNotContains(supervisor.get(url), ACCESS)
                 self.assertContains(self.client_for("admin").get(url), ACCESS)
                 self.assertEqual(crew.get(url).status_code, 403)
-                self.assertNotContains(crew.get("/"), url)
+                self.assertNotContains(crew.get("/"), f'href="{url}"')
 
     def test_equipment_assets_are_reached_from_the_module_and_keep_its_menu(self):
         admin, reader = self.client_for("admin"), self.client_for("supervisor")
@@ -212,7 +202,8 @@ class MaintenancePageTests(GrantCase):
         page = client.get("/")
         for title in ("Vehicle maintenance", "Equipment maintenance"):
             self.assertContains(page, f"Open {title}")
-        self.set_groups(EQUIPMENT_MAINTENANCE, "SUPERVISOR")
+        for role in ("SUPERVISOR", "CREW"):  # the supervisor has both
+            self.set_groups(EQUIPMENT_MAINTENANCE, role)
         page = client.get("/")
         self.assertNotContains(page, HOMES[EQUIPMENT_MAINTENANCE])
         self.assertContains(page, HOMES[VEHICLE_MAINTENANCE])

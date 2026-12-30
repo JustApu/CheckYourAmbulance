@@ -21,10 +21,9 @@ from cya.equipment_maintenance.asset_states import StatesUnavailable
 from cya.equipment_maintenance.models import EquipmentChecklistOpen
 from cya.maintenance import asset_problems, asset_status, assets
 from cya.maintenance.access import user_groups
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.rule_pages import module_nav
-from cya.routing.modules import EQUIPMENT_MAINTENANCE
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, module_is_subscribed
 from cya.shell import navigation
 from cya.shell.views import deny_section
 from cya.vehicle_checks.facade import asset_due_times
@@ -161,7 +160,7 @@ def _page(request, template, context, *, status=200):
             "operation_id": new_operation_id(),
             "operation_ids": operation_ids,
             "can_manage_equipment": "manage_equipment" in groups,
-            "show_checklist_setup": equipment_checks_open() and "manage_checks" in groups,
+            "show_checklist_setup": "manage_checks" in groups,
             # The rule of the page itself (schedule_pages).
             "show_check_schedule": template == "asset_detail"
             and check_access(request.cya_user).may("see_equipment_checks"),
@@ -223,6 +222,7 @@ def asset_list(request):
             "show_checks": show_checks,
             "checks_unavailable": unavailable,
             "has_custody": bool(custody),
+            "with_inventory": module_is_subscribed(INVENTORY),
             "groups": groups,
         },
     )
@@ -385,10 +385,8 @@ def asset_detail(request, asset_id):
     if check_only:
         error, status = None, 200
         if request.method == "POST":
-            if (
-                request.POST.get("action") != "set_status"
-                or not equipment_checks_open()
-                or not check_access(user).may("set_equipment_service_status")
+            if request.POST.get("action") != "set_status" or not check_access(user).may(
+                "set_equipment_service_status"
             ):
                 return deny_section(
                     request,
@@ -476,7 +474,7 @@ def asset_detail(request, asset_id):
             except ValueError:
                 kwargs = None
             command = assets.move_equipment_asset
-        elif action == "set_status" and equipment_checks_open():
+        elif action == "set_status":
             command, kwargs = (
                 assets.set_equipment_asset_status,
                 {
@@ -562,7 +560,6 @@ def asset_detail(request, asset_id):
                 and not (record.in_inventory and inventory_options["enabled"])
                 and bool(inventory_options["homes"] and inventory_options["items"])
             ),
-            "show_problems": equipment_checks_open(),
             "show_checking": check_access(user).may("open_join_inspection_session"),
             "open_problems": asset_problems.shown(user, asset_id=asset_id),
             "may_report_problem": record.active and "check_equipment" in groups,
