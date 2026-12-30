@@ -97,10 +97,13 @@
   }
 
   function formKey(form) {
-    return ["action", "session_id", "item_id", "check_id"].map(function (name) {
+    function value(name) {
       var field = form.querySelector('[name="' + name + '"]');
       return field ? field.value : "";
-    }).join("|");
+    }
+    var key = ["action", "session_id", "item_id", "check_id"].map(value).join("|");
+    var verified = value("verification_for_deficiency_id");
+    return verified ? key + "|" + verified : key;
   }
 
   function draftFields(form) {
@@ -383,8 +386,14 @@
   if (focusId) {
     sessionStorage.removeItem("cya-equipment-check-focus");
     var item = document.getElementById(focusId);
-    var target = item && item.querySelector("h2");
-    if (target) { target.tabIndex = -1; target.focus({preventScroll: true}); }
+    var settled = document.getElementById("verified-problem");
+    // The check that settles a problem changes the whole page, so its news comes first.
+    var target = settled && settled.hasAttribute("data-settled") ? settled : item && item.querySelector("h2");
+    if (target) {
+      target.tabIndex = -1;
+      target.focus({preventScroll: true});
+      target.scrollIntoView({block: "center"});
+    }
   }
 
   restoreDrafts();

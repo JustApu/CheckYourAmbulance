@@ -224,7 +224,7 @@ def _page(
     zone = user.organization.station_zone
     latest_local = latest.effective_at.astimezone(ZoneInfo(zone)) if latest else None
     source_version_id = (
-        str(draft.source_version_id)
+        str(draft.source_version_id or "")
         if draft
         else (str(latest.id) if latest and active_checklist_id else "")
     )
