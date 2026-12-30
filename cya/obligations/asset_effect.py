@@ -118,15 +118,15 @@ def change_effect(organization_id, asset_id, change, now):
     start = look_back(at - timedelta(hours=lookback_hours()), breaks)
     # One that is due at a long interval stays open for longer than the job looks back.
     newest = [each.row.due_at for each in newest_states(organization_id, asset_id, at)]
-    stored = tails(organization_id, asset_id, at, min([start, *newest]) - SAME_DATE, None)
+    stored = tails(organization_id, [asset_id], at, min([start, *newest]) - SAME_DATE, None)
     rows = [row for row in stored if row.early_at <= at]
     # Only what is open: another schedule may open the window of a stored due time earlier.
     known = {(str(row.asset_item_id), row.due_at) for row in rows}
     rows += _not_stored(organization_id, asset_id, known, at, start, breaks, None)
-    before = _by_key(item_states(organization_id, asset_id, rows, at, breaks))
+    before = _by_key(item_states(organization_id, rows, at, breaks))
     known |= {(str(row.asset_item_id), row.due_at) for row in rows}
     rows += _not_stored(organization_id, asset_id, known, at, start, breaks, change)
-    states = item_states(organization_id, asset_id, rows, at, breaks, change)
+    states = item_states(organization_id, rows, at, breaks, change)
     after = _by_key(states)
 
     found = defaultdict(list)

@@ -256,9 +256,7 @@ class EndTests(ChangeCase):
         """The state at 08:00 of the check due at 07:00, had the schedule ended then."""
         change = base_change(self, moment)
         rows = [self.row(0, 7)]
-        found = asset_due.item_states(
-            str(self.org.pk), self.asset_id, rows, self.when(0, 8), [], change
-        )
+        found = asset_due.item_states(str(self.org.pk), rows, self.when(0, 8), [], change)
         return str(found[0].state.state) if found else None
 
     def test_set_again_later_that_day_a_checked_item_is_not_asked_for_again(self):

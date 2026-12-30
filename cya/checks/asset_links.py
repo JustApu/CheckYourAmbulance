@@ -5,6 +5,8 @@ newest window which is open. The caller holds the lock on the asset, and cya_mod
 refuses a link that does not follow these rules.
 """
 
+from collections import defaultdict
+
 from django.db.models import Exists, OuterRef, Q
 
 from cya.checks.models import CheckEvent, CheckObligationLink, CheckRecord
@@ -37,12 +39,14 @@ def made_before(organization_id, obligations, limits, *, at=None):
     )
     if at is not None:
         roots = roots.filter(recorded_at__lte=at)
+    of = defaultdict(list)
+    for row in late:
+        of[row.asset_item_id].append(row)
     return {
         pk: row.pk
         for pk, item_id, made_at in roots.values_list("pk", "asset_item_id", "recorded_at")
-        for row in late
-        if row.asset_item_id == item_id
-        and row.early_at <= made_at < row.recorded_at
+        for row in of[item_id]
+        if row.early_at <= made_at < row.recorded_at
         and (limits[str(row.pk)].closed_at is None or made_at < limits[str(row.pk)].closed_at)
     }
 
