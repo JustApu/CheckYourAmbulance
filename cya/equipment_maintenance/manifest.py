@@ -24,6 +24,7 @@ MANIFEST = {
         )
     },
     "integration_tests": (
+        "cya.maintenance.tests.equipment_scenarios",
         "cya.maintenance.tests.test_asset_check_commands",
         "cya.maintenance.tests.test_asset_check_database",
         "cya.maintenance.tests.test_asset_check_migration",

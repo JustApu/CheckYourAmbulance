@@ -43,6 +43,6 @@
     "a user with manage checks may close the first with an explanation, only an Administrator the second, and the correction is recorded"
   ],
   "status": "bound",
-  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). Bound in cya/equipment_maintenance/scenario_steps.py (issue #845).",
+  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). Bound in cya/maintenance/scenario_steps.py (issue #845).",
   "database": "commit"
 }

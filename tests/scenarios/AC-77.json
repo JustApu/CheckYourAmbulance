@@ -49,6 +49,6 @@
     "the attention list and the email have one entry for the first, with the number of items left, and the email has none for the second"
   ],
   "status": "bound",
-  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). Bound in cya/equipment_maintenance/scenario_steps.py (issue #845).",
+  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). Bound in cya/maintenance/scenario_steps.py (issue #845).",
   "database": "commit"
 }

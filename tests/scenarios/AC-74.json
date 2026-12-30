@@ -40,6 +40,6 @@
     "each says that an ambulance, a truck or another motor vehicle is a vehicle and not equipment, names the exceptions of VEH-1, and says that a vehicle is checked in Vehicle checks"
   ],
   "status": "bound",
-  "notes": "Language-neutral contract for SPEC amendments 22.0.0 (issue #827) and 23.0.0 (issue #850). Bound in cya/equipment_maintenance/scenario_steps.py (issue #845).",
+  "notes": "Language-neutral contract for SPEC amendments 22.0.0 (issue #827) and 23.0.0 (issue #850). Bound in cya/maintenance/scenario_steps.py (issue #845).",
   "database": "commit"
 }

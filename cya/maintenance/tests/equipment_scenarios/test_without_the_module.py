@@ -37,8 +37,8 @@ from cya.equipment_maintenance import (
     registry,
     schedules,
 )
-from cya.equipment_maintenance.tests.scenario_base import EquipmentScenario, condition
 from cya.maintenance import assets
+from cya.maintenance.tests.equipment_scenarios.base import EquipmentScenario, condition
 from cya.routing.modules import (
     EQUIPMENT_MAINTENANCE,
     INVENTORY,

@@ -10,14 +10,14 @@ from cya.equipment_maintenance import check_templates
 from cya.equipment_maintenance.models import (
     EquipmentChecklistDraft,
 )
-from cya.equipment_maintenance.tests.scenario_base import (
+from cya.maintenance.models import MaintenanceRule
+from cya.maintenance.tests.equipment_scenarios.base import (
     EquipmentScenario,
     condition,
     count,
     expiration,
     measurement,
 )
-from cya.maintenance.models import MaintenanceRule
 from cya.odometer.models import EngineHoursEntry, OdometerEntry
 
 BOAT = [

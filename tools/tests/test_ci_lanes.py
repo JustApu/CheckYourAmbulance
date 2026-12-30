@@ -419,6 +419,8 @@ EXPECTED_INVENTORY_LABELS = frozenset(
         "cya.tests.test_audit_integrity_db",
         "cya.tests.test_audit_schema",
         "cya.tests.test_cross_organization_isolation",
+        # Their assets are also in Inventory (AC-77, issue #845).
+        "cya.maintenance.tests.equipment_scenarios",
         "cya.maintenance.tests.test_asset_check_migration",
         "cya.maintenance.tests.test_asset_obligation_migration",
         "cya.maintenance.tests.test_asset_problem_migration",

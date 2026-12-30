@@ -14,12 +14,12 @@ from cya.deficiencies import closure
 from cya.deficiencies.models import Deficiency
 from cya.equipment_maintenance import asset_attention, check_alerts, facade
 from cya.equipment_maintenance.models import EquipmentCheckAlert
-from cya.equipment_maintenance.tests.scenario_base import EquipmentScenario, condition
 from cya.inspections.commands import open_or_join_session
 from cya.inventory import assignment, recipients
 from cya.inventory import property as property_assets
 from cya.maintenance import assets
 from cya.maintenance.alerts import AlertReport
+from cya.maintenance.tests.equipment_scenarios.base import EquipmentScenario, condition
 from cya.notifications.models import NotificationOutbox
 from cya.routing.modules import (
     EQUIPMENT_MAINTENANCE,

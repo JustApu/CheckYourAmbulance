@@ -6,7 +6,7 @@ from cya.accounts.fields import new_id
 from cya.checks.models import CheckRecord
 from cya.equipment_maintenance import checklist_commands, schedules
 from cya.equipment_maintenance.models import EquipmentChecklistDraft
-from cya.equipment_maintenance.tests.scenario_base import (
+from cya.maintenance.tests.equipment_scenarios.base import (
     EquipmentScenario,
     condition,
     measurement,

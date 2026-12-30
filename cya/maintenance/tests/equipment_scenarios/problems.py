@@ -9,11 +9,11 @@ from cya.core.audit_commands import CommandDenied
 from cya.deficiencies import closure, commands, service
 from cya.deficiencies.commands import DeficiencyError
 from cya.deficiencies.models import Deficiency
-from cya.equipment_maintenance.tests.scenario_base import EquipmentScenario, condition, expiration
 from cya.maintenance import assets, problems, rules, work
 from cya.maintenance.due_list import due_items
 from cya.maintenance.rules import RuleText, Start
 from cya.maintenance.subjects import ASSET_SCOPE
+from cya.maintenance.tests.equipment_scenarios.base import EquipmentScenario, condition, expiration
 from cya.maintenance.work import WorkText
 from cya.operations.models import VehicleStatusEvent
 

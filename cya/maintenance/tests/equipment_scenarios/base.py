@@ -1,7 +1,7 @@
 """What the scenarios of equipment checks share (SPEC §23 AC-74 to AC-77, issue #845).
 
 A scenario is a class with one method for each step of the catalog, run in the catalog's order by
-``cya.equipment_maintenance.scenario_steps``. The actions keep what they saw and the asserts check
+``cya.maintenance.scenario_steps``. The actions keep what they saw and the asserts check
 it. Everything goes through the audited commands and the pages; only the clock is set.
 """
 

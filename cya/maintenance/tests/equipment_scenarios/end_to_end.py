@@ -6,16 +6,16 @@ from cya.checks.commands import record_check
 from cya.checks.models import CheckRecord
 from cya.deficiencies.models import Deficiency
 from cya.equipment_maintenance import check_templates
-from cya.equipment_maintenance.tests.scenario_base import (
+from cya.inspections.commands import end_session, open_or_join_session
+from cya.inventory import property as property_assets
+from cya.maintenance import assets
+from cya.maintenance.tests.equipment_scenarios.base import (
     EquipmentScenario,
     condition,
     count,
     expiration,
     measurement,
 )
-from cya.inspections.commands import end_session, open_or_join_session
-from cya.inventory import property as property_assets
-from cya.maintenance import assets
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, VEHICLE_CHECKS
 
 OUT, IN = "OUT_OF_SERVICE", "IN_SERVICE"

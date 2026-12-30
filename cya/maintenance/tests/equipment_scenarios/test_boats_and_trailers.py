@@ -11,8 +11,8 @@ from django.urls import reverse
 from cya.checks.commands import CheckError, record_check
 from cya.checks.models import CheckRecord
 from cya.deficiencies.models import Deficiency
-from cya.equipment_maintenance.tests.scenario_base import EquipmentScenario, condition
 from cya.inspections.commands import SessionError, open_or_join_session
+from cya.maintenance.tests.equipment_scenarios.base import EquipmentScenario, condition
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, VEHICLE_MAINTENANCE
 
 HIN = "ABC12345D404"  # 12 characters, as on a boat

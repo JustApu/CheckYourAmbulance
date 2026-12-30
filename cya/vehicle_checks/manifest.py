@@ -123,6 +123,7 @@ MANIFEST = {
         "cya.authorization.test_custom_roles",
         "cya.live_updates.test_groups",
         "cya.live_updates.tests",
+        "cya.maintenance.tests.equipment_scenarios",
         "cya.maintenance.tests.test_asset_check_commands",
         "cya.maintenance.tests.test_asset_check_database",
         "cya.maintenance.tests.test_asset_check_migration",

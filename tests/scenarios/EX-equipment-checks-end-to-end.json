@@ -62,5 +62,5 @@
     "§11.7",
     "§11.12"
   ],
-  "notes": "Synthetic end-to-end example for SPEC amendment 22.0.0 (issue #827). Its steps are in cya/equipment_maintenance/tests/scenario_end_to_end.py (issue #845)."
+  "notes": "Synthetic end-to-end example for SPEC amendment 22.0.0 (issue #827). Its steps are in cya/maintenance/tests/equipment_scenarios/end_to_end.py (issue #845)."
 }
