@@ -13,9 +13,12 @@ from cya.equipment_maintenance.models import (
 from cya.maintenance import assets
 from cya.maintenance.access import group_holders
 from cya.maintenance.check_policy import check_access as access
+from cya.notifications.recipients import notify
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
-NOTICE_EVENTS = "equipment_problem."
+STATUS_CHANGED = "equipment_asset.status_changed"
+# Those of its problems, and of the asset itself.
+NOTICE_EVENTS = ("equipment_problem.", "equipment_asset.")
 
 
 def link(deficiency_id):
@@ -46,6 +49,20 @@ def people(organization_id):
             if may(action):
                 found[kind].add(str(user.pk))
     return found
+
+
+def status_changed(receipt, asset_id, status, event_id):
+    """Tell that a person put the asset out of service or back in service (NOT-9, EQC-12)."""
+    notify(
+        receipt,
+        event_type=STATUS_CHANGED,
+        source_event_type="property_asset_event",
+        source_event_id=event_id,
+        deep_link=f"/equipment-maintenance/assets/{asset_id}/",
+        payload={"asset_id": str(asset_id), "status": status},
+        actor_user_id=receipt.actor_user_id,
+        allowed=people(str(receipt.organization_id)),
+    )
 
 
 def assignees(organization_id):

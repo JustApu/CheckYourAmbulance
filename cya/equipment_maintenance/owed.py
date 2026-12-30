@@ -25,6 +25,7 @@ from cya.equipment_maintenance.models import (
 )
 from cya.equipment_maintenance.problem_subject import checklist
 from cya.equipment_maintenance.schedules import revisions
+from cya.maintenance import asset_status
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,8 @@ class Limits:
     """
 
     missed_at: datetime | None  # the next window opened
-    ended_at: datetime | None  # the schedule or the checklist ended, or the item was removed
+    # The schedule or the checklist ended, the item was removed, or the asset was retired.
+    ended_at: datetime | None
     replaced_at: datetime | None  # another schedule took its place before it was due
     date: date  # the local date of its due time
     revision: int  # of its schedule
@@ -89,7 +91,7 @@ def owed(organization_id, asset_id, *, now, start, end, opening, change=None):
     ``opening(opens_at, due_at)`` says when a window opened for the agency, or None when it did not
     because the agency was without the module (EQC-17). The version in force then decides the items
     (EQC-5). A due time that another schedule replaces is owed until that takes effect. Empty for a
-    retired asset or an ended checklist.
+    retired asset or an ended checklist, and without what an earlier retirement ended (EQC-13).
     """
     held = checklist(organization_id, asset_id, now)
     if held is None:
@@ -99,9 +101,17 @@ def owed(organization_id, asset_id, *, now, start, end, opening, change=None):
         return []
     starts = [effective_at for effective_at, _version, _items in history.versions]
     schedules = {str(row.pk): row for row in history.schedules}
+    due_windows = list(windows(history.schedules, start, end))
+    if not due_windows:
+        return []
+    statuses = asset_status.history(
+        organization_id, asset_id, min(window.due.due_at for window in due_windows)
+    )
     found = []
-    for window in windows(history.schedules, start, end):
+    for window in due_windows:
         if window.until is not None and window.until <= now:
+            continue
+        if asset_status.closed_at(statuses, window.due.due_at) is not None:
             continue
         opens_at = opening(window.opens_at, window.due.due_at)
         if opens_at is None:
@@ -153,13 +163,22 @@ def _versions(organization_id, checklist_id):
     return [(effective_at, str(pk), items[str(pk)]) for effective_at, pk in rows]
 
 
-def limits(organization_id, rows, *, checked=(), change=None):
+def limits(organization_id, rows, *, checked=(), change=None, at=None):
     """{obligation id: Limits} of an asset's obligations; ``checked`` has the ids with a check.
 
     All of it is known history, so what a change that has not taken effect will do is included with
-    its own time.
+    its own time. Only a retirement depends on the moment ``at``: until the asset is restored, nobody
+    knows which due times still come after that (EQC-13).
     """
     rows = list(rows)
+    since = {}
+    for row in rows:
+        asset_id = str(row.asset_id)
+        since[asset_id] = min(since.get(asset_id, row.due_at), row.due_at, at or row.due_at)
+    statuses = {
+        asset_id: asset_status.history(organization_id, asset_id, first)
+        for asset_id, first in since.items()
+    }
     checklist_of = {
         str(pk): str(checklist_id)
         for pk, checklist_id in EquipmentCheckSchedule.objects.filter(
@@ -174,13 +193,16 @@ def limits(organization_id, rows, *, checked=(), change=None):
     }
     return {
         str(row.pk): _limits(
-            row, history[checklist_of[str(row.check_schedule_id)]], str(row.pk) in checked
+            row,
+            history[checklist_of[str(row.check_schedule_id)]],
+            str(row.pk) in checked,
+            asset_status.closed_at(statuses[str(row.asset_id)], row.due_at, at),
         )
         for row in rows
     }
 
 
-def _limits(row, history, checked):
+def _limits(row, history, checked, retired_at):
     own = str(row.check_schedule_id), row.due_at
     limit = late_limit(history.schedules, *own, row.early_at)
     removed = (
@@ -192,6 +214,7 @@ def _limits(row, history, checked):
         history.ended_at,
         next(removed, None),
         limit.at if limit and limit.ended else None,
+        retired_at,
     ]
     unchecked = replaced_at(history.schedules, *own)
     replaced = replaced_at(history.schedules, *own, checked=checked)

@@ -5,11 +5,18 @@ completes, and an Administrator who may see the asset's checks takes it back. Ne
 problem that the check opened.
 """
 
+from django.utils import timezone
+
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
 from cya.authorization.policy import unable_self_completion_allowed
-from cya.checks.asset_links import counts_for, is_satisfied, selected_obligation_id
+from cya.checks.asset_links import (
+    counts_for,
+    exempt_when_due,
+    is_satisfied,
+    selected_obligation_id,
+)
 from cya.checks.models import CheckEvent, CheckRecord, DeterminationCheck
 from cya.conditions.evaluator import latest_obligation_determination
 from cya.conditions.models import ObligationDetermination
@@ -96,7 +103,9 @@ def complete_unable_asset_obligation(
             or not _stands(check)
         ):
             raise UnableCompletionError("INELIGIBLE_CHECK", "check_id")
-        if selected_obligation_id(obligation) != obligation_id:
+        if selected_obligation_id(obligation) != obligation_id or exempt_when_due(
+            obligation, timezone.now()
+        ):
             raise UnableCompletionError("INELIGIBLE_OBLIGATION", "obligation_id")
         if check.actor_user_id == actor.user.pk and not unable_self_completion_allowed(
             actor.user.pk, check.actor_user_id

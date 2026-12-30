@@ -52,6 +52,8 @@ class DefaultsTests(NotificationCase):
             "equipment_problem.deadline_overdue": ["ASSIGNEE", "SUPERVISORS"],
             "equipment_problem.administrator_closed": ["ASSIGNEE", "REPORTER"],
             "equipment_problem.reopened_by_administrator": ["ASSIGNEE", "REPORTER"],
+            # SPEC 22.0.0 NOT-9 (issue #841): that of a vehicle.
+            "equipment_asset.status_changed": ["SUPERVISORS", "ADMINISTRATORS"],
             "vehicle_assignment.changed": ["PERSON"],
             "vehicle_assignment.moved_off": [],
             # SPEC 18.0.0 KAUD-9 (issue #608).

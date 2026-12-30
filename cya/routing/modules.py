@@ -208,7 +208,7 @@ NOTIFICATION_MODULES = MappingProxyType(
 
 
 # Events about checks and problems of assets, which no agency has until they open (SPEC §2.1d).
-EQUIPMENT_CHECK_EVENTS = ("equipment_problem.",)
+EQUIPMENT_CHECK_EVENTS = ("equipment_problem.", "equipment_asset.")
 
 
 def notification_events(agency_id):

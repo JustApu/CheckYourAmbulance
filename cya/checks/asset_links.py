@@ -8,6 +8,7 @@ refuses a link that does not follow these rules.
 from django.db.models import Exists, OuterRef, Q
 
 from cya.checks.models import CheckEvent, CheckObligationLink, CheckRecord
+from cya.maintenance import asset_status
 from cya.obligations.models import ObligationSelection
 from cya.routing.registries import registered_hooks
 
@@ -126,13 +127,26 @@ def open_obligation(organization_id, asset_id, item_id, now):
 def link_for(organization_id, asset_id, item_id, now):
     """The id of the obligation that a first check of the item made now counts for, or None.
 
-    None when nothing is due yet, and when the open one is already done: as for a vehicle, a
-    further check then stands on its own.
+    None when nothing is due yet, and when the open one is already done or was exempt when it was
+    due: as for a vehicle, a further check then stands on its own. Before its due time it is linked
+    also while the asset is out of service, because the asset may be back by then (EQC-12).
     """
-    obligation = open_obligation(organization_id, asset_id, item_id, now)
-    if obligation is None or is_satisfied(obligation):
+    from cya.obligations.asset_due import open_state
+
+    found = open_state(organization_id, asset_id, item_id, now)
+    if found is None or exempt_when_due(found.row, now) or is_satisfied(found.row):
         return None
-    return str(obligation.pk)
+    return str(found.row.pk)
+
+
+def exempt_when_due(obligation, now):
+    """Whether the asset was out of service or issued at its due time: nothing satisfies it then."""
+    if obligation.due_at > now:
+        return False
+    changes = asset_status.history(
+        str(obligation.organization_id), str(obligation.asset_id), obligation.due_at
+    )
+    return asset_status.paused_at(changes, obligation.due_at) is not None
 
 
 def linked_obligation(organization_id, check_id):
