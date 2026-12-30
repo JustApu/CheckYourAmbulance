@@ -335,7 +335,7 @@ class HomePanelHookTests(CrewUiCase):
         if installed(VEHICLE_MAINTENANCE):
             expected.add("vehicle_maintenance_attention")
         if installed(EQUIPMENT_MAINTENANCE):
-            expected.add("equipment_maintenance_attention")
+            expected |= {"equipment_maintenance_attention", "equipment_maintenance_checks"}
         self.assertEqual(set(hooks), expected)
         for name, hook in hooks.items():
             with self.subTest(panel=name):

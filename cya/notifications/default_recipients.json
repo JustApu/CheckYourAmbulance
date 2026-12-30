@@ -259,6 +259,15 @@
       "fixed_daily": true,
       "digest_fields": ["asset_name", "contract_name", "state"]
     },
+    "maintenance.equipment_check_alert": {
+      "label": "Equipment check alert",
+      "available": [],
+      "default": [],
+      "targets": false,
+      "channels": ["EMAIL"],
+      "fixed_daily": true,
+      "digest_fields": ["asset_name", "check_name", "state"]
+    },
     "equipment_problem.reported": {
       "label": "Equipment problem reported",
       "available": [

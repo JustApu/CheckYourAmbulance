@@ -1,0 +1,9 @@
+{% load station_time %}<section class="panel" aria-labelledby="vehicle-equipment">
+<h2 id="vehicle-equipment">Equipment on this vehicle</h2>
+<p class="muted">Checked on its own. It is not part of this vehicle's inspection, problems or readiness.</p>
+{% if equipment.rows %}<div class="table-scroll" tabindex="0" role="region" aria-labelledby="vehicle-equipment"><table aria-labelledby="vehicle-equipment">
+<thead><tr><th scope="col">Asset</th><th scope="col">Checks</th><th scope="col">Next due</th></tr></thead>
+<tbody>{% for row in equipment.rows %}<tr><th scope="row"><a href="{% url 'equipment-asset' row.asset.pk %}">{{ row.asset.display_name }}</a></th><td>{% include "equipment_maintenance/_asset_states.html" with checks=row.checks active=True only %}{% if row.checks.out_of_service %}<p>Out of service</p>{% endif %}</td><td>{{ row.checks.next_due_at|station_time|default:"—" }}</td></tr>
+{% endfor %}</tbody></table></div>
+{% else %}<p>No equipment is recorded on this vehicle.</p>{% endif %}
+</section>

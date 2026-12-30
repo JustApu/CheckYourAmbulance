@@ -84,9 +84,8 @@ def module_nav(module, groups, current="", *, top=False):
         pages.append(("contracts", "Contracts"))
     if kind == "asset" and equipment_checks_open():
         problems = ("problems", "Problems")
-        # Someone with a group of equipment checks and no view has no other page of the module
-        # (MAZ-6).
-        pages = [*pages[:2], problems, *pages[2:]] if "view" in groups else [problems]
+        # Someone with a group of equipment checks and no view has only these pages (MAZ-6).
+        pages = [*pages[:2], problems, *pages[2:]] if "view" in groups else [pages[1], problems]
         if "manage_checks" in groups:
             pages.append(("checklist-templates", "Checklist templates"))
     return {

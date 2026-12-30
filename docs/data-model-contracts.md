@@ -285,6 +285,21 @@ service identity `operator.zone_change`, and only as a `SET` with the values of 
 it in the agency's current zone. Its `effective_at` is the change's instant, which may be before
 `recorded_at`.
 
+#### Emails about equipment checks (issue #843, SPEC MAL-1, MAL-3, EQC-16)
+
+`equipment_check_alert_event` holds each thing that the daily email tells once, also when nobody
+gets an email. It names the asset and its checklist, and either `due_at`, the due time of a check
+that became overdue, or `item_id`, `observed_date` and `days`: an expiration date with the warning
+interval that it reached, 0 once it passed. A CHECK allows only one of the two kinds, and a unique
+key for each keeps it to one row. The outcome is `SENT`, or `BASELINE` for what happened while the
+module was off. `equipment_check_alert` has one row for each person and event with its held email.
+
+Both are append-only. Composite keys with `organization_id` tie an event to its command, checklist,
+asset and item, and an alert to its event, person and email. The insert triggers accept an event
+only from the receipt of `EQUIPMENT_CHECK_ALERT_DAILY` of `worker.maintenance_alerts`, with no
+user, and an alert only with the held email of the same command, person and event. The migration
+cannot be reversed while there is an event.
+
 #### Equipment check templates and copies (issue #835, SPEC §11.12 EQC-6)
 
 `equipment_check_template` is a versioned table: each row is one revision of a template, named by

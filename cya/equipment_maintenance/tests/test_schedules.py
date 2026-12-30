@@ -283,13 +283,14 @@ class ScheduleCommandTests(ScheduleCase):
                 self.assertRefused("INVALID_REASON", self.end, field="reason", reason=reason)
 
     def test_a_repeated_operation_adds_nothing(self):
-        operation_id = str(uuid4())
-        first = self.set(operation_id=operation_id)
-        again = self.set(operation_id=operation_id)
+        # Its first window is years away. While one is open, the first request also confirms the
+        # effect on what is owed, and the second, made after it, would not be the same request.
+        same = {"operation_id": str(uuid4()), "first_date": date(2099, 1, 1)}
+        first, again = self.set(**same), self.set(**same)
         self.assertTrue(again.replayed)
         self.assertEqual(again.body, first.body)
         self.assertFalse(again.operation_reused)
-        self.assertTrue(self.set(operation_id=operation_id, due_time=time(9)).operation_reused)
+        self.assertTrue(self.set(**same, due_time=time(9)).operation_reused)
         self.assertEqual(len(self.rows()), 1)
 
     def test_only_manage_checks_may_change_it(self):

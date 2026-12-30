@@ -18,9 +18,12 @@ from cya.equipment_maintenance.tests.test_schedules import ZoneScheduleCase
 
 @tag("migration_rollback")
 class ZoneMigrationTests(ZoneScheduleCase):
-    def migrate(self, name):
+    def migrate(self, name=None):
+        """To a migration of the module, or to the newest one of all."""
         executor = MigrationExecutor(connection)
-        executor.migrate([("cya_equipment_maintenance", name)])
+        executor.migrate(
+            [("cya_equipment_maintenance", name)] if name else executor.loader.graph.leaf_nodes()
+        )
 
     def definition(self):
         with connection.cursor() as cursor:
@@ -36,13 +39,16 @@ class ZoneMigrationTests(ZoneScheduleCase):
             self.migrate("0006_check_template_rules")
             earlier = self.definition()
         finally:
-            self.migrate("0007_schedule_zone_change")
+            self.migrate()
         self.assertNotEqual(earlier, latest)
         self.assertNotIn("SCHEDULE_ZONE_CHANGE", earlier[1])
         self.assertEqual(self.definition(), latest)
         self.assertEqual(list(EquipmentCheckSchedule.objects.values()), rows)
         self.change()
-        with self.assertRaisesRegex(RuntimeError, "a revision of a time zone change"):
-            self.migrate("0006_check_template_rules")
+        try:
+            with self.assertRaisesRegex(RuntimeError, "a revision of a time zone change"):
+                self.migrate("0006_check_template_rules")
+        finally:
+            self.migrate()  # Later migrations were undone before the refusal.
         self.assertEqual(self.definition(), latest)
         self.assertEqual(len(self.rows()), 2)

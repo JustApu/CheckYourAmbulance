@@ -6,6 +6,7 @@ maintenance (``cya.deficiencies.subjects``). Nothing here checks who asks: the p
 command decides again.
 """
 
+from django.db.models import Count
 from django.urls import reverse
 from django.utils import timezone
 
@@ -131,6 +132,18 @@ def summaries(organization_id, *, asset_id=None, problem_ids=None, limit=None):
     if asset_id is not None:
         rows = rows.filter(deficiency__asset_id=asset_id)
     return _summaries(rows, limit)
+
+
+def open_counts(organization_id, asset_ids):
+    """{asset id: the number of its open problems}, for the assets that have any."""
+    rows = (
+        _projections(organization_id)
+        .filter(status__in=ACTIVE_STATUSES, deficiency__asset_id__in=asset_ids)
+        .order_by()
+        .values_list("deficiency__asset_id")
+        .annotate(count=Count("pk"))
+    )
+    return {str(asset_id): count for asset_id, count in rows}
 
 
 def _summaries(rows, limit=None):

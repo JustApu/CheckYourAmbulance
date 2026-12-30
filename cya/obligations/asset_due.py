@@ -9,7 +9,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, Min, OuterRef, Q
 from django.utils import timezone
 
 from cya.checks.asset_links import made_before
@@ -64,6 +64,11 @@ class DueTime:
     def left(self):
         """Items still to check."""
         return self._items(lambda state: state.state in LEFT)
+
+    def open_at(self, at):
+        """(the items left whose window had opened, whether one of them is overdue)."""
+        items = [item for item in self.left if self.states[item].obligation.early_at <= at]
+        return items, any(self.states[item].state == State.OVERDUE for item in items)
 
     @property
     def missed(self):
@@ -490,13 +495,32 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
         found = newest_states(organization_id, asset_id, at, until=until)
     else:
         found = states_of(organization_id, [asset_id], at, since=since, until=until)
-    states = defaultdict(dict)
-    for each in found:
-        if until is None or each.row.due_at <= until:
-            states[each.row.due_at][str(each.row.asset_item_id)] = each.state
-    changes = asset_status.history(organization_id, asset_id, at) if states else ()
+    found = [each for each in found if until is None or each.row.due_at <= until]
+    changes = asset_status.history(organization_id, asset_id, at) if found else ()
+    return _by_due_time(found, changes, at)
+
+
+def _by_due_time(states, changes, at):
+    by_time = defaultdict(dict)
+    for each in states:
+        by_time[each.row.due_at][str(each.row.asset_item_id)] = each.state
     paused = asset_status.paused_at(changes, at) is not None
-    return [DueTime(due_at, items, paused) for due_at, items in states.items()]
+    return [DueTime(due_at, items, paused) for due_at, items in by_time.items()]
+
+
+def newest_due_times(organization_id, asset_ids, at, *, limit=None):
+    """{asset id: what ``due_times`` answers for it without a range}, for many assets at once.
+
+    The number of queries does not grow with the assets. ``limit`` is that of ``newest_of``.
+    """
+    organization_id = str(organization_id)
+    found = newest_of(organization_id, asset_ids, at, limit=limit)
+    since = {asset_id: at for asset_id, states in found.items() if states}
+    changes = asset_status.histories(organization_id, since) if since else {}
+    return {
+        asset_id: _by_due_time(states, changes.get(asset_id, ()), at)
+        for asset_id, states in found.items()
+    }
 
 
 def states_of(organization_id, asset_ids, at, *, since, until=None, limit=None):
@@ -543,6 +567,70 @@ def _owed_at(state, instant):
         ends = (state.obligation.missed_at, state.obligation.ended_at)
         return min(end for end in ends if end is not None) > instant
     return state.state in LEFT
+
+
+@dataclass(frozen=True)
+class NotDone:
+    """A due time whose grace ended with items that nobody checked."""
+
+    due_at: datetime
+    count: int
+    missed: bool  # the next due time's window opened since, so they can no longer be done for it
+
+
+def _not_done(organization_id, starts, at, wanted):
+    """{asset id: [NotDone]} of the due times from each asset's start whose row is ``wanted``."""
+    if not starts:
+        return {}
+    since = {asset_id: start - SAME_DATE for asset_id, start in starts.items()}
+    rows = tails(organization_id, list(since), at, since, at)
+    counts = defaultdict(lambda: defaultdict(list))
+    for each in item_states(organization_id, rows, at, _known_breaks(at)):
+        state = each.state
+        if not wanted(each.row):
+            continue
+        # What was ended by a change of the set-up is asked of no one any more.
+        missed = state.state == State.MISSED and state.obligation.ended_at is None
+        if state.state == State.OVERDUE or (missed and _owed_at(state, each.row.grace_at)):
+            counts[str(each.row.asset_id)][each.row.due_at].append(missed)
+    return {
+        asset_id: [
+            NotDone(due_at, len(items), all(items)) for due_at, items in sorted(times.items())
+        ]
+        for asset_id, times in counts.items()
+    }
+
+
+def became_overdue(organization_id, asset_ids, after, at, longest_grace):
+    """{asset id: [NotDone]} whose grace ended from ``after`` to ``at``, also when missed since.
+
+    ``longest_grace`` is that of the assets' schedules: it says how early such a due time can be.
+    """
+    organization_id = str(organization_id)
+    starts = {
+        str(row["asset_id"]): row["first"]
+        for row in Obligation.all_subjects.filter(
+            organization_id=organization_id,
+            asset_id__in=asset_ids,
+            due_at__gte=after - longest_grace - SAME_DATE,
+            due_at__lte=at,
+            grace_at__gte=after,
+            grace_at__lte=at,
+        )
+        .values("asset_id")
+        .annotate(first=Min("due_at"))
+        .order_by()
+    }
+    return _not_done(organization_id, starts, at, lambda row: after <= row.grace_at <= at)
+
+
+def still_not_done(organization_id, times, at):
+    """{asset id: [NotDone]} of {asset id: these due times}: what nobody has checked since."""
+    times = {str(asset_id): set(dues) for asset_id, dues in times.items() if dues}
+    starts = {asset_id: min(dues) for asset_id, dues in times.items()}
+    return _not_done(
+        str(organization_id), starts, at, lambda row: row.due_at in times[str(row.asset_id)]
+    )
 
 
 def session_items(organization_id, session_id, at=None):

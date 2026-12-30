@@ -44,6 +44,8 @@ class DefaultsTests(NotificationCase):
             # SPEC 19.0.0 MAL-1 (issue #813).
             "maintenance.vehicle_contract_expiry": [],
             "maintenance.equipment_contract_expiry": [],
+            # SPEC 22.0.0 MAL-1 (issue #843).
+            "maintenance.equipment_check_alert": [],
             # SPEC 22.0.0 EQC-11 and MAZ-6 (issue #836): those of a vehicle's problem, without a crew.
             "equipment_problem.reported": ["SUPERVISORS"],
             "equipment_problem.assigned": ["ASSIGNEE"],

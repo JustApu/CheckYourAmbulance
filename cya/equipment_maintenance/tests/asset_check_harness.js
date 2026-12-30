@@ -184,7 +184,7 @@ console.log("Equipment check live-update regressions passed: initial connection,
 
 async function formActionRegression() {
   const posted = [];
-  const line = {textContent: "", setAttribute() {}, appendChild() {}};
+  const line = {textContent: "", setAttribute() {}, focus() {}, appendChild() {}};
   const fields = [
     {name: "action", value: "record", type: "hidden", disabled: false},
     {name: "operation_id", value: "operation-1", type: "hidden", disabled: false},
@@ -282,7 +282,7 @@ async function draftPreservationRegression() {
       {name: "summary", value: summary, defaultValue: "", type: "text", disabled: false},
     ];
     const submitter = {name: "outcome", value: "PASSED", type: "submit", disabled: false};
-    const line = {textContent: "", setAttribute() {}, appendChild() {}};
+    const line = {textContent: "", setAttribute() {}, focus() {}, appendChild() {}};
     const formListeners = {};
     const form = {
       dataset: {},
@@ -361,7 +361,14 @@ draftPreservationRegression().then(() => console.log("Equipment check draft pres
 });
 
 async function refusalRegression() {
-  const line = {textContent: "", setAttribute() {}, appendChild() {}};
+  const attributes = {};
+  let focused = false;
+  const line = {
+    textContent: "",
+    setAttribute(name, value) { attributes[name] = value; },
+    focus() { focused = true; },
+    appendChild() {},
+  };
   const details = {open: false};
   const fields = [
     {name: "action", value: "record", type: "hidden", disabled: false},
@@ -421,6 +428,9 @@ async function refusalRegression() {
   assert.equal(details.open, true, "a problem-field refusal opens the problem details");
   assert.ok(line.textContent.includes("That problem is no longer available"), "the server explanation reaches the form");
   assert.ok(line.textContent.includes("Your entries are still here"), "the form confirms values remain available");
+  assert.equal(attributes.role, "alert");
+  assert.equal(attributes.tabindex, "-1");
+  assert.equal(focused, true, "a refused save moves keyboard focus to its message");
 }
 
 refusalRegression().then(() => console.log("Equipment check refusal regression passed."), error => {
@@ -439,7 +449,7 @@ async function unconfirmedRetryRegression() {
     {name: "item_id", value: "item-1", type: "hidden", disabled: false},
     {name: "quantity", value: "2", type: "text", disabled: false},
   ];
-  const line = {textContent: "", setAttribute() {}, appendChild() {}};
+  const line = {textContent: "", setAttribute() {}, focus() {}, appendChild() {}};
   const listeners = {};
   const form = {
     action: fields[0], dataset: {},

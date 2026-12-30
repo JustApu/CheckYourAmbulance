@@ -577,6 +577,11 @@ def asset_check(request, asset_id):
                     "unit": row.count_unit or row.measurement_unit,
                     "minimum": row.measurement_min,
                     "maximum": row.measurement_max,
+                    "can_derive_result": row.kind in {"count", "expiration_date"}
+                    or (
+                        row.kind == "measurement"
+                        and (row.measurement_min is not None or row.measurement_max is not None)
+                    ),
                     "latest": latest,
                     "due": due,
                     "done": bool(

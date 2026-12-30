@@ -336,14 +336,15 @@ class PageRightsTests(ProblemPageCase):
             self.assertEqual(answer.status_code, 403)
         self.assertEqual(self.last(problem_id), before)
 
-    def test_check_equipment_alone_leads_to_the_problems_and_nothing_else(self):
+    def test_check_equipment_alone_leads_to_the_list_and_the_problems_and_nothing_else(self):
         problem_id = self.report()
         client = self.as_(self.crew)
         home = client.get(url("s"))
         self.assertContains(home, url("", problem_id))
-        self.assertNotContains(home, reverse("equipment-assets"))
-        self.assertContains(client.get("/"), url("s"))
-        self.assertEqual(client.get(reverse("equipment-assets")).status_code, 403)
+        self.assertNotContains(home, reverse("equipment-maintenance-vendors"))
+        self.assertContains(client.get("/"), reverse("equipment-assets"))
+        self.assertContains(client.get(reverse("equipment-assets")), url("s"))
+        self.assertEqual(client.get(reverse("equipment-maintenance")).status_code, 403)
         managed = self.as_(self.supervisor).get(url("s"))
         self.assertContains(managed, reverse("equipment-assets"))
 
@@ -356,7 +357,7 @@ class PageRightsTests(ProblemPageCase):
             with self.subTest(page=page):
                 self.assertEqual(client.get(page).status_code, 403)
         self.assertEqual(client.post(url("-new"), {}).status_code, 403)
-        self.assertNotContains(client.get("/"), url("s"))
+        self.assertNotContains(client.get("/"), reverse("equipment-assets"))
 
     def test_the_pages_exist_only_while_equipment_checks_are_open(self):
         problem_id = self.report()

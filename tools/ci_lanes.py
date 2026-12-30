@@ -148,6 +148,8 @@ MIGRATION_TEST_INPUTS = frozenset(
         # The undo of what lets a zone change write check schedules (issue #839).
         "cya/equipment_maintenance/tests/test_schedules.py",
         "cya/maintenance/tests/test_check_schedule_zone_migration.py",
+        # The undo of the events of the email about checks (issue #843).
+        "cya/maintenance/tests/test_check_alert_migration.py",
     }
 )
 # What decides which tests run and how the test database is built: the shared test package and
