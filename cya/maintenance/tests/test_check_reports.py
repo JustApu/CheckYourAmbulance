@@ -21,7 +21,7 @@ from cya.attention.readiness import fleet_readiness
 from cya.conditions import asset_uti
 from cya.core import admin_pages
 from cya.core.models import AuditEvent, CommandReceipt
-from cya.deficiencies import closure, commands, suspension
+from cya.deficiencies import closure, commands, expansion, suspension
 from cya.equipment_maintenance import check_report_pages, check_reports, check_templates
 from cya.maintenance import assets, reports
 from cya.maintenance.tests import test_asset_obligation_commands as base
@@ -465,6 +465,11 @@ class ProblemsReportTests(ReportCase):
         self.move(0, 7, name="Bay 2")
         with self.at(0, 8):
             self.do(commands.record_correction, problem_id, self.crew)
+        item = [{"item_id": self.leads["asset_item_id"]}]
+        with self.at(0, 8, 20):
+            self.do(expansion.expand_scope, problem_id, explanation="Also", items=item)
+        with self.at(0, 8, 40):
+            self.do(suspension.suspend_checks, problem_id, explanation="Out", items=item)
         with self.at(0, 9):
             self.do(closure.close_administrator, problem_id, self.admin, explanation="Done")
         with self.at(0, 10):
@@ -476,6 +481,9 @@ class ProblemsReportTests(ReportCase):
 
         self.assertEqual(told(0, 6), ("In Progress", "", ""))
         self.assertEqual(told(0, 8), ("Pending Verification", "08:00", ""))
+        # What happens while it waits for its verification leaves the correction in effect.
+        self.assertEqual(told(0, 8, 20), ("Pending Verification", "08:00", ""))
+        self.assertEqual(told(0, 8, 40), ("Pending Verification", "08:00", ""))
         self.assertEqual(told(0, 9), ("Closed — Administrator", "08:00", "09:00"))
         self.assertEqual(told(0, 10), ("Open", "", ""))
         [row] = self.rows("problems", 2)
