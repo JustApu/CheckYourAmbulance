@@ -160,11 +160,11 @@ class CheckSubjectTests(SimpleTestCase):
                 ),
                 (
                     "Obligation.filter",
-                    "the newest due time of an asset; the filter names the asset",
+                    "the newest due times of assets; the filter names the assets",
                 ),
                 (
                     "ObligationSelection.filter",
-                    "whether it was selected, asked of a query about one asset",
+                    "whether it was selected, asked of a query about assets",
                 ),
                 (
                     "InspectionSession.filter",

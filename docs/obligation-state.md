@@ -107,6 +107,16 @@ or an invalidation changes the answer at once.
 
 A vehicle's evidence never has these times, so these two states never occur for a vehicle.
 
+### Many assets at once (issue #844)
+
+`cya/obligations/asset_due.py` has two reads, each for any number of assets: `newest_of`, from the newest
+due time that was open and owed or done, and `states_of`, for a period. The functions for one asset call
+the same two, so there is one calculation. The number of queries does not grow with the assets.
+`newest_of` reads the newest four due times of each asset, found through the index on asset and due time.
+An asset for which none of these counts, because each was replaced or already checked, is read again
+further back. Both take a limit for many assets: more stored rows are refused with `TooManyRows`, and
+nothing is cut off.
+
 ### Out of service, issued and retired (issue #841)
 
 The asset's own history of statuses decides, whoever changed it: Equipment maintenance or Inventory
