@@ -691,11 +691,15 @@ class AssetProblemNoticeTests(AssetProblemCommandCase):
     def test_the_events_are_offered_only_once_equipment_checks_open(self):
         names = {name for name in notification_events(str(self.org.pk)) if "equipment_" in name}
         self.assertIn("equipment_problem.assigned", names)
+        self.assertIn("maintenance.equipment_check_alert", names)
         with open_equipment_checks(False):
             closed = notification_events(str(self.org.pk))
         self.assertFalse(
             [n for n in closed if n.startswith(("equipment_problem.", "equipment_asset."))]
         )
+        self.assertNotIn("maintenance.equipment_check_alert", closed)
+        # Those of the maintenance rules and contracts stay.
+        self.assertIn("maintenance.equipment_rule_due", closed)
 
     def test_each_modules_events_are_offered_to_its_own_agencies(self):
         def offered(*modules):
