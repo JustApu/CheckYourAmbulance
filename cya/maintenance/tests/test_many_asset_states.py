@@ -233,6 +233,24 @@ class ManyAssetsTests(ManyAssetsCase):
             )
         counts = [self.queries(asset_ids, at) for asset_ids in (self.pumps[:1], self.pumps[:2])]
         self.assertEqual(len(set(counts)), 1, counts)
+        self.limit_holds_for_all_reads(at)
+
+    def limit_holds_for_all_reads(self, at):
+        left = []
+
+        def noted(limit, rows):
+            left.append(left_of(limit, rows))
+            return left[-1]
+
+        left_of = asset_due._left_of
+        with patch.object(asset_due, "_left_of", noted):
+            asset_due.newest_of(self.org_id, self.all, at, limit=1000)
+        reads = [before - after for before, after in zip([1000, *left], left, strict=False)]
+        total = sum(reads)
+        self.assertLess(max(reads), total)
+        asset_due.newest_of(self.org_id, self.all, at, limit=total)
+        with self.assertRaises(asset_due.TooManyRows):
+            asset_due.newest_of(self.org_id, self.all, at, limit=total - 1)
 
     def put_off(self, asset_id, day):
         opened = EquipmentChecklistOpen.objects.get(asset_id=asset_id)
