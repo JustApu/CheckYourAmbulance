@@ -113,6 +113,28 @@ def _next_window(organization_id, checklist_id, now, zone):
     }
 
 
+def _verified_problem(user, asset_id, problem_id):
+    """What the page says about the problem whose repair a check verifies (VER-4, EQC-11)."""
+    if problem_id is None:
+        return None
+    try:
+        problem_id = str(uuid.UUID(problem_id))
+    except ValueError:
+        raise Http404 from None
+    found = vehicle_checks.asset_problem(user, problem_id)
+    if found is None or found["asset_id"] != asset_id:
+        raise Http404
+    scope = {str(row.asset_item_id): row.satisfied for row in found["scope"]}
+    return {
+        "id": problem_id,
+        "summary": found["problem"].summary,
+        "status": found["status"],
+        "waiting": found["awaiting_verification"],
+        "scope": scope,
+        "left": sum(not satisfied for satisfied in scope.values()),
+    }
+
+
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
 def asset_check(request, asset_id):
@@ -197,8 +219,10 @@ def asset_check(request, asset_id):
                 item_id=item_id,
             ).first()
             outcome = posted.get("failure_outcome") or posted.get("outcome") or None
+            verified_id = posted.get("verification_for_deficiency_id") or None
             deficiency = None
-            if outcome in {"FAILED", "UNABLE_TO_INSPECT"}:
+            # A failed verification is evidence for the problem that it names, and for no other.
+            if verified_id is None and outcome in {"FAILED", "UNABLE_TO_INSPECT"}:
                 existing_id = posted.get("existing_deficiency_id", "").strip()
                 deficiency = (
                     {"existing_id": existing_id}
@@ -231,6 +255,8 @@ def asset_check(request, asset_id):
                 "basis_check_id": posted.get("basis_check_id") or None,
                 "acknowledges_check_id": posted.get("acknowledges_check_id") or None,
                 "deficiency": deficiency,
+                "purpose": "VERIFICATION" if verified_id else "ROUTINE",
+                "verification_for_deficiency_id": verified_id,
             }
             conflict_item_id = item_id
         elif action == "correct":
@@ -305,6 +331,10 @@ def asset_check(request, asset_id):
                 if action in {"start", "reopen"}:
                     return HttpResponseRedirect(
                         f"{request.path}?session={result.body['session_id']}"
+                    )
+                if action == "record" and values["verification_for_deficiency_id"]:
+                    return HttpResponseRedirect(
+                        f"{request.path}?verifies={values['verification_for_deficiency_id']}&saved=1"
                     )
                 if action == "record":
                     return HttpResponseRedirect(
@@ -394,10 +424,13 @@ def asset_check(request, asset_id):
     open_checklist = EquipmentChecklistOpen.objects.filter(
         organization_id=user.organization_id, asset_id=asset_id
     ).first()
+    problem = _verified_problem(user, asset_id, request.GET.get("verifies"))
+    # A verification is a check of its own, outside any session, of the items the repair left.
+    verifying = problem if problem and problem["waiting"] else None
     session_id = request.GET.get("session")
     sessions = (
         vehicle_checks.asset_check_page_sessions(str(user.organization_id), asset_id, str(user.pk))
-        if access.may("open_join_inspection_session")
+        if access.may("open_join_inspection_session") and not verifying
         else ()
     )
     for session in sessions:
@@ -417,7 +450,18 @@ def asset_check(request, asset_id):
     )
     can_manage_session = access.may("open_join_inspection_session")
     can_start_session = bool(
-        can_manage_session and record.active and current_version and open_checklist
+        can_manage_session
+        and record.active
+        and current_version
+        and open_checklist
+        and not verifying
+    )
+    can_verify = bool(
+        verifying
+        and access.may("record_independent_check")
+        and record.active
+        and current_version
+        and open_checklist
     )
     can_record = bool(
         can_manage_session
@@ -499,6 +543,8 @@ def asset_check(request, asset_id):
         )
         if item_id not in current_item_ids
     )
+    if verifying:
+        item_rows = [row for row in item_rows if str(row.item_id) in verifying["scope"]]
     item_ids = [str(row.item_id) for row in item_rows]
     item_labels = {str(row.item_id): row.name for row in item_rows}
     history_item_id = request.GET.get("history")
@@ -603,6 +649,9 @@ def asset_check(request, asset_id):
                         conflict["check_id"] if conflict and conflict_item_id == item_id else ""
                     ),
                     "history_only": item_id not in current_item_ids,
+                    "verified": bool(verifying and verifying["scope"][item_id]),
+                    "can_record": item_id in current_item_ids
+                    and (can_record or (can_verify and not verifying["scope"][item_id])),
                     "form_values": (
                         posted
                         if posted is not None
@@ -662,7 +711,8 @@ def asset_check(request, asset_id):
             "can_check": can_start_session,
             "can_manage_session": can_manage_session,
             "can_start_session": can_start_session,
-            "can_record": can_record,
+            "problem": problem,
+            "verifying": verifying,
             "can_see_schedule": access.may("see_equipment_checks"),
             "schedule_url": reverse("equipment-check-schedule", args=[asset_id])
             if access.may("see_equipment_checks")
@@ -705,6 +755,8 @@ def _refusal_message(code, path=None):
         "CHECKLIST_ENDED": "This session uses a checklist that has ended. Start a current session before recording a result.",
         "SESSION_IN_PROGRESS": "A check session is already in progress. Join that session before starting another.",
         "SESSION_DEADLINE_PASSED": "This session has reached its resume deadline. Start a new check session.",
+        "VERIFICATION_NOT_PENDING": "This problem no longer waits for verification. Reload the page to see its status.",
+        "NOT_IN_VERIFICATION_SCOPE": "This item no longer needs a check for this problem. Reload the page.",
         "NO_CHECKLIST": "There is no published checklist in use for this asset.",
         "SESSION_UNAVAILABLE": "This check session is no longer available. Review the page and try again.",
         "NOT_FOUND": "This check session or item is no longer available.",

@@ -9,7 +9,7 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "../../..");
 const script = path.join(root, "cya/equipment_maintenance/templates/equipment_maintenance/asset_check.js");
 
-function page({userId = "user-1", initial = {}, editing = false, formsPresent = editing} = {}) {
+function page({userId = "user-1", initial = {}, editing = false, formsPresent = editing, elements = {}} = {}) {
   const sockets = [], timers = [], stored = new Map(Object.entries(initial));
   const live = {dataset: {url: "/ws/v1/assets/synthetic/live/", userId, timeZone: "America/New_York"}, textContent: ""};
   const refreshListeners = {};
@@ -54,7 +54,7 @@ function page({userId = "user-1", initial = {}, editing = false, formsPresent = 
     WebSocket: FakeWebSocket,
     document: {
       hidden: false,
-      getElementById(id) { return id === "equipment-check-live" ? live : id === "equipment-check-refresh" ? refreshButton : null; },
+      getElementById(id) { return id === "equipment-check-live" ? live : id === "equipment-check-refresh" ? refreshButton : elements[id] || null; },
       get activeElement() { return activeElement; },
       querySelector() { return null; },
       querySelectorAll(selector) { return selector === "form[method=post]" ? forms : []; },
@@ -101,6 +101,26 @@ function page({userId = "user-1", initial = {}, editing = false, formsPresent = 
     runTimer() { const callback = timers.shift(); assert.ok(callback); callback(); },
   };
 }
+
+function savedItem({settled = false} = {}) {
+  const seen = [];
+  const element = name => ({
+    focus() { seen.push("focus " + name); },
+    scrollIntoView() { seen.push("show " + name); },
+    hasAttribute(attribute) { return settled && attribute === "data-settled"; },
+  });
+  page({
+    initial: {"cya-equipment-check-focus": "item-1"},
+    elements: {
+      "item-1": {querySelector() { return element("item"); }},
+      "verified-problem": element("problem"),
+    },
+  });
+  return seen;
+}
+assert.deepEqual(savedItem(), ["focus item", "show item"], "after a save the page shows the saved item");
+assert.deepEqual(savedItem({settled: true}), ["focus problem", "show problem"],
+  "the check that settles a problem shows the news of the problem");
 
 {
   const run = page({

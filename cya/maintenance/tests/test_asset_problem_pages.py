@@ -308,6 +308,105 @@ class StepPageTests(ProblemPageCase):
         self.assertIn(related, (other, vehicle))
 
 
+class VerificationPageTests(ProblemPageCase):
+    """The repair is verified through what the pages themselves offer (VER-4, EQC-11, #870)."""
+
+    def repaired(self):
+        problem_id = self.report(item_id=self.power)
+        self.saved(problem_id, "assign", assignee_id=str(self.crew.pk))
+        self.saved(problem_id, "start-work")
+        self.saved(problem_id, "repair", self.crew)
+        self.saved(problem_id, "expand", items=[self.leads], explanation="Same connector")
+        return problem_id
+
+    def check_page(self, problem_id, actor=None):
+        page = self.as_(actor or self.crew).get(url("", problem_id))
+        (address,) = re.findall(r'href="([^"]+verifies=[^"]+)"', page.content.decode())
+        return address, self.as_(actor or self.crew).get(address)
+
+    def checks(self, page):
+        return {form["item_id"]: form for form in self.forms(page) if form["action"] == "record"}
+
+    def send(self, address, form, outcome, **values):
+        """As the page's script sends the form: JSON, with the token in a header."""
+        body = {**form, "outcome": outcome, **values}
+        token = {"X-CSRFToken": body.pop("csrfmiddlewaretoken")}
+        return self.as_(self.crew).post(
+            address, json.dumps(body), "application/json", headers=token
+        )
+
+    def save(self, address, form, outcome, **values):
+        answer = self.send(address, form, outcome, **values)
+        self.assertEqual(answer.status_code, 200, answer.content)
+        return answer.json()["result"]
+
+    def test_a_check_that_passes_for_each_item_closes_the_problem(self):
+        problem_id = self.repaired()
+        address, page = self.check_page(problem_id)
+        self.assertContains(page, "2 items still need a check that passes")
+        self.assertNotContains(page, "Unable to inspect</option>")
+        self.assertNotContains(page, 'name="existing_deficiency_id"')
+        self.assertNotContains(page, "Start or join check")
+        forms = self.checks(page)
+        self.assertEqual(set(forms), {self.power, self.leads})
+
+        self.save(address, forms[self.power], "PASSED")
+        self.assertEqual(self.status(problem_id), "PENDING_VERIFICATION")
+        address, page = self.check_page(problem_id)
+        self.assertContains(page, "1 item still needs a check that passes")
+        self.assertEqual(set(self.checks(page)), {self.leads})
+
+        # The same form without scripts.
+        answer = self.as_(self.crew).post(
+            address, {**self.checks(page)[self.leads], "outcome": "PASSED"}
+        )
+        self.assertRedirects(answer, f"{address}&saved=1")
+        self.assertEqual(self.status(problem_id), "CLOSED_VERIFIED")
+        page = self.as_(self.crew).get(answer.url)
+        self.assertContains(page, 'tabindex="-1" data-settled>')
+        self.assertContains(page, "does not wait for verification")
+        self.assertContains(page, "Start or join check")
+        page = self.as_(self.crew).get(url("", problem_id))
+        self.assertNotContains(page, "verifies=")
+
+    def test_a_failed_verification_returns_this_problem_to_work(self):
+        problem_id = self.repaired()
+        address, page = self.check_page(problem_id)
+        self.save(address, self.checks(page)[self.power], "FAILED", explanation="Still dead")
+        self.assertEqual(self.status(problem_id), "IN_PROGRESS")
+        self.assertEqual(Deficiency.all_subjects.count(), 1)
+        self.assertContains(self.as_(self.crew).get(address), "Its status is In Progress")
+        # A form of before is refused in words, and records nothing.
+        answer = self.send(address, self.checks(page)[self.leads], "PASSED")
+        self.assertEqual(answer.status_code, 409)
+        self.assertEqual(answer.json()["code"], "VERIFICATION_NOT_PENDING")
+        self.assertIn("no longer waits", answer.json()["message"])
+
+    def test_an_ordinary_pass_does_not_verify(self):
+        problem_id = self.repaired()
+        address = reverse("equipment-asset-check", args=[self.monitor[0]])
+        (start,) = self.forms(self.as_(self.crew).get(address))
+        session = self.as_(self.crew).post(address, start).url
+        page = self.as_(self.crew).get(session)
+        self.assertNotContains(page, 'name="verification_for_deficiency_id"')
+        self.save(session, self.checks(page)[self.power], "PASSED")
+        self.assertContains(self.check_page(problem_id)[1], "2 items still need")
+
+    def test_who_is_offered_the_check_and_of_which_problem(self):
+        problem_id = self.repaired()
+        self.groups("CREW", "view")
+        page = self.as_(self.crew).get(url("", problem_id))
+        self.assertContains(page, "Outstanding", count=2)
+        self.assertNotContains(page, "verifies=")
+        address = reverse("equipment-asset-check", args=[self.monitor[0]])
+        page = self.as_(self.crew).get(f"{address}?verifies={problem_id}")
+        self.assertEqual(self.checks(page), {})
+        for other in ("x", str(uuid4()), self.on_a_vehicle()):
+            with self.subTest(other=other):
+                answer = self.as_(self.supervisor).get(f"{address}?verifies={other}")
+                self.assertEqual(answer.status_code, 404)
+
+
 class PageRightsTests(ProblemPageCase):
     def test_a_person_is_offered_the_steps_that_the_commands_allow_them(self):
         problem_id = self.report(item_id=self.power)

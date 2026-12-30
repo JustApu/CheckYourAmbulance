@@ -1,6 +1,7 @@
 """Asset checklist drafts, publication and history (SPEC §11.12, issue #833)."""
 
 import importlib
+import re
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import timedelta
@@ -684,6 +685,49 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         self.assertIn("<ul>", page.content.decode())
         self.assertNotIn("<ol>", page.content.decode())
         self.assertIn("</li> <li>", page.content.decode())
+
+    def test_a_first_draft_is_saved_again_with_what_its_page_holds(self):
+        first = self.draft([self.condition("Power", draft_item_id=str(uuid4()))])
+        path = f"/equipment-maintenance/assets/{self.asset_id}/checklist/"
+        request = RequestFactory().get(path)
+        request.cya_user = self.admin
+        page = checklist_pages.checklist_settings(request, self.asset_id).content.decode()
+        (form,) = [
+            form for form in re.findall(r"<form.*?</form>", page, re.S) if "/draft/save/" in form
+        ]
+        held = {
+            name: re.search(rf'name="{name}" value="([^"]*)"', form).group(1)
+            for name in (
+                "operation_id",
+                "checklist_id",
+                "source_version_id",
+                "expected_revision",
+                "expected_draft_id",
+            )
+        }
+        self.assertEqual(held["source_version_id"], "")
+        blank = ["", ""]
+        request = RequestFactory().post(
+            f"{path}draft/save/",
+            data={
+                **held,
+                "item_id": blank,
+                "draft_item_id": [str(uuid4()), str(uuid4())],
+                "item_name": ["Power", "Leads"],
+                "instructions": blank,
+                "kind": ["condition", "condition"],
+                "expected_count": blank,
+                "unit": blank,
+                "minimum": blank,
+                "maximum": blank,
+                "position": ["1", "2"],
+            },
+        )
+        request.cya_user = self.admin
+        answer = checklist_pages.save_draft(request, self.asset_id)
+        self.assertEqual(answer.status_code, 302, answer.content)
+        draft = EquipmentChecklistDraft.objects.get(pk=first.body["draft_id"])
+        self.assertEqual([item["name"] for item in draft.items], ["Power", "Leads"])
 
     def test_stale_save_keeps_posted_revision_and_item_positions(self):
         first_draft = self.draft([self.condition("First draft", draft_item_id=str(uuid4()))])
