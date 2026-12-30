@@ -151,13 +151,14 @@ class MaintenancePageTests(GrantCase):
         with open_equipment_checks():
             self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks")
             crew = self.client_for("crew")
-            for url in (home, f"{home}assets/", f"{home}work/", f"{home}vendors/"):
+            for url in (home, f"{home}work/", f"{home}vendors/"):
                 with self.subTest(url=url):
                     self.assertEqual(crew.get(url).status_code, 403)
-            # The one link leads to the page this person may open (issue #836).
+            # The one link leads to the list of what to check (EQC-16), beside the problems.
             self.assertNotContains(crew.get("/"), f'href="{home}"')
-            self.assertContains(crew.get("/"), f'href="{home}problems/"')
-            self.assertEqual(crew.get(f"{home}problems/").status_code, 200)
+            self.assertContains(crew.get("/"), f'href="{home}assets/"')
+            for url in (f"{home}assets/", f"{home}problems/"):
+                self.assertEqual(crew.get(url).status_code, 200)
             self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks", "view")
             self.assertEqual(crew.get(f"{home}vendors/").status_code, 200)
             self.assertContains(crew.get("/"), f'href="{home}"')
