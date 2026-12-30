@@ -5,6 +5,7 @@ from django.urls import path
 from cya.equipment_maintenance import (
     asset_pages,
     check_pages,
+    check_report_urls,
     checklist_pages,
     problem_pages,
     schedule_pages,
@@ -28,6 +29,7 @@ SETUP = "equipment-maintenance/setup/"
 PROBLEM = "equipment-maintenance/problems/<str:problem_id>/"
 
 urlpatterns = [
+    *check_report_urls.urlpatterns,
     path(
         "equipment-maintenance/assets/<str:asset_id>/check/",
         check_pages.asset_check,

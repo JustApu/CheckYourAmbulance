@@ -3,6 +3,7 @@ outstanding value and history (SPEC 10.13 PROP-1 to PROP-3, CST-3 to CST-5, STO-
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -20,6 +21,7 @@ from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent, CommandReceipt
+from cya.core.row_budget import RowBudget, TooManyRows
 from cya.inventory import catalog, conditions, facade, incidents, ledger, navigation, recipients
 from cya.inventory import property as assets
 from cya.inventory.commands import create_location, retire_location
@@ -1607,6 +1609,67 @@ class SharedAssetRecordTests(PropertyCase):
         self.assertEqual(viewer.place_label, "Place not visible")
         self.assertIsNone(viewer.place_location_id)
         self.assertEqual(history, [])
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_a_report_names_an_earlier_place_only_with_home_property_access(self):
+        from cya.inventory.shared_assets import places_at
+
+        asset_id = self.add(location_id=self.station)
+        self.change(assets.move_asset, asset_id, location_id=self.other_station)
+        created, moved = PropertyAssetEvent.objects.filter(asset_id=asset_id).order_by("sequence")
+        moments = {
+            "before": (asset_id, created.recorded_at - timedelta(seconds=1)),
+            "first": (asset_id, created.recorded_at),
+            "second": (asset_id, moved.recorded_at),
+        }
+
+        def named():
+            with (
+                test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+                test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}),
+            ):
+                return tuple(places_at(self.supervisor, moments, RowBudget(2)).values())
+
+        self.allow("property", self.other_station)
+        self.assertEqual(named(), ("Place not visible",) * 3)
+        self.allow("property", self.station)
+        self.assertEqual(named(), ("Not recorded", "Synthetic station 1", "Synthetic station 2"))
+
+    @requires_module(EQUIPMENT_MAINTENANCE)
+    def test_an_earlier_place_is_found_without_reading_a_long_history(self):
+        from cya.inventory.shared_assets import places_at
+
+        self.allow("property", self.station)
+        ids = [
+            self.add(location_id=self.station, values={"asset_tag": tag, "serial_number": tag})
+            for tag in ("LONG-1", "LONG-2")
+        ]
+        for place in (self.other_station, self.station) * 3:
+            for asset_id in ids:
+                self.change(assets.move_asset, asset_id, location_id=place)
+        events = PropertyAssetEvent.objects.filter(asset_id=ids[0]).order_by("sequence")
+        times = list(events.values_list("recorded_at", flat=True))
+        self.assertEqual(len(times), 7)
+        after = PropertyAssetEvent.objects.latest("recorded_at").recorded_at + timedelta(seconds=1)
+
+        def named(moments, limit):
+            with (
+                test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
+                test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}),
+            ):
+                return places_at(self.supervisor, moments, RowBudget(limit))
+
+        # One change for each asset, whatever came before it.
+        of_both = {pk: (pk, after) for pk in ids}
+        self.assertEqual(named(of_both, 2), dict.fromkeys(ids, "Synthetic station 1"))
+        with self.assertRaises(TooManyRows):
+            named(of_both, 1)
+        # The last change by the first moment and the two after it, and none of a later time.
+        moments = {place: (ids[0], times[place]) for place in (1, 2, 3)}
+        expected = {1: "Synthetic station 2", 2: "Synthetic station 1", 3: "Synthetic station 2"}
+        self.assertEqual(named(moments, 3), expected)
+        with self.assertRaises(TooManyRows):
+            named(moments, 2)
 
     @requires_module(EQUIPMENT_MAINTENANCE)
     def test_named_and_vehicle_places_of_an_inventory_asset_need_its_home_property_access(self):
