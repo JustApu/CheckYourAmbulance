@@ -3,25 +3,37 @@
 from __future__ import annotations
 
 from functools import wraps
+from importlib import import_module
 from typing import NamedTuple
 
 from django.apps import apps
 from django.utils import timezone
 
-from cya.checks.commands import CheckError  # noqa: F401
-from cya.checks.conflicts import CheckConflict  # noqa: F401
 from cya.deficiencies.transitions import (  # noqa: F401
     ACTIVE_STATUSES,
     CLOSED_ADMINISTRATOR,
     CLOSED_UNVERIFIABLE,
     CLOSED_VERIFIED,
 )
-from cya.inspections.commands import SessionError  # noqa: F401
 from cya.routing.modules import VEHICLE_CHECKS, module_is_subscribed
 
 # Every service installs Ambulance checks. Only a scoped test install (cya.testing.scoped_settings,
 # issue #720) lacks it; Inventory's lookups below then find nothing.
 INSTALLED = apps.is_installed("cya.deficiencies")
+
+_LAZY_EXPORTS = {
+    "CheckConflict": "cya.checks.conflicts",
+    "CheckError": "cya.checks.commands",
+    "SessionError": "cya.inspections.commands",
+}
+
+
+def __getattr__(name):
+    """Load command errors only when a caller asks for them (scoped installs may omit checks)."""
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(import_module(module_name), name)
 
 
 class _AssetCheckHistoryPages(dict):
