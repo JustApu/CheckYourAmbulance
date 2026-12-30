@@ -35,6 +35,7 @@ POSTED = frozenset(
 PAGES = frozenset(
     {
         "equipment-asset",
+        "equipment-asset-check",
         "equipment-asset-new",
         "equipment-assets",
         "equipment-check-schedule",
@@ -71,12 +72,13 @@ PAGES = frozenset(
         "equipment-maintenance-work-new",
     }
 )
-ROUTES = PAGES | FILE | POSTED
-URL_NAMES = ROUTES
+WEBSOCKET_ROUTES = frozenset({"asset-live-updates"})
+ROUTES = PAGES | FILE | POSTED | WEBSOCKET_ROUTES
+URL_NAMES = ROUTES - WEBSOCKET_ROUTES
 # Every page is read with GET; a change is refused in both read-only modes by its method. The
 # export runs an audited command although it answers with a file, so neither mode has it.
 _READ_ONLY_PAGES = PAGES - {"equipment-maintenance-report-export"}
-VIEW_AS_READABLE = _READ_ONLY_PAGES
+VIEW_AS_READABLE = _READ_ONLY_PAGES | WEBSOCKET_ROUTES
 READABLE_WHILE_OFFBOARDING = _READ_ONLY_PAGES | FILE
 NOTIFICATION_EVENTS = frozenset(
     {
@@ -99,6 +101,7 @@ NOTIFICATION_VISIBILITY = {
 NOTIFICATION_VISIBILITY_BATCH = {
     "equipment_maintenance": "cya.equipment_maintenance.facade.still_visible_many"
 }
+LIVE_UPDATE_AUTHORIZERS = {"asset": "cya.equipment_maintenance.facade.asset_live_authorizer"}
 SCHEMA_LINKS = (
     {
         "from": "full",

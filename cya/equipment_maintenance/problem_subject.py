@@ -53,6 +53,8 @@ def people(organization_id):
 
 def status_changed(receipt, asset_id, status, event_id):
     """Tell that a person put the asset out of service or back in service (NOT-9, EQC-12)."""
+    from cya.live_updates.publish import publish_asset_update
+
     notify(
         receipt,
         event_type=STATUS_CHANGED,
@@ -62,6 +64,12 @@ def status_changed(receipt, asset_id, status, event_id):
         payload={"asset_id": str(asset_id), "status": status},
         actor_user_id=receipt.actor_user_id,
         allowed=people(str(receipt.organization_id)),
+    )
+    publish_asset_update(
+        organization_id=str(receipt.organization_id),
+        asset_id=str(asset_id),
+        event_id=str(event_id),
+        kind="status.changed",
     )
 
 

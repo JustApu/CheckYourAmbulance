@@ -158,6 +158,14 @@ def report_asset_problem(
                     link_type="ADD",
                     link_id=link_id,
                 )
+            from cya.live_updates.publish import publish_asset_update
+
+            publish_asset_update(
+                organization_id=organization_id,
+                asset_id=asset_id,
+                event_id=event_id,
+                kind="problem.changed",
+            )
 
         return Plan(
             response_body={

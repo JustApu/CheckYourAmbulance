@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from functools import wraps
+from importlib import import_module
 from typing import NamedTuple
 
 from django.apps import apps
+from django.utils import timezone
 
 from cya.deficiencies.transitions import (  # noqa: F401
     ACTIVE_STATUSES,
@@ -18,6 +20,28 @@ from cya.routing.modules import VEHICLE_CHECKS, module_is_subscribed
 # Every service installs Ambulance checks. Only a scoped test install (cya.testing.scoped_settings,
 # issue #720) lacks it; Inventory's lookups below then find nothing.
 INSTALLED = apps.is_installed("cya.deficiencies")
+
+_LAZY_EXPORTS = {
+    "CheckConflict": "cya.checks.conflicts",
+    "CheckError": "cya.checks.commands",
+    "SessionError": "cya.inspections.commands",
+}
+
+
+def __getattr__(name):
+    """Load command errors only when a caller asks for them (scoped installs may omit checks)."""
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(import_module(module_name), name)
+
+
+class _AssetCheckHistoryPages(dict):
+    """Per-item check rows plus which item histories have an older page."""
+
+    def __init__(self, *args, older_item_ids=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.older_item_ids = frozenset(older_item_ids)
 
 
 def vehicle_check_subject(vehicle_id):
@@ -362,6 +386,323 @@ def asset_schedule_changed(organization_id, asset_id, *, horizon=None):
     from cya.obligations.asset_obligations import keep_up_to_date
 
     keep_up_to_date(organization_id, asset_id, horizon=horizon)
+
+
+def asset_check_page_state(organization_id, asset_id, item_ids, *, session_id=None, at=None):
+    """Authoritative item state for Equipment maintenance's check page (EQC-7, EQC-9).
+
+    The caller owns the asset page and has checked who may see it. This public face keeps the
+    check and obligation models inside Vehicle checks while returning only the item facts the
+    Equipment maintenance adapter needs. A view without a session never creates or joins one.
+    """
+    from cya.checks.asset_checks import newest_checks
+    from cya.obligations.asset_due import due_times, session_items
+    from cya.obligations.state import State
+
+    organization_id, asset_id = str(organization_id), str(asset_id)
+    wanted = {str(value) for value in item_ids}
+    at = timezone.now() if at is None else at
+    due_by_item = {}
+    due_rows = []
+    for due in due_times(organization_id, asset_id, at):
+        opened_states = {
+            item_id: state
+            for item_id, state in due.states.items()
+            if state.obligation.early_at <= at
+        }
+        if not opened_states:
+            continue
+        left = tuple(
+            item_id
+            for item_id, state in opened_states.items()
+            if state.state in {State.UPCOMING, State.CURRENT, State.DUE, State.OVERDUE}
+        )
+        missed = tuple(
+            item_id for item_id, state in opened_states.items() if state.state == State.MISSED
+        )
+        suspended = tuple(
+            item_id for item_id, state in opened_states.items() if state.state == State.SUSPENDED
+        )
+        completed_unable = tuple(
+            item_id
+            for item_id, state in opened_states.items()
+            if state.outcome == "SUPERVISOR_COMPLETED"
+        )
+        exempt = tuple(
+            item_id for item_id, state in opened_states.items() if state.state == State.EXEMPT
+        )
+        due_rows.append(
+            {
+                "due_at": due.due_at,
+                "checked": not left and not missed and not exempt,
+                "left": left,
+                "missed": missed,
+                "suspended": suspended,
+                "completed_unable": completed_unable,
+                "exempt": exempt,
+                # EQC-12 pauses the whole asset, unlike ``exempt`` which is per item.
+                "paused": bool(getattr(due, "paused", False)),
+            }
+        )
+        for item_id, state in opened_states.items():
+            if item_id in wanted:
+                due_by_item[item_id] = {
+                    "state": state.state,
+                    "outcome": state.outcome,
+                    "display_text": {
+                        "CURRENT": "Open now",
+                        "DUE": "Due",
+                        "OVERDUE": "Overdue",
+                        "MISSED": "Missed",
+                    }.get(state.state, state.display_text),
+                    "due_at": due.due_at,
+                    "early_at": state.obligation.early_at,
+                    "grace_at": state.obligation.grace_at,
+                    "late_limit_at": state.obligation.missed_at,
+                }
+
+    done = {}
+    if session_id is not None:
+        done = {
+            item_id: row.done
+            for item_id, row in session_items(organization_id, str(session_id), at).items()
+            if item_id in wanted
+        }
+
+    latest = {}
+    newest = newest_checks(organization_id, asset_id)
+    from cya.accounts.models import User
+
+    actor_names = {
+        str(user_id): display_name
+        for user_id, display_name in User.objects.filter(
+            organization_id=organization_id,
+            pk__in={row.actor_user_id for row in newest.values()},
+        ).values_list("pk", "display_name")
+    }
+    for item_id, row in newest.items():
+        if item_id in wanted:
+            latest[item_id] = {
+                "id": str(row.pk),
+                "outcome": row.outcome,
+                "actor_display_name": actor_names.get(str(row.actor_user_id), "Former crew member"),
+                "recorded_at": row.recorded_at,
+                "quantity": row.quantity,
+                "measurement": (
+                    {"value": str(row.measurement_value), "unit": row.measurement_unit}
+                    if row.measurement_value is not None
+                    else None
+                ),
+                "observed_date": row.observed_date,
+            }
+    return {"due": due_by_item, "due_times": tuple(due_rows), "done": done, "latest": latest}
+
+
+def asset_check_page_history(
+    organization_id,
+    asset_id,
+    item_ids,
+    *,
+    limit=10,
+    history_item_id=None,
+    before_check_id=None,
+):
+    """Bounded, read-only asset check history, newest page per item, oldest-first within it.
+
+    Supplying ``history_item_id`` and ``before_check_id`` reads the next older page for that item.
+    ``older_item_ids`` on the returned mapping identifies lists with another older page.
+    """
+    from django.core.exceptions import ValidationError
+    from django.db.models import Exists, OuterRef, Q
+
+    from cya.accounts.models import User
+    from cya.checks.models import CheckEvent, CheckRecord
+
+    organization_id, asset_id = str(organization_id), str(asset_id)
+    wanted = {str(value) for value in item_ids}
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise ValueError("history limit must be a positive integer")
+    if (history_item_id is None) != (before_check_id is None):
+        raise ValueError("both history cursor values are required")
+    cursor = None
+    if history_item_id is not None:
+        history_item_id, before_check_id = str(history_item_id), str(before_check_id)
+        if history_item_id not in wanted:
+            raise ValueError("history cursor item is not on this page")
+        try:
+            cursor = (
+                CheckRecord.all_subjects.filter(
+                    organization_id=organization_id,
+                    asset_id=asset_id,
+                    asset_item_id=history_item_id,
+                    pk=before_check_id,
+                )
+                .values("recorded_at", "pk")
+                .first()
+            )
+        except (ValueError, ValidationError):
+            raise ValueError("history cursor is malformed") from None
+        if cursor is None:
+            raise ValueError("history cursor does not belong to this asset item")
+
+    found = _AssetCheckHistoryPages({item_id: [] for item_id in wanted})
+    rows = []
+    older_item_ids = set()
+    for item_id in wanted:
+        query = CheckRecord.all_subjects.filter(
+            organization_id=organization_id, asset_id=asset_id, asset_item_id=item_id
+        )
+        if cursor is not None and item_id == history_item_id:
+            query = query.filter(
+                Q(recorded_at__lt=cursor["recorded_at"])
+                | Q(recorded_at=cursor["recorded_at"], id__lt=cursor["pk"])
+            )
+        item_rows = list(
+            query.annotate(
+                replaced=Exists(
+                    CheckRecord.all_subjects.filter(
+                        organization_id=organization_id, predecessor_check_id=OuterRef("pk")
+                    )
+                )
+            ).order_by("-recorded_at", "-id")[: limit + 1]
+        )
+        if len(item_rows) > limit:
+            older_item_ids.add(item_id)
+            item_rows = item_rows[:limit]
+        item_rows.reverse()
+        found[item_id] = item_rows
+        rows.extend(item_rows)
+    if not rows:
+        found.older_item_ids = frozenset(older_item_ids)
+        return found
+    actors = {
+        str(user_id): display_name
+        for user_id, display_name in User.objects.filter(
+            organization_id=organization_id,
+            pk__in={row.actor_user_id for row in rows},
+        ).values_list("pk", "display_name")
+    }
+    invalidated = set(
+        str(value)
+        for value in CheckEvent.objects.filter(
+            organization_id=organization_id,
+            event_type="INVALIDATION",
+            root_check_id__in={row.root_check_id for row in rows},
+        ).values_list("root_check_id", flat=True)
+    )
+    for item_id, item_rows in found.items():
+        found[item_id] = [
+            {
+                "id": str(row.pk),
+                "root_id": str(row.root_check_id),
+                "actor_id": str(row.actor_user_id),
+                "actor_display_name": actors.get(str(row.actor_user_id), "Former crew member"),
+                "recorded_at": row.recorded_at,
+                "outcome": row.outcome,
+                "quantity": row.quantity,
+                "measurement": (
+                    {"value": str(row.measurement_value), "unit": row.measurement_unit}
+                    if row.measurement_value is not None
+                    else None
+                ),
+                "observed_date": row.observed_date,
+                "explanation": row.explanation,
+                "place_kind": row.place_kind,
+                "place_location_id": str(row.place_location_id) if row.place_location_id else None,
+                "place_vehicle_id": str(row.place_vehicle_id) if row.place_vehicle_id else None,
+                "place_name": row.place_name,
+                "predecessor_check_id": (
+                    str(row.predecessor_check_id) if row.predecessor_check_id else None
+                ),
+                "replaced": bool(row.replaced),
+                "invalidated": str(row.root_check_id) in invalidated,
+            }
+            for row in item_rows
+        ]
+    found.older_item_ids = frozenset(older_item_ids)
+    return found
+
+
+def asset_check_page_sessions(organization_id, asset_id, actor_id):
+    """Sessions the current person joined, with their authoritative current state."""
+    from django.db.models import Case, IntegerField, OuterRef, Subquery, Value, When
+
+    from cya.inspections.models import InspectionSession, SessionEvent, SessionParticipant
+    from cya.inspections.projections import current_state
+
+    participant_ids = SessionParticipant.objects.filter(
+        organization_id=organization_id, user_id=actor_id
+    ).values("session_id")
+    latest_event_type = (
+        SessionEvent.objects.filter(organization_id=organization_id, session_id=OuterRef("pk"))
+        .order_by("-sequence")
+        .values("event_type")[:1]
+    )
+    rows = (
+        InspectionSession.all_subjects.filter(
+            organization_id=organization_id, asset_id=asset_id, pk__in=participant_ids
+        )
+        .annotate(last_event_type=Subquery(latest_event_type))
+        .annotate(
+            ended=Case(
+                When(last_event_type__in=("OPEN", "REOPEN", "JOIN"), then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            )
+        )
+        .order_by("ended", "-opened_at", "-id")[:5]
+    )
+    result = []
+    for row in rows:
+        state = current_state(row)
+        result.append(
+            {
+                "id": str(row.pk),
+                "version_id": str(row.equipment_version_id),
+                "opened_at": row.opened_at,
+                "state": state.state,
+                "resume_deadline_at": state.resume_deadline_at,
+            }
+        )
+    return tuple(result)
+
+
+def open_asset_check_session(*, asset_id, **context):
+    """Equipment maintenance's public command face for an asset session (EQC-7)."""
+    from cya.inspections.asset_sessions import open_or_join_asset_session
+
+    return open_or_join_asset_session(asset_id=asset_id, **context)
+
+
+def reopen_asset_check_session(*, session_id, **context):
+    from cya.inspections.asset_sessions import reopen_asset_session
+
+    return reopen_asset_session(session_id=session_id, **context)
+
+
+def end_asset_check_session(*, session_id, state="CLOSED", **context):
+    from cya.inspections.asset_sessions import end_asset_session
+
+    return end_asset_session(session_id=session_id, state=state, **context)
+
+
+def record_asset_check_for_page(*, asset_id, **values):
+    """The asset check command used by Equipment maintenance's own HTTP route."""
+    from cya.checks.asset_checks import record_asset_check
+
+    return record_asset_check(asset_id=asset_id, **values)
+
+
+def correct_asset_check_for_page(*, check_id, **values):
+    from cya.checks.asset_checks import correct_asset_check
+
+    return correct_asset_check(check_id=check_id, **values)
+
+
+def invalidate_asset_check_for_page(*, check_id, **values):
+    from cya.checks.asset_checks import invalidate_asset_check
+
+    return invalidate_asset_check(check_id=check_id, **values)
 
 
 def asset_due_times(organization_id, asset_id, at, *, since, until):

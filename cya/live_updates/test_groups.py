@@ -10,7 +10,7 @@ from django.db import transaction
 from django.test import SimpleTestCase, TestCase
 
 from cya.checklists import published_cache
-from cya.live_updates.groups import session_group, vehicle_group
+from cya.live_updates.groups import asset_group, session_group, vehicle_group
 from cya.routing.context import Selection, selected
 from cya.testing.agency import TEST_AGENCY_ID
 
@@ -19,6 +19,17 @@ GROUP = re.compile(r"^[a-zA-Z0-9._-]{1,99}$")  # the channel layer's rule
 
 
 class GroupNameTests(SimpleTestCase):
+    def test_asset_groups_are_distinct_from_vehicle_and_other_asset_groups(self):
+        org, asset = (str(uuid.uuid4()) for _ in range(2))
+        other = str(uuid.uuid4())
+        self.assertNotEqual(
+            asset_group(TEST_AGENCY_ID, org, asset), vehicle_group(TEST_AGENCY_ID, org, asset)
+        )
+        self.assertNotEqual(
+            asset_group(TEST_AGENCY_ID, org, asset), asset_group(TEST_AGENCY_ID, org, other)
+        )
+        self.assertNotEqual(asset_group(TEST_AGENCY_ID, org, asset), asset_group(OTHER, org, asset))
+
     def test_the_same_identifiers_in_two_agencies_are_different_groups(self):
         org, vehicle, session = (str(uuid.uuid4()) for _ in range(3))
         self.assertNotEqual(
@@ -34,6 +45,7 @@ class GroupNameTests(SimpleTestCase):
     def test_names_are_valid_channel_layer_groups(self):
         for name in (
             vehicle_group(TEST_AGENCY_ID, uuid.uuid4(), uuid.uuid4()),
+            asset_group(TEST_AGENCY_ID, uuid.uuid4(), uuid.uuid4()),
             session_group(OTHER, uuid.uuid4(), uuid.uuid4()),
         ):
             self.assertRegex(name, GROUP)
@@ -62,6 +74,34 @@ class AgencyScopedDeliveryTests(TestCase):
         self.assertEqual(async_to_sync(layer.receive)(mine)["vehicle_id"], vehicle)
         with self.assertRaises(TimeoutError):
             async_to_sync(_receive_now)(layer, theirs)
+
+    def test_asset_hint_reaches_only_its_asset_group(self):
+        from cya.live_updates.publish import publish_asset_update
+
+        layer = InMemoryChannelLayer()
+        org, asset = str(uuid.uuid4()), str(uuid.uuid4())
+        mine, vehicle, other_agency = (async_to_sync(layer.new_channel)() for _ in range(3))
+        async_to_sync(layer.group_add)(asset_group(TEST_AGENCY_ID, org, asset), mine)
+        async_to_sync(layer.group_add)(vehicle_group(TEST_AGENCY_ID, org, asset), vehicle)
+        async_to_sync(layer.group_add)(asset_group(OTHER, org, asset), other_agency)
+        event_id = str(uuid.uuid4())
+        with (
+            mock.patch("cya.live_updates.publish.get_channel_layer", return_value=layer),
+            self.captureOnCommitCallbacks(execute=True),
+            transaction.atomic(),
+        ):
+            publish_asset_update(
+                organization_id=org,
+                asset_id=asset,
+                event_id=event_id,
+                kind="check.recorded",
+            )
+        message = async_to_sync(layer.receive)(mine)
+        self.assertEqual(message["asset_id"], asset)
+        self.assertEqual(message["event_id"], event_id)
+        for channel in (vehicle, other_agency):
+            with self.assertRaises(TimeoutError):
+                async_to_sync(_receive_now)(layer, channel)
 
 
 async def _receive_now(layer, channel):

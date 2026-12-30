@@ -1,5 +1,6 @@
 """Bounded WebSocket inputs and best-effort post-commit hint delivery."""
 
+import json
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -23,13 +24,15 @@ from cya.checks.models import CheckRecord
 from cya.checks.tests.support import CheckCase
 from cya.live_updates.auth import socket_access
 from cya.live_updates.consumer import (
+    AssetLiveConsumer,
     VehicleLiveConsumer,
     _connections_by_user,
     _release_connection,
     _reserve_connection,
 )
-from cya.live_updates.groups import vehicle_group
-from cya.live_updates.publish import publish_vehicle_update
+from cya.live_updates.events import ASSET_EVENT_KINDS
+from cya.live_updates.groups import asset_group, vehicle_group
+from cya.live_updates.publish import publish_asset_update, publish_vehicle_update
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
 
 
@@ -62,6 +65,29 @@ class SocketHandshakeTests(SimpleTestCase):
             async_to_sync(handshake)([host, (b"origin", b"https://example.test")]),
             {"type": "websocket.close", "code": 4401},
         )
+
+    @override_settings(ALLOWED_HOSTS=["example.test"])
+    def test_asset_route_is_mounted_and_requires_the_signed_session(self):
+        async def handshake():
+            communicator = ApplicationCommunicator(
+                _application(),
+                {
+                    "type": "websocket",
+                    "path": f"/ws/v1/assets/{uuid4()}/live/",
+                    "headers": [
+                        (b"host", b"example.test"),
+                        (b"origin", b"https://example.test"),
+                    ],
+                    "query_string": b"",
+                    "subprotocols": [],
+                },
+            )
+            await communicator.send_input({"type": "websocket.connect"})
+            result = await communicator.receive_output()
+            communicator.stop()
+            return result
+
+        self.assertEqual(async_to_sync(handshake)(), {"type": "websocket.close", "code": 4401})
 
 
 class ConsumerBoundsTests(TransactionTestCase):
@@ -98,25 +124,25 @@ class ConsumerEventTests(TransactionTestCase):
     def test_wrong_scope_and_malformed_event_hints_are_discarded(self):
         consumer = SimpleNamespace(
             organization_id=str(uuid4()),
-            vehicle_id=str(uuid4()),
+            subject_id=str(uuid4()),
             _send_json=AsyncMock(),
         )
         bad_events = (
             {
                 "organization_id": consumer.organization_id,
-                "vehicle_id": consumer.vehicle_id,
+                "vehicle_id": consumer.subject_id,
                 "event_id": "not-a-uuid",
                 "kind": "check.recorded",
             },
             {
                 "organization_id": consumer.organization_id,
-                "vehicle_id": consumer.vehicle_id,
+                "vehicle_id": consumer.subject_id,
                 "event_id": str(uuid4()),
                 "kind": [],
             },
             {
                 "organization_id": str(uuid4()),
-                "vehicle_id": consumer.vehicle_id,
+                "vehicle_id": consumer.subject_id,
                 "event_id": str(uuid4()),
                 "kind": "check.recorded",
             },
@@ -128,13 +154,13 @@ class ConsumerEventTests(TransactionTestCase):
     def test_valid_event_hint_carries_no_business_payload(self):
         consumer = SimpleNamespace(
             organization_id=str(uuid4()),
-            vehicle_id=str(uuid4()),
+            subject_id=str(uuid4()),
             _send_json=AsyncMock(),
         )
         event_id = str(uuid4())
         event = {
             "organization_id": consumer.organization_id,
-            "vehicle_id": consumer.vehicle_id,
+            "vehicle_id": consumer.subject_id,
             "event_id": event_id,
             "kind": "check.recorded",
             "outcome": "PASSED",
@@ -144,15 +170,46 @@ class ConsumerEventTests(TransactionTestCase):
             {"type": "vehicle.update", "event_id": event_id, "kind": "check.recorded"}
         )
 
+    def test_asset_updates_are_identifier_only_and_scoped_to_assets(self):
+        consumer = SimpleNamespace(
+            organization_id=str(uuid4()),
+            subject_id=str(uuid4()),
+            view_as=None,
+            subject_key="asset_id",
+            frame_type="asset.update",
+            event_kinds=ASSET_EVENT_KINDS,
+            _send_json=AsyncMock(),
+        )
+        event_id = str(uuid4())
+        event = {
+            "organization_id": consumer.organization_id,
+            "asset_id": consumer.subject_id,
+            "event_id": event_id,
+            "kind": "check.corrected",
+            "outcome": "FAILED",
+        }
+        async_to_sync(AssetLiveConsumer.live_update)(consumer, event)
+        consumer._send_json.assert_awaited_once_with(
+            {"type": "asset.update", "event_id": event_id, "kind": "check.corrected"}
+        )
+        consumer._send_json.reset_mock()
+        async_to_sync(AssetLiveConsumer.live_update)(
+            consumer, {**event, "kind": "odometer.recorded"}
+        )
+        async_to_sync(AssetLiveConsumer.live_update)(
+            consumer, {**event, "asset_id": str(uuid4()), "vehicle_id": consumer.subject_id}
+        )
+        consumer._send_json.assert_not_awaited()
+
     def test_an_item_id_is_relayed_and_a_malformed_one_discards_the_hint(self):
         # Issue #278: the item a change is limited to is an identifier too.
         consumer = SimpleNamespace(
-            organization_id=str(uuid4()), vehicle_id=str(uuid4()), _send_json=AsyncMock()
+            organization_id=str(uuid4()), subject_id=str(uuid4()), _send_json=AsyncMock()
         )
         event_id, item_id = str(uuid4()), str(uuid4())
         event = {
             "organization_id": consumer.organization_id,
-            "vehicle_id": consumer.vehicle_id,
+            "vehicle_id": consumer.subject_id,
             "event_id": event_id,
             "kind": "check.recorded",
             "item_id": item_id,
@@ -175,13 +232,13 @@ class ConsumerEventTests(TransactionTestCase):
         for kind in ("status.changed", "status.request"):
             consumer = SimpleNamespace(
                 organization_id=str(uuid4()),
-                vehicle_id=str(uuid4()),
+                subject_id=str(uuid4()),
                 _send_json=AsyncMock(),
             )
             event_id = str(uuid4())
             event = {
                 "organization_id": consumer.organization_id,
-                "vehicle_id": consumer.vehicle_id,
+                "vehicle_id": consumer.subject_id,
                 "event_id": event_id,
                 "kind": kind,
                 "restrictions": "must not travel",
@@ -231,6 +288,37 @@ class PublishAfterCommitTests(TransactionTestCase):
                 "event_id": event_id,
                 "kind": "check.recorded",
             },
+        )
+
+    def test_asset_publisher_dispatches_to_a_real_consumer_frame(self):
+        layer = self.RecordingLayer()
+        organization_id, asset_id, event_id = (str(uuid4()) for _ in range(3))
+        channel = async_to_sync(layer.new_channel)()
+        group = asset_group(TEST_AGENCY_ID, organization_id, asset_id)
+        async_to_sync(layer.group_add)(group, channel)
+        with patch("cya.live_updates.publish.get_channel_layer", return_value=layer):
+            with transaction.atomic():
+                publish_asset_update(
+                    organization_id=organization_id,
+                    asset_id=asset_id,
+                    event_id=event_id,
+                    kind="check.corrected",
+                )
+            message = async_to_sync(layer.receive)(channel)
+
+        sent = AsyncMock()
+        consumer = AssetLiveConsumer({}, AsyncMock(), sent)
+        consumer.organization_id = organization_id
+        consumer.subject_id = asset_id
+        consumer.base_send = sent
+        consumer.view_as = None
+        self.assertEqual(message["type"], "live.update")
+        async_to_sync(getattr(consumer, message["type"].replace(".", "_")))(message)
+        sent.assert_awaited_once()
+        frame = json.loads(sent.await_args.args[0]["text"])
+        self.assertEqual(
+            frame,
+            {"type": "asset.update", "event_id": event_id, "kind": "check.corrected"},
         )
 
     def test_hint_is_discarded_when_business_transaction_rolls_back(self):

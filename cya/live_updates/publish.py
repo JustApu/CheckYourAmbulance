@@ -9,8 +9,8 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import connections, transaction
 
-from cya.live_updates.events import EVENT_KINDS
-from cya.live_updates.groups import vehicle_group
+from cya.live_updates.events import ASSET_EVENT_KINDS, EVENT_KINDS
+from cya.live_updates.groups import asset_group, vehicle_group
 from cya.routing.context import current, use_agency
 
 logger = logging.getLogger(__name__)
@@ -141,5 +141,38 @@ def publish_vehicle_update(*, organization_id, vehicle_id, event_id, kind, item_
         if rows is not None and _submit(send_rows):
             return
         send(False)
+
+    transaction.on_commit(deliver, robust=True)
+
+
+def publish_asset_update(*, organization_id, asset_id, event_id, kind):
+    """Publish an identifier-only equipment-asset hint after the command commits (#840)."""
+    from cya.view_as.context import guard_effect
+
+    guard_effect("LIVE_UPDATE_PUBLISH")
+    _valid_id(organization_id, "organization_id")
+    _valid_id(asset_id, "asset_id")
+    _valid_id(event_id, "event_id")
+    if not isinstance(kind, str) or kind not in ASSET_EVENT_KINDS:
+        raise ValueError("kind is not a supported asset update")
+    agency = current()
+    message = {
+        "type": "live.update",
+        "organization_id": organization_id,
+        "asset_id": asset_id,
+        "event_id": event_id,
+        "kind": kind,
+    }
+
+    def deliver():
+        try:
+            channel_layer = get_channel_layer()
+            if channel_layer is None:
+                raise RuntimeError("channel layer is unavailable")
+            async_to_sync(channel_layer.group_send)(
+                asset_group(agency.agency_id, organization_id, asset_id), message
+            )
+        except Exception as error:
+            logger.error("asset live update delivery unavailable (%s)", type(error).__name__)
 
     transaction.on_commit(deliver, robust=True)
