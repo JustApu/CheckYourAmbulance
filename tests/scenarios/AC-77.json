@@ -48,7 +48,7 @@
     "nothing is owed or emailed for the time the module was off",
     "the attention list and the email have one entry for the first, with the number of items left, and the email has none for the second"
   ],
-  "status": "contract",
-  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). The scenario is not yet bound to application commands.",
+  "status": "bound",
+  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). Bound in cya/equipment_maintenance/scenario_steps.py (issue #845).",
   "database": "commit"
 }

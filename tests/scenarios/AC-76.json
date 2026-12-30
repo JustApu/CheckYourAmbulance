@@ -42,7 +42,7 @@
     "the problem is reported, the repair is refused for an empty scope, and only an explicit closure closes it",
     "a user with manage checks may close the first with an explanation, only an Administrator the second, and the correction is recorded"
   ],
-  "status": "contract",
-  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). The scenario is not yet bound to application commands.",
+  "status": "bound",
+  "notes": "Language-neutral contract for SPEC amendment 22.0.0 (issue #827). Bound in cya/equipment_maintenance/scenario_steps.py (issue #845).",
   "database": "commit"
 }
