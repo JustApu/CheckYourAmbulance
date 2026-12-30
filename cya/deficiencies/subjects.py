@@ -63,6 +63,13 @@ def notice_people(organization_id):
     return registered_hooks("ASSET_PROBLEMS")["people"](organization_id)
 
 
+def assets_on_vehicle(user, vehicle_id, now):
+    """The equipment on a vehicle for its page: ``template`` and what it shows; None without any
+    for this person, or without the module (EQC-10)."""
+    hook = registered_hooks("ASSET_PROBLEMS").get("on_vehicle")
+    return None if hook is None else hook(user, vehicle_id, now)
+
+
 def problem_link(deficiency_id):
     """The path of the page of an asset's problem."""
     return registered_hooks("ASSET_PROBLEMS")["link"](deficiency_id)

@@ -125,6 +125,16 @@ class ManyAssetsCase(base.DueCase):
         self.set_status(self.pumps[1], assets.restore_equipment_asset, 4, 5)
         self.generate(5, 0)
 
+    def put_off(self, asset_id, day):
+        opened = EquipmentChecklistOpen.objects.get(asset_id=asset_id)
+        with (
+            patch.object(self, "asset_id", asset_id),
+            patch.object(self, "checklist_id", str(opened.checklist_id)),
+        ):
+            self.set_schedule(
+                day, 6, 30, revision=day, due_time=time(7), first_date=self.when(day + 1).date()
+            )
+
     def moments(self):
         return [self.when(day, hour) for day in range(7) for hour in (5, 7, 9, 13, 16)]
 
@@ -251,16 +261,6 @@ class ManyAssetsTests(ManyAssetsCase):
         asset_due.newest_of(self.org_id, self.all, at, limit=total)
         with self.assertRaises(asset_due.TooManyRows):
             asset_due.newest_of(self.org_id, self.all, at, limit=total - 1)
-
-    def put_off(self, asset_id, day):
-        opened = EquipmentChecklistOpen.objects.get(asset_id=asset_id)
-        with (
-            patch.object(self, "asset_id", asset_id),
-            patch.object(self, "checklist_id", str(opened.checklist_id)),
-        ):
-            self.set_schedule(
-                day, 6, 30, revision=day, due_time=time(7), first_date=self.when(day + 1).date()
-            )
 
     def test_an_asset_that_owed_something_long_ago_does_not_lengthen_the_others(self):
         """The monitor was retired on day 1; since then a pump went out of service every day."""

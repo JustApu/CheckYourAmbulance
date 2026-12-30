@@ -16,6 +16,8 @@ from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
 from cya.equipment_maintenance import schedules
+from cya.equipment_maintenance.asset_list import listing
+from cya.equipment_maintenance.asset_states import StatesUnavailable
 from cya.equipment_maintenance.models import EquipmentChecklistOpen
 from cya.maintenance import asset_problems, asset_status, assets
 from cya.maintenance.access import user_groups
@@ -175,35 +177,52 @@ def _page(request, template, context, *, status=200):
 @never_cache
 @require_http_methods(["GET", "HEAD"])
 def asset_list(request):
-    user, groups, response = _open(request)
-    if response:
-        return response
+    user = request.cya_user
+    if user is None:
+        return sign_in_redirect(request)
+    # Someone who may only check equipment finds here what to check (EQC-16).
+    show_checks = check_access(user).may("see_equipment_checks")
+    if show_checks:
+        groups = user_groups(user, EQUIPMENT_MAINTENANCE)
+    else:
+        user, groups, response = _open(request)
+        if response:
+            return response
     try:
         offset = min(max(0, int(request.GET.get("offset", "0"))), 1_000_000)
     except ValueError:
         offset = 0
-    rows = assets.asset_options(user, active_only=False, limit=PAGE_SIZE + 1, offset=offset)
-    has_more = len(rows) > PAGE_SIZE
-    rows = rows[:PAGE_SIZE]
-    custody = assets.custody_contexts(user, [row.id for row in rows])
-    rows = [
-        {
-            "record": row,
-            "custody": custody.get(row.id),
-            "status_label": STATUS_LABELS.get(row.status, row.status),
+    unavailable = False
+    if show_checks:
+        try:
+            context = listing(user, request.GET, timezone.now(), offset=offset, size=PAGE_SIZE)
+        except StatesUnavailable:
+            logger.exception("equipment list without the state of the checks")
+            show_checks, unavailable = False, True
+    if not show_checks:
+        records = assets.asset_options(user, active_only=False, limit=PAGE_SIZE + 1, offset=offset)
+        context = {
+            "rows": [{"record": record} for record in records[:PAGE_SIZE]],
+            "any_asset": bool(records),
+            "offset": offset,
+            "previous_offset": max(0, offset - PAGE_SIZE),
+            "next_offset": offset + PAGE_SIZE if len(records) > PAGE_SIZE else None,
         }
-        for row in rows
-    ]
+    custody = {}
+    if "view" in groups:
+        custody = assets.custody_contexts(user, [row["record"].id for row in context["rows"]])
+    for row in context["rows"]:
+        row["custody"] = custody.get(row["record"].id)
+        row["status_label"] = STATUS_LABELS.get(row["record"].status, row["record"].status)
     return _page(
         request,
         "asset_list",
         {
+            **context,
             "title": "Equipment assets",
-            "rows": rows,
+            "show_checks": show_checks,
+            "checks_unavailable": unavailable,
             "has_custody": bool(custody),
-            "offset": offset,
-            "previous_offset": max(0, offset - PAGE_SIZE),
-            "next_offset": offset + PAGE_SIZE if has_more else None,
             "groups": groups,
         },
     )
