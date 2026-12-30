@@ -1022,6 +1022,7 @@ class CoverageMapTests(unittest.TestCase):
                     "shell/empty_state.html",
                     "shell/brand_mark.html",
                     "shell/reorder.js",
+                    "shell/command_flow.js",
                 }:
                     source_path = f"cya/shell/templates/{used_path}"
                     with self.subTest(template=str(template.relative_to(ROOT)), uses=used_path):

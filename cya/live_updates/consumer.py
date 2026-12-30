@@ -26,8 +26,8 @@ from cya.live_updates.auth import (
     view_as_access,
     view_as_participant,
 )
-from cya.live_updates.events import EVENT_KINDS
-from cya.live_updates.groups import session_group, vehicle_group, view_as_group
+from cya.live_updates.events import ASSET_EVENT_KINDS, EVENT_KINDS
+from cya.live_updates.groups import asset_group, session_group, vehicle_group, view_as_group
 from cya.view_as import live as view_as_live
 
 logger = logging.getLogger(__name__)
@@ -62,10 +62,19 @@ def _release_connection(user_id):
 
 
 class VehicleLiveConsumer(AsyncWebsocketConsumer):
-    """Only current agency members with a built-in role may join a vehicle group."""
+    """Only current agency members with the right module permission may join a subject group."""
+
+    subject_kind = "vehicle"
+    subject_key = "vehicle_id"
+    group_for = staticmethod(vehicle_group)
+    frame_type = "vehicle.update"
+    event_kinds = EVENT_KINDS
+    supports_sessions = True
 
     async def connect(self):
-        self.vehicle_id = str(self.scope["url_route"]["kwargs"]["vehicle_id"])
+        self.subject_id = str(self.scope["url_route"]["kwargs"][self.subject_key])
+        if self.supports_sessions:
+            self.vehicle_id = self.subject_id
         self.view_as = self.scope.get("cya_view_as_context")
         if self.view_as is not None:
             await self._connect_view_as()
@@ -79,7 +88,9 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             access = (
                 None
                 if self.agency is None
-                else await socket_access(self.agency, session, self.vehicle_id)
+                else await socket_access(
+                    self.agency, session, self.subject_id, subject_kind=self.subject_kind
+                )
             )
         except Exception as error:
             logger.error("live connection authorization unavailable (%s)", type(error).__name__)
@@ -90,17 +101,20 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             return
         self.user_id, self.organization_id = access
         self.auth_time = session.get(SESSION_AUTH_TIME_KEY)
-        self.group_name = vehicle_group(
-            self.agency.agency_id, self.organization_id, self.vehicle_id
+        self.group_name = self.group_for(
+            self.agency.agency_id, self.organization_id, self.subject_id
         )
         self.reserved = False
         self.subscribed = []
         self.auth_task = None
         self.session_id = None
         self.session_group = None
-        requested = parse_qs(self.scope.get("query_string", b"").decode("latin-1")).get("session")
-        if requested and len(requested) == 1 and _canonical_uuid(requested[0]):
-            self.session_id = requested[0]
+        if self.supports_sessions:
+            requested = parse_qs(self.scope.get("query_string", b"").decode("latin-1")).get(
+                "session"
+            )
+            if requested and len(requested) == 1 and _canonical_uuid(requested[0]):
+                self.session_id = requested[0]
 
         if not _reserve_connection(self.user_id):
             await self.close(code=4429)
@@ -116,7 +130,7 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
                 )
                 await self._subscribe(self.session_group)
             await self.accept()
-            await self._send_json({"type": "connection.ready", "vehicle_id": self.vehicle_id})
+            await self._send_json(self._ready_message())
             self.auth_task = asyncio.create_task(self._reauthorize_periodically())
         except Exception as error:
             logger.error("live connection setup failed (%s)", type(error).__name__)
@@ -132,7 +146,7 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         self.session_id = self.session_group = None
         self.access_group = view_as_group(context.access_id)
         try:
-            access = await view_as_access(context, self.vehicle_id)
+            access = await view_as_access(context, self.subject_id, subject_kind=self.subject_kind)
         except Exception as error:
             logger.error("live connection authorization unavailable (%s)", type(error).__name__)
             await self.close(code=1011)
@@ -142,10 +156,13 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             return
         self.user_id, self.organization_id = access
         self.agency_id = context.agency_id
-        self.group_name = vehicle_group(self.agency_id, self.organization_id, self.vehicle_id)
-        requested = parse_qs(self.scope.get("query_string", b"").decode("latin-1")).get("session")
-        if requested and len(requested) == 1 and _canonical_uuid(requested[0]):
-            self.session_id = requested[0]
+        self.group_name = self.group_for(self.agency_id, self.organization_id, self.subject_id)
+        if self.supports_sessions:
+            requested = parse_qs(self.scope.get("query_string", b"").decode("latin-1")).get(
+                "session"
+            )
+            if requested and len(requested) == 1 and _canonical_uuid(requested[0]):
+                self.session_id = requested[0]
         # Counted against the administrator, never the target user.
         self.reserve_key = f"view-as:{context.administrator_id}"
         if not _reserve_connection(self.reserve_key):
@@ -163,13 +180,16 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
                 )
                 await self._subscribe(self.session_group)
             await self.accept()
-            await self._send_json({"type": "connection.ready", "vehicle_id": self.vehicle_id})
+            await self._send_json(self._ready_message())
             self.auth_task = asyncio.create_task(self._reauthorize_periodically())
             self.expiry_task = asyncio.create_task(self._close_at_expiry())
         except Exception as error:
             logger.error("live connection setup failed (%s)", type(error).__name__)
             await self.close(code=1011)
             await self._cleanup()
+
+    def _ready_message(self):
+        return {"type": "connection.ready", f"{self.subject_kind}_id": self.subject_id}
 
     async def _subscribe(self, group):
         """Join a group, and record it at once so cleanup leaves it even if setup fails later."""
@@ -194,7 +214,8 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
         """
         try:
             access = await asyncio.wait_for(
-                view_as_access(self.view_as, self.vehicle_id), timeout=timeout
+                view_as_access(self.view_as, self.subject_id, subject_kind=self.subject_kind),
+                timeout=timeout,
             )
         except Exception as error:
             logger.error("view-as recheck unavailable (%s)", type(error).__name__)
@@ -268,7 +289,12 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             await asyncio.sleep(settings.CYA_LIVE_AUTH_RECHECK_SECONDS)
             try:
                 valid = await socket_access_still_valid(
-                    self.agency, self.user_id, self.organization_id, self.vehicle_id, self.auth_time
+                    self.agency,
+                    self.user_id,
+                    self.organization_id,
+                    self.subject_id,
+                    self.auth_time,
+                    subject_kind=self.subject_kind,
                 )
             except Exception as error:
                 logger.error(
@@ -308,21 +334,26 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
             await self.close(code=4400)
 
     async def live_update(self, event):
-        vehicle_id = event.get("vehicle_id")
+        subject_key = getattr(self, "subject_key", "vehicle_id")
+        subject_id = event.get(subject_key)
         event_id = event.get("event_id")
         kind = event.get("kind")
         item_id = event.get("item_id")
         if (
             event.get("organization_id") != self.organization_id
-            or vehicle_id != self.vehicle_id
+            or subject_id != self.subject_id
             or not _canonical_uuid(event_id)
             or not isinstance(kind, str)
-            or kind not in EVENT_KINDS
+            or kind not in getattr(self, "event_kinds", EVENT_KINDS)
             or (item_id is not None and not _canonical_uuid(item_id))
         ):
             logger.error("invalid live update rejected")
             return
-        frame = {"type": "vehicle.update", "event_id": event_id, "kind": kind}
+        frame = {
+            "type": getattr(self, "frame_type", "vehicle.update"),
+            "event_id": event_id,
+            "kind": kind,
+        }
         if item_id is not None:
             frame["item_id"] = item_id  # issue #278: only this item's rows can have changed
         if getattr(self, "view_as", None) is not None:
@@ -385,3 +416,14 @@ class VehicleLiveConsumer(AsyncWebsocketConsumer):
 
     async def _send_json(self, value):
         await self.send(text_data=json.dumps(value, ensure_ascii=True, separators=(",", ":")))
+
+
+class AssetLiveConsumer(VehicleLiveConsumer):
+    """Equipment check hints use an asset-scoped group and authorizer, never vehicle rows."""
+
+    subject_kind = "asset"
+    subject_key = "asset_id"
+    group_for = staticmethod(asset_group)
+    frame_type = "asset.update"
+    event_kinds = ASSET_EVENT_KINDS
+    supports_sessions = False

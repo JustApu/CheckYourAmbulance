@@ -7,12 +7,15 @@ from cya.routing.registries import REGISTRIES
 
 class EquipmentMaintenanceRegistryTests(SimpleTestCase):
     def test_every_route_of_the_module_is_registered(self):
-        self.assertEqual(registry.ROUTES, {pattern.name for pattern in urls.urlpatterns})
+        self.assertEqual(registry.URL_NAMES, {pattern.name for pattern in urls.urlpatterns})
 
     def test_what_a_read_only_visit_may_open(self):
         never = registry.POSTED | {"equipment-maintenance-report-export"}
         self.assertEqual(registry.VIEW_AS_READABLE, registry.ROUTES - never - registry.FILE)
-        self.assertEqual(registry.READABLE_WHILE_OFFBOARDING, registry.ROUTES - never)
+        self.assertEqual(
+            registry.READABLE_WHILE_OFFBOARDING,
+            registry.ROUTES - never - registry.WEBSOCKET_ROUTES,
+        )
 
     def test_core_collects_this_registry(self):
         self.assertIs(dict(REGISTRIES)["equipment_maintenance"], registry)

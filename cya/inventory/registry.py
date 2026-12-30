@@ -419,6 +419,7 @@ ASSET_RECORDS = MappingProxyType(
         "status_until": "cya.inventory.facade.asset_status_until",
         "options": "cya.inventory.facade.asset_record_options",
         "place_history": "cya.inventory.facade.asset_place_history",
+        "check_place_labels": "cya.inventory.facade.asset_check_place_labels",
         "inventory_add_options": "cya.inventory.facade.inventory_add_options",
         "equipment_place_options": "cya.inventory.facade.equipment_place_options",
         "duplicate_serial_in_model": "cya.inventory.facade.duplicate_asset_serial_in_model",

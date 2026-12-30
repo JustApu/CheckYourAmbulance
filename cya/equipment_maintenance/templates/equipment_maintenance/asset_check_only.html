@@ -1,0 +1,13 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<dl>
+<dt>Asset ID</dt><dd>{{ record.asset_tag }}</dd>
+<dt>Category</dt><dd>{{ record.category|default:"Not recorded" }}</dd>
+<dt>Place</dt><dd>{{ record.place_label }}</dd>
+<dt>Status</dt><dd>{{ status_label }}</dd>
+</dl>
+{% if show_checking %}<p><a class="button primary" href="{% url 'equipment-asset-check' record.id %}">Check this asset</a></p>{% endif %}
+{% if show_check_schedule %}<p><a class="button" href="{% url 'equipment-check-schedule' record.id %}">Check schedule</a></p>{% endif %}
+{% if error %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>{{ error }}</p></div></div>{% endif %}
+{% include "equipment_maintenance/asset_service.html" %}
+{% endblock %}

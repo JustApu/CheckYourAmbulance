@@ -338,6 +338,30 @@ changes at a time. A reason is shown only of a change made here,
 because that of a permanent issue can say to whom. What the status does to the checks that are owed
 is in [obligation state](obligation-state.md#out-of-service-issued-and-retired-issue-841).
 
+## Checking an asset
+
+Issue #840 adds the day-to-day checking page at `/equipment-maintenance/assets/{id}/check/`. It is
+separate from checklist setup. Everyone who may see equipment checks can read the page and its
+read-only schedule link. A user with *check equipment* may start or join a session and record results
+for an active asset. A check-only user can open the limited asset page without gaining access to
+maintenance details. A user with *manage checks* can change service status there under the existing
+status command and permission checks.
+
+The page shows the current item instructions, the latest effective result, due-time state and session
+progress. Each item has its own history with the result, actor, recorded time and place at the time.
+Histories show ten results per item and offer an “Older checks” link. Corrections and invalidations
+remain in the same history; a result that has been corrected stays marked as replaced when its
+replacement is on another history page. A user's own unsaved form values stay in place when another
+person changes a check. The page announces that updated information is waiting and offers a deliberate
+reload while a field is focused or a form is dirty. When no one is editing, it reloads after an
+identifier-only live hint, a reconnect or a return to the tab.
+
+While the asset is out of service or permanently issued, an earlier due item can still be completed
+late through its displayed deadline, while due labels are suppressed. Exempt, missed and suspended
+states remain distinct. The page does not offer vehicle readings, seals, kits, paper entry, QR codes or
+Not Applicable. `cya/equipment_maintenance/check_pages.py` owns the page adapter; check and obligation
+facts remain behind the Vehicle checks facade.
+
 ## Checklist templates and copies
 
 [Issue #835](https://github.com/JustApu/CheckYourAmbulance/issues/835) starts checklists from a

@@ -245,6 +245,26 @@ class AssetProblemReportTests(AssetProblemCommandCase):
         self.assertTrue(again.replayed)
         self.assertEqual(Deficiency.all_subjects.count(), 1)
 
+    def test_asset_problem_changes_publish_an_identifier_only_hint(self):
+        with patch("cya.live_updates.publish.publish_asset_update") as publish:
+            result = report_asset_problem(**self.values(), **self.context(self.crew))
+        publish.assert_called_once_with(
+            organization_id=str(self.org.pk),
+            asset_id=self.monitor[0],
+            event_id=result.body["creation_event_id"],
+            kind="problem.changed",
+        )
+
+        problem_id = result.body["deficiency_id"]
+        with patch("cya.live_updates.publish.publish_asset_update") as publish:
+            changed = self.do(commands.assign_deficiency, problem_id, assignee_id=str(self.crew.pk))
+        publish.assert_called_once_with(
+            organization_id=str(self.org.pk),
+            asset_id=self.monitor[0],
+            event_id=changed.body["event_id"],
+            kind="problem.changed",
+        )
+
     def test_an_assignment_with_a_report_needs_manage_checks(self):
         later = timezone.now() + timedelta(days=1)
         for changes in ({"assignee_id": str(self.crew.pk)}, {"deadline": later}):

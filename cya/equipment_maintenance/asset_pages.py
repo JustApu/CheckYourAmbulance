@@ -349,9 +349,13 @@ def _service(user, record, managed_in_inventory, query):
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
 def asset_detail(request, asset_id):
-    user, groups, response = _open(request)
-    if response:
-        return response
+    user = request.cya_user
+    if user is None:
+        return sign_in_redirect(request)
+    groups = user_groups(user, EQUIPMENT_MAINTENANCE)
+    check_only = "view" not in groups and check_access(user).may("see_equipment_checks")
+    if "view" not in groups and not check_only:
+        return deny_section(request, user, navigation.roles_for(user), "VIEW_EQUIPMENT_MAINTENANCE")
     try:
         asset_id = str(uuid.UUID(asset_id))
     except ValueError:
@@ -359,6 +363,64 @@ def asset_detail(request, asset_id):
     record = assets.asset_contexts(user, [asset_id]).get(asset_id)
     if record is None:
         raise Http404
+    if check_only:
+        error, status = None, 200
+        if request.method == "POST":
+            if (
+                request.POST.get("action") != "set_status"
+                or not equipment_checks_open()
+                or not check_access(user).may("set_equipment_service_status")
+            ):
+                return deny_section(
+                    request,
+                    user,
+                    navigation.roles_for(user),
+                    "SET_EQUIPMENT_SERVICE_STATUS_EQUIPMENT_MAINTENANCE",
+                )
+            body, failure = _run(
+                request,
+                user,
+                assets.set_equipment_asset_status,
+                asset_id=asset_id,
+                revision=_revision(request),
+                status=request.POST.get("status", ""),
+                reason=request.POST.get("reason", ""),
+            )
+            if failure is None:
+                return HttpResponseRedirect(
+                    reverse("equipment-asset", args=[asset_id]) + "?saved=1"
+                )
+            status, error = failure
+            if status == 403:
+                return render(
+                    request, "shell/forbidden.html", {"title": "Not permitted"}, status=403
+                )
+        inventory_options = assets.inventory_add_options(user)
+        return _page(
+            request,
+            "asset_check_only",
+            {
+                "title": record.name,
+                "record": record,
+                "status_label": STATUS_LABELS.get(record.status, record.status),
+                "show_checking": check_access(user).may("open_join_inspection_session"),
+                "show_check_schedule": check_access(user).may("see_equipment_checks"),
+                "service": _service(
+                    user,
+                    record,
+                    record.in_inventory and inventory_options["enabled"],
+                    request.GET,
+                ),
+                "inventory_options": inventory_options,
+                "form": {
+                    "action": "set_status" if request.method == "POST" else "",
+                    "reason": request.POST.get("reason", "") if request.method == "POST" else "",
+                },
+                "error": error,
+                "groups": groups,
+            },
+            status=status,
+        )
     error = None
     if request.method == "POST":
         action = request.POST.get("action", "")
@@ -482,6 +544,7 @@ def asset_detail(request, asset_id):
                 and bool(inventory_options["homes"] and inventory_options["items"])
             ),
             "show_problems": equipment_checks_open(),
+            "show_checking": check_access(user).may("open_join_inspection_session"),
             "open_problems": asset_problems.shown(user, asset_id=asset_id),
             "may_report_problem": record.active and "check_equipment" in groups,
             "groups": groups,

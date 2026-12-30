@@ -140,7 +140,7 @@ def _socket_groups(context, scope):
     from urllib.parse import parse_qs
 
     from cya.live_updates.auth import _current_access, _session_participant
-    from cya.live_updates.groups import session_group, vehicle_group, view_as_group
+    from cya.live_updates.groups import asset_group, session_group, vehicle_group, view_as_group
     from cya.live_updates.routing import websocket_urlpatterns
     from cya.routing import troubleshoot_read as read
 
@@ -148,23 +148,35 @@ def _socket_groups(context, scope):
     path = scope.get("path", "").lstrip("/")
     for pattern in websocket_urlpatterns:
         match = pattern.pattern.match(path)
-        if match is None or pattern.name != "vehicle-live-updates":
+        if match is None or pattern.name not in {"vehicle-live-updates", "asset-live-updates"}:
             continue
-        vehicle_id = str(match[2]["vehicle_id"])
+        is_asset = pattern.name == "asset-live-updates"
+        subject_key = "asset_id" if is_asset else "vehicle_id"
+        subject_id = str(match[2][subject_key])
         with read.agency_reader(context.agency_id):
-            access = _current_access(context.target_user_id, vehicle_id, _time.time())
+            access = _current_access(
+                context.target_user_id,
+                subject_id,
+                _time.time(),
+                subject_kind="asset" if is_asset else "vehicle",
+            )
             if access is None:
                 break
             organization_id = access[1]
-            groups.add(vehicle_group(context.agency_id, organization_id, vehicle_id))
+            group = (
+                asset_group(context.agency_id, organization_id, subject_id)
+                if is_asset
+                else vehicle_group(context.agency_id, organization_id, subject_id)
+            )
+            groups.add(group)
             requested = parse_qs(scope.get("query_string", b"").decode("latin-1")).get("session")
-            if requested and len(requested) == 1:
+            if not is_asset and requested and len(requested) == 1:
                 try:
                     session_id = str(uuid.UUID(requested[0]))
                 except ValueError:
                     session_id = None
                 if session_id == requested[0] and _session_participant(
-                    context.target_user_id, organization_id, vehicle_id, session_id
+                    context.target_user_id, organization_id, subject_id, session_id
                 ):
                     groups.add(session_group(context.agency_id, organization_id, session_id))
         break

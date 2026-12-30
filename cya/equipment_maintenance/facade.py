@@ -33,3 +33,10 @@ def home_attention(user, now):
     from cya.maintenance.home_panels import equipment_attention
 
     return equipment_attention(user, now)
+
+
+def asset_live_authorizer(user, organization_id, asset_id):
+    """Authorize the equipment asset socket through this module's public boundary."""
+    from cya.equipment_maintenance.live_authorizers import asset
+
+    return asset(user, organization_id, asset_id)

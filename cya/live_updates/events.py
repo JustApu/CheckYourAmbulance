@@ -16,3 +16,13 @@ EVENT_KINDS = frozenset(
         "status.request",
     }
 )
+
+ASSET_EVENT_KINDS = frozenset(
+    {
+        "check.recorded",
+        "check.corrected",
+        "check.invalidated",
+        "problem.changed",
+        "status.changed",
+    }
+)

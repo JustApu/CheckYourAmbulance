@@ -206,24 +206,9 @@
   // Anything that is not a definite answer from the server is "unconfirmed": the write may or
   // may not have committed, so the same operation id is retried (REC-4).
   function post(url, payload) {
-    return fetch(url, {
-      method: "POST", credentials: "same-origin", cache: "no-store",
-      headers: {"Content-Type": "application/json", "X-CSRFToken": csrf},
-      body: JSON.stringify(payload)
-    }).then(function (response) {
-      return response.json().then(function (body) { return {response: response, body: body}; },
-        function () { return {response: response, body: null}; });
-    }).then(function (answer) {
-      var r = answer.response, b = answer.body;
-      if (b && b.status === "COMMITTED" && r.ok) { return {kind: "committed", body: b}; }
-      if (b && b.status === "CONFLICT" && r.status === 409) { return {kind: "conflict", body: b}; }
-      if (b && b.status === "REJECTED" && r.status < 500) { return {kind: "rejected", code: b.code, body: b}; }
-      if (b && b.status === "REJECTED" && b.code !== "RETRY_LATER" && r.status !== 503) {
-        return {kind: "rejected", code: b.code, body: b};
-      }
-      return {kind: "unconfirmed"};
-    }, function () { return {kind: "unconfirmed"}; });
+    return window.cyaShell.postCommand(url, payload, csrf);
   }
+  var rowSaveFlow = window.cyaShell.createSaveFlow(post);
 
   // ---- item rows -------------------------------------------------------------------------
   function checkPayload(row, entry) {
@@ -296,9 +281,10 @@
   }
   function send(row, entry) {
     render();
-    if (!entry.payload) { entry.payload = checkPayload(row, entry); }
     savesInFlight += 1;
-    post(config.urls.checks, entry.payload).then(function (answer) {
+    var answerPromise = entry.payload ? rowSaveFlow.retry(entry, config.urls.checks) :
+      rowSaveFlow.send(entry, config.urls.checks, checkPayload(row, entry));
+    answerPromise.then(function (answer) {
       savesInFlight -= 1;
       if (answer.kind !== "unconfirmed") { clearEntryAlert(entry); }
       // Issue #278 A: this page's own push needs no read of its own; the reload below covers it.
@@ -346,9 +332,6 @@
             answer.code === "SESSION_DEADLINE_PASSED" || answer.code === "PAPER_BATCH_INVALIDATED") {
           scheduleReload(0);
         }
-      } else {
-        entry.status = "unconfirmed";
-        entry.text = "The server did not answer. This may or may not have been recorded. Retry sends the same request.";
       }
       if (answer.kind !== "conflict") { focusIntent = null; }
       render();
