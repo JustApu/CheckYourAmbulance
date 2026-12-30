@@ -245,6 +245,7 @@ the checklists, checks and problems of assets (SPEC 22.0.0 §11.12), and
 [issue #845](https://github.com/JustApu/CheckYourAmbulance/issues/845) opened them to every agency with
 Equipment maintenance. With the module off, each page answers 404, each command is refused and each
 job leaves assets out.
+What an agency's people do with them is in the [guide to equipment checks](equipment-checks.md).
 
 - **Groups.** *Manage checks* includes *check equipment*. Neither brings view, as every other group
   does (`access.with_included`).
