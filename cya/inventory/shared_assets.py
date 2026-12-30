@@ -192,8 +192,9 @@ def status_histories(organization_id, starts):
     """{asset id: the changes of its status that matter from its start on, whoever made them}.
 
     ``starts`` is {moment: asset ids}. Each history begins where the asset was last in service at or
-    before its moment: nothing earlier has a part in what it owes from then on. None for more than STATUS_ROWS, because an answer without
-    some of the changes could be wrong. For Equipment maintenance, which has checked its own permission.
+    before its moment: nothing earlier has a part in what it owes from then on. The answer is None for
+    more than STATUS_ROWS changes in all, because without some of them it could be wrong. For Equipment
+    maintenance, which has checked its own permission.
     """
     if not starts:
         return {}
