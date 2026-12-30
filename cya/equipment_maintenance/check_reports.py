@@ -289,7 +289,8 @@ def _due_rows(user, given, known):
     found = checks.asset_due_history(
         organization_id,
         given["at"],
-        asset_ids=known.wanted,
+        # Named one by one: the index is by asset and then by due time.
+        asset_ids=set(known.names) if known.wanted is None else known.wanted,
         since=given["since"],
         until=given["until"],
         limit=MAX_SOURCE_ROWS,
