@@ -410,6 +410,8 @@ class AgencyScenario(EquipmentScenario):
             self.assertNotContains(page, str(self.vehicle_problem.pk))
             self.assertNotContains(page, "Monitor present")
             self.assertNotContains(page, "/problems/queue/")
+            words = page.content.decode().split("</style>")[-1]  # without the styles' comments
+            self.assertNotIn("Inventory", words)
 
     def inventory_only_shows_no_equipment_checks(self):
         self.assertEqual(self.equipment_pages, {404})

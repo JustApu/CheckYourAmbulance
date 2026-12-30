@@ -39,7 +39,7 @@
 <p><label><input type="checkbox" name="confirm_duplicate" value="yes"{% if form.action == 'update' and form.confirm_duplicate == 'yes' %} checked{% endif %}> Confirm if this serial number is already used for the same make and model</label></p>
 <p><button type="submit" class="button primary">Save details</button></p></form></section>
 
-<section aria-labelledby="move-asset"><h2 id="move-asset">Record a place</h2><p>Choose the asset's current physical place. This does not change Inventory home or custody.</p>
+<section aria-labelledby="move-asset"><h2 id="move-asset">Record a place</h2><p>Choose the asset's current physical place.{% if inventory_options.enabled %} This does not change Inventory home or custody.{% endif %}</p>
 <form method="post" class="admin-form">{% csrf_token %}<input type="hidden" name="action" value="move"><input type="hidden" name="operation_id" value="{{ operation_ids.move }}"><input type="hidden" name="revision" value="{{ record.revision }}">
 <p><label for="place-kind">Place type</label><br><select id="place-kind" name="place_kind">
 <option value="UNKNOWN"{% if form.action == 'move' and form.place_kind == 'UNKNOWN' or form.action != 'move' and record.place_kind == 'UNKNOWN' %} selected{% endif %}>Not recorded</option>

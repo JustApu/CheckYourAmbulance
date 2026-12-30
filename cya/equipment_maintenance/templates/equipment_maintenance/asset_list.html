@@ -2,7 +2,7 @@
 {% load station_time %}
 {% block main_class %} class="main-wide"{% endblock %}
 {% block content %}
-<p>Equipment identity and current place are shared with Inventory when an asset is added there.</p>
+<p>Each asset has one record and one current place{% if with_inventory %}, shared with Inventory when it is added there{% endif %}.</p>
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}{% endif %}
 {% if can_manage_equipment %}<p><a class="button primary" href="{% url 'equipment-asset-new' %}">Add equipment asset</a></p>{% endif %}
 {% if checks_unavailable %}<p class="notice" role="status">The state of the checks is unavailable right now.</p>{% endif %}

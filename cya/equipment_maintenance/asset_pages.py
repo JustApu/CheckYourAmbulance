@@ -23,7 +23,7 @@ from cya.maintenance import asset_problems, asset_status, assets
 from cya.maintenance.access import user_groups
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.rule_pages import module_nav
-from cya.routing.modules import EQUIPMENT_MAINTENANCE
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, module_is_subscribed
 from cya.shell import navigation
 from cya.shell.views import deny_section
 from cya.vehicle_checks.facade import asset_due_times
@@ -222,6 +222,7 @@ def asset_list(request):
             "show_checks": show_checks,
             "checks_unavailable": unavailable,
             "has_custody": bool(custody),
+            "with_inventory": module_is_subscribed(INVENTORY),
             "groups": groups,
         },
     )
