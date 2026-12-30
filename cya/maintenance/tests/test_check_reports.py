@@ -588,16 +588,20 @@ class AccessTests(ReportCase):
                     self.assertEqual(refused.exception.field, name)
         values = {"report": "checks", "person": foreign["person"]}
         page = self.get(check_report_pages.report_page, run="1", **values)
-        self.assertContains(page, "Choose one from the list.", status_code=400)
+        self.assertContains(page, "Person: Choose one from the list.", status_code=400)
         self.assertEqual(self.export(**values).status_code, 400)
 
     def test_the_page_shows_the_report_and_keeps_the_filters(self):
         page = self.get(check_report_pages.report_page, report="checks", run="1", result="PASSED")
         self.assertContains(page, "1 row.")
+        # The form leads to the result, which is below the filters.
+        self.assertContains(page, '/check-reports/#result-heading"')
+        self.assertContains(page, '<h2 id="result-heading">')
+        self.assertContains(page, '<td class="report-words">Not recorded</td>', html=True)
         self.assertContains(page, '<option value="PASSED" selected>Passed</option>', html=True)
         self.assertContains(page, "result=PASSED")
         page = self.get(check_report_pages.report_page, run="1", as_of="nonsense")
-        self.assertContains(page, "Enter a valid date and time.", status_code=400)
+        self.assertContains(page, "As of: Enter a valid date and time.", status_code=400)
         self.assertContains(
             page,
             'type="datetime-local" value="nonsense" aria-invalid="true"',

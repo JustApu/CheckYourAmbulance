@@ -80,6 +80,11 @@ TIMES = frozenset(
         "closed_at",
     }
 )
+WORDS = frozenset({"place", "note", "problem"})  # columns that get more width
+
+
+def _class(key):
+    return "maintenance-date" if key in TIMES else "report-words" if key in WORDS else ""
 
 
 def _enter(request):
@@ -93,6 +98,14 @@ def _enter(request):
         roles = navigation.roles_for(user)
         return None, None, deny_section(request, user, roles, denial)
     return user, access, None
+
+
+def _named_error(refusal):
+    """The message with the label of its field, because several fields can have the same one."""
+    if refusal.field not in FIELDS:
+        return refusal.message
+    label = FIELDS[refusal.field][0].removesuffix(" (optional)")
+    return f"{label}: {refusal.message}"
 
 
 def _values(request, kind):
@@ -139,7 +152,7 @@ def _page(request, user, access, kind, values, *, result=None, error="", wrong="
         "fields": _fields(user, kind, values, wrong),
         "result": result,
         "rows": [
-            [{"value": row[key], "time": key in TIMES} for key, _heading in result.columns]
+            [{"value": row[key], "class": _class(key)} for key, _heading in result.columns]
             for row in result.rows
         ]
         if result
@@ -179,7 +192,7 @@ def report_page(request):
             access,
             kind,
             values,
-            error=refusal.message,
+            error=_named_error(refusal),
             wrong=refusal.field,
             status=400,
         )

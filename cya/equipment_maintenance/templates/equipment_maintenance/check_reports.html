@@ -7,7 +7,7 @@
 <ul class="plain">{% for key, name in kinds %}<li>{% if key == kind %}<strong aria-current="page">{{ name }}</strong>{% else %}<a href="{% url 'equipment-maintenance-check-reports' %}?report={{ key }}">{{ name }}</a>{% endif %}</li>{% endfor %}</ul>
 </nav>
 <h2>{{ label }}</h2>
-<form method="get" action="{% url 'equipment-maintenance-check-reports' %}" class="admin-form stock-filters" role="search" aria-label="Filter this report">
+<form method="get" action="{% url 'equipment-maintenance-check-reports' %}#result-heading" class="admin-form stock-filters" role="search" aria-label="Filter this report">
 <input type="hidden" name="report" value="{{ kind }}">
 {% for field in fields %}<p>{% if field.type == "checkbox" %}<label><input type="checkbox" name="{{ field.name }}" value="1"{% if field.value %} checked{% endif %}> {{ field.label }}</label>{% else %}<label for="filter-{{ field.name }}">{{ field.label }}</label>{% if field.type == "select" %}<select id="filter-{{ field.name }}" name="{{ field.name }}"{% if field.wrong %} aria-invalid="true" aria-describedby="report-error"{% endif %}><option value="">{{ field.empty }}</option>{% for value, name in field.options %}<option value="{{ value }}"{% if value == field.value %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>{% else %}<input id="filter-{{ field.name }}" name="{{ field.name }}" type="{{ field.type }}" value="{{ field.value }}"{% if field.wrong %} aria-invalid="true" aria-describedby="report-error"{% endif %}>{% endif %}{% endif %}</p>
 {% endfor %}<p class="stock-filter-actions"><button class="button primary" type="submit" name="run" value="1">Run report</button></p>
@@ -18,7 +18,7 @@
 <p>{% for export in exports %}<a class="button" href="{{ export.url }}">{{ export.label }}</a> {% endfor %}</p>
 {% if rows %}<div class="table-scroll" role="region" aria-label="{{ label }}" tabindex="0"><table><caption>{{ label }}</caption>
 <thead><tr>{% for key, heading in result.columns %}<th scope="col">{{ heading }}</th>{% endfor %}</tr></thead>
-<tbody>{% for row in rows %}<tr>{% for cell in row %}<td{% if cell.time %} class="maintenance-date"{% endif %}>{{ cell.value }}</td>{% endfor %}</tr>
+<tbody>{% for row in rows %}<tr>{% for cell in row %}<td{% if cell.class %} class="{{ cell.class }}"{% endif %}>{{ cell.value }}</td>{% endfor %}</tr>
 {% endfor %}</tbody></table></div>
 {% else %}<p>No records match these filters.</p>
 {% endif %}</section>
