@@ -6,6 +6,7 @@ from cya.testing.installed import require_module_for_tests
 require_module_for_tests("equipment_maintenance")
 
 import json
+import re
 from unittest import mock
 from uuid import uuid4
 
@@ -81,6 +82,133 @@ class CheckPageActionTests(EquipmentCheckPageCase):
         self.committed("end", session_id=session_id)
         self.committed("reopen", session_id=session_id)
         self.assertEqual([row["invalidated"] for row in self.recorded()], [True, True])
+
+    def test_correction_result_choices_match_each_item_kind(self):
+        publication = self.publish_checklist(
+            [
+                {
+                    "name": "Condition",
+                    "instructions": "",
+                    "kind": "condition",
+                    "draft_item_id": str(uuid4()),
+                },
+                {
+                    "name": "Count",
+                    "instructions": "",
+                    "kind": "count",
+                    "expected_count": 2,
+                    "unit": "packs",
+                    "draft_item_id": str(uuid4()),
+                },
+                {
+                    "name": "Measurement",
+                    "instructions": "",
+                    "kind": "measurement",
+                    "measurement_unit": "V",
+                    "measurement_min": "1",
+                    "measurement_max": "2",
+                    "draft_item_id": str(uuid4()),
+                },
+                {
+                    "name": "Unbounded measurement",
+                    "instructions": "",
+                    "kind": "measurement",
+                    "measurement_unit": "V",
+                    "draft_item_id": str(uuid4()),
+                },
+                {
+                    "name": "Date",
+                    "instructions": "",
+                    "kind": "expiration_date",
+                    "draft_item_id": str(uuid4()),
+                },
+            ],
+            previous=self.publication,
+        )
+        session_id = self.committed("start")["session_id"]
+        kinds = {
+            "Condition": ("condition", {}),
+            "Count": ("count", {"quantity": "2"}),
+            "Measurement": ("measurement", {"measurement_value": "1.5"}),
+            "Date": ("expiration_date", {"observed_date": "2999-01-01"}),
+        }
+        item_ids = {
+            row.name: str(row.item_id)
+            for row in EquipmentChecklistVersionItem.objects.filter(
+                version_id=publication.body["version_id"]
+            )
+        }
+        check_ids = {}
+        for name, (kind, values) in kinds.items():
+            response = self.send(
+                "record",
+                as_json=False,
+                **self.record(
+                    session_id,
+                    equipment_version_id=publication.body["version_id"],
+                    item_id=item_ids[name],
+                    outcome="PASSED",
+                    **values,
+                ),
+            )
+            self.assertEqual(response.status_code, 302, response.content)
+            history = vehicle_checks.asset_check_page_history(
+                str(self.org.pk), self.asset_id, [item_ids[name]]
+            )[item_ids[name]]
+            check_ids[kind] = history[0]["id"]
+
+        unbounded_item_id = str(
+            EquipmentChecklistVersionItem.objects.get(
+                version_id=publication.body["version_id"], name="Unbounded measurement"
+            ).item_id
+        )
+        unbounded_response = self.send(
+            "record",
+            as_json=False,
+            **self.record(
+                session_id,
+                equipment_version_id=publication.body["version_id"],
+                item_id=unbounded_item_id,
+                outcome="PASSED",
+                measurement_value="1.5",
+            ),
+        )
+        self.assertEqual(unbounded_response.status_code, 302, unbounded_response.content)
+        unbounded_history = vehicle_checks.asset_check_page_history(
+            str(self.org.pk), self.asset_id, [unbounded_item_id]
+        )[unbounded_item_id]
+        unbounded_check_id = unbounded_history[0]["id"]
+
+        page = self.get(
+            check_pages.asset_check,
+            self.crew,
+            reverse("equipment-asset-check", args=[self.asset_id]) + f"?session={session_id}",
+            asset_id=self.asset_id,
+        )
+        html = page.content.decode()
+        for kind, check_id in check_ids.items():
+            match = re.search(
+                rf'<select id="correct-outcome-{re.escape(check_id)}" name="outcome"'
+                r'[^>]*>(.*?)</select>',
+                html,
+            )
+            self.assertIsNotNone(match, f"missing correction result select for {kind}")
+            if kind == "condition":
+                self.assertNotIn("Determine result from corrected value", match.group(1))
+                self.assertIn("Choose a result", match.group(1))
+                self.assertIn("required", match.group(0))
+            else:
+                self.assertIn("Determine result from corrected value", match.group(1))
+                self.assertNotIn("required", match.group(0))
+        pattern = (
+            rf'<select id="correct-outcome-{re.escape(unbounded_check_id)}" '
+            'name="outcome"[^>]*>(.*?)</select>'
+        )
+        match = re.search(pattern, html)
+        self.assertIsNotNone(match, "missing correction result select for unbounded measurement")
+        self.assertNotIn("Determine result from corrected value", match.group(1))
+        self.assertIn("Choose a result", match.group(1))
+        self.assertIn("required", match.group(0))
 
     def test_the_same_request_again_is_answered_as_committed_and_recorded_once(self):
         """REC-4: what a retry sends after an answer was lost."""
