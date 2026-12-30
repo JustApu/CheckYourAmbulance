@@ -177,6 +177,14 @@ def clean(kind, values, zone, now):
     }
 
 
+def _require_person(user, given):
+    """The person of the filter is one of the agency's; an asset is looked up in ``_Assets``."""
+    if "person" in given:
+        people = User.objects.filter(organization_id=user.organization_id, pk=given["person"])
+        if not people.exists():
+            raise InvalidFilter("person", "Choose one from the list.")
+
+
 def item_names(organization_id, pins):
     """{(version id, item id): the item's name then} for the items that records pin."""
     return {
@@ -433,6 +441,7 @@ def run_report(user, kind, values, *, now=None):
         raise ReportError("UNKNOWN_REPORT")
     now = timezone.now() if now is None else now
     given = clean(kind, values, user.organization.station_zone, now)
+    _require_person(user, given)
     rows = _bounded(_ROWS[kind](user, given, _Assets(user, given)), MAX_REPORT_ROWS)
     shown = {key: value for key, value in values.items() if value}
     return ReportResult(

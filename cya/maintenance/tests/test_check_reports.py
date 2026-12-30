@@ -24,8 +24,10 @@ from cya.core.models import AuditEvent, CommandReceipt
 from cya.deficiencies import closure, commands, expansion, suspension
 from cya.equipment_maintenance import check_report_pages, check_reports, check_templates
 from cya.maintenance import assets, reports
+from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.tests import test_asset_obligation_commands as base
 from cya.obligations import asset_obligations
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, test_agency_modules
 from cya.testing.agency_case import other_agency
 
 
@@ -567,6 +569,26 @@ class AccessTests(ReportCase):
         _other, stranger = other_agency()
         with self.assertRaises(reports.ReportAccessDenied):
             self.run_report("checks", 1, user=stranger)
+
+    def test_a_filter_that_names_something_of_another_agency_is_refused_at_its_field(self):
+        other, stranger = other_agency()
+        with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(other.pk)), self.at(0, 5):
+            bootstrap_maintenance_access(str(other.pk), EQUIPMENT_MAINTENANCE)
+            asset_id = assets.create_equipment_asset(
+                values={"asset_tag": "OTHER-1", "name": "Synthetic other pump"},
+                **{**self.context(stranger), "organization_id": str(other.pk)},
+            ).body["asset_id"]
+        foreign = {"asset": asset_id, "person": str(stranger.pk)}
+        for kind, names in check_reports.FILTERS.items():
+            for name in foreign.keys() & set(names):
+                with self.subTest(kind=kind, name=name):
+                    with self.assertRaises(check_reports.InvalidFilter) as refused:
+                        self.run_report(kind, 1, **{name: foreign[name]})
+                    self.assertEqual(refused.exception.field, name)
+        values = {"report": "checks", "person": foreign["person"]}
+        page = self.get(check_report_pages.report_page, run="1", **values)
+        self.assertContains(page, "Choose one from the list.", status_code=400)
+        self.assertEqual(self.export(**values).status_code, 400)
 
     def test_the_page_shows_the_report_and_keeps_the_filters(self):
         page = self.get(check_report_pages.report_page, report="checks", run="1", result="PASSED")
