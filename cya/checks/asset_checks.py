@@ -223,6 +223,16 @@ def last_checked_at(organization_id):
     return Subquery(made.values("recorded_at")[:1])
 
 
+def newest_outcome(organization_id):
+    """The outcome of each item's newest effective check, for the same querysets (§19.4)."""
+    newest = (
+        _standing(organization_id)
+        .filter(asset_id=OuterRef("asset_id"), asset_item_id=OuterRef("item_id"))
+        .order_by("-recorded_at", "-id")
+    )
+    return Subquery(newest.values("outcome")[:1])
+
+
 def date_in_use(organization_id):
     """The date from each item's newest effective check that has one, for the same querysets (EQC-15)."""
     dated = (

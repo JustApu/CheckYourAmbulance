@@ -712,6 +712,35 @@ def asset_due_times(organization_id, asset_id, at, *, since, until):
     return due_times(organization_id, asset_id, at, since=since, until=until)
 
 
+def asset_newest_due_times(organization_id, asset_ids, at):
+    """{asset id: its newest open due times and those after them}, for many assets at once."""
+    from cya.obligations.asset_due import newest_due_times
+
+    return newest_due_times(organization_id, asset_ids, at)
+
+
+def asset_item_facts(organization_id, items):
+    """The items of many assets with what their checks say (EQC-15, EQC-16, §19.4).
+
+    ``items`` is a queryset with ``asset_id`` and ``item_id``. Each gets ``last_checked_at``,
+    ``newest_outcome`` and ``date_in_use``; one query for all of them.
+    """
+    from cya.checks import asset_checks
+
+    return items.annotate(
+        last_checked_at=asset_checks.last_checked_at(organization_id),
+        newest_outcome=asset_checks.newest_outcome(organization_id),
+        date_in_use=asset_checks.date_in_use(organization_id),
+    )
+
+
+def assets_with_open_problems(organization_id, asset_ids):
+    """{asset id: how many problems about it are open}, for those that have any."""
+    from cya.inspections import asset_problems
+
+    return asset_problems.open_counts(organization_id, asset_ids)
+
+
 def asset_change_effect(organization_id, asset_id, change, now):
     """What a change of the asset's schedule or checklist would do to what is owed (CFG-6)."""
     from cya.obligations.asset_effect import change_effect

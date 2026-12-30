@@ -65,6 +65,11 @@ class DueTime:
         """Items still to check."""
         return self._items(lambda state: state.state in LEFT)
 
+    def open_at(self, at):
+        """(the items left whose window had opened, whether one of them is overdue)."""
+        items = [item for item in self.left if self.states[item].obligation.early_at <= at]
+        return items, any(self.states[item].state == State.OVERDUE for item in items)
+
     @property
     def missed(self):
         return self._items(lambda state: state.state == State.MISSED)
@@ -490,13 +495,32 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
         found = newest_states(organization_id, asset_id, at, until=until)
     else:
         found = states_of(organization_id, [asset_id], at, since=since, until=until)
-    states = defaultdict(dict)
-    for each in found:
-        if until is None or each.row.due_at <= until:
-            states[each.row.due_at][str(each.row.asset_item_id)] = each.state
-    changes = asset_status.history(organization_id, asset_id, at) if states else ()
+    found = [each for each in found if until is None or each.row.due_at <= until]
+    changes = asset_status.history(organization_id, asset_id, at) if found else ()
+    return _by_due_time(found, changes, at)
+
+
+def _by_due_time(states, changes, at):
+    by_time = defaultdict(dict)
+    for each in states:
+        by_time[each.row.due_at][str(each.row.asset_item_id)] = each.state
     paused = asset_status.paused_at(changes, at) is not None
-    return [DueTime(due_at, items, paused) for due_at, items in states.items()]
+    return [DueTime(due_at, items, paused) for due_at, items in by_time.items()]
+
+
+def newest_due_times(organization_id, asset_ids, at, *, limit=None):
+    """{asset id: what ``due_times`` answers for it without a range}, for many assets at once.
+
+    The number of queries does not grow with the assets. ``limit`` is that of ``newest_of``.
+    """
+    organization_id = str(organization_id)
+    found = newest_of(organization_id, asset_ids, at, limit=limit)
+    since = {asset_id: at for asset_id, states in found.items() if states}
+    changes = asset_status.histories(organization_id, since) if since else {}
+    return {
+        asset_id: _by_due_time(states, changes.get(asset_id, ()), at)
+        for asset_id, states in found.items()
+    }
 
 
 def states_of(organization_id, asset_ids, at, *, since, until=None, limit=None):

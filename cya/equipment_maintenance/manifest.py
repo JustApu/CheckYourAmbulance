@@ -39,6 +39,8 @@ MANIFEST = {
         "cya.maintenance.tests.test_asset_problem_pages",
         "cya.maintenance.tests.test_asset_session_database",
         "cya.maintenance.tests.test_check_schedule_zone_migration",
+        "cya.maintenance.tests.test_asset_check_reads",
+        "cya.maintenance.tests.test_asset_states",
         "cya.maintenance.tests.test_many_asset_states",
         # Their fixtures include a checklist template, whose pages they open.
         "cya.tests.test_cross_organization_isolation",
