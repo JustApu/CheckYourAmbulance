@@ -17,6 +17,7 @@ from cya.routing.modules import (
     test_agency_modules,
 )
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
+from cya.testing.equipment_checks import before_equipment_checks
 from cya.testing.installed import requires_full_install
 from cya.vehicle_checks.testing import Vehicle
 
@@ -28,8 +29,9 @@ YEARLY = rules.RuleText(name="Synthetic yearly alert test", time_amount=1, time_
 class EquipmentAlertMigrationTests(InventoryAuditCleanup, AgencyCase):
     def setUp(self):
         super().setUp()
-        for module in (VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE):
-            bootstrap_maintenance_access(str(self.org.pk), module)
+        with before_equipment_checks():  # their groups refuse the undo of a later migration
+            for module in (VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE):
+                bootstrap_maintenance_access(str(self.org.pk), module)
         self.vehicle = Vehicle.objects.create(organization=self.org, display_name="Synthetic 1")
 
     def use_modules(self, modules):
