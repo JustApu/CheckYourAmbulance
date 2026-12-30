@@ -27,9 +27,10 @@ const unitMenu = `<label class="vehicle-reading-field" for="odo-unit">
         <span>Distance unit</span>
         <select id="odo-unit"><option value="mi">miles</option><option value="km">kilometres</option></select>
       </label>`;
+// The unit menu adds a second row on phones; its limit allows for a label that wraps in wider fonts.
 const forms = [
   { name: "", unit: establishedUnit, mileage: "Mileage (kilometres)", menus: 0, value: "km", maxCardHeight: 210 },
-  { name: "unit-menu-", unit: unitMenu, mileage: "Mileage", menus: 1, value: "mi", maxCardHeight: 270 },
+  { name: "unit-menu-", unit: unitMenu, mileage: "Mileage", menus: 1, value: "mi", maxCardHeight: 300 },
 ];
 const pageHtml = (form) => `<!doctype html><html lang="en"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
