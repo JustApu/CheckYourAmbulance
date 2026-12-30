@@ -92,13 +92,17 @@ class SharedCheckSettingsTests(AgencyCase):
                 with self.subTest(call=call), self.assertRaises(CommandDenied):
                     call()
 
-    def test_equipment_only_closed_gate_denies_settings_actions_and_audits_command(self):
+    def test_without_either_module_the_actions_are_denied_and_the_command_is_audited(self):
         actions = (
             "configure_deficiency_categories_severities",
             "configure_problem_limits",
             "set_inspection_resume_limit",
         )
         with test_agency_modules({EQUIPMENT_MAINTENANCE}):
+            for action in actions:
+                with self.subTest(action=action):
+                    self.assertTrue(permitted(action, str(self.admin.pk), ("ADMINISTRATOR",)))
+        with test_agency_modules(set()):
             for action in actions:
                 with self.subTest(action=action):
                     self.assertFalse(permitted(action, str(self.admin.pk), ("ADMINISTRATOR",)))

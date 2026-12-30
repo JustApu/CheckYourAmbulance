@@ -61,9 +61,12 @@ class DeficiencyApiTests(DeficiencyCase):
             url, data=data, content_type=extra.pop("content_type", "application/json"), **headers
         )
 
-    def test_age_rule_api_is_hidden_for_equipment_only_until_gate_opens(self):
+    def test_age_rule_api_is_there_with_either_module_that_has_checks(self):
+        url = reverse("api-deficiency-age-rule")
         with test_agency_modules({EQUIPMENT_MAINTENANCE}):
-            self.assertEqual(self.client.get(reverse("api-deficiency-age-rule")).status_code, 404)
+            self.assertNotEqual(self.client.get(url).status_code, 404)
+        with test_agency_modules(set()):
+            self.assertEqual(self.client.get(url).status_code, 404)
 
     def rejected(self, response, status, code, paths=()):
         self.assertEqual((response.status_code, response.json()["code"]), (status, code))
