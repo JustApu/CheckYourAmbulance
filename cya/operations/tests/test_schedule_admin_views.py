@@ -144,6 +144,23 @@ class CheckSchedulePageTests(AttentionCase):
         self.assertNotIn((2, 6), self.selected_due_hours())
         self.assertEqual(len(self.revisions("test-0600")), 2)
 
+    def counted(self):
+        page = self.client_.get(URL).content.decode()
+        row = page.split('<th scope="row">test-0600</th>')[1].split("</tr>")[0]
+        return int(re.findall(r"<td>(\d+)</td>", row)[0])
+
+    def test_a_scheduled_unbinding_still_counts_until_it_takes_effect(self):
+        self.assertEqual(self.counted(), 1)
+        self.clock.set(self.at(minutes=1))
+        self.bind(action="UNBIND", effective_at=self.at(days=1), reconcile=False)
+        self.assertEqual(self.counted(), 1)
+        self.clock.set(self.at(days=1, minutes=1))
+        self.assertEqual(self.counted(), 0)
+
+    def test_a_scheduled_binding_counts(self):
+        self.bind(vehicle=self.vehicles[1], effective_at=self.at(days=1), reconcile=False)
+        self.assertEqual(self.counted(), 2)
+
     def test_refusals_change_nothing(self):
         cases = (
             ({"slot": "test-0600"}, "already used"),

@@ -122,19 +122,26 @@ def _revisions(org):
     return found
 
 
-def _vehicle_counts(org):
-    """{slot: how many vehicles are bound to it now or from a later time}."""
-    latest = {}
-    for vehicle, template, slot, action in (
+def _vehicle_counts(org, now):
+    """{slot: how many vehicles are bound to it now, or are scheduled to be}.
+
+    A binding is effective-dated: the latest revision effective at an instant decides. So a
+    vehicle counts if that revision binds it now, or if a later one will.
+    """
+    in_force, later = {}, set()
+    for vehicle, template, slot, action, effective_at in (
         RequirementBinding.objects.filter(organization_id=org)
         .order_by("revision")
-        .values_list("vehicle_id", "template_id", "slot", "action")
+        .values_list("vehicle_id", "template_id", "slot", "action", "effective_at")
     ):
-        latest[(vehicle, template, slot)] = action
+        if effective_at <= now:
+            in_force[(vehicle, template, slot)] = action
+        elif action == "BIND":
+            later.add((vehicle, template, slot))
+    later.update(chain for chain, action in in_force.items() if action == "BIND")
     vehicles = {}
-    for (vehicle, _template, slot), action in latest.items():
-        if action == "BIND":
-            vehicles.setdefault(slot, set()).add(vehicle)
+    for vehicle, _template, slot in later:
+        vehicles.setdefault(slot, set()).add(vehicle)
     return {slot: len(found) for slot, found in vehicles.items()}
 
 
@@ -153,7 +160,7 @@ def _describe(rule):
 
 
 def _rows(org, now):
-    counts = _vehicle_counts(org)
+    counts = _vehicle_counts(org, now)
     rows = []
     for slot, revisions in _revisions(org).items():
         current = next((r for r in revisions if r.effective_at <= now), None)
