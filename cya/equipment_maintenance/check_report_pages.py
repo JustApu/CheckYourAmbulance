@@ -76,8 +76,8 @@ TIMES = frozenset(
         "reported_at",
         "deadline",
         "corrected_at",
+        "closed_at",
     }
-    | {"closed_at"}
 )
 
 
