@@ -389,8 +389,8 @@ were made, and all of it is off while equipment checks are closed (`check_gate.p
   once it passed). Everyone with *manage checks* at that moment is told once.
 - **Missed checks are told too.** An overdue check becomes *Missed* when the window of the next due
   time opens (EQC-9), for a daily check often before the job runs and before the email goes out.
-  The job therefore also looks for all that became overdue since its last run, at most seven days
-  back. The first run tells only of what is overdue then.
+  The job therefore also looks for all that became overdue since its last run, however long ago
+  that was. The first run tells only of what is overdue then.
 - **Not told:** what happened while the module was off, an asset that is retired or permanently
   issued, the checks of one that is out of service, and what a change of the set-up ended.
 - **Before sending,** the digest asks again: the person still has *manage checks*, and the check was

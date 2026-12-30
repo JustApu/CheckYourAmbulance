@@ -44,9 +44,8 @@ COMMAND = "EQUIPMENT_CHECK_ALERT_DAILY"
 EVENT = "maintenance.equipment_check_alert"
 SOURCE = "equipment_check_alert"
 PAUSED = ("OUT_OF_SERVICE", "PERMANENTLY_ISSUED")
-# A run looks a little further back than the last one: an event is recorded only once anyway. After
-# a longer stop of the job, older checks are only in the reports.
-OVERLAP, LOOK_BACK = timedelta(hours=1), timedelta(days=7)
+# A run looks a little further back than the last one: an event is recorded only once anyway.
+OVERLAP = timedelta(hours=1)
 KEY = ("asset_id", "due_at", "item_id", "observed_date", "days")
 
 
@@ -124,7 +123,7 @@ def alerts_now(organization, at, *, after=None, held=None):
     return found
 
 
-def _after(organization_id, at, resumed_at):
+def _after(organization_id, resumed_at):
     """From when to look for what became overdue: the last daily run, or the module's return."""
     last = (
         CommandReceipt.objects.filter(
@@ -137,7 +136,7 @@ def _after(organization_id, at, resumed_at):
         .first()
     )
     known = [moment for moment in (last and last - OVERLAP, resumed_at) if moment is not None]
-    return max(*known, at - LOOK_BACK) if known else None
+    return max(known, default=None)
 
 
 def _operation(organization_id, key):
@@ -266,7 +265,7 @@ def notify_check_alerts(organization_id, report, *, now=None, resumed_at=None):
     runs.append((json.dumps(["DAILY", day], separators=(",", ":")), False, now))
     for key, baseline, at in runs:
         try:
-            after = None if baseline else _after(organization_id, at, resumed_at)
+            after = None if baseline else _after(organization_id, resumed_at)
             _job(organization_id, key, baseline=baseline, at=at, after=after, report=report)
         except (AuthorizationUnavailable, DatabaseError, ValueError):
             logger.exception("equipment check alert pass failed")

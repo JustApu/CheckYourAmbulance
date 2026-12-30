@@ -203,6 +203,14 @@ class OverdueTests(AlertCase):
             self.visible(self.asset_id, self.admin, 1, 7, 45), ["missed, 2 items not checked"]
         )
 
+    def test_after_a_long_stop_of_the_job_every_missed_check_is_told(self):
+        self.run_job(0, 5, 30)
+        days = range(10)
+        for day in days[1:]:
+            self.generate(day, 5, 30)
+        self.run_job(9, 9)
+        self.assertEqual(sorted(self.told(self.asset_id)), [self.when(day, 7) for day in days])
+
     def test_what_was_done_late_before_the_job_is_not_told(self):
         self.run_job(0, 5, 30)
         self.check(0, 11)
