@@ -500,10 +500,12 @@ def asset_check_page_history(
     Supplying ``history_item_id`` and ``before_check_id`` reads the next older page for that item.
     ``older_item_ids`` on the returned mapping identifies lists with another older page.
     """
-    from cya.accounts.models import User
-    from cya.checks.models import CheckEvent, CheckRecord
     from django.core.exceptions import ValidationError
     from django.db.models import Exists, OuterRef, Q
+
+    from cya.accounts.models import User
+    from cya.checks.models import CheckEvent, CheckRecord
+
     organization_id, asset_id = str(organization_id), str(asset_id)
     wanted = {str(value) for value in item_ids}
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
@@ -550,8 +552,7 @@ def asset_check_page_history(
                         organization_id=organization_id, predecessor_check_id=OuterRef("pk")
                     )
                 )
-            )
-            .order_by("-recorded_at", "-id")[: limit + 1]
+            ).order_by("-recorded_at", "-id")[: limit + 1]
         )
         if len(item_rows) > limit:
             older_item_ids.add(item_id)
@@ -612,27 +613,33 @@ def asset_check_page_history(
 
 def asset_check_page_sessions(organization_id, asset_id, actor_id):
     """Sessions the current person joined, with their authoritative current state."""
+    from django.db.models import Case, IntegerField, OuterRef, Subquery, Value, When
+
     from cya.inspections.models import InspectionSession, SessionEvent, SessionParticipant
     from cya.inspections.projections import current_state
-    from django.db.models import Case, IntegerField, OuterRef, Subquery, Value, When
 
     participant_ids = SessionParticipant.objects.filter(
         organization_id=organization_id, user_id=actor_id
     ).values("session_id")
     latest_event_type = (
-        SessionEvent.all_subjects.filter(organization_id=organization_id, session_id=OuterRef("pk"))
+        SessionEvent.objects.filter(organization_id=organization_id, session_id=OuterRef("pk"))
         .order_by("-sequence")
         .values("event_type")[:1]
     )
-    rows = InspectionSession.all_subjects.filter(
-        organization_id=organization_id, asset_id=asset_id, pk__in=participant_ids
-    ).annotate(last_event_type=Subquery(latest_event_type)).annotate(
-        ended=Case(
-            When(last_event_type__in=("OPEN", "REOPEN", "JOIN"), then=Value(0)),
-            default=Value(1),
-            output_field=IntegerField(),
+    rows = (
+        InspectionSession.all_subjects.filter(
+            organization_id=organization_id, asset_id=asset_id, pk__in=participant_ids
         )
-    ).order_by("ended", "-opened_at", "-id")[:5]
+        .annotate(last_event_type=Subquery(latest_event_type))
+        .annotate(
+            ended=Case(
+                When(last_event_type__in=("OPEN", "REOPEN", "JOIN"), then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            )
+        )
+        .order_by("ended", "-opened_at", "-id")[:5]
+    )
     result = []
     for row in rows:
         state = current_state(row)

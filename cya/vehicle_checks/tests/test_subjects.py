@@ -406,7 +406,15 @@ class CheckSubjectTests(SimpleTestCase):
             "cya/vehicle_checks/facade.py": (
                 (
                     "CheckRecord.filter",
-                    "the asset check page history is scoped to this organization's asset and items",
+                    "the check an older page of the history starts from, of this asset and item",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "one page of the history of an item of this organization's asset",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "whether a check on that page was corrected later",
                 ),
                 (
                     "InspectionSession.filter",
