@@ -113,7 +113,7 @@ class CheckPageActionTests(EquipmentCheckPageCase):
                     "name": "Unbounded measurement",
                     "instructions": "",
                     "kind": "measurement",
-                    "measurement_unit": "V",
+                    "unit": "V",
                     "draft_item_id": str(uuid4()),
                 },
                 {
