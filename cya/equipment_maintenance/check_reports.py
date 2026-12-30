@@ -199,10 +199,15 @@ def _time(value):
     return station_strftime(value, "%Y-%m-%d %H:%M") if value else ""
 
 
-def _bounded(rows, limit):
-    if len(rows) > limit:
+def _bounded(found):
+    """What was read, or the refusal of a read that says it would be more than MAX_SOURCE_ROWS."""
+    if found is None:
         raise ReportTooLarge("Narrow the filters and try again.")
-    return rows
+    return found
+
+
+def _places_at(user, moments):
+    return _bounded(assets.places_at(user, moments, limit=MAX_SOURCE_ROWS))
 
 
 class _Assets:
@@ -252,8 +257,7 @@ def _checks(user, given, known):
             actor_id=given.get("person", ""),
             since=given["since"],
             until=given["until"],
-        ),
-        MAX_SOURCE_ROWS,
+        )
     )
     places = assets.recorded_places(user, {check.id: check.place for check in found})
     if "place" in given:
@@ -294,17 +298,17 @@ def _check_rows(user, given, known):
 def _due_rows(user, given, known):
     """Each item and due time with its own state; nothing is added up to one figure (RPT-7)."""
     organization_id = str(user.organization_id)
-    found = checks.asset_due_history(
-        organization_id,
-        given["at"],
-        # Named one by one: the index is by asset and then by due time.
-        asset_ids=set(known.names) if known.wanted is None else known.wanted,
-        since=given["since"],
-        until=given["until"],
-        limit=MAX_SOURCE_ROWS,
+    found = _bounded(
+        checks.asset_due_history(
+            organization_id,
+            given["at"],
+            # Named one by one: the index is by asset and then by due time.
+            asset_ids=set(known.names) if known.wanted is None else known.wanted,
+            since=given["since"],
+            until=given["until"],
+            limit=MAX_SOURCE_ROWS,
+        )
     )
-    if found is None:
-        raise ReportTooLarge("Narrow the filters and try again.")
     if "state" in given:
         found = [due for due in found if due.state == given["state"]]
     found = dict(enumerate(found))
@@ -312,7 +316,7 @@ def _due_rows(user, given, known):
     places = assets.recorded_places(
         user, {key: due.place for key, due in found.items() if due.place is not None}
     )
-    places |= assets.places_at(
+    places |= _places_at(
         user,
         {
             key: (due.asset_id, min(due.due_at, given["at"]))
@@ -373,12 +377,11 @@ def _problem_rows(user, given, known):
             asset_ids=known.wanted,
             since=given["since"],
             until=given["until"],
-        ),
-        MAX_SOURCE_ROWS,
+        )
     )
     if "status" in given:
         found = [problem for problem in found if problem.status == given["status"]]
-    places = assets.places_at(
+    places = _places_at(
         user, {problem.id: (problem.asset_id, problem.reported_at) for problem in found}
     )
     if "place" in given:
@@ -442,7 +445,9 @@ def run_report(user, kind, values, *, now=None):
     now = timezone.now() if now is None else now
     given = clean(kind, values, user.organization.station_zone, now)
     _require_person(user, given)
-    rows = _bounded(_ROWS[kind](user, given, _Assets(user, given)), MAX_REPORT_ROWS)
+    rows = _ROWS[kind](user, given, _Assets(user, given))
+    if len(rows) > MAX_REPORT_ROWS:
+        raise ReportTooLarge("Narrow the filters and try again.")
     shown = {key: value for key, value in values.items() if value}
     return ReportResult(
         ASSET_SCOPE,

@@ -242,8 +242,8 @@ class ManyAssetsTests(ManyAssetsCase):
             left.append(left_of(limit, rows))
             return left[-1]
 
-        left_of = asset_due._left_of
-        with patch.object(asset_due, "_left_of", noted):
+        left_of = asset_due.left_of
+        with patch.object(asset_due, "left_of", noted):
             asset_due.newest_of(self.org_id, self.all, at, limit=1000)
         reads = [before - after for before, after in zip([1000, *left], left, strict=False)]
         total = sum(reads)

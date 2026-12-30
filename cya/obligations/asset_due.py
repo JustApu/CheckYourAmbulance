@@ -124,7 +124,7 @@ def _stored(organization_id, asset_ids, at, since, until, item_id=None):
     return rows
 
 
-def _left_of(limit, rows):
+def left_of(limit, rows):
     """What is left of ``limit`` after these stored rows; they are counted before they are read."""
     if limit is None:
         return None
@@ -151,7 +151,7 @@ def tails(organization_id, asset_ids, at, since, until, item_id=None, limit=None
     ``since`` is a moment, or {asset id: its moment or None}; then some may be from a little earlier.
     """
     rows = _stored(organization_id, asset_ids, at, since, until, item_id)
-    _left_of(limit, rows)
+    left_of(limit, rows)
     return _applying(rows)
 
 
@@ -441,7 +441,7 @@ def newest_of(organization_id, asset_ids, at, *, until=None, item_id=None, limit
         reaches = _reaches(organization_id, left, at, count, item_id)
         since = {pk: reaches[pk] - SAME_DATE if pk in reaches else None for pk in left}
         rows = _stored(organization_id, left, at, since, until and until + SAME_DATE, item_id)
-        limit = _left_of(limit, rows)
+        limit = left_of(limit, rows)
         states = defaultdict(list)
         for each in item_states(organization_id, _applying(rows), at, breaks):
             states[str(each.row.asset_id)].append(each)

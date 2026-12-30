@@ -713,10 +713,17 @@ def asset_due_times(organization_id, asset_id, at, *, since, until):
 
 
 def asset_check_history(organization_id, at, **filters):
-    """The checks of assets as they were at ``at``, for a report (RPT-12)."""
-    from cya.checks.asset_history import asset_checks
+    """The checks of assets as they were at ``at``, for a report (RPT-12).
 
-    return asset_checks(organization_id, at, **filters)
+    None when that is more than ``limit`` stored rows.
+    """
+    from cya.checks.asset_history import asset_checks
+    from cya.obligations.asset_due import TooManyRows
+
+    try:
+        return asset_checks(organization_id, at, **filters)
+    except TooManyRows:
+        return None
 
 
 def asset_due_history(organization_id, at, **filters):
@@ -742,10 +749,17 @@ def asset_due_states():
 
 
 def asset_problem_history(organization_id, at, **filters):
-    """The problems of assets as they were at ``at``, for a report (RPT-12)."""
-    from cya.deficiencies.asset_history import asset_problems
+    """The problems of assets as they were at ``at``, for a report (RPT-12).
 
-    return asset_problems(organization_id, at, **filters)
+    None when that is more than ``limit`` stored rows.
+    """
+    from cya.deficiencies.asset_history import asset_problems
+    from cya.obligations.asset_due import TooManyRows
+
+    try:
+        return asset_problems(organization_id, at, **filters)
+    except TooManyRows:
+        return None
 
 
 def asset_problem_statuses():

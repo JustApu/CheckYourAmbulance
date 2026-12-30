@@ -5,6 +5,8 @@ condition or home-location data to a caller in another module.
 """
 
 import re
+from bisect import bisect_right
+from collections import defaultdict
 from datetime import datetime
 from typing import NamedTuple
 
@@ -493,30 +495,54 @@ def recorded_places(user, places):
     return {key: name(*place) for key, place in places.items()}
 
 
-def places_at(user, moments):
+def places_at(user, moments, *, limit):
     """{key: the name of the asset's place then}; ``moments`` is {key: (asset id, instant)}.
 
-    The place is the last one recorded by that instant.
+    The place is the last one recorded by that instant. Of each asset's history only the last change
+    by the first of these moments is read, and what came after that up to the last one. The answer
+    is None when that is more than ``limit`` changes, because without some of them it could be wrong.
     """
     if not moments:
         return {}
-    events = {}
-    for asset_id, *event in (
+    organization_id = str(user.organization_id)
+    asset_ids = {str(asset_id) for asset_id, _at in moments.values()}
+    first = min(at for _asset_id, at in moments.values())
+    last = max(at for _asset_id, at in moments.values())
+    before = (
         PropertyAssetEvent.objects.filter(
-            organization_id=user.organization_id,
-            asset_id__in={str(asset_id) for asset_id, _at in moments.values()},
-            recorded_at__lte=max(at for _asset_id, at in moments.values()),
+            organization_id=organization_id, asset_id=OuterRef("pk"), recorded_at__lte=first
+        )
+        .order_by("-sequence")
+        .values("pk")[:1]
+    )
+    starts = (
+        PropertyAsset.objects.filter(organization_id=organization_id, pk__in=asset_ids)
+        .annotate(start=Subquery(before))
+        .values_list("start", flat=True)
+    )
+    rows = list(
+        PropertyAssetEvent.objects.filter(
+            Q(pk__in=[pk for pk in starts if pk is not None])
+            | Q(recorded_at__gt=first, recorded_at__lte=last),
+            organization_id=organization_id,
+            asset_id__in=asset_ids,
         )
         .order_by("sequence")
         .values_list(
             "asset_id", "recorded_at", "place_kind", "location_id", "place_vehicle_id", "place_name"
-        )
-    ):
-        events.setdefault(str(asset_id), []).append(event)
+        )[: limit + 1]
+    )
+    if len(rows) > limit:
+        return None
+    of = defaultdict(list)
+    for asset_id, *event in rows:
+        of[str(asset_id)].append(event)
     places = {}
     for key, (asset_id, at) in moments.items():
-        known = [event for event in events.get(str(asset_id), ()) if event[0] <= at]
-        places[key] = (asset_id, *(known[-1][1:] if known else ("UNKNOWN", None, None, None)))
+        known = of[str(asset_id)]
+        count = bisect_right(known, at, key=lambda event: event[0])
+        place = known[count - 1][1:] if count else ("UNKNOWN", None, None, None)
+        places[key] = (asset_id, *place)
     return recorded_places(user, places)
 
 

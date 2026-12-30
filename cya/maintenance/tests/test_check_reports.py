@@ -23,11 +23,13 @@ from cya.conditions import asset_uti
 from cya.core import admin_pages
 from cya.core.models import AuditEvent, CommandReceipt
 from cya.deficiencies import closure, commands, expansion, suspension
+from cya.deficiencies.models import DeficiencyEvent
 from cya.equipment_maintenance import check_report_pages, check_reports, check_templates
 from cya.maintenance import assets, reports
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.tests import test_asset_obligation_commands as base
 from cya.obligations import asset_obligations
+from cya.obligations.models import Obligation
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, test_agency_modules
 from cya.testing.agency_case import other_agency
 
@@ -44,6 +46,21 @@ class ReportCase(base.DueCase):
 
     def column(self, name, kind, *when, **values):
         return [row[name] for row in self.rows(kind, *when, **values)]
+
+    def assert_needs(self, count, kind, *when, **values):
+        """The report reads ``count`` stored records, and is refused where that is too many."""
+        with patch.object(check_reports, "MAX_SOURCE_ROWS", count - 1):
+            with self.assertRaises(reports.ReportTooLarge):
+                self.run_report(kind, *when, **values)
+        with patch.object(check_reports, "MAX_SOURCE_ROWS", count):
+            return self.rows(kind, *when, **values)
+
+    def places_limited_to(self, limit):
+        def places_at(user, moments, **_limit):
+            return read(user, moments, limit=limit)
+
+        read = assets.places_at
+        return patch.object(assets, "places_at", places_at)
 
     def local(self, *when):
         return self.when(*when).strftime("%Y-%m-%dT%H:%M")
@@ -162,9 +179,23 @@ class ChecksReportTests(ReportCase):
     def test_too_many_records_are_refused_and_not_cut(self):
         self.check(0, 7)
         self.check(0, 7, pin=self.leads)
-        with patch.object(check_reports, "MAX_SOURCE_ROWS", 1):
-            with self.assertRaises(reports.ReportTooLarge):
-                self.run_report("checks", 1)
+        self.assert_needs(2, "checks", 1)
+
+    def test_what_was_decided_about_the_checks_counts_as_well(self):
+        first = self.check(0, 7, outcome="UNABLE_TO_INSPECT")["check_id"]
+        with self.at(0, 8):
+            self.correct_check(first, outcome="PASSED", explanation="Seen")
+        # Two results and the correction.
+        self.assert_needs(3, "checks", 1)
+
+    def test_what_a_check_without_a_link_counts_for_is_bounded_too(self):
+        """Only what was created after its window had opened is read, not all that was due."""
+        self.check_after_a_failed_run(4, 9)
+        self.reconcile(4, 10)
+        rows = Obligation.all_subjects.filter(asset_id=self.asset_id)
+        late = rows.filter(recorded_at=self.when(4, 10), early_at__lte=self.when(4, 9)).count()
+        self.assertLess(late, rows.count())
+        self.assert_needs(1 + late, "checks", 4, 11)
 
     def test_the_number_of_queries_does_not_grow_with_the_checks(self):
         self.check(0, 7)
@@ -376,6 +407,21 @@ class DueReportTests(ReportCase):
             with self.assertRaises(reports.ReportTooLarge):
                 self.run_report("due", 1)
 
+    def test_a_long_history_of_places_is_refused_only_within_the_chosen_days(self):
+        for hour in range(12):
+            self.move(1, hour, 30, name=f"Bay {hour}")
+        self.reconcile(2, 0)
+        # Day 1 at 07:00 and day 2 at 07:00, with the change before and the five in between.
+        given = {"from": self.day(1), "to": self.day(2)}
+        with self.places_limited_to(6):
+            self.assertEqual(set(self.column("place", "due", 2, 9, **given)), {"Bay 6", "Bay 11"})
+        with self.places_limited_to(5), self.assertRaises(reports.ReportTooLarge):
+            self.run_report("due", 2, 9, **given)
+        # Day 2 alone needs one change, however many came before it.
+        with self.places_limited_to(1):
+            places = self.column("place", "due", 2, 9, **{"from": self.day(2)})
+        self.assertEqual(set(places), {"Bay 11"})
+
     def test_too_many_changes_of_status_are_refused(self):
         self.reconcile(0, 6)
         self.status("OUT_OF_SERVICE", 0, 9)
@@ -494,6 +540,26 @@ class ProblemsReportTests(ReportCase):
         self.assertEqual(row["assignee"], self.crew.display_name)
         self.assertEqual(self.rows("problems", 2, as_of=self.local(0, 5)), ())
         self.assertEqual(self.rows("problems", 2, status="PENDING_VERIFICATION"), ())
+
+    def test_a_long_history_of_a_problem_is_refused_and_not_cut(self):
+        with self.at(0, 6):
+            problem_id = self.in_progress(item_id=self.power["asset_item_id"])
+        for minute, person in enumerate((self.supervisor, self.crew) * 3):
+            with self.at(0, 7, minute):
+                self.do(commands.assign_deficiency, problem_id, assignee_id=str(person.pk))
+        events = DeficiencyEvent.objects.filter(deficiency_id=problem_id).count()
+        [row] = self.assert_needs(1 + events, "problems", 1)
+        self.assertEqual((row["status"], row["assignee"]), ("In Progress", self.crew.display_name))
+
+    def test_a_long_history_of_places_does_not_hide_where_a_problem_was(self):
+        for hour in range(6):
+            self.move(0, hour, name=f"Bay {hour}")
+        with self.at(0, 6):
+            self.report(self.admin)
+        for hour in range(7, 12):
+            self.move(0, hour, name=f"Bay {hour}")
+        with patch.object(check_reports, "MAX_SOURCE_ROWS", 3):
+            self.assertEqual(self.column("place", "problems", 1), ["Bay 5"])
 
     def test_past_its_deadline_it_is_overdue(self):
         with self.at(0, 6):
