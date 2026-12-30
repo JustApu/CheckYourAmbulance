@@ -99,7 +99,7 @@ def publish_rule(
     With effective_now the server sets the effective instant when it records the revision, so
     rule.effective_at is ignored and a resubmitted request replays. expected_revision, when
     given, is the slot's latest revision the caller saw (0: the slot must be new); a revision
-    that changes nothing is then refused too.
+    that changes nothing, or takes effect in the past, is then refused too.
     """
     _slot(slot)
     if not isinstance(rule, Rule):
@@ -128,6 +128,9 @@ def publish_rule(
         revision = prior.revision + 1 if prior else 1
         new = replace(rule, effective_at=timezone.now()) if effective_now else rule
         if expected_revision is not None:
+            # Checked here, not before the command, so a replay of a saved request still replays.
+            if not effective_now and new.effective_at <= timezone.now():
+                raise ScheduleRefused("A change cannot take effect in the past")
             _refuse_stale_or_unchanged(prior, new, expected_revision)
         if prior and new.effective_at <= prior.effective_at:
             raise ScheduleRefused("A revision must take effect after the previous revision")

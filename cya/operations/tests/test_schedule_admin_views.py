@@ -6,7 +6,9 @@ AttentionCase publishes slot test-0600 (daily 06:00), binds vehicle A to it at
 
 import re
 import uuid
+from unittest import mock
 
+from django.db import OperationalError
 from django.test import override_settings
 
 from cya.attention.tests.support import AttentionCase
@@ -104,6 +106,21 @@ class CheckSchedulePageTests(AttentionCase):
         self.assertEqual(len(self.revisions("rig-0700")), 1)
         other = self.post(operation_id=operation_id, wall_time="09:00")
         self.assertContains(other, "already used", status_code=409)
+
+    def test_a_dated_form_resubmitted_after_its_time_still_replays(self):
+        fields = {"operation_id": str(uuid.uuid4()), "when": "at", "at": "2026-06-01T01:00"}
+        self.assertEqual(self.post(**fields).status_code, 302)
+        self.clock.set(self.at(hours=2))
+        self.assertEqual(self.post(**fields).status_code, 302)
+        self.assertEqual(len(self.revisions("rig-0700")), 1)
+
+    def test_a_saved_change_is_reported_when_inspections_cannot_be_updated(self):
+        with mock.patch(
+            "cya.operations.schedule_admin_views.reconcile_vehicle", side_effect=OperationalError
+        ):
+            response = self.post(slot="test-0600", expected_revision="1", wall_time="08:00")
+        self.assertRedirects(response, URL + "?saved=partial", fetch_redirect_response=False)
+        self.assertEqual(len(self.revisions("test-0600")), 2)
 
     def test_refusals_change_nothing(self):
         cases = (

@@ -227,7 +227,16 @@ def _reconcile(org, slot):
     )
     complete = True
     for vehicle_id in sorted(str(v) for v in vehicles):
-        for failure in reconcile_vehicle(org, vehicle_id).failures:
+        try:
+            failures = reconcile_vehicle(org, vehicle_id).failures
+        except UNAVAILABLE as error:  # the revision is already saved; say so rather than fail
+            logger.error(
+                "obligation reconciliation unavailable after schedule change: vehicle %s (%s)",
+                vehicle_id,
+                type(error).__name__,
+            )
+            complete, failures = False, []
+        for failure in failures:
             complete = False
             logger.error(
                 "obligation reconciliation failed after schedule change: vehicle %s due %s: %s",
@@ -243,8 +252,6 @@ def _publish(user, post, form, expected, operation_id):
     org = str(user.organization_id)
     at = admin_pages.local_effective_at(post, ScheduleRefused)
     now = timezone.now()
-    if at is not None and at <= now:
-        raise ScheduleRefused("A change cannot take effect in the past")
     zone = Organization.objects.get(pk=org).station_zone
     return publish_rule(
         slot=form["slot"],
