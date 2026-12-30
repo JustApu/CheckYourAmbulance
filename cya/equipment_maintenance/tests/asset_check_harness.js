@@ -15,14 +15,16 @@ function page({userId = "user-1", initial = {}, editing = false} = {}) {
   const refreshListeners = {};
   const refreshButton = {hidden: true, addEventListener(type, callback) { refreshListeners[type] = callback; }};
   const field = {name: "summary", type: "text", value: "", defaultValue: "", checked: false, defaultChecked: false, disabled: false};
+  const nextField = {name: "explanation", type: "text", value: "", defaultValue: "", checked: false, defaultChecked: false, disabled: false};
   const form = {
     dataset: {},
     __cyaSaveEntry: null,
     addEventListener() {},
     querySelector() { return null; },
-    querySelectorAll(selector) { return selector === "input, select, textarea" ? [field] : []; },
+    querySelectorAll(selector) { return selector === "input, select, textarea" ? [field, nextField] : []; },
   };
   field.form = form;
+  nextField.form = form;
   let activeElement = editing ? field : null;
   const forms = editing ? [form] : [];
   let reloads = 0;
@@ -67,9 +69,19 @@ function page({userId = "user-1", initial = {}, editing = false} = {}) {
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(script, "utf8"), context);
   return {
-    live, sockets, timers, stored, refreshButton, field, form,
+    live, sockets, timers, stored, refreshButton, field, nextField, form,
     focusField() { activeElement = field; },
-    blurField() { activeElement = null; if (refreshListeners["document:focusout"]) refreshListeners["document:focusout"](); },
+    focusNextField() {
+      activeElement = null;
+      if (refreshListeners["document:focusout"]) { refreshListeners["document:focusout"](); }
+      activeElement = nextField;
+      this.runTimer();
+    },
+    blurField() {
+      activeElement = null;
+      if (refreshListeners["document:focusout"]) { refreshListeners["document:focusout"](); }
+      this.runTimer();
+    },
     changeField(value) { field.value = value; if (refreshListeners["document:input"]) refreshListeners["document:input"](); },
     clickRefresh() { if (refreshListeners.click) refreshListeners.click(); },
     get reloads() { return reloads; },
@@ -121,6 +133,9 @@ function page({userId = "user-1", initial = {}, editing = false} = {}) {
   assert.equal(run.live.textContent, "Updated check information is waiting.");
   assert.equal(run.refreshButton.hidden, false);
   assert.equal(run.activeElement, run.field, "the person's focus stays in the field");
+  run.focusNextField();
+  assert.equal(run.reloads, 0, "tabbing between untouched fields does not reload after focusout");
+  assert.equal(run.activeElement, run.nextField, "focus moves to the next field");
   run.changeField("unsaved problem details");
   run.blurField();
   assert.equal(run.reloads, 0, "a dirty form keeps the explicit refresh prompt");
@@ -218,6 +233,99 @@ async function formActionRegression() {
 }
 
 formActionRegression().then(() => console.log("Equipment check form action regression passed."), error => {
+  console.error(error);
+  process.exitCode = 1;
+});
+
+async function draftPreservationRegression() {
+  const stored = new Map(), forms = [], listeners = [];
+  let assigned = "";
+  const liveState = {dataset: {userId: "user-1"}, textContent: ""};
+  const csrf = {name: "csrfmiddlewaretoken", value: "synthetic-csrf", type: "hidden", disabled: false};
+  function makeForm(itemId, summary, action) {
+    const fields = [
+      {name: "action", value: "record", type: "hidden", disabled: false},
+      {name: "operation_id", value: "operation-" + itemId, type: "hidden", disabled: false},
+      {name: "session_id", value: "session-1", type: "hidden", disabled: false},
+      {name: "item_id", value: itemId, type: "hidden", disabled: false},
+      {name: "csrfmiddlewaretoken", value: csrf.value, type: "hidden", disabled: false},
+      {name: "summary", value: summary, defaultValue: "", type: "text", disabled: false},
+    ];
+    const submitter = {name: "outcome", value: "PASSED", type: "submit", disabled: false};
+    const line = {textContent: "", setAttribute() {}, appendChild() {}};
+    const formListeners = {};
+    const form = {
+      dataset: {},
+      getAttribute(name) { return name === "action" ? action : null; },
+      querySelector(selector) {
+        if (selector === "[data-save-message]") { return line; }
+        const match = selector.match(/^\[name="?([^\]"]+)/);
+        return match ? fields.find(field => field.name === match[1]) || null : null;
+      },
+      querySelectorAll(selector) {
+        if (selector === "input, select, textarea") { return fields; }
+        if (selector === "input, select, textarea, button[type=submit]") { return fields.concat([submitter]); }
+        if (selector === "button[type=submit]") { return [submitter]; }
+        return [];
+      },
+      addEventListener(name, callback) { formListeners[name] = callback; },
+      closest() { return {id: "item-" + itemId}; },
+      submitter,
+      fields,
+      formListeners,
+      line,
+    };
+    forms.push(form);
+    return form;
+  }
+  const savedForm = makeForm("item-1", "value being submitted", "/assets/check/");
+  const otherForm = makeForm("item-2", "unsaved item two", "/assets/check/");
+  const window = {
+    location: {
+      protocol: "https:", host: "example.invalid", href: "https://example.invalid/check/",
+      reload() {}, assign(url) { assigned = url; },
+    },
+    crypto: {randomUUID() { return "retry-operation"; }},
+    cyaShell: {},
+    addEventListener() {}, setTimeout() {},
+  };
+  const document = {
+    hidden: false,
+    getElementById(id) { return id === "equipment-check-live" ? liveState : null; },
+    querySelector(selector) { return selector === "[name=csrfmiddlewaretoken]" ? csrf : null; },
+    querySelectorAll(selector) { return selector === "form[method=post]" ? forms : []; },
+    addEventListener() {},
+  };
+  class BrowserFormData {
+    constructor(form, submitter) { this.values = form.fields.concat([submitter]); }
+    forEach(callback) { this.values.forEach(field => callback(field.value, field.name)); }
+  }
+  const context = {
+    window, document, FormData: BrowserFormData, URL,
+    fetch() {
+      return Promise.resolve({ok: true, status: 201, json: () => Promise.resolve({status: "COMMITTED", result: {}})});
+    },
+    sessionStorage: {
+      get length() { return stored.size; },
+      key(index) { return Array.from(stored.keys())[index] || null; },
+      getItem(key) { return stored.get(key) || null; },
+      setItem(key, value) { stored.set(key, value); },
+      removeItem(key) { stored.delete(key); },
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(root, "cya/shell/templates/shell/command_flow.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(script, "utf8"), context);
+  savedForm.formListeners.submit({preventDefault() {}, submitter: savedForm.submitter});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(assigned, "a committed check navigates to the refreshed page");
+  const drafts = JSON.parse(stored.get("cya-equipment-check-drafts:user-1"));
+  assert.equal(drafts.length, 1, "the committed form is excluded from draft preservation");
+  assert.equal(drafts[0].key, "record|session-1|item-2|", "another item's form keeps its own draft key");
+  assert.equal(drafts[0].fields[0].value, "unsaved item two", "another item's unsaved text survives the save");
+}
+
+draftPreservationRegression().then(() => console.log("Equipment check draft preservation regression passed."), error => {
   console.error(error);
   process.exitCode = 1;
 });

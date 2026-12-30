@@ -555,7 +555,14 @@ def asset_check(request, asset_id):
                 query = request.GET.copy()
                 query["history"] = item_id
                 query["before"] = item_history[0]["id"]
-                history_more_url = f"{request.path}?{query.urlencode()}"
+                history_more_url = f"{request.path}?{query.urlencode()}#item-{item_id}"
+            history_newest_url = None
+            if history_item_id == item_id:
+                query = request.GET.copy()
+                query.pop("history", None)
+                query.pop("before", None)
+                query_string = query.urlencode()
+                history_newest_url = f"{request.path}?{query_string}#item-{item_id}"
             due = page_state["due"].get(item_id)
             latest = page_state["latest"].get(item_id)
             if latest and latest.get("measurement"):
@@ -586,6 +593,8 @@ def asset_check(request, asset_id):
                     "hide_due_label": bool(paused and due and due["state"] in {"DUE", "OVERDUE"}),
                     "history": item_history,
                     "history_more_url": history_more_url,
+                    "history_newest_url": history_newest_url,
+                    "history_open": history_item_id == item_id,
                     "operation_id": admin_pages.new_operation_id(),
                     "acknowledges_check_id": (
                         conflict["check_id"] if conflict and conflict_item_id == item_id else ""

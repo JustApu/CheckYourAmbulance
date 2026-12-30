@@ -111,9 +111,10 @@
     return fields;
   }
 
-  function preserveDrafts() {
+  function preserveDrafts(exceptForm) {
     var saved = [];
     document.querySelectorAll("form[method=post]").forEach(function (form) {
+      if (form === exceptForm) { return; }
       var fields = draftFields(form).map(function (field) {
         return {name: field.name, value: field.value, checked: !!field.checked};
       });
@@ -195,7 +196,9 @@
     });
   }
 
-  document.addEventListener("focusout", maybeRefreshWhenEditingEnds);
+  document.addEventListener("focusout", function () {
+    window.setTimeout(maybeRefreshWhenEditingEnds, 0);
+  });
   document.addEventListener("input", maybeRefreshWhenEditingEnds);
   document.addEventListener("change", maybeRefreshWhenEditingEnds);
 
@@ -277,6 +280,7 @@
         if (item && ["record", "correct", "invalidate"].indexOf(entry.payload.action) >= 0) {
           try { sessionStorage.setItem("cya-equipment-check-focus", item.id); } catch (error) { /* focus is a convenience */ }
         }
+        preserveDrafts(form);
         var target = new URL(window.location.href);
         if (["record", "correct", "invalidate"].indexOf(entry.payload.action) >= 0) {
           target.searchParams.set("saved", "1");

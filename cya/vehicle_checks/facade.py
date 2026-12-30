@@ -502,6 +502,7 @@ def asset_check_page_history(
     """
     from cya.accounts.models import User
     from cya.checks.models import CheckEvent, CheckRecord
+    from django.core.exceptions import ValidationError
     from django.db.models import Exists, OuterRef, Q
     organization_id, asset_id = str(organization_id), str(asset_id)
     wanted = {str(value) for value in item_ids}
@@ -514,16 +515,19 @@ def asset_check_page_history(
         history_item_id, before_check_id = str(history_item_id), str(before_check_id)
         if history_item_id not in wanted:
             raise ValueError("history cursor item is not on this page")
-        cursor = (
-            CheckRecord.all_subjects.filter(
-                organization_id=organization_id,
-                asset_id=asset_id,
-                asset_item_id=history_item_id,
-                pk=before_check_id,
+        try:
+            cursor = (
+                CheckRecord.all_subjects.filter(
+                    organization_id=organization_id,
+                    asset_id=asset_id,
+                    asset_item_id=history_item_id,
+                    pk=before_check_id,
+                )
+                .values("recorded_at", "pk")
+                .first()
             )
-            .values("recorded_at", "pk")
-            .first()
-        )
+        except (ValueError, ValidationError):
+            raise ValueError("history cursor is malformed") from None
         if cursor is None:
             raise ValueError("history cursor does not belong to this asset item")
 
