@@ -85,9 +85,12 @@ def record_starting_grants(module, agency_id):
     if module == INVENTORY:
         bootstrap_inventory_access(agency_id)
     else:
-        from cya.maintenance.bootstrap import bootstrap_maintenance_access
+        from cya.maintenance.bootstrap import bootstrap_maintenance_access, grant_check_groups
 
         bootstrap_maintenance_access(agency_id, module)
+        if module == EQUIPMENT_MAINTENANCE:
+            # An agency that comes back has its first grants from before equipment checks (MAZ-2).
+            grant_check_groups(agency_id)
         bootstrap_supplier_access(agency_id)
 
 
