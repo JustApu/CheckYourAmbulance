@@ -76,9 +76,9 @@
           return field.checked !== field.defaultChecked;
         }
         if (field.tagName === "SELECT") {
-          return Array.from(field.options).some(function (option) {
-            return option.selected !== option.defaultSelected;
-          });
+          // Without a marked default, the browser selects the first option.
+          var marked = Array.from(field.options).findIndex(function (option) { return option.defaultSelected; });
+          return field.selectedIndex !== Math.max(marked, 0);
         }
         return field.value !== field.defaultValue;
       });

@@ -9,24 +9,31 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "../../..");
 const script = path.join(root, "cya/equipment_maintenance/templates/equipment_maintenance/asset_check.js");
 
-function page({userId = "user-1", initial = {}, editing = false} = {}) {
+function page({userId = "user-1", initial = {}, editing = false, formsPresent = editing} = {}) {
   const sockets = [], timers = [], stored = new Map(Object.entries(initial));
   const live = {dataset: {url: "/ws/v1/assets/synthetic/live/", userId, timeZone: "America/New_York"}, textContent: ""};
   const refreshListeners = {};
   const refreshButton = {hidden: true, addEventListener(type, callback) { refreshListeners[type] = callback; }};
   const field = {name: "summary", type: "text", value: "", defaultValue: "", checked: false, defaultChecked: false, disabled: false};
   const nextField = {name: "explanation", type: "text", value: "", defaultValue: "", checked: false, defaultChecked: false, disabled: false};
+  const selectField = {
+    name: "outcome", type: "select-one", tagName: "SELECT", disabled: false, selectedIndex: 0,
+    options: [
+      {selected: true, defaultSelected: false},
+      {selected: false, defaultSelected: false},
+    ],
+  };
   const form = {
     dataset: {},
     __cyaSaveEntry: null,
     addEventListener() {},
     querySelector() { return null; },
-    querySelectorAll(selector) { return selector === "input, select, textarea" ? [field, nextField] : []; },
+    querySelectorAll(selector) { return selector === "input, select, textarea" ? [field, nextField, selectField] : []; },
   };
   field.form = form;
   nextField.form = form;
   let activeElement = editing ? field : null;
-  const forms = editing ? [form] : [];
+  const forms = formsPresent ? [form] : [];
   let reloads = 0;
   const window = {
     location: {
@@ -69,7 +76,7 @@ function page({userId = "user-1", initial = {}, editing = false} = {}) {
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(script, "utf8"), context);
   return {
-    live, sockets, timers, stored, refreshButton, field, nextField, form,
+    live, sockets, timers, stored, refreshButton, field, nextField, selectField, form,
     focusField() { activeElement = field; },
     focusNextField() {
       activeElement = null;
@@ -83,6 +90,11 @@ function page({userId = "user-1", initial = {}, editing = false} = {}) {
       this.runTimer();
     },
     changeField(value) { field.value = value; if (refreshListeners["document:input"]) refreshListeners["document:input"](); },
+    chooseCorrection(index) {
+      selectField.selectedIndex = index;
+      selectField.options.forEach((option, optionIndex) => { option.selected = optionIndex === index; });
+      if (refreshListeners["document:change"]) { refreshListeners["document:change"](); }
+    },
     clickRefresh() { if (refreshListeners.click) refreshListeners.click(); },
     get reloads() { return reloads; },
     get activeElement() { return activeElement; },
@@ -148,6 +160,24 @@ function page({userId = "user-1", initial = {}, editing = false} = {}) {
   run.sockets[0].onopen();
   run.sockets[0].onmessage({data: JSON.stringify({type: "asset.update", asset_id: "synthetic"})});
   assert.equal(run.reloads, 1, "an idle page reloads automatically after a live hint");
+}
+
+{
+  const run = page({formsPresent: true});
+  run.sockets[0].onopen();
+  run.sockets[0].onmessage({data: JSON.stringify({type: "asset.update", asset_id: "synthetic"})});
+  assert.equal(run.reloads, 1, "a select with an implicit first-option default does not block an idle refresh");
+}
+
+{
+  const run = page({formsPresent: true});
+  run.chooseCorrection(1);
+  run.sockets[0].onopen();
+  run.sockets[0].onmessage({data: JSON.stringify({type: "asset.update", asset_id: "synthetic"})});
+  assert.equal(run.reloads, 0, "a selected correction is preserved while an update waits");
+  assert.equal(run.refreshButton.hidden, false);
+  run.chooseCorrection(0);
+  assert.equal(run.reloads, 1, "returning the select to its implicit default lets the waiting update load");
 }
 
 console.log("Equipment check live-update regressions passed: initial connection, idle updates, editing updates and reconnect reconciliation.");
