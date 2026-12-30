@@ -1,4 +1,4 @@
-"""The forms of a page as a browser sends them (issue #845).
+"""The links and forms of a page as a browser follows and sends them (issue #845).
 
 A test that posts values of its own misses a page that shows a wrong hidden value, or no form at
 all for a step. Here every value comes from the page, and the test types only what a person types.
@@ -32,10 +32,13 @@ class _Reader(HTMLParser):
     def __init__(self):
         super().__init__()
         self.forms = []
-        self.form = self.field = self.options = self.button = None
+        self.form = self.field = self.options = self.button = self.link = None
+        self.links = []  # (its words, where it leads)
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == "a" and attrs.get("href"):
+            self.link = ["", attrs["href"]]
         if tag == "form":
             self.form = Form(attrs.get("action") or "")
             self.forms.append(self.form)
@@ -59,13 +62,18 @@ class _Reader(HTMLParser):
             self.button = ""
 
     def handle_data(self, data):
+        if self.link is not None:
+            self.link[0] += data
         if self.field is not None:
             self.field[1] += data
         elif self.button is not None:
             self.button += data
 
     def handle_endtag(self, tag):
-        if tag == "form":
+        if tag == "a" and self.link is not None:
+            self.links.append((" ".join(self.link[0].split()), self.link[1]))
+            self.link = None
+        elif tag == "form":
             self.form = None
         elif tag == "textarea" and self.field is not None:
             self.field[1] = self.field[1].removeprefix("\n")
@@ -79,15 +87,23 @@ class _Reader(HTMLParser):
             self.button = None
 
 
-def forms(page):
+def _read(page):
     reader = _Reader()
     reader.feed(page.content.decode())
-    return reader.forms
+    return reader
+
+
+def link_called(page, words):
+    """Where the page's link with these words leads."""
+    for text, address in _read(page).links:
+        if text == words:
+            return address
+    raise AssertionError(f"The page {page.request['PATH_INFO']} has no link {words!r}.")
 
 
 def form_with(page, button, nth=0):
     """The ``nth`` form of the page that has this button."""
-    found = [form for form in forms(page) if button in form.buttons]
+    found = [form for form in _read(page).forms if button in form.buttons]
     if len(found) <= nth:
         raise AssertionError(f"The page {page.request['PATH_INFO']} has no form with {button!r}.")
     return found[nth]

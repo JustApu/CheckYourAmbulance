@@ -16,6 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cya.checks import asset_checks
+from cya.checks.models import CheckRecord
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandRefused
 from cya.deficiencies import commands
@@ -39,7 +40,7 @@ from cya.maintenance.tests.test_asset_obligation_commands import AssetOwedCase
 from cya.obligations import asset_due, asset_obligations, module_breaks
 from cya.routing.modules import test_agency_modules
 from cya.testing.equipment_checks import confirm
-from cya.testing.forms import form_with, press
+from cya.testing.forms import form_with, link_called, press
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 
@@ -150,7 +151,8 @@ class EquipmentScenario(AssetOwedCase):
             for name, value in item.items():
                 form.type_in("item_name" if name == "name" else name, value, nth=-1)
             page = press(client, page, form)
-            self.assertContains(page, "Draft saved")
+            self.assertContains(page, "Draft saved.")
+            self.assertContains(page, "data-focus-on-load>")
         page = press(client, page, form_with(page, "Publish version"))
         self.assertContains(page, "Checklist version published.")
         return self.pins_of(asset_id)
@@ -317,6 +319,21 @@ class EquipmentScenario(AssetOwedCase):
             self.do(commands.assign_deficiency, problem_id, assignee_id=str(self.crew.pk))
             self.do(commands.start_work, problem_id)
             self.do(commands.record_correction, problem_id, self.crew)
+
+    def verify_on_page(self, clock, problem_id, user=None, **values):
+        """Follow *Check the repair* from the problem's page and save a Pass for the one item that
+        it waits for: the check's id."""
+        with self.clock(clock):
+            client = self.browser(user or self.crew)
+            page = client.get(reverse("equipment-maintenance-problem", args=[problem_id]))
+            page = client.get(link_called(page, "Check the repair"))
+            form = form_with(page, "Save result")
+            for name, value in {"outcome": "PASSED", **values}.items():
+                form.type_in(name, value)
+            page = press(client, page, form)
+            self.assertContains(page, "Check saved.")
+        check = CheckRecord.all_subjects.get(verification_for_deficiency_id=problem_id)
+        return str(check.pk)
 
     def owed_at(self, clock, pin, due):
         """The state, at that moment, of what the item owes for that due time; None is nothing."""

@@ -60,8 +60,9 @@ stay in the history.
 - **Late and missed.** After the time allowed, an item is *Overdue* and can still be done late. When the
   next window opens it is *Missed*, and stays so.
 - **A failed item opens a problem on the asset.** It changes neither the asset's service status nor
-  that of the vehicle it is on. A later Pass does not close the problem: record the repair, then check
-  the item as its verification.
+  that of the vehicle it is on. A later Pass does not close the problem: record the repair, then choose
+  *Check the repair* on the problem's page. When each of its items has passed there, it is closed as
+  verified. A Failed one sends it back to *In Progress*.
 - **A result is never erased.** Its author can correct it, and an Administrator can invalidate it. Both
   stay visible with their reason.
 

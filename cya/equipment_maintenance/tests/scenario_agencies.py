@@ -112,8 +112,7 @@ class AgencyScenario(EquipmentScenario):
                 passed = self.check_at("2030-02-05 07:00", pins["Case"])
                 _check, problem_id = self.fail_at("2030-02-05 08:00", pins["Case"])
                 self.repair_at("2030-02-05 09:00", problem_id)
-                with self.clock("2030-02-05 10:00"):
-                    self.verify_problem(problem_id, pins["Case"])
+                self.verify_on_page("2030-02-05 10:00", problem_id)
                 self.runs[others] = (passed["outcome"], self.status(problem_id))
         with self.using(EQUIPMENT_MAINTENANCE):
             client = self.browser(self.admin)

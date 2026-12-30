@@ -1,7 +1,6 @@
 """Setup pages for starting checklists from a template or a copy (SPEC §11.12 EQC-6, EQC-16)."""
 
 import uuid
-from decimal import Decimal
 
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import render
@@ -26,6 +25,7 @@ from cya.equipment_maintenance.checklist_pages import (
     refused_text,
     sees_module,
 )
+from cya.equipment_maintenance.item_words import limit_words
 from cya.equipment_maintenance.models import (
     FIRST_DATES,
     MAX_ITEM_NAME,
@@ -147,22 +147,14 @@ def _render(request, name, access, context, *, failed=None, current="checklist-t
     return render(request, f"equipment_maintenance/{name}.html", context, status=status)
 
 
-def _number(value):
-    return format(Decimal(value).normalize(), "f")
-
-
 def item_words(item):
     """{name, what is recorded, instructions} of an item as a draft or a template keeps it."""
     kind = item["kind"]
     if kind == "count":
         what = f"Count, {item['expected_count']} {item['count_unit']} expected"
     elif kind == "measurement":
-        low, high = item["measurement_min"], item["measurement_max"]
-        what = f"Measurement in {item['measurement_unit']}"
-        if low is not None:
-            what += f", at least {_number(low)}"
-        if high is not None:
-            what += f"{', ' if low is None else ' and '}at most {_number(high)}"
+        limits = limit_words(item["measurement_min"], item["measurement_max"])
+        what = f"Measurement in {item['measurement_unit']}{limits and f', {limits}'}"
     else:
         what = {"condition": "Passed or Failed", "expiration_date": "Expiration date"}[kind]
     return {"name": item["name"], "what": what, "instructions": item["instructions"]}

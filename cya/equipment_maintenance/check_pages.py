@@ -17,6 +17,7 @@ from django.views.decorators.http import require_http_methods
 from cya.accounts.returns import sign_in_redirect
 from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
+from cya.equipment_maintenance.item_words import limit_words
 from cya.equipment_maintenance.models import (
     EquipmentChecklistOpen,
     EquipmentChecklistVersion,
@@ -619,8 +620,7 @@ def asset_check(request, asset_id):
                     "kind": row.kind,
                     "expected_count": row.expected_count,
                     "unit": row.count_unit or row.measurement_unit,
-                    "minimum": row.measurement_min,
-                    "maximum": row.measurement_max,
+                    "limits": limit_words(row.measurement_min, row.measurement_max),
                     "can_derive_result": row.kind in {"count", "expiration_date"}
                     or (
                         row.kind == "measurement"

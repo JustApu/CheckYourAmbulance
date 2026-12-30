@@ -71,8 +71,7 @@ class ProblemScenario(EquipmentScenario):
         self.steps = [self.status(self.problem_id)]
         self.repair_at("2030-02-02 07:20", self.problem_id)
         self.steps.append(self.status(self.problem_id))
-        with self.clock("2030-02-02 07:30"):
-            self.verify_problem(self.problem_id, self.pins["Power"])
+        self.verify_on_page("2030-02-02 07:30", self.problem_id)
         self.steps.append(self.status(self.problem_id))
         # In a second run the Failed check is invalidated.
         failed, self.second_problem = self.fail_at("2030-02-02 07:40", self.pins["Leads"])

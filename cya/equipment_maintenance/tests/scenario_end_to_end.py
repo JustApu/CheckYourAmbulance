@@ -84,7 +84,7 @@ class EndToEndScenario(EquipmentScenario):
                 first_date=self.moment(DUE).date(),
             )
         self.pins = self.pins_of(self.monitor_id)
-        self.hull = self.publish_items(self.boat, [condition("Hull")], user=self.supervisor)["Hull"]
+        self.hull = self.set_up_on_page(self.boat, [condition("Hull")], self.supervisor)["Hull"]
 
     def two_people_check_monitor_and_ambulance(self):
         self.first = self.check_at("2030-02-01 06:40", self.pins["Case"])["check_id"]
@@ -118,14 +118,7 @@ class EndToEndScenario(EquipmentScenario):
         self.moved_problem = self.status(self.problem_id)
         self.repair_at("2030-02-01 09:30", self.problem_id)
         self.repaired_problem = self.status(self.problem_id)
-        with self.clock("2030-02-01 10:00"):
-            self.verified = self.verify_problem(
-                self.problem_id,
-                self.pins["Cables"],
-                outcome=None,
-                quantity=4,
-                basis_check_id=self.short,
-            )["check_id"]
+        self.verified = self.verify_on_page("2030-02-01 10:00", self.problem_id, quantity=4)
 
     def leave_two_items_until_next_day(self):
         self.left = {
