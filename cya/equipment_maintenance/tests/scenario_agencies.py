@@ -249,6 +249,7 @@ class AgencyScenario(EquipmentScenario):
                 ("equipment-asset", status),
             )
         ]
+        self.journey = self.crew_journey()
         self.groups("CREW")  # An Administrator takes *check equipment* from Crew.
         with self.using(EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, INVENTORY):
             self.assign_to_crew(self.owned["asset_id"])
@@ -267,6 +268,31 @@ class AgencyScenario(EquipmentScenario):
             }
             self.crew_property = client.get(reverse("inventory-my-property"))
         self.groups("CREW", "check_equipment")
+
+    def crew_journey(self):
+        """From the menu over the list of equipment to the check, each by the link shown before;
+        then pages that no link offers: {page: status}."""
+        client = self.browser(self.crew)
+        asset = [self.monitor_id]
+        steps = (
+            ("list", reverse("equipment-assets")),
+            ("asset", reverse("equipment-asset", args=asset)),
+            ("check", reverse("equipment-asset-check", args=asset)),
+        )
+        found, page = {}, client.get("/")
+        for name, url in steps:
+            self.assertContains(page, f'href="{url}"')
+            page = client.get(url)
+            found[name] = page.status_code
+        self.assertContains(page, "Start or join check")
+        for name, args in (
+            ("equipment-maintenance", []),
+            ("equipment-maintenance-asset", asset),
+            ("equipment-asset-new", []),
+            ("equipment-maintenance-checklist-templates", []),
+        ):
+            found[name] = client.get(reverse(name, args=args)).status_code
+        return found
 
     def assign_to_crew(self, asset_id):
         self.run_as(
@@ -413,6 +439,10 @@ class AgencyScenario(EquipmentScenario):
                 self.assertEqual(self.allowed[role], crew)
         self.assertEqual(self.allowed["SUPERVISOR"], manager)
         self.assertGreater(self.allowed["ADMINISTRATOR"], manager)
+        reached = ("list", "asset", "check")
+        self.assertEqual(
+            self.journey, {name: 200 if name in reached else 403 for name in self.journey}
+        )
         # Without *check equipment*, Crew sees nothing of it, and still their own property.
         self.assertLessEqual(self.crew_pages, {403, 404})
         self.assertNotContains(self.crew_home, "/equipment-maintenance/")
