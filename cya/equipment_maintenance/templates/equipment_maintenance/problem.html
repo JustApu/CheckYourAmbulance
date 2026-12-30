@@ -31,7 +31,8 @@
 {% if awaiting_verification %}
 <h3>Waiting for verification</h3>
 <p>The repair is recorded. Each of these items needs a check that passes, made to verify this repair.</p>
-<ul>{% for row in scope %}<li>{{ row.label }}: {% if row.satisfied %}Verified{% else %}Outstanding{% endif %} · after {{ row.required_after|station_time:"seconds" }}</li>{% endfor %}</ul>
+<ul>{% for row in scope %}<li>{{ row.label }}: {% if row.satisfied %}Verified{% else %}Outstanding{% endif %} · after {{ row.required_after|station_time:"seconds" }}{% if row.uncheckable %} · cannot be checked now{% endif %}</li>{% endfor %}</ul>
+{% if scope_uncheckable %}<p>An item can be checked only while its asset is in use and the item is on the checklist in use. Until then, only an Administrator can close this problem.</p>{% endif %}
 {% if verify_url %}<p><a class="button primary" href="{{ verify_url }}">Check the repair</a></p>{% endif %}
 {% elif steps.repair %}
 <form method="post" class="deficiency-primary-form">{% include "equipment_maintenance/_step.html" with form=steps.repair %}

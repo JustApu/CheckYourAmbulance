@@ -24,7 +24,9 @@ from cya.deficiencies.models import (
     DeficiencyPhoto,
     DeficiencyProjection,
 )
-from cya.maintenance import problems, work
+from cya.equipment_maintenance import checklist_commands
+from cya.equipment_maintenance.models import EquipmentChecklistOpen
+from cya.maintenance import assets, problems, work
 from cya.maintenance.subjects import ASSET_SCOPE
 from cya.maintenance.tests.test_asset_problem_commands import (
     CHECK,
@@ -391,6 +393,49 @@ class VerificationPageTests(ProblemPageCase):
         self.assertNotContains(page, 'name="verification_for_deficiency_id"')
         self.save(session, self.checks(page)[self.power], "PASSED")
         self.assertContains(self.check_page(problem_id)[1], "2 items still need")
+
+    def test_an_item_that_cannot_be_checked_is_explained(self):
+        """Its scope stays, so only an Administrator can close the problem (EQC-11)."""
+        only_an_administrator = "only an Administrator can close this problem"
+        problem_id = self.repaired()
+        page = self.as_(self.crew).get(url("", problem_id))
+        self.assertNotContains(page, only_an_administrator)
+        self.new_version(self.leads)
+        address, checks = self.check_page(problem_id)
+        self.assertEqual(set(self.checks(checks)), {self.leads})
+        self.save(address, self.checks(checks)[self.leads], "PASSED")
+        page = self.as_(self.crew).get(url("", problem_id))
+        self.assertContains(page, "cannot be checked now</li>", count=1)
+        self.assertContains(page, only_an_administrator)
+        self.assertNotContains(page, "verifies=")
+
+    def test_the_explanation_holds_without_a_checklist_and_for_a_retired_asset(self):
+        def end():
+            checklist = EquipmentChecklistOpen.objects.get(asset_id=self.monitor[0])
+            checklist_commands.end_checklist(
+                asset_id=self.monitor[0],
+                checklist_id=str(checklist.checklist_id),
+                reason="Synthetic",
+                user=self.admin,
+                **self.context(self.admin),
+            )
+
+        def retire():
+            assets.retire_equipment_asset(
+                asset_id=self.monitor[0],
+                revision=1,
+                reason="Synthetic",
+                **self.context(self.admin),
+            )
+
+        problem_id = self.repaired()
+        for change in (end, retire):
+            with self.subTest(change=change.__name__):
+                change()
+                page = self.as_(self.crew).get(url("", problem_id))
+                self.assertContains(page, "cannot be checked now</li>", count=2)
+                self.assertContains(page, "its asset is in use and the item is on the checklist")
+                self.assertNotContains(page, "verifies=")
 
     def test_who_is_offered_the_check_and_of_which_problem(self):
         problem_id = self.repaired()
