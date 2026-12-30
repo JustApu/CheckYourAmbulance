@@ -7,6 +7,7 @@ the settings, and the test that runs the scenario flushes the data.
 
 from importlib import import_module
 
+from cya.testing.installed import require_full_install_for_tests
 from cya.testing.scenarios import STEPS, load_scenarios
 
 CASES = {
@@ -24,6 +25,7 @@ def _bind(name, path):
     @STEPS.register(name)
     def step(ctx):
         if "equipment" not in ctx:
+            require_full_install_for_tests()  # they use every module
             found = import_module(f"cya.maintenance.tests.equipment_scenarios.{module}")
             case = getattr(found, case_name)("run")
             ctx["cleanups"].append(case.doCleanups)
