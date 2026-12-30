@@ -159,12 +159,17 @@ ASSET_PROBLEMS = {
     "scheduled": "cya.equipment_maintenance.owed.scheduled_assets",
     "limits": "cya.equipment_maintenance.owed.limits",
     "link": "cya.equipment_maintenance.problem_subject.link",
+    # For the page of a vehicle (EQC-10).
+    "on_vehicle": "cya.equipment_maintenance.asset_attention.on_vehicle",
     # For the pages of maintenance work, which are core's (MWK-7).
     "shown": "cya.equipment_maintenance.problem_subject.shown",
 }
 # A change of the agency's time zone gives each check schedule a new revision (SPEC TIME-5).
 ZONE_SCHEDULES = {"equipment_check_schedules": "cya.equipment_maintenance.facade.zone_schedules"}
-HOME_PANELS = {"equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention"}
+HOME_PANELS = {
+    "equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention",
+    "equipment_maintenance_checks": "cya.equipment_maintenance.facade.home_checks",
+}
 ACTIONS = frozenset({"configure_equipment_maintenance_expiry_warnings"})
 APPS = frozenset({"cya.equipment_maintenance"})
 URLCONFS = (("", "cya.equipment_maintenance.urls"),)

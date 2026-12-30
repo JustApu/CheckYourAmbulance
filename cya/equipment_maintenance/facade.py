@@ -35,6 +35,13 @@ def home_attention(user, now):
     return equipment_attention(user, now)
 
 
+def home_checks(user, now):
+    """Show equipment that is due a check, and dates that expire, to those who check it."""
+    from cya.equipment_maintenance.asset_attention import attention
+
+    return attention(user, now)
+
+
 def asset_live_authorizer(user, organization_id, asset_id):
     """Authorize the equipment asset socket through this module's public boundary."""
     from cya.equipment_maintenance.live_authorizers import asset

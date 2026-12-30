@@ -22,6 +22,7 @@ from cya.equipment_maintenance.models import (
     EquipmentCheckSchedule,
 )
 from cya.equipment_maintenance.schedules import in_force, next_due_times
+from cya.maintenance.assets import TooManyStatusChanges
 from cya.vehicle_checks import facade as checks
 
 OVERDUE, DUE, ATTENTION = "overdue", "due", "attention"
@@ -36,6 +37,10 @@ LABELS = {
 }
 RED = frozenset({"FAILED", "UNABLE_TO_INSPECT"})
 UPCOMING = 8  # due times looked at for the next one; those already checked are passed over
+
+
+class StatesUnavailable(ValueError):
+    """The states cannot be calculated; Home and the other pages say so and still open."""
 
 
 @dataclass(frozen=True)
@@ -169,9 +174,11 @@ def asset_states(organization_id, subjects, now):
         if (row := in_force(schedules[held[asset_id]], now)) and row.event == "SET"
     }
     # Also of a schedule that has just ended or not begun: what was due before is still owed.
-    dues = checks.asset_newest_due_times(
-        organization_id, [asset_id for asset_id in in_use if schedules[held[asset_id]]], now
-    )
+    owing = [asset_id for asset_id in in_use if schedules[held[asset_id]]]
+    try:
+        dues = checks.asset_newest_due_times(organization_id, owing, now)
+    except TooManyStatusChanges as error:
+        raise StatesUnavailable("too many changes of status") from error
     items = defaultdict(list)
     for row in checks.asset_item_facts(
         organization_id,
