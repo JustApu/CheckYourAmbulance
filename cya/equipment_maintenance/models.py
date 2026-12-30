@@ -5,6 +5,7 @@ from datetime import date
 from django.db import models
 
 from cya.accounts.fields import IdentityIDField, new_id
+from cya.core.expiry_warnings import MAX_EXPIRY_DAYS
 from cya.core.fields import non_blank
 from cya.maintenance.check_schedule import MAX_SECONDS
 from cya.maintenance.models import MAX_TIME_AMOUNT
@@ -461,3 +462,85 @@ class EquipmentCheckTemplate(models.Model):
 
     def __str__(self):
         return f"{self.template_key}/{self.revision}"
+
+
+class EquipmentCheckAlertEvent(models.Model):
+    """What the daily email tells once: a check that became overdue, or a date (MAL-1, MAL-3)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey("cya_accounts.Organization", on_delete=models.PROTECT)
+    checklist_id = IdentityIDField()
+    asset_id = IdentityIDField()
+    # Of a check: the due time that it became overdue for.
+    due_at = models.DateTimeField(null=True)
+    # Of a date: its item, the date, and the warning interval that it reached; 0 once it passed.
+    item_id = IdentityIDField(null=True)
+    observed_date = models.DateField(null=True)
+    days = models.PositiveIntegerField(null=True)
+    # BASELINE is what happened while the agency did not have the module; it is not sent.
+    outcome = models.CharField(max_length=10)
+    command = models.ForeignKey("cya_core.CommandReceipt", on_delete=models.PROTECT)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "equipment_check_alert_event"
+        constraints = [
+            models.UniqueConstraint(fields=("organization", "id"), name="eq_alert_e_org_id"),
+            models.UniqueConstraint(
+                fields=("organization", "asset_id", "due_at"), name="eq_alert_e_due_once"
+            ),
+            models.UniqueConstraint(
+                fields=("organization", "asset_id", "item_id", "observed_date", "days"),
+                name="eq_alert_e_date_once",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    due_at__isnull=False,
+                    item_id__isnull=True,
+                    observed_date__isnull=True,
+                    days__isnull=True,
+                )
+                | models.Q(
+                    due_at__isnull=True,
+                    item_id__isnull=False,
+                    observed_date__isnull=False,
+                    days__isnull=False,
+                    days__lte=MAX_EXPIRY_DAYS,
+                ),
+                name="eq_alert_e_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(outcome__in=("SENT", "BASELINE")), name="eq_alert_e_outcome"
+            ),
+        ]
+
+    def __str__(self):
+        return str(self.pk)
+
+
+class EquipmentCheckAlert(models.Model):
+    """One event told to one person, in the daily email (MAL-3)."""
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey("cya_accounts.Organization", on_delete=models.PROTECT)
+    event = models.ForeignKey(
+        EquipmentCheckAlertEvent, on_delete=models.PROTECT, related_name="alerts"
+    )
+    recipient_user = models.ForeignKey(
+        "cya_accounts.User", on_delete=models.PROTECT, related_name="+"
+    )
+    outbox = models.OneToOneField(
+        "cya_notifications.NotificationOutbox", on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        db_table = "equipment_check_alert"
+        constraints = [
+            models.UniqueConstraint(fields=("organization", "id"), name="eq_alert_a_org_id"),
+            models.UniqueConstraint(
+                fields=("organization", "event", "recipient_user"), name="eq_alert_a_recipient"
+            ),
+        ]
+
+    def __str__(self):
+        return str(self.pk)

@@ -9,7 +9,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, Min, OuterRef, Q
 from django.utils import timezone
 
 from cya.checks.asset_links import made_before
@@ -567,6 +567,70 @@ def _owed_at(state, instant):
         ends = (state.obligation.missed_at, state.obligation.ended_at)
         return min(end for end in ends if end is not None) > instant
     return state.state in LEFT
+
+
+@dataclass(frozen=True)
+class NotDone:
+    """A due time whose grace ended with items that nobody checked."""
+
+    due_at: datetime
+    count: int
+    missed: bool  # the next due time's window opened since, so they can no longer be done for it
+
+
+def _not_done(organization_id, starts, at, wanted):
+    """{asset id: [NotDone]} of the due times from each asset's start whose row is ``wanted``."""
+    if not starts:
+        return {}
+    since = {asset_id: start - SAME_DATE for asset_id, start in starts.items()}
+    rows = tails(organization_id, list(since), at, since, at)
+    counts = defaultdict(lambda: defaultdict(list))
+    for each in item_states(organization_id, rows, at, _known_breaks(at)):
+        state = each.state
+        if not wanted(each.row):
+            continue
+        # What was ended by a change of the set-up is asked of no one any more.
+        missed = state.state == State.MISSED and state.obligation.ended_at is None
+        if state.state == State.OVERDUE or (missed and _owed_at(state, each.row.grace_at)):
+            counts[str(each.row.asset_id)][each.row.due_at].append(missed)
+    return {
+        asset_id: [
+            NotDone(due_at, len(items), all(items)) for due_at, items in sorted(times.items())
+        ]
+        for asset_id, times in counts.items()
+    }
+
+
+def became_overdue(organization_id, asset_ids, after, at, longest_grace):
+    """{asset id: [NotDone]} whose grace ended from ``after`` to ``at``, also when missed since.
+
+    ``longest_grace`` is that of the assets' schedules: it says how early such a due time can be.
+    """
+    organization_id = str(organization_id)
+    starts = {
+        str(row["asset_id"]): row["first"]
+        for row in Obligation.all_subjects.filter(
+            organization_id=organization_id,
+            asset_id__in=asset_ids,
+            due_at__gte=after - longest_grace - SAME_DATE,
+            due_at__lte=at,
+            grace_at__gte=after,
+            grace_at__lte=at,
+        )
+        .values("asset_id")
+        .annotate(first=Min("due_at"))
+        .order_by()
+    }
+    return _not_done(organization_id, starts, at, lambda row: after <= row.grace_at <= at)
+
+
+def still_not_done(organization_id, times, at):
+    """{asset id: [NotDone]} of {asset id: these due times}: what nobody has checked since."""
+    times = {str(asset_id): set(dues) for asset_id, dues in times.items() if dues}
+    starts = {asset_id: min(dues) for asset_id, dues in times.items()}
+    return _not_done(
+        str(organization_id), starts, at, lambda row: row.due_at in times[str(row.asset_id)]
+    )
 
 
 def session_items(organization_id, session_id, at=None):

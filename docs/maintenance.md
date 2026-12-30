@@ -362,6 +362,40 @@ states remain distinct. The page does not offer vehicle readings, seals, kits, p
 Not Applicable. `cya/equipment_maintenance/check_pages.py` owns the page adapter; check and obligation
 facts remain behind the Vehicle checks facade.
 
+## State of the checks: list, Home, vehicle page and email
+
+Issues [#842](https://github.com/JustApu/CheckYourAmbulance/issues/842) and
+[#843](https://github.com/JustApu/CheckYourAmbulance/issues/843) show and tell what needs someone
+(SPEC §11.12 EQC-10, EQC-15, EQC-16; MAL-1 to MAL-4). Nothing of it is stored except which emails
+were made, and all of it is off while equipment checks are closed (`check_gate.py`).
+
+| File in `cya/equipment_maintenance/` | What it holds |
+|---|---|
+| `asset_states.py` | `asset_states`: the state of each of many assets at a moment. The number of queries does not grow with the assets. The other three read it, so they agree. |
+| `asset_list.py` | The list of assets with filters by state, place and category. |
+| `asset_attention.py` | The section on Home and the equipment on a vehicle's page. |
+| `check_alerts.py` | The daily emails. |
+
+- **State.** There is one entry for each asset and due time with the number of items left. An asset
+  also says when it was last fully checked (the date of the item checked longest ago), when it is
+  next due, and whether it has no checklist or no schedule. Dates use the warning days of Equipment
+  maintenance (*Administration → Expiration warnings*).
+- **Who sees it.** The list is for *view* or *check equipment*. The section on Home is for *check
+  equipment* only. The vehicle's page lists the assets that are recorded on it for those who may
+  see both. They are no part of the vehicle's inspection, problems or readiness.
+- **When it cannot be read,** Home and the vehicle's page still open and say so in that section.
+- **Emails.** `notify_maintenance_due_alerts` also checks these, once a day. An event is an asset
+  and the due time that became overdue, or an asset, an item, its date and the warning interval (0
+  once it passed). Everyone with *manage checks* at that moment is told once.
+- **Missed checks are told too.** An overdue check becomes *Missed* when the window of the next due
+  time opens (EQC-9), for a daily check often before the job runs and before the email goes out.
+  The job therefore also looks for all that became overdue since its last run, at most seven days
+  back. The first run tells only of what is overdue then.
+- **Not told:** what happened while the module was off, an asset that is retired or permanently
+  issued, the checks of one that is out of service, and what a change of the set-up ended.
+- **Before sending,** the digest asks again: the person still has *manage checks*, and the check was
+  not done and the date not replaced. The line then gives the number of items left at that moment.
+
 ## Checklist templates and copies
 
 [Issue #835](https://github.com/JustApu/CheckYourAmbulance/issues/835) starts checklists from a

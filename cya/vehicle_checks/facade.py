@@ -719,6 +719,20 @@ def asset_newest_due_times(organization_id, asset_ids, at):
     return newest_due_times(organization_id, asset_ids, at)
 
 
+def assets_became_overdue(organization_id, asset_ids, after, at, longest_grace):
+    """{asset id: its due times that became overdue from ``after`` to ``at`` and were not done}."""
+    from cya.obligations.asset_due import became_overdue
+
+    return became_overdue(organization_id, asset_ids, after, at, longest_grace)
+
+
+def assets_still_not_done(organization_id, times, at):
+    """{asset id: which of its given due times were not done since}."""
+    from cya.obligations.asset_due import still_not_done
+
+    return still_not_done(organization_id, times, at)
+
+
 def asset_item_facts(organization_id, items):
     """The items of many assets with what their checks say (EQC-15, EQC-16, §19.4).
 

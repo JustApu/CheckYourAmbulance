@@ -84,6 +84,7 @@ NOTIFICATION_EVENTS = frozenset(
     {
         "maintenance.equipment_rule_due",
         "maintenance.equipment_contract_expiry",
+        "maintenance.equipment_check_alert",  # overdue checks and expiring dates (issue #843)
         # The problem events of NOT-3 for a problem about an asset (NOT-9, issue #836).
         "equipment_problem.reported",
         "equipment_problem.assigned",
@@ -113,6 +114,8 @@ SCHEMA_LINKS = (
 # only mutable records in this slice.
 APPEND_ONLY_TABLES = frozenset(
     {
+        "equipment_check_alert",
+        "equipment_check_alert_event",
         "equipment_checklist",
         "equipment_checklist_end",
         "equipment_checklist_item",
@@ -131,6 +134,8 @@ VERSIONED_TABLES = frozenset(
 # Test transactions commit these records before the agency fixture is flushed. Empty child rows
 # first so retained-history triggers and their tenant-pinned keys do not block cleanup.
 TEST_TRUNCATE_TABLES = (
+    "equipment_check_alert",
+    "equipment_check_alert_event",
     "equipment_check_schedule",
     "equipment_check_template",
     "equipment_checklist_version_item",
@@ -159,6 +164,8 @@ ASSET_PROBLEMS = {
     "scheduled": "cya.equipment_maintenance.owed.scheduled_assets",
     "limits": "cya.equipment_maintenance.owed.limits",
     "link": "cya.equipment_maintenance.problem_subject.link",
+    # For the daily job of maintenance alerts (MAL-3).
+    "daily_alerts": "cya.equipment_maintenance.check_alerts.notify_check_alerts",
     # For the page of a vehicle (EQC-10).
     "on_vehicle": "cya.equipment_maintenance.asset_attention.on_vehicle",
     # For the pages of maintenance work, which are core's (MWK-7).

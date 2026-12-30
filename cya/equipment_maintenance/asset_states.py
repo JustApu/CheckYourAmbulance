@@ -78,7 +78,7 @@ class AssetState:
     """What the list says about one asset. An asset can be in several states at once."""
 
     asset_id: str
-    has_checklist: bool = False  # published, in force and not ended
+    checklist_id: str | None = None  # published, in force and not ended
     has_schedule: bool = False
     due: tuple[DueCheck, ...] = ()
     next_due_at: datetime | None = None
@@ -87,6 +87,10 @@ class AssetState:
     problems: int = 0
     needs_attention: bool = False
     out_of_service: bool = False
+
+    @property
+    def has_checklist(self):
+        return self.checklist_id is not None
 
     @property
     def states(self):
@@ -203,7 +207,7 @@ def asset_states(organization_id, subjects, now):
         rows = schedules[held[asset_id]] if asset_id in in_use else ()
         found[asset_id] = AssetState(
             asset_id=asset_id,
-            has_checklist=asset_id in held,
+            checklist_id=held.get(asset_id),
             has_schedule=asset_id in scheduled or bool(next_due_times(rows, now, 1)),
             due=tuple(entry for due in times if (entry := _open(due, now))),
             next_due_at=_next(rows, times, now),
