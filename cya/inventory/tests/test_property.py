@@ -2104,8 +2104,10 @@ class EquipmentStatusMigrationTests(PropertyCase):
                 reason="Synthetic",
                 **self.context(self.admin),
             )
-        before = self.rules_and_records()
         try:
+            # The migration that refuses comes first; later ones hold no row here and go before it.
+            self.migrate([("cya_module_links", "0013_asset_status")])
+            before = self.rules_and_records()
             with self.assertRaisesRegex(RuntimeError, "cannot reverse while"):
                 self.migrate([("cya_inventory", "0016_service_vendors")])
             # Refused before the first step, so no rule and no record of a migration was undone.
