@@ -138,19 +138,19 @@ class CheckSubjectTests(SimpleTestCase):
             "cya/obligations/asset_due.py": (
                 (
                     "ObligationSelection.filter",
-                    "which obligations of an asset applied; the filter names the asset",
+                    "which obligations of assets applied; the filter leaves out vehicles'",
                 ),
                 (
                     "CheckRecord.filter",
-                    "the checks linked to them; the filter names the asset",
+                    "the checks linked to them; the filter names the assets",
                 ),
                 (
                     "Obligation.filter",
-                    "the newest due time of an asset; the filter names the asset",
+                    "the newest due times of assets; the filter names the assets",
                 ),
                 (
                     "ObligationSelection.filter",
-                    "whether it was selected, asked of a query about one asset",
+                    "whether it was selected, asked of a query about assets",
                 ),
                 (
                     "InspectionSession.filter",

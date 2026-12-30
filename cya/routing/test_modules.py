@@ -402,7 +402,7 @@ class SharedRecordMarkTests(SimpleTestCase):
                 "restore",
                 "add_to_inventory",
                 "set_status",
-                "status_history",
+                "status_histories",
                 "status_page",
                 "status_until",
             },

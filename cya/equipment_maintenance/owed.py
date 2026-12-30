@@ -24,7 +24,6 @@ from cya.equipment_maintenance.models import (
     EquipmentCheckSchedule,
 )
 from cya.equipment_maintenance.problem_subject import checklist
-from cya.equipment_maintenance.schedules import revisions
 from cya.maintenance import asset_status
 
 
@@ -65,17 +64,27 @@ class Limits:
         return min((at for at in times if at is not None), default=None)
 
 
-def _history(organization_id, checklist_id, change=None):
-    ended = EquipmentChecklistEnd.objects.filter(
-        organization_id=organization_id, checklist_id=checklist_id
-    ).first()
-    found = History(
-        tuple(revisions(organization_id, checklist_id)),
-        tuple(_versions(organization_id, checklist_id)),
-        ended.recorded_at if ended else None,
-    )
-    if change is not None and change.checklist_id == checklist_id:
-        return change.of(found)
+def _histories(organization_id, checklist_ids, change=None):
+    """{checklist id: History}."""
+    rows = {"organization_id": organization_id, "checklist_id__in": checklist_ids}
+    ended = {
+        str(checklist_id): recorded_at
+        for checklist_id, recorded_at in EquipmentChecklistEnd.objects.filter(**rows).values_list(
+            "checklist_id", "recorded_at"
+        )
+    }
+    schedules = defaultdict(list)
+    for row in EquipmentCheckSchedule.objects.filter(**rows).order_by("revision"):
+        schedules[str(row.checklist_id)].append(row)
+    versions = _versions(rows)
+    found = {
+        checklist_id: History(
+            tuple(schedules[checklist_id]), tuple(versions[checklist_id]), ended.get(checklist_id)
+        )
+        for checklist_id in checklist_ids
+    }
+    if change is not None and change.checklist_id in found:
+        found[change.checklist_id] = change.of(found[change.checklist_id])
     return found
 
 
@@ -96,7 +105,7 @@ def owed(organization_id, asset_id, *, now, start, end, opening, change=None):
     held = checklist(organization_id, asset_id, now)
     if held is None:
         return []
-    history = _history(organization_id, held[0], change)
+    history = _histories(organization_id, {held[0]}, change)[held[0]]
     if history.ended_at is not None and history.ended_at <= now:
         return []
     starts = [effective_at for effective_at, _version, _items in history.versions]
@@ -138,47 +147,48 @@ def owed(organization_id, asset_id, *, now, start, end, opening, change=None):
     return found
 
 
-def _versions(organization_id, checklist_id):
-    """[(effective at, version id, item ids)] of the published versions, in order."""
+def _versions(checklists):
+    """{checklist id: [(effective at, version id, item ids)]} of the published ones, in order."""
     rows = list(
         EquipmentChecklistVersion.objects.filter(
-            organization_id=organization_id,
-            checklist_id=checklist_id,
-            pk__in=EquipmentChecklistVersionPublication.objects.filter(
-                organization_id=organization_id, checklist_id=checklist_id
-            ).values("version_id"),
+            pk__in=EquipmentChecklistVersionPublication.objects.filter(**checklists).values(
+                "version_id"
+            ),
+            **checklists,
         )
         .order_by("effective_at", "revision")
-        .values_list("effective_at", "pk")
+        .values_list("checklist_id", "effective_at", "pk")
     )
     items = defaultdict(list)
     for version_id, item_id in (
         EquipmentChecklistVersionItem.objects.filter(
-            organization_id=organization_id, version_id__in=[pk for _at, pk in rows]
+            organization_id=checklists["organization_id"],
+            version_id__in=[pk for _checklist_id, _at, pk in rows],
         )
         .order_by("position")
         .values_list("version_id", "item_id")
     ):
         items[str(version_id)].append(str(item_id))
-    return [(effective_at, str(pk), items[str(pk)]) for effective_at, pk in rows]
+    found = defaultdict(list)
+    for checklist_id, effective_at, pk in rows:
+        found[str(checklist_id)].append((effective_at, str(pk), items[str(pk)]))
+    return found
 
 
 def limits(organization_id, rows, *, checked=(), change=None, at=None):
-    """{obligation id: Limits} of an asset's obligations; ``checked`` has the ids with a check.
+    """{obligation id: Limits} of assets' obligations; ``checked`` has the ids with a check.
 
     All of it is known history, so what a change that has not taken effect will do is included with
     its own time. Only a retirement depends on the moment ``at``: until the asset is restored, nobody
     knows which due times still come after that (EQC-13).
     """
     rows = list(rows)
-    since = {}
-    for row in rows:
-        asset_id = str(row.asset_id)
-        since[asset_id] = min(since.get(asset_id, row.due_at), row.due_at, at or row.due_at)
-    statuses = {
-        asset_id: asset_status.history(organization_id, asset_id, first)
-        for asset_id, first in since.items()
-    }
+    if not rows:
+        return {}
+    since = min(row.due_at for row in rows)
+    statuses = asset_status.histories(
+        organization_id, {row.asset_id for row in rows}, min(since, at or since)
+    )
     checklist_of = {
         str(pk): str(checklist_id)
         for pk, checklist_id in EquipmentCheckSchedule.objects.filter(
@@ -187,16 +197,13 @@ def limits(organization_id, rows, *, checked=(), change=None, at=None):
     }
     if change is not None and change.schedule is not None:
         checklist_of[str(change.schedule.pk)] = change.checklist_id
-    history = {
-        checklist_id: _history(organization_id, checklist_id, change)
-        for checklist_id in set(checklist_of.values())
-    }
+    history = _histories(organization_id, set(checklist_of.values()), change)
     return {
         str(row.pk): _limits(
             row,
             history[checklist_of[str(row.check_schedule_id)]],
             str(row.pk) in checked,
-            asset_status.closed_at(statuses[str(row.asset_id)], row.due_at, at),
+            asset_status.closed_at(statuses.get(str(row.asset_id), ()), row.due_at, at),
         )
         for row in rows
     }

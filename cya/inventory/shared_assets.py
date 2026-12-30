@@ -8,7 +8,8 @@ import re
 from datetime import datetime
 from typing import NamedTuple
 
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
@@ -169,52 +170,49 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
     ]
 
 
-def _status_events(organization_id, asset_id):
-    """The asset's first event and its changes of status; the database lets no other event change it."""
+def _status_events(organization_id, **asset):
+    """Each asset's first event and its changes of status; the database lets no other event change it."""
     if not _available(organization_id):
         return PropertyAssetEvent.objects.none()
     return PropertyAssetEvent.objects.filter(
-        Q(sequence=1) | Q(event_type="STATUS_CHANGED"),
-        organization_id=organization_id,
-        asset_id=asset_id,
+        Q(sequence=1) | Q(event_type="STATUS_CHANGED"), organization_id=organization_id, **asset
     )
 
 
-def _status_changes(rows):
+_CHANGE = ("pk", "recorded_at", "status", "reason", "command__command_type")
+
+
+def _status_change(pk, recorded_at, status, reason, command_type):
     """The reason of a change made in Inventory is left out: that of an issue can say to whom (EQC-14)."""
-    return tuple(
-        StatusChange(
-            str(pk),
-            recorded_at,
-            status,
-            reason if command_type.startswith("EQUIPMENT_ASSET_") else "",
-        )
-        for pk, recorded_at, status, reason, command_type in rows.values_list(
-            "pk", "recorded_at", "status", "reason", "command__command_type"
-        )
-    )
+    here = command_type.startswith("EQUIPMENT_ASSET_")
+    return StatusChange(str(pk), recorded_at, status, reason if here else "")
 
 
-def status_history(organization_id, asset_id, since):
-    """The changes of the asset's status that matter from ``since`` on, whoever made them, in order.
+def status_histories(organization_id, asset_ids, since):
+    """{asset id: the changes of its status that matter from ``since`` on, whoever made them}.
 
-    It starts where the asset was last in service at or before ``since``: nothing earlier has a
-    part in what it owes from then on. More than STATUS_ROWS is refused, because an answer without
+    Each starts where the asset was last in service at or before ``since``: nothing earlier has a
+    part in what it owes from then on. None for more than STATUS_ROWS, because an answer without
     some of the changes could be wrong. For Equipment maintenance, which has checked its own permission.
     """
-    events = _status_events(organization_id, asset_id)
-    first = (
-        events.filter(status="IN_SERVICE", recorded_at__lte=since)
+    in_service = (
+        _status_events(organization_id, asset_id=OuterRef("asset_id"))
+        .filter(status="IN_SERVICE", recorded_at__lte=since)
         .order_by("-sequence")
-        .values_list("sequence", flat=True)
-        .first()
+        .values("sequence")[:1]
     )
-    changes = _status_changes(
-        events.filter(sequence__gte=first or 1).order_by("sequence")[: STATUS_ROWS + 1]
+    rows = list(
+        _status_events(organization_id, asset_id__in=asset_ids)
+        .filter(sequence__gte=Coalesce(Subquery(in_service), 1))
+        .order_by("asset_id", "sequence")
+        .values_list("asset_id", *_CHANGE)[: STATUS_ROWS + 1]
     )
-    if len(changes) > STATUS_ROWS:
-        raise RuntimeError("an asset has too many changes of status to calculate what it owes")
-    return changes
+    if len(rows) > STATUS_ROWS:
+        return None
+    found = {}
+    for asset_id, *change in rows:
+        found.setdefault(str(asset_id), []).append(_status_change(*change))
+    return {asset_id: tuple(changes) for asset_id, changes in found.items()}
 
 
 def status_page(organization_id, asset_id, offset, limit):
@@ -222,15 +220,16 @@ def status_page(organization_id, asset_id, offset, limit):
 
     An offset past the end gives the last change, so that no link leads outside the list.
     """
-    events = _status_events(organization_id, asset_id).order_by("-sequence")
-    total = events.count()
+    rows = _status_events(organization_id, asset_id=asset_id).order_by("-sequence")
+    total = rows.count()
     offset = max(0, min(offset, total - 1))
-    return StatusPage(offset, total, _status_changes(events[offset : offset + limit]))
+    rows = rows.values_list(*_CHANGE)[offset : offset + limit]
+    return StatusPage(offset, total, tuple(_status_change(*row) for row in rows))
 
 
 def status_until(organization_id, asset_id, statuses, before):
     """The last moment up to ``before`` at which the asset had one of these statuses, or None."""
-    events = _status_events(organization_id, asset_id).order_by("sequence")
+    events = _status_events(organization_id, asset_id=asset_id).order_by("sequence")
     last = events.filter(status__in=statuses, recorded_at__lte=before).last()
     if last is None:
         return None
