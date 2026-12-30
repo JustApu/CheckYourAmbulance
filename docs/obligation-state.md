@@ -119,7 +119,8 @@ the same two, so there is one calculation, and the number of queries does not gr
 - Each asset is read from its own moment on, so one that owed something long ago does not make the others
   longer. Assets with moments near each other share a start (`asset_status.shared_starts`), at most twice
   as far back as they need, so that a query has few conditions.
-- Both take a limit: more stored rows are refused with `TooManyRows`, and nothing is cut off.
+- Both take a limit on the stored rows that are read, for `newest_of` in all its reads together. More are
+  refused with `TooManyRows`, and nothing is cut off.
 
 ### Out of service, issued and retired (issue #841)
 

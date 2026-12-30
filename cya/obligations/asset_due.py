@@ -101,11 +101,8 @@ class TooManyRows(Exception):
     """More was stored for the assets and due times that were asked for than may be read at once."""
 
 
-def tails(organization_id, asset_ids, at, since, until, item_id=None, limit=None):
-    """The obligations of these assets that applied at ``at``, by due time; of all with None.
-
-    ``since`` is a moment, or {asset id: its moment or None}; then some may be from a little earlier.
-    """
+def _stored(organization_id, asset_ids, at, since, until, item_id=None):
+    """The stored rows of ``tails``, as a queryset."""
     rows = ObligationSelection.all_subjects.filter(
         organization_id=organization_id, asset_id__isnull=False, recorded_at__lte=at
     )
@@ -124,8 +121,20 @@ def tails(organization_id, asset_ids, at, since, until, item_id=None, limit=None
         rows = rows.filter(asset_item_id=item_id)
     if until is not None:
         rows = rows.filter(due_at__lte=until)
-    if limit is not None and rows.count() > limit:
+    return rows
+
+
+def _left_of(limit, rows):
+    """What is left of ``limit`` after these stored rows; they are counted before they are read."""
+    if limit is None:
+        return None
+    if (count := rows.count()) > limit:
         raise TooManyRows
+    return limit - count
+
+
+def _applying(rows):
+    """The obligations that the stored rows select, the last one for each item and due time."""
     applying = {
         (row.asset_item_id, row.due_at): row.selected_obligation
         for row in rows.select_related("selected_obligation").order_by("sequence")
@@ -134,6 +143,16 @@ def tails(organization_id, asset_ids, at, since, until, item_id=None, limit=None
         (row for row in applying.values() if row is not None),
         key=lambda row: (row.due_at, str(row.asset_item_id)),
     )
+
+
+def tails(organization_id, asset_ids, at, since, until, item_id=None, limit=None):
+    """The obligations of these assets that applied at ``at``, by due time; of all with None.
+
+    ``since`` is a moment, or {asset id: its moment or None}; then some may be from a little earlier.
+    """
+    rows = _stored(organization_id, asset_ids, at, since, until, item_id)
+    _left_of(limit, rows)
+    return _applying(rows)
 
 
 def _checks(organization_id, obligations, before, supports, at):
@@ -412,7 +431,7 @@ def newest_of(organization_id, asset_ids, at, *, until=None, item_id=None, limit
 
     The number of queries does not grow with the assets. An asset whose newest due times were all
     replaced or already checked is read again, further back, however often that happened. More than
-    ``limit`` stored rows raise ``TooManyRows``.
+    ``limit`` stored rows in all these reads together raise ``TooManyRows``.
     """
     organization_id = str(organization_id)
     breaks, count = _known_breaks(at), 4
@@ -420,17 +439,10 @@ def newest_of(organization_id, asset_ids, at, *, until=None, item_id=None, limit
     while left:
         reaches = _reaches(organization_id, left, at, count, item_id)
         since = {pk: reaches[pk] - SAME_DATE if pk in reaches else None for pk in left}
-        rows = tails(
-            organization_id,
-            left,
-            at,
-            since,
-            until and until + SAME_DATE,
-            item_id=item_id,
-            limit=limit,
-        )
+        rows = _stored(organization_id, left, at, since, until and until + SAME_DATE, item_id)
+        limit = _left_of(limit, rows)
         states = defaultdict(list)
-        for each in item_states(organization_id, rows, at, breaks):
+        for each in item_states(organization_id, _applying(rows), at, breaks):
             states[str(each.row.asset_id)].append(each)
         for asset_id in left:
             newest = max(
