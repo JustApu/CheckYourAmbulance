@@ -39,6 +39,7 @@ from cya.maintenance.tests.test_asset_obligation_commands import AssetOwedCase
 from cya.obligations import asset_due, asset_obligations, module_breaks
 from cya.routing.modules import test_agency_modules
 from cya.testing.equipment_checks import confirm
+from cya.testing.forms import form_with, press
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 
@@ -137,6 +138,21 @@ class EquipmentScenario(AssetOwedCase):
             expected_draft_id=str(draft.pk),
             expected_revision=draft.revision,
         )
+        return self.pins_of(asset_id)
+
+    def set_up_on_page(self, asset_id, items, user):
+        """Type these items into the checklist's page, one for each save, and publish them there:
+        {item name: its pin for a check}."""
+        client = self.browser(user)
+        page = client.get(reverse("equipment-checklist", args=[asset_id]))
+        for item in items:
+            form = form_with(page, "Save draft")
+            for name, value in item.items():
+                form.type_in("item_name" if name == "name" else name, value, nth=-1)
+            page = press(client, page, form)
+            self.assertContains(page, "Draft saved")
+        page = press(client, page, form_with(page, "Publish version"))
+        self.assertContains(page, "Checklist version published.")
         return self.pins_of(asset_id)
 
     def discard(self, asset_id):

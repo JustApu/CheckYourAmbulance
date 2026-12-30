@@ -43,7 +43,7 @@ class ChecklistScenario(EquipmentScenario):
         self.units = [self.new_asset(f"SUCTION-{n}", f"Suction unit {n}") for n in range(1, 5)]
 
     def boat_checklist_with_each_item_kind(self):
-        self.boat_pins = self.publish_items(self.boat, BOAT)
+        self.boat_pins = self.set_up_on_page(self.boat, BOAT, self.supervisor)
 
     def suction_unit_template(self):
         saved = self.run_as(
