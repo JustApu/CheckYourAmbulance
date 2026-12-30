@@ -103,18 +103,16 @@ class TooManyRows(Exception):
 def tails(organization_id, asset_ids, at, since, until, item_id=None, limit=None):
     """The obligations of these assets that applied at ``at``, by due time; of all with None.
 
-    ``since`` is a moment, or {asset id: its moment or None}.
+    ``since`` is a moment, or {asset id: its moment or None}; then some may be from a little earlier.
     """
     rows = ObligationSelection.all_subjects.filter(
         organization_id=organization_id, asset_id__isnull=False, recorded_at__lte=at
     )
     if isinstance(since, dict):
-        of = defaultdict(list)
-        for asset_id in asset_ids:
-            of[since[asset_id]].append(asset_id)
-        wanted = Q(asset_id__in=())
-        for start, ids in of.items():
-            wanted |= Q(asset_id__in=ids) & (Q() if start is None else Q(due_at__gte=start))
+        wanted = Q(asset_id__in=[pk for pk in asset_ids if since[pk] is None])
+        some = {pk: since[pk] for pk in asset_ids if since[pk] is not None}
+        for start, ids in asset_status.shared_starts(some).items():
+            wanted |= Q(asset_id__in=ids, due_at__gte=start)
         rows = rows.filter(wanted)
     else:
         if asset_ids is not None:
@@ -305,15 +303,13 @@ def item_states(organization_id, rows, at, breaks, change=None):
     for name, found in evidence.items():
         for row in found:
             of[name][row.obligation_id].append(row)
-    since = min(at, *(row.due_at for row in rows))
+    since = asset_status.earliest((row.asset_id, min(row.due_at, at)) for row in rows)
     pauses = {
         asset_id: [
             PauseEvidence(each.id, each.status, each.recorded_at, each.ended_at, each.began_at)
             for each in asset_status.pauses(changes)
         ]
-        for asset_id, changes in asset_status.histories(
-            organization_id, {row.asset_id for row in rows}, since
-        ).items()
+        for asset_id, changes in asset_status.histories(organization_id, since).items()
     }
     found = []
     for row in rows:

@@ -221,11 +221,11 @@ def move_equipment_asset(
     )
 
 
-def asset_status_histories(organization_id, asset_ids, since):
+def asset_status_histories(organization_id, starts):
     """When the status of assets changed; nothing about whom one is issued to (EQC-14)."""
     from cya.inventory import shared_assets
 
-    return shared_assets.status_histories(organization_id, asset_ids, since)
+    return shared_assets.status_histories(organization_id, starts)
 
 
 def asset_status_page(organization_id, asset_id, offset, limit):

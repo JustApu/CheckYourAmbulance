@@ -183,12 +183,8 @@ def limits(organization_id, rows, *, checked=(), change=None, at=None):
     knows which due times still come after that (EQC-13).
     """
     rows = list(rows)
-    if not rows:
-        return {}
-    since = min(row.due_at for row in rows)
-    statuses = asset_status.histories(
-        organization_id, {row.asset_id for row in rows}, min(since, at or since)
-    )
+    since = asset_status.earliest((row.asset_id, min(row.due_at, at or row.due_at)) for row in rows)
+    statuses = asset_status.histories(organization_id, since)
     checklist_of = {
         str(pk): str(checklist_id)
         for pk, checklist_id in EquipmentCheckSchedule.objects.filter(

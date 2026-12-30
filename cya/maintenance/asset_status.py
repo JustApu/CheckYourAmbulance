@@ -6,14 +6,16 @@ worked out from the asset's own history each time, so no command that changes a 
 about checks.
 """
 
+from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import pairwise
 
 from cya.maintenance import assets
 
 PAUSED = frozenset({"OUT_OF_SERVICE", "PERMANENTLY_ISSUED"})
 CLOSED = frozenset({"RETIRED", "WRITTEN_OFF"})
+SPAN = timedelta(days=2)
 
 
 @dataclass(frozen=True)
@@ -79,13 +81,42 @@ def closed_at(changes, due_at, at=None):
     return start
 
 
-def histories(organization_id, asset_ids, since):
-    """{asset id: the changes that decide about due times, and moments, from ``since`` on} (NFR-6)."""
-    return assets.status_histories(organization_id, asset_ids, since)
+def earliest(moments):
+    """{asset id: the earliest of its moments} of (asset id, moment) pairs."""
+    found = {}
+    for asset_id, moment in moments:
+        asset_id = str(asset_id)
+        found[asset_id] = min(moment, found.get(asset_id, moment))
+    return found
+
+
+def shared_starts(since):
+    """{start: asset ids}: few starts for many assets, each at or before the moment of its assets.
+
+    ``since`` is {asset id: moment}. A query needs a condition for each start, so several assets
+    share one. The spans back from the latest moment double: an asset is read at most twice as far
+    back as it needs, or two days, whatever another asset needs.
+    """
+    found = defaultdict(list)
+    latest = max(since.values(), default=None)
+    for asset_id, moment in since.items():
+        span = SPAN if moment < latest else timedelta(0)
+        while latest - span > moment:
+            span *= 2
+        found[latest - span].append(asset_id)
+    return dict(found)
+
+
+def histories(organization_id, since):
+    """{asset id: the changes that decide about due times, and moments, from its ``since`` on} (NFR-6).
+
+    ``since`` is {asset id: moment}.
+    """
+    return assets.status_histories(organization_id, shared_starts(since))
 
 
 def history(organization_id, asset_id, since):
-    return histories(organization_id, [asset_id], since).get(str(asset_id), ())
+    return histories(organization_id, {str(asset_id): since}).get(str(asset_id), ())
 
 
 def paused_until(organization_id, asset_id, before):

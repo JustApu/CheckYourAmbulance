@@ -8,8 +8,8 @@ import re
 from datetime import datetime
 from typing import NamedTuple
 
-from django.db.models import OuterRef, Q, Subquery
-from django.db.models.functions import Coalesce
+from django.db.models import Case, DateTimeField, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Cast, Coalesce
 
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
@@ -188,21 +188,27 @@ def _status_change(pk, recorded_at, status, reason, command_type):
     return StatusChange(str(pk), recorded_at, status, reason if here else "")
 
 
-def status_histories(organization_id, asset_ids, since):
-    """{asset id: the changes of its status that matter from ``since`` on, whoever made them}.
+def status_histories(organization_id, starts):
+    """{asset id: the changes of its status that matter from its start on, whoever made them}.
 
-    Each starts where the asset was last in service at or before ``since``: nothing earlier has a
-    part in what it owes from then on. None for more than STATUS_ROWS, because an answer without
+    ``starts`` is {moment: asset ids}. Each history begins where the asset was last in service at or
+    before its moment: nothing earlier has a part in what it owes from then on. None for more than STATUS_ROWS, because an answer without
     some of the changes could be wrong. For Equipment maintenance, which has checked its own permission.
     """
+    if not starts:
+        return {}
+    since = Case(
+        *(When(asset_id__in=ids, then=Value(moment)) for moment, ids in starts.items()),
+        output_field=DateTimeField(),
+    )
     in_service = (
         _status_events(organization_id, asset_id=OuterRef("asset_id"))
-        .filter(status="IN_SERVICE", recorded_at__lte=since)
+        .filter(status="IN_SERVICE", recorded_at__lte=Cast(since, DateTimeField()))
         .order_by("-sequence")
         .values("sequence")[:1]
     )
     rows = list(
-        _status_events(organization_id, asset_id__in=asset_ids)
+        _status_events(organization_id, asset_id__in={pk for ids in starts.values() for pk in ids})
         .filter(sequence__gte=Coalesce(Subquery(in_service), 1))
         .order_by("asset_id", "sequence")
         .values_list("asset_id", *_CHANGE)[: STATUS_ROWS + 1]
