@@ -177,6 +177,8 @@ class ManyAssetsTests(ManyAssetsCase):
         asset_due.states_of(self.org_id, self.all, self.when(0, 9), limit=count, **values)
         with self.assertRaises(asset_due.TooManyRows):
             asset_due.states_of(self.org_id, self.all, self.when(0, 9), limit=1, **values)
+        with self.assertRaises(asset_due.TooManyRows):
+            asset_due.newest_of(self.org_id, self.all, self.when(0, 9), limit=1)
 
     def test_too_many_changes_of_status_are_refused(self):
         self.set_status(

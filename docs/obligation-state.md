@@ -114,8 +114,8 @@ due time that was open and owed or done, and `states_of`, for a period. The func
 the same two, so there is one calculation. The number of queries does not grow with the assets.
 `newest_of` reads the newest four due times of each asset, found through the index on asset and due time.
 An asset for which none of these counts, because each was replaced or already checked, is read again
-further back. Whoever asks for a period of many assets gives a limit: more stored rows are refused with
-`TooManyRows`, and nothing is cut off.
+further back. Both take a limit for many assets: more stored rows are refused with `TooManyRows`, and
+nothing is cut off.
 
 ### Out of service, issued and retired (issue #841)
 

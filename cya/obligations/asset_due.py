@@ -112,7 +112,7 @@ def tails(organization_id, asset_ids, at, since, until, item_id=None, limit=None
         of = defaultdict(list)
         for asset_id in asset_ids:
             of[since[asset_id]].append(asset_id)
-        wanted = Q()
+        wanted = Q(asset_id__in=())
         for start, ids in of.items():
             wanted |= Q(asset_id__in=ids) & (Q() if start is None else Q(due_at__gte=start))
         rows = rows.filter(wanted)
@@ -413,7 +413,7 @@ def _known_breaks(at):
     return [each for each in module_breaks() if each[0] <= at]
 
 
-def newest_of(organization_id, asset_ids, at, *, until=None, item_id=None):
+def newest_of(organization_id, asset_ids, at, *, until=None, item_id=None, limit=None):
     """{asset id: [ItemState]} from its newest due time that was open and owed or done.
 
     With it comes everything else that was due on the same date: after a change of schedule, some
@@ -421,7 +421,8 @@ def newest_of(organization_id, asset_ids, at, *, until=None, item_id=None):
     an asset if none was open.
 
     The number of queries does not grow with the assets. An asset whose newest due times were all
-    replaced or already checked is read again, further back, however often that happened.
+    replaced or already checked is read again, further back, however often that happened. More than
+    ``limit`` stored rows raise ``TooManyRows``.
     """
     organization_id = str(organization_id)
     breaks, count = _known_breaks(at), 4
@@ -429,7 +430,15 @@ def newest_of(organization_id, asset_ids, at, *, until=None, item_id=None):
     while left:
         reaches = _reaches(organization_id, left, at, breaks, count, item_id)
         since = {pk: reaches[pk] - SAME_DATE if reaches.get(pk) else None for pk in left}
-        rows = tails(organization_id, left, at, since, until and until + SAME_DATE, item_id=item_id)
+        rows = tails(
+            organization_id,
+            left,
+            at,
+            since,
+            until and until + SAME_DATE,
+            item_id=item_id,
+            limit=limit,
+        )
         states = defaultdict(list)
         for each in item_states(organization_id, rows, at, breaks):
             states[str(each.row.asset_id)].append(each)
