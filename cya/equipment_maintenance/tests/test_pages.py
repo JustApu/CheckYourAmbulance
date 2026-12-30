@@ -6,6 +6,7 @@ from django.test import RequestFactory
 
 from cya.core.audit_commands import CommandRefused
 from cya.equipment_maintenance import asset_pages
+from cya.equipment_maintenance.asset_states import StatesUnavailable
 from cya.maintenance.tests.test_grants import GrantCase
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, test_agency_modules
 
@@ -65,7 +66,9 @@ class EquipmentAssetPageTests(GrantCase):
         self.assertContains(page, withheld)
         self.assertNotContains(page, "No recorded moves.")
 
-    def test_asset_list_caps_a_large_offset(self):
+    # Without the state of the checks, the list is that of the shared records.
+    @patch.object(asset_pages, "listing", side_effect=StatesUnavailable)
+    def test_asset_list_caps_a_large_offset(self, _listing):
         request = RequestFactory().get(
             "/equipment-maintenance/assets/", {"offset": "999999999999999999999999"}
         )
@@ -81,7 +84,8 @@ class EquipmentAssetPageTests(GrantCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(options.call_args.kwargs["offset"], 1_000_000)
 
-    def test_asset_list_can_return_to_the_previous_page(self):
+    @patch.object(asset_pages, "listing", side_effect=StatesUnavailable)
+    def test_asset_list_can_return_to_the_previous_page(self, _listing):
         request = RequestFactory().get("/equipment-maintenance/assets/", {"offset": "50"})
         request.cya_user = self.admin
         with (

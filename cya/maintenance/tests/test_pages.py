@@ -115,7 +115,7 @@ class MaintenancePageTests(GrantCase):
         self.assertContains(opened, "Check equipment")
         self.assertContains(opened, "Manage checks brings Check equipment with it.")
         form = self.form(client, EQUIPMENT_MAINTENANCE, "CREW")
-        self.assertNotIn("current", form)
+        self.assertEqual(form["current"], ["check_equipment"])  # its starting grant (MAZ-2)
         form["groups"] = ["manage_checks"]
         self.assertRedirects(client.post(ACCESS, form), f"{ACCESS}?saved=1")
         self.assertEqual(
@@ -137,6 +137,7 @@ class MaintenancePageTests(GrantCase):
     def test_check_equipment_alone_opens_no_maintenance_page(self):
         """MAZ-1, MAZ-5: no rule, work, file or service vendor, and no link that is refused."""
         home = HOMES[EQUIPMENT_MAINTENANCE]
+        self.set_groups(EQUIPMENT_MAINTENANCE, "CREW")
         self.assertNotContains(self.client_for("crew").get("/"), home)
         self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks")
         crew = self.client_for("crew")
@@ -173,7 +174,7 @@ class MaintenancePageTests(GrantCase):
                 self.assertNotContains(supervisor.get(url), ACCESS)
                 self.assertContains(self.client_for("admin").get(url), ACCESS)
                 self.assertEqual(crew.get(url).status_code, 403)
-                self.assertNotContains(crew.get("/"), url)
+                self.assertNotContains(crew.get("/"), f'href="{url}"')
 
     def test_equipment_assets_are_reached_from_the_module_and_keep_its_menu(self):
         admin, reader = self.client_for("admin"), self.client_for("supervisor")
@@ -201,7 +202,8 @@ class MaintenancePageTests(GrantCase):
         page = client.get("/")
         for title in ("Vehicle maintenance", "Equipment maintenance"):
             self.assertContains(page, f"Open {title}")
-        self.set_groups(EQUIPMENT_MAINTENANCE, "SUPERVISOR")
+        for role in ("SUPERVISOR", "CREW"):  # the supervisor has both
+            self.set_groups(EQUIPMENT_MAINTENANCE, role)
         page = client.get("/")
         self.assertNotContains(page, HOMES[EQUIPMENT_MAINTENANCE])
         self.assertContains(page, HOMES[VEHICLE_MAINTENANCE])
