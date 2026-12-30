@@ -66,6 +66,7 @@ class AssetSubject(NamedTuple):
     asset_tag: str
     name: str
     active: bool
+    status: str
 
     @property
     def display_name(self):
@@ -173,7 +174,7 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
     else:
         rows = rows.order_by("asset_tag", "pk")
     return [
-        AssetSubject(str(pk), tag, name, status not in property_assets.CLOSED_STATUSES)
+        AssetSubject(str(pk), tag, name, status not in property_assets.CLOSED_STATUSES, status)
         for pk, tag, name, status in rows.values_list("pk", "asset_tag", "name", "status")
     ]
 

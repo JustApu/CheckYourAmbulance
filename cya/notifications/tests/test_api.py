@@ -12,6 +12,7 @@ from cya.notifications import delivery, recipients
 from cya.notifications.models import NotificationPolicy, NotificationPref, NotificationRead
 from cya.notifications.tests.support import NotificationCase
 from cya.routing.modules import (
+    EQUIPMENT_CHECK_EVENTS,
     EQUIPMENT_MAINTENANCE,
     INVENTORY,
     VEHICLE_CHECKS,
@@ -307,11 +308,7 @@ class RecipientRuleEndpointTests(NotificationHttpCase):
             listing = admin.get(self.URL).json()
         defaults = recipients.defaults()
         # Events of assets and their problems are offered once equipment checks open (issue #836).
-        shown = [
-            event
-            for event in defaults
-            if not event.startswith(("equipment_problem.", "equipment_asset."))
-        ]
+        shown = [event for event in defaults if not event.startswith(EQUIPMENT_CHECK_EVENTS)]
         self.assertEqual([e["event_type"] for e in listing["events"]], sorted(shown))
         assigned = self.event(listing, "deficiency.assigned")
         self.assertEqual(

@@ -15,7 +15,7 @@ from decimal import Decimal
 from functools import partial
 from zoneinfo import ZoneInfo
 
-from django.db.models import Exists, F, OuterRef, Window
+from django.db.models import Exists, F, OuterRef, Subquery, Window
 from django.db.models.functions import RowNumber
 from django.utils import timezone
 
@@ -181,21 +181,70 @@ def _checks(organization_id):
     return CheckRecord.all_subjects.filter(organization_id=organization_id, asset_id__isnull=False)
 
 
-def _effective(organization_id, asset_id):
-    """The asset's checks that stand: the last of each chain that is not invalidated."""
+def _standing(organization_id):
+    """The checks of assets that stand: the last of each chain that is not invalidated."""
     return (
         _checks(organization_id)
-        .filter(asset_id=asset_id)
         .exclude(Exists(CheckRecord.all_subjects.filter(predecessor_check_id=OuterRef("pk"))))
-        .exclude(
-            Exists(
-                CheckEvent.objects.filter(
-                    root_check_id=OuterRef("root_check_id"), event_type="INVALIDATION"
-                )
-            )
-        )
-        .select_related("actor_user")
+        .exclude(_invalidated(OuterRef("root_check_id")))
     )
+
+
+def _invalidated(root_id):
+    return Exists(CheckEvent.objects.filter(root_check_id=root_id, event_type="INVALIDATION"))
+
+
+def _effective(organization_id, asset_id):
+    """The checks of one asset that stand."""
+    return _standing(organization_id).filter(asset_id=asset_id).select_related("actor_user")
+
+
+def last_checked_at(organization_id):
+    """When each item was last checked, for a queryset with ``asset_id`` and ``item_id`` (EQC-16).
+
+    The time at which the check was made: a correction does not make an item look freshly checked.
+    Unable to Inspect and an invalidated check do not count. Each item is one short read from its
+    newest check down, so years of history do not make a list of many assets slow.
+    """
+    made = (
+        _checks(organization_id)
+        .filter(
+            Exists(
+                _standing(organization_id).filter(
+                    root_check_id=OuterRef("pk"), outcome__in=(PASSED, FAILED)
+                )
+            ),
+            asset_id=OuterRef("asset_id"),
+            asset_item_id=OuterRef("item_id"),
+            predecessor_check__isnull=True,
+        )
+        .order_by("-recorded_at", "-id")
+    )
+    return Subquery(made.values("recorded_at")[:1])
+
+
+def newest_outcome(organization_id):
+    """The outcome of each item's newest effective check, for the same querysets (§19.4)."""
+    newest = (
+        _standing(organization_id)
+        .filter(asset_id=OuterRef("asset_id"), asset_item_id=OuterRef("item_id"))
+        .order_by("-recorded_at", "-id")
+    )
+    return Subquery(newest.values("outcome")[:1])
+
+
+def date_in_use(organization_id):
+    """The date from each item's newest effective check that has one, for the same querysets (EQC-15)."""
+    dated = (
+        _standing(organization_id)
+        .filter(
+            asset_id=OuterRef("asset_id"),
+            asset_item_id=OuterRef("item_id"),
+            observed_date__isnull=False,
+        )
+        .order_by("-recorded_at", "-id")
+    )
+    return Subquery(dated.values("observed_date")[:1])
 
 
 def newest_checks(organization_id, asset_id):

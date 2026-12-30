@@ -379,11 +379,15 @@ class SchedulePageTests(ScheduleCase):
         self.assertNotContains(asset_page, "Maintenance of this asset")
         shown = self.page(self.crew)
         self.assertContains(shown, "Cardiac monitor 3")
-        # What this person may open of the module (issues #836 and #844).
         links = re.findall(r'href="(/equipment-maintenance/[^"]*)"', shown.content.decode())
+        # The pages of the module that this person may open (EQC-16, issues #836 and #844).
         self.assertEqual(
             set(links),
-            {"/equipment-maintenance/problems/", "/equipment-maintenance/check-reports/"},
+            {
+                "/equipment-maintenance/assets/",
+                "/equipment-maintenance/problems/",
+                "/equipment-maintenance/check-reports/",
+            },
         )
         with open_equipment_checks(False), self.assertRaises(Http404):
             self.page(self.crew)
