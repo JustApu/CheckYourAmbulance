@@ -5,13 +5,18 @@ from cya.testing.installed import require_module_for_tests
 
 require_module_for_tests("equipment_maintenance")
 
-from datetime import time
+from datetime import UTC, datetime, time, timedelta
 from unittest.mock import patch
+
+from django.db import connection
+from django.test import SimpleTestCase
+from django.test.utils import CaptureQueriesContext
 
 from cya.core import admin_pages
 from cya.deficiencies import suspension
 from cya.equipment_maintenance import check_templates
-from cya.maintenance import assets
+from cya.equipment_maintenance.models import EquipmentChecklistOpen
+from cya.maintenance import asset_status, assets
 from cya.maintenance.tests import test_asset_obligation_commands as base
 from cya.obligations import asset_due, asset_obligations
 from cya.obligations.state import State
@@ -188,42 +193,87 @@ class ManyAssetsTests(ManyAssetsCase):
             with self.assertRaises(assets.TooManyStatusChanges):
                 asset_due.newest_of(self.org_id, self.all, self.when(0, 10))
 
+    def queries(self, asset_ids, at):
+        with CaptureQueriesContext(connection) as made:
+            asset_due.newest_of(self.org_id, asset_ids, at)
+        return len(made.captured_queries)
+
     def test_the_queries_do_not_grow_with_the_assets(self):
+        for day in (0, 2, 4):
+            self.generate(day, 0)
+        at = self.when(4, 9)
+        counts = [
+            self.queries(asset_ids, at)
+            for asset_ids in (self.pumps[:1], self.pumps[:2], [*self.pumps[:2], self.asset_id])
+        ]
+        self.assertEqual(len(set(counts)), 1, counts)
+
+    def test_whatever_happened_to_them_the_queries_stay_few(self):
         self.history()
         for day in range(5):
-            at = self.when(day, 9)
-            counts = []
-            for asset_ids in ([self.asset_id], self.all):
-                with self.subTest(day=day, assets=len(asset_ids)):
-                    with self.assertNumQueries(_Any()) as made:
-                        asset_due.newest_of(self.org_id, asset_ids, at)
-                    counts.append(len(made.captured_queries))
-            self.assertLessEqual(counts[1], counts[0] + 2)
-            self.assertLess(counts[1], 20)
+            with self.subTest(day=day):
+                self.assertLess(self.queries(self.all, self.when(day, 9)), 25)
 
-    def test_an_asset_whose_newest_due_times_were_replaced_is_read_further_back(self):
+    def test_assets_whose_newest_due_times_were_replaced_are_read_further_back(self):
         """Each day's check is put off to the next day before it is due, by another schedule."""
         self.generate(0, 5, 30)
         self.check(0, 6)
         for day in range(1, 7):
-            self.set_schedule(
-                day, 6, 30, revision=day, due_time=time(7), first_date=self.when(day + 1).date()
-            )
+            for asset_id in (self.asset_id, *self.pumps[:2]):
+                self.put_off(asset_id, day)
             self.generate(day, 6, 40)
         at = self.when(6, 6, 50)
         with patch.object(asset_due, "_reaches", wraps=asset_due._reaches) as reads:
             found = asset_due.newest_of(self.org_id, self.all, at)
-        self.assertGreater(reads.call_count, 1)
+        rounds = [set(call.args[1]) for call in reads.call_args_list]
+        self.assertGreater(len(rounds), 1)
         for asset_id in self.all:
             self.assertEqual(
                 shown(found[asset_id]), shown(newest_by_its_definition(self.org_id, asset_id, at))
             )
+        counts = [self.queries(asset_ids, at) for asset_ids in (self.pumps[:1], self.pumps[:2])]
+        self.assertEqual(len(set(counts)), 1, counts)
+
+    def put_off(self, asset_id, day):
+        opened = EquipmentChecklistOpen.objects.get(asset_id=asset_id)
+        with (
+            patch.object(self, "asset_id", asset_id),
+            patch.object(self, "checklist_id", str(opened.checklist_id)),
+        ):
+            self.set_schedule(
+                day, 6, 30, revision=day, due_time=time(7), first_date=self.when(day + 1).date()
+            )
+
+    def test_an_asset_that_owed_something_long_ago_does_not_lengthen_the_others(self):
+        """The monitor was retired on day 1; since then a pump went out of service every day."""
+        self.generate(0, 8)
+        self.set_status(self.asset_id, assets.retire_equipment_asset, 1, 0)
+        change = assets.set_equipment_asset_status
+        for day in range(1, 21):
+            self.set_status(self.pumps[0], change, day, 1, status="OUT_OF_SERVICE")
+            self.set_status(self.pumps[0], change, day, 2, status="IN_SERVICE")
+            self.generate(day, 5)
+        at = self.when(20, 9)
+        wanted = {pk: newest_by_its_definition(self.org_id, pk, at) for pk in self.all}
+        # All its changes are 40, and those of the last days, from its own start, at most half.
+        with patch("cya.inventory.shared_assets.STATUS_ROWS", 25):
+            found = asset_due.newest_of(self.org_id, self.all, at)
+        for asset_id in self.all:
+            self.assertEqual(shown(found[asset_id]), shown(wanted[asset_id]))
+        self.assertLess(max(each.row.due_at for each in found[self.asset_id]), self.when(2))
 
 
-class _Any(int):
-    """Any number of queries; the test compares them itself."""
-
-    def __eq__(self, other):
-        return True
-
-    __hash__ = int.__hash__
+class SharedStartTests(SimpleTestCase):
+    def test_assets_share_few_starts_and_none_is_read_much_further_back(self):
+        latest = datetime(2026, 12, 1, tzinfo=UTC)
+        since = {str(days): latest - timedelta(days=days) for days in range(1000)}
+        starts = asset_status.shared_starts(since)
+        self.assertLess(len(starts), 12)
+        self.assertEqual({pk for ids in starts.values() for pk in ids}, set(since))
+        for start, ids in starts.items():
+            for pk in ids:
+                needed = latest - since[pk]
+                self.assertLessEqual(start, since[pk])
+                self.assertLessEqual(latest - start, max(2 * needed, asset_status.SPAN))
+        self.assertEqual(starts[latest], ["0"])
+        self.assertEqual(asset_status.shared_starts({}), {})

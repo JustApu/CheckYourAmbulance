@@ -9,7 +9,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from django.db.models import Exists, Max, OuterRef, Q, Subquery
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from cya.checks.asset_links import made_before
@@ -40,6 +40,7 @@ from cya.routing.registries import registered_hooks
 
 # Two due times on one local date are never further apart, also where a clock change adds an hour.
 SAME_DATE = timedelta(days=2)
+SPANS = tuple(8 * 4**step for step in range(6))  # days, up to 22 years
 LEFT = frozenset({State.UPCOMING, State.CURRENT, State.DUE, State.OVERDUE})
 
 
@@ -103,18 +104,16 @@ class TooManyRows(Exception):
 def tails(organization_id, asset_ids, at, since, until, item_id=None, limit=None):
     """The obligations of these assets that applied at ``at``, by due time; of all with None.
 
-    ``since`` is a moment, or {asset id: its moment or None}.
+    ``since`` is a moment, or {asset id: its moment or None}; then some may be from a little earlier.
     """
     rows = ObligationSelection.all_subjects.filter(
         organization_id=organization_id, asset_id__isnull=False, recorded_at__lte=at
     )
     if isinstance(since, dict):
-        of = defaultdict(list)
-        for asset_id in asset_ids:
-            of[since[asset_id]].append(asset_id)
-        wanted = Q(asset_id__in=())
-        for start, ids in of.items():
-            wanted |= Q(asset_id__in=ids) & (Q() if start is None else Q(due_at__gte=start))
+        wanted = Q(asset_id__in=[pk for pk in asset_ids if since[pk] is None])
+        some = {pk: since[pk] for pk in asset_ids if since[pk] is not None}
+        for start, ids in asset_status.shared_starts(some).items():
+            wanted |= Q(asset_id__in=ids, due_at__gte=start)
         rows = rows.filter(wanted)
     else:
         if asset_ids is not None:
@@ -306,15 +305,13 @@ def item_states(organization_id, rows, at, breaks, change=None):
     for name, found in evidence.items():
         for row in found:
             of[name][row.obligation_id].append(row)
-    since = min(at, *(row.due_at for row in rows))
+    since = asset_status.earliest((row.asset_id, min(row.due_at, at)) for row in rows)
     pauses = {
         asset_id: [
             PauseEvidence(each.id, each.status, each.recorded_at, each.ended_at, each.began_at)
             for each in asset_status.pauses(changes)
         ]
-        for asset_id, changes in asset_status.histories(
-            organization_id, {row.asset_id for row in rows}, since
-        ).items()
+        for asset_id, changes in asset_status.histories(organization_id, since).items()
     }
     found = []
     for row in rows:
@@ -375,37 +372,31 @@ def is_done(done, item_id, due):
     return due.revision > done.get((str(item_id), due.date), due.revision)
 
 
-def _reaches(organization_id, asset_ids, at, breaks, count, item_id=None):
-    """{asset id: the ``count``-th newest due time whose window had opened, None if it has fewer}."""
-    not_open = Q()
-    for ended, resumed in breaks:
-        inside = Q(early_at__gte=ended, early_at__lt=resumed)
-        not_open |= inside if at < resumed else inside & Q(due_at__lt=resumed)
-    rows = Obligation.all_subjects.filter(organization_id=organization_id)
+def _reaches(organization_id, asset_ids, at, count, item_id=None):
+    """{asset id: its ``count``-th newest stored due time up to ``at``}, for those with so many.
+
+    Only a first guess at how far back to read: what was replaced or never owed is among them. The
+    index is read for a few days first, and further back only for the assets that need it, so that
+    neither years of history nor one old asset make it slow.
+    """
+    rows = Obligation.all_subjects.filter(organization_id=organization_id, due_at__lte=at)
     if item_id is not None:
         rows = rows.filter(asset_item_id=item_id)
-    opened = (
-        rows.filter(
-            Exists(
-                ObligationSelection.all_subjects.filter(
-                    selected_obligation_id=OuterRef("pk"), recorded_at__lte=at
-                )
-            ),
-            asset_id=OuterRef("asset_id"),
-            early_at__lte=at,
-        )
-        .exclude(not_open)
-        .order_by("-due_at")
-        .values("due_at")
-        .distinct()
-    )
-    return dict(
-        rows.filter(asset_id__in=asset_ids)
-        .order_by()
-        .values("asset_id")
-        .annotate(newest=Max("due_at"), reach=Subquery(opened[count - 1 : count]))
-        .values_list("asset_id", "reach")
-    )
+    left, found = set(asset_ids), {}
+    for days in SPANS:
+        if not left:
+            break
+        times = defaultdict(list)
+        near = rows.filter(asset_id__in=left, due_at__gte=at - timedelta(days=days))
+        for asset_id, due_at in near.values_list("asset_id", "due_at").distinct():
+            times[str(asset_id)].append(due_at)
+        found |= {
+            pk: sorted(due, reverse=True)[count - 1]
+            for pk, due in times.items()
+            if len(due) >= count
+        }
+        left -= found.keys()
+    return found
 
 
 def _known_breaks(at):
@@ -428,8 +419,8 @@ def newest_of(organization_id, asset_ids, at, *, until=None, item_id=None, limit
     breaks, count = _known_breaks(at), 4
     left, found = {str(asset_id) for asset_id in asset_ids}, {}
     while left:
-        reaches = _reaches(organization_id, left, at, breaks, count, item_id)
-        since = {pk: reaches[pk] - SAME_DATE if reaches.get(pk) else None for pk in left}
+        reaches = _reaches(organization_id, left, at, count, item_id)
+        since = {pk: reaches[pk] - SAME_DATE if pk in reaches else None for pk in left}
         rows = tails(
             organization_id,
             left,

@@ -37,19 +37,20 @@ class TooManyStatusChanges(RuntimeError):
     """More changes of status than may be read at once; an answer without some could be wrong."""
 
 
-def status_histories(organization_id, asset_ids, since):
+def status_histories(organization_id, starts):
     """{asset id: [(id, recorded_at, status, reason)] in order}, for the assets that have any.
 
-    Each starts where the asset was last in service at or before ``since``.
+    ``starts`` is {moment: asset ids}. Each history starts where the asset was last in service at or
+    before its moment.
     """
-    found = _hook("status_histories")(organization_id, {str(pk) for pk in asset_ids}, since)
+    found = _hook("status_histories")(organization_id, starts)
     if found is None:
         raise TooManyStatusChanges("too many changes of status to calculate what is owed")
     return found
 
 
 def status_history(organization_id, asset_id, since):
-    return status_histories(organization_id, [asset_id], since).get(str(asset_id), ())
+    return status_histories(organization_id, {since: [str(asset_id)]}).get(str(asset_id), ())
 
 
 def status_page(organization_id, asset_id, *, offset, limit):
