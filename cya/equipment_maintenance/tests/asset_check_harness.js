@@ -9,9 +9,22 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "../../..");
 const script = path.join(root, "cya/equipment_maintenance/templates/equipment_maintenance/asset_check.js");
 
-function page({userId = "user-1", initial = {}} = {}) {
+function page({userId = "user-1", initial = {}, editing = false} = {}) {
   const sockets = [], timers = [], stored = new Map(Object.entries(initial));
   const live = {dataset: {url: "/ws/v1/assets/synthetic/live/", userId, timeZone: "America/New_York"}, textContent: ""};
+  const refreshListeners = {};
+  const refreshButton = {hidden: true, addEventListener(type, callback) { refreshListeners[type] = callback; }};
+  const field = {name: "summary", type: "text", value: "", defaultValue: "", checked: false, defaultChecked: false, disabled: false};
+  const form = {
+    dataset: {},
+    __cyaSaveEntry: null,
+    addEventListener() {},
+    querySelector() { return null; },
+    querySelectorAll(selector) { return selector === "input, select, textarea" ? [field] : []; },
+  };
+  field.form = form;
+  let activeElement = editing ? field : null;
+  const forms = editing ? [form] : [];
   let reloads = 0;
   const window = {
     location: {
@@ -32,10 +45,11 @@ function page({userId = "user-1", initial = {}} = {}) {
     WebSocket: FakeWebSocket,
     document: {
       hidden: false,
-      getElementById(id) { return id === "equipment-check-live" ? live : null; },
+      getElementById(id) { return id === "equipment-check-live" ? live : id === "equipment-check-refresh" ? refreshButton : null; },
+      get activeElement() { return activeElement; },
       querySelector() { return null; },
-      querySelectorAll() { return []; },
-      addEventListener() {},
+      querySelectorAll(selector) { return selector === "form[method=post]" ? forms : []; },
+      addEventListener(type, callback) { refreshListeners["document:" + type] = callback; },
       createElement() { throw new Error("unexpected element creation"); },
     },
     sessionStorage: {
@@ -53,8 +67,13 @@ function page({userId = "user-1", initial = {}} = {}) {
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(script, "utf8"), context);
   return {
-    live, sockets, timers, stored,
+    live, sockets, timers, stored, refreshButton, field, form,
+    focusField() { activeElement = field; },
+    blurField() { activeElement = null; if (refreshListeners["document:focusout"]) refreshListeners["document:focusout"](); },
+    changeField(value) { field.value = value; if (refreshListeners["document:input"]) refreshListeners["document:input"](); },
+    clickRefresh() { if (refreshListeners.click) refreshListeners.click(); },
     get reloads() { return reloads; },
+    get activeElement() { return activeElement; },
     runTimer() { const callback = timers.shift(); assert.ok(callback); callback(); },
   };
 }
@@ -94,7 +113,29 @@ function page({userId = "user-1", initial = {}} = {}) {
   assert.equal(run.reloads, 2, "reconnecting after a lost socket re-reads server state");
 }
 
-console.log("Equipment check live-update regressions passed: initial connection, hints and reconnect reconciliation.");
+{
+  const run = page({editing: true});
+  run.sockets[0].onopen();
+  run.sockets[0].onmessage({data: JSON.stringify({type: "asset.update", asset_id: "synthetic"})});
+  assert.equal(run.reloads, 0, "a live hint does not reload while a field has focus");
+  assert.equal(run.live.textContent, "Updated check information is waiting.");
+  assert.equal(run.refreshButton.hidden, false);
+  assert.equal(run.activeElement, run.field, "the person's focus stays in the field");
+  run.changeField("unsaved problem details");
+  run.blurField();
+  assert.equal(run.reloads, 0, "a dirty form keeps the explicit refresh prompt");
+  run.clickRefresh();
+  assert.equal(run.reloads, 1, "the user can load updated information after reviewing the unsaved entry");
+}
+
+{
+  const run = page();
+  run.sockets[0].onopen();
+  run.sockets[0].onmessage({data: JSON.stringify({type: "asset.update", asset_id: "synthetic"})});
+  assert.equal(run.reloads, 1, "an idle page reloads automatically after a live hint");
+}
+
+console.log("Equipment check live-update regressions passed: initial connection, idle updates, editing updates and reconnect reconciliation.");
 
 async function formActionRegression() {
   const posted = [];

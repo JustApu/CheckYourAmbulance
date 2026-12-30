@@ -5,6 +5,8 @@ import logging
 import uuid
 from zoneinfo import ZoneInfo
 
+from django.db.models import F, OuterRef, Subquery, Window
+from django.db.models.functions import RowNumber
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
@@ -461,7 +463,25 @@ def asset_check(request, asset_id):
             organization_id=user.organization_id,
             asset_id=asset_id,
             version_id__in=revision_by_version,
-        ).order_by("version_id", "position")
+        )
+        .annotate(
+            version_revision=Subquery(
+                EquipmentChecklistVersion.objects.filter(
+                    organization_id=OuterRef("organization_id"),
+                    asset_id=OuterRef("asset_id"),
+                    pk=OuterRef("version_id"),
+                ).values("revision")[:1]
+            )
+        )
+        .annotate(
+            latest_for_item=Window(
+                RowNumber(),
+                partition_by=[F("item_id")],
+                order_by=[F("version_revision").desc(), F("position").desc()],
+            )
+        )
+        .filter(latest_for_item=1)
+        .order_by("version_id", "position")
     )
     latest_item_rows = {}
     for row in historical_rows:
@@ -483,6 +503,12 @@ def asset_check(request, asset_id):
     )
     item_ids = [str(row.item_id) for row in item_rows]
     item_labels = {str(row.item_id): row.name for row in item_rows}
+    history_item_id = request.GET.get("history")
+    before_check_id = request.GET.get("before")
+    if (history_item_id is None) != (before_check_id is None):
+        raise Http404
+    if history_item_id is not None and history_item_id not in item_ids:
+        raise Http404
     latest_due = None
     paused = False
     if item_ids:
@@ -491,25 +517,31 @@ def asset_check(request, asset_id):
         )
         latest_due = page_state["due_times"][-1] if page_state["due_times"] else None
         paused = bool(latest_due and latest_due["paused"])
-        history = vehicle_checks.asset_check_page_history(
-            str(user.organization_id), asset_id, item_ids
-        )
+        try:
+            history = vehicle_checks.asset_check_page_history(
+                str(user.organization_id),
+                asset_id,
+                item_ids,
+                history_item_id=history_item_id,
+                before_check_id=before_check_id,
+            )
+        except ValueError:
+            raise Http404 from None
         place_labels = assets.check_place_labels(
             user,
             asset_id,
-            [check for item_history in history.values() for check in item_history],
+            [check for item_id in item_ids for check in history.get(item_id, ())],
         )
-        for item_history in history.values():
+        for item_id in item_ids:
+            item_history = history.get(item_id, ())
             for check in item_history:
                 check["place_display"] = place_labels.get(check["id"], "not recorded")
                 if check["measurement"]:
                     check["measurement"]["value"] = _short_decimal(check["measurement"]["value"])
-        for item_history in history.values():
-            replaced = {
-                row["predecessor_check_id"] for row in item_history if row["predecessor_check_id"]
-            }
+        for item_id in item_ids:
+            item_history = history.get(item_id, ())
             for check in item_history:
-                check["is_tip"] = check["id"] not in replaced
+                check["is_tip"] = not check["replaced"]
                 check["operation_id"] = admin_pages.new_operation_id()
                 check["can_correct"] = access.may("correct_check", author_id=check["actor_id"])
                 check["can_invalidate"] = access.may(
@@ -517,6 +549,13 @@ def asset_check(request, asset_id):
                 )
         for row in item_rows:
             item_id = str(row.item_id)
+            item_history = history.get(item_id, ())
+            history_more_url = None
+            if item_id in history.older_item_ids and item_history:
+                query = request.GET.copy()
+                query["history"] = item_id
+                query["before"] = item_history[0]["id"]
+                history_more_url = f"{request.path}?{query.urlencode()}"
             due = page_state["due"].get(item_id)
             latest = page_state["latest"].get(item_id)
             if latest and latest.get("measurement"):
@@ -545,7 +584,8 @@ def asset_check(request, asset_id):
                         and (due["state"] == "OVERDUE" or paused)
                     ),
                     "hide_due_label": bool(paused and due and due["state"] in {"DUE", "OVERDUE"}),
-                    "history": history.get(item_id, ()),
+                    "history": item_history,
+                    "history_more_url": history_more_url,
                     "operation_id": admin_pages.new_operation_id(),
                     "acknowledges_check_id": (
                         conflict["check_id"] if conflict and conflict_item_id == item_id else ""

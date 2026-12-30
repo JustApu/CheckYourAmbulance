@@ -24,6 +24,14 @@ from cya.routing.modules import VEHICLE_CHECKS, module_is_subscribed
 INSTALLED = apps.is_installed("cya.deficiencies")
 
 
+class _AssetCheckHistoryPages(dict):
+    """Per-item check rows plus which item histories have an older page."""
+
+    def __init__(self, *args, older_item_ids=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.older_item_ids = frozenset(older_item_ids)
+
+
 def vehicle_check_subject(vehicle_id):
     """Build the check subject for a vehicle from a trusted vehicle-checks route or job."""
     from cya.vehicle_checks.subjects import CheckSubject
@@ -478,20 +486,78 @@ def asset_check_page_state(organization_id, asset_id, item_ids, *, session_id=No
     return {"due": due_by_item, "due_times": tuple(due_rows), "done": done, "latest": latest}
 
 
-def asset_check_page_history(organization_id, asset_id, item_ids):
-    """Read-only check history for Equipment maintenance, including corrections and place."""
+def asset_check_page_history(
+    organization_id,
+    asset_id,
+    item_ids,
+    *,
+    limit=10,
+    history_item_id=None,
+    before_check_id=None,
+):
+    """Bounded, read-only asset check history, newest page per item, oldest-first within it.
+
+    Supplying ``history_item_id`` and ``before_check_id`` reads the next older page for that item.
+    ``older_item_ids`` on the returned mapping identifies lists with another older page.
+    """
     from cya.accounts.models import User
     from cya.checks.models import CheckEvent, CheckRecord
-
+    from django.db.models import Exists, OuterRef, Q
     organization_id, asset_id = str(organization_id), str(asset_id)
     wanted = {str(value) for value in item_ids}
-    rows = list(
-        CheckRecord.all_subjects.filter(
-            organization_id=organization_id, asset_id=asset_id, asset_item_id__in=wanted
-        ).order_by("recorded_at", "id")
-    )
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise ValueError("history limit must be a positive integer")
+    if (history_item_id is None) != (before_check_id is None):
+        raise ValueError("both history cursor values are required")
+    cursor = None
+    if history_item_id is not None:
+        history_item_id, before_check_id = str(history_item_id), str(before_check_id)
+        if history_item_id not in wanted:
+            raise ValueError("history cursor item is not on this page")
+        cursor = (
+            CheckRecord.all_subjects.filter(
+                organization_id=organization_id,
+                asset_id=asset_id,
+                asset_item_id=history_item_id,
+                pk=before_check_id,
+            )
+            .values("recorded_at", "pk")
+            .first()
+        )
+        if cursor is None:
+            raise ValueError("history cursor does not belong to this asset item")
+
+    found = _AssetCheckHistoryPages({item_id: [] for item_id in wanted})
+    rows = []
+    older_item_ids = set()
+    for item_id in wanted:
+        query = CheckRecord.all_subjects.filter(
+            organization_id=organization_id, asset_id=asset_id, asset_item_id=item_id
+        )
+        if cursor is not None and item_id == history_item_id:
+            query = query.filter(
+                Q(recorded_at__lt=cursor["recorded_at"])
+                | Q(recorded_at=cursor["recorded_at"], id__lt=cursor["pk"])
+            )
+        item_rows = list(
+            query.annotate(
+                replaced=Exists(
+                    CheckRecord.all_subjects.filter(
+                        organization_id=organization_id, predecessor_check_id=OuterRef("pk")
+                    )
+                )
+            )
+            .order_by("-recorded_at", "-id")[: limit + 1]
+        )
+        if len(item_rows) > limit:
+            older_item_ids.add(item_id)
+            item_rows = item_rows[:limit]
+        item_rows.reverse()
+        found[item_id] = item_rows
+        rows.extend(item_rows)
     if not rows:
-        return {}
+        found.older_item_ids = frozenset(older_item_ids)
+        return found
     actors = {
         str(user_id): display_name
         for user_id, display_name in User.objects.filter(
@@ -507,9 +573,8 @@ def asset_check_page_history(organization_id, asset_id, item_ids):
             root_check_id__in={row.root_check_id for row in rows},
         ).values_list("root_check_id", flat=True)
     )
-    found = {item_id: [] for item_id in wanted}
-    for row in rows:
-        found[str(row.asset_item_id)].append(
+    for item_id, item_rows in found.items():
+        found[item_id] = [
             {
                 "id": str(row.pk),
                 "root_id": str(row.root_check_id),
@@ -532,33 +597,51 @@ def asset_check_page_history(organization_id, asset_id, item_ids):
                 "predecessor_check_id": (
                     str(row.predecessor_check_id) if row.predecessor_check_id else None
                 ),
+                "replaced": bool(row.replaced),
                 "invalidated": str(row.root_check_id) in invalidated,
             }
-        )
+            for row in item_rows
+        ]
+    found.older_item_ids = frozenset(older_item_ids)
     return found
 
 
 def asset_check_page_sessions(organization_id, asset_id, actor_id):
     """Sessions the current person joined, with their authoritative current state."""
-    from cya.inspections.models import InspectionSession, SessionParticipant
+    from cya.inspections.models import InspectionSession, SessionEvent, SessionParticipant
     from cya.inspections.projections import current_state
+    from django.db.models import Case, IntegerField, OuterRef, Subquery, Value, When
 
     participant_ids = SessionParticipant.objects.filter(
         organization_id=organization_id, user_id=actor_id
     ).values("session_id")
+    latest_event_type = (
+        SessionEvent.all_subjects.filter(organization_id=organization_id, session_id=OuterRef("pk"))
+        .order_by("-sequence")
+        .values("event_type")[:1]
+    )
     rows = InspectionSession.all_subjects.filter(
         organization_id=organization_id, asset_id=asset_id, pk__in=participant_ids
-    ).order_by("-opened_at", "-id")
-    return tuple(
-        {
-            "id": str(row.pk),
-            "version_id": str(row.equipment_version_id),
-            "opened_at": row.opened_at,
-            "state": current_state(row).state,
-            "resume_deadline_at": current_state(row).resume_deadline_at,
-        }
-        for row in rows
-    )
+    ).annotate(last_event_type=Subquery(latest_event_type)).annotate(
+        ended=Case(
+            When(last_event_type__in=("OPEN", "REOPEN", "JOIN"), then=Value(0)),
+            default=Value(1),
+            output_field=IntegerField(),
+        )
+    ).order_by("ended", "-opened_at", "-id")[:5]
+    result = []
+    for row in rows:
+        state = current_state(row)
+        result.append(
+            {
+                "id": str(row.pk),
+                "version_id": str(row.equipment_version_id),
+                "opened_at": row.opened_at,
+                "state": state.state,
+                "resume_deadline_at": state.resume_deadline_at,
+            }
+        )
+    return tuple(result)
 
 
 def open_asset_check_session(*, asset_id, **context):

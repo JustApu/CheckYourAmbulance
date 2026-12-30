@@ -8,6 +8,7 @@
     return window.cyaShell.postCommand(url, payload, csrf ? csrf.value : "");
   });
   var liveState = document.getElementById("equipment-check-live");
+  var refreshButton = document.getElementById("equipment-check-refresh");
   var savesInFlight = 0, refreshOwed = false, authReloadOwed = false;
   var userKey = liveState && liveState.dataset.userId || "signed-out";
   var pendingPrefix = "cya-equipment-check-unconfirmed:";
@@ -64,6 +65,35 @@
     return Array.from(document.querySelectorAll("form[method=post]")).some(function (form) {
       return form.dataset.reviewRequired === "true";
     });
+  }
+
+  function hasActiveEntry() {
+    var active = document.activeElement;
+    if (active && active.form && active.name && active.type !== "hidden") { return true; }
+    return Array.from(document.querySelectorAll("form[method=post]")).some(function (form) {
+      return draftFields(form).some(function (field) {
+        if (field.type === "checkbox" || field.type === "radio") {
+          return field.checked !== field.defaultChecked;
+        }
+        if (field.tagName === "SELECT") {
+          return Array.from(field.options).some(function (option) {
+            return option.selected !== option.defaultSelected;
+          });
+        }
+        return field.value !== field.defaultValue;
+      });
+    });
+  }
+
+  function showWaitingForUpdate() {
+    if (liveState) { liveState.textContent = "Updated check information is waiting."; }
+    if (refreshButton) { refreshButton.hidden = false; }
+  }
+
+  function maybeRefreshWhenEditingEnds() {
+    if (refreshOwed && !hasActiveEntry() && !savesInFlight && !hasUnconfirmed() && !hasReviewPending()) {
+      refreshPage();
+    }
   }
 
   function formKey(form) {
@@ -143,10 +173,31 @@
       }
       return;
     }
+    if (hasActiveEntry()) {
+      refreshOwed = true;
+      showWaitingForUpdate();
+      return;
+    }
+    if (refreshButton) { refreshButton.hidden = true; }
     preserveDrafts();
     refreshOwed = false;
     window.location.reload();
   }
+
+  if (refreshButton) {
+    refreshButton.addEventListener("click", function () {
+      if (!refreshOwed || document.hidden || savesInFlight || hasUnconfirmed() || hasReviewPending()) { return; }
+      if (liveState) { liveState.textContent = "Loading updated check information."; }
+      refreshButton.hidden = true;
+      preserveDrafts();
+      refreshOwed = false;
+      window.location.reload();
+    });
+  }
+
+  document.addEventListener("focusout", maybeRefreshWhenEditingEnds);
+  document.addEventListener("input", maybeRefreshWhenEditingEnds);
+  document.addEventListener("change", maybeRefreshWhenEditingEnds);
 
   function newOperationId() {
     if (window.crypto && typeof window.crypto.randomUUID === "function") { return window.crypto.randomUUID(); }

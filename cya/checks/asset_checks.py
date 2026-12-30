@@ -554,6 +554,14 @@ def record_asset_check(
                 _add_verification_event(verification, check_id, receipt, current, stamp)
             if session is not None:
                 rebuild_session_projection(session)  # the check is activity (SES-2)
+            from cya.live_updates.publish import publish_asset_update
+
+            publish_asset_update(
+                organization_id=str(organization_id),
+                asset_id=asset_id,
+                event_id=check_id,
+                kind="check.recorded",
+            )
 
         event_ids = [reported_event_id] if reported_event_id else []
         body = {
@@ -756,6 +764,14 @@ def correct_asset_check(
             _append_effects(effects, receipt, current, organization_id, root)
             if root.session_id is not None:
                 rebuild_session_projection(root.session)
+            from cya.live_updates.publish import publish_asset_update
+
+            publish_asset_update(
+                organization_id=str(organization_id),
+                asset_id=str(root.asset_id),
+                event_id=str(event_id),
+                kind="check.corrected",
+            )
 
         changed = _effect_list(effects)
         return _audited(
@@ -917,6 +933,14 @@ def invalidate_asset_check(*, check_id, explanation, organization_id, operation_
                 determination_type="INVALIDATED",
             )
             _append_effects(effects, receipt, current, organization_id, root)
+            from cya.live_updates.publish import publish_asset_update
+
+            publish_asset_update(
+                organization_id=str(organization_id),
+                asset_id=str(root.asset_id),
+                event_id=str(event_id),
+                kind="check.invalidated",
+            )
 
         reopened = [effect.deficiency_id for effect in effects]
         return _audited(

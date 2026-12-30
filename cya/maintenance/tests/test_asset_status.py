@@ -13,7 +13,9 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from django.db import connection
 from django.test import RequestFactory, SimpleTestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from cya.checks.models import CheckObligationLink
@@ -33,6 +35,8 @@ from cya.obligations.models import ObligationSelection
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.agency_case import other_agency
 from cya.testing.equipment_checks import open_equipment_checks
+from cya.vehicle_checks import facade as vehicle_checks
+from cya.vehicle_checks.facade import CheckConflict, CheckError
 
 OUT, IN = "OUT_OF_SERVICE", "IN_SERVICE"
 
@@ -392,6 +396,138 @@ class CheckingPageTests(StatusCase):
         text, shown = self.checking(1, 9)
         self.assertEqual(shown, ["Overdue", "Overdue"])
         self.assertNotIn("Scheduled checks are paused", text)
+
+
+class CheckingPageLiveTests(StatusCase):
+    """A second person looking at the page is told of each change to a check (EQC-7)."""
+
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+
+        async def group_send(_group, message):
+            self.sent.append(message)
+
+        self.enterContext(
+            patch(
+                "cya.live_updates.publish.get_channel_layer",
+                return_value=SimpleNamespace(group_send=group_send),
+            )
+        )
+
+    def told(self, call):
+        """What the call answered, and the checks' messages it sent."""
+        self.sent.clear()
+        answer = call()
+        return answer, [m for m in self.sent if m["kind"].startswith("check.")]
+
+    def test_a_recorded_corrected_and_invalidated_check_is_announced_once(self):
+        with self.at(0, 6, 30):
+            check, recorded = self.told(self.fails)
+        with self.at(0, 6, 40):
+            _, corrected = self.told(
+                lambda: self.correct_check(check["check_id"], outcome="PASSED")
+            )
+        with self.at(0, 6, 50):
+            _, invalidated = self.told(lambda: self.invalidate(check["check_id"]))
+        for kind, messages in (
+            ("check.recorded", recorded),
+            ("check.corrected", corrected),
+            ("check.invalidated", invalidated),
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual([message["kind"] for message in messages], [kind])
+                self.assertEqual(
+                    set(messages[0]), {"type", "organization_id", "asset_id", "event_id", "kind"}
+                )
+                self.assertEqual(messages[0]["organization_id"], str(self.org.pk))
+                self.assertEqual(messages[0]["asset_id"], self.asset_id)
+        self.assertEqual(recorded[0]["event_id"], check["check_id"])
+
+    def test_a_repeated_and_a_refused_check_are_not_announced(self):
+        context = self.context(self.crew)
+        with self.at(0, 6, 30):
+            first, sent = self.told(lambda: self.record(context=context, outcome="PASSED"))
+            self.assertEqual(len(sent), 1)
+            again, sent = self.told(lambda: self.record(context=context, outcome="PASSED"))
+            self.assertEqual((again["check_id"], sent), (first["check_id"], []))
+
+            def conflict():
+                with self.assertRaises(CheckConflict):
+                    self.passes(actor=self.partner)
+
+            self.assertEqual(self.told(conflict)[1], [])
+            wrong = lambda: self.correct_check(first["check_id"], actor=self.partner)  # noqa: E731
+
+            def denied():
+                with self.assertRaises((CommandDenied, CheckError)):
+                    wrong()
+
+            self.assertEqual(self.told(denied)[1], [])
+
+
+class CheckingPageBoundTests(StatusCase):
+    """The page costs the same however long the asset has been checked (NFR-6)."""
+
+    def page(self, *when, query=""):
+        path = f"/equipment-maintenance/assets/{self.asset_id}/check/{query}"
+        request = RequestFactory().get(path)
+        request.cya_user = self.crew
+        with self.at(*when), CaptureQueriesContext(connection) as queries:
+            page = check_pages.asset_check(request, self.asset_id)
+        self.assertEqual(page.status_code, 200)
+        return page.content.decode(), len(queries)
+
+    def session(self, *when, end=True):
+        with self.at(*when):
+            opened = self.open()["session_id"]
+            if end:
+                self.close(opened)
+        return opened
+
+    def test_the_sessions_are_the_open_one_and_the_last_few(self):
+        for day in range(2):
+            self.session(day, 6)
+        before = self.page(2, 5)[1]
+        for day in range(2, 8):
+            self.session(day, 6)
+        text, after = self.page(8, 5)
+        self.assertEqual(text.count("Resume check from"), 5)
+        self.assertLessEqual(after - before, 6)  # one state read (2 queries) for each of 3 more
+        current = self.session(8, 6, end=False)
+        rows = vehicle_checks.asset_check_page_sessions(
+            str(self.org.pk), self.asset_id, str(self.crew.pk)
+        )
+        self.assertEqual(len(rows), 5)
+        self.assertEqual((rows[0]["id"], rows[0]["state"]), (current, "OPEN"))
+
+    def test_the_history_has_pages_and_the_first_costs_the_same(self):
+        with self.at(0, 6):
+            old = self.fails()["check_id"]
+        self.passed(1, 6)
+        before = self.page(1, 7)[1]
+        for day in range(2, 14):
+            self.passed(day, 6)
+        with self.at(14, 6):
+            self.correct_check(old, outcome="PASSED")
+        item = str(self.power["asset_item_id"])
+        rows = vehicle_checks.asset_check_page_history(str(self.org.pk), self.asset_id, [item])
+        self.assertEqual(len(rows[item]), 10)
+        self.assertNotIn(old, [row["id"] for row in rows[item]])
+        self.assertEqual(rows[item][-1]["predecessor_check_id"], old)
+
+        text, after = self.page(14, 7)
+        self.assertLessEqual(after, before + 1)
+        seen = text
+        for _ in range(3):
+            link = re.search(r'<a [^>]*href="([^"]+)"[^>]*>Older checks', text)
+            if link is None:
+                break
+            text = self.page(14, 7, query="?" + unescape(link[1]).split("?", 1)[1].split("#")[0])[0]
+            seen += text
+        self.assertIn(self.when(1, 6).strftime("%Y-%m-%d"), seen)  # the second check ever
+        # The first one was corrected on a newer page: the older page must not offer it again.
+        self.assertNotIn(f'name="expected_tip_check_id" value="{old}"', seen)
 
 
 class RetiredTests(StatusCase):
