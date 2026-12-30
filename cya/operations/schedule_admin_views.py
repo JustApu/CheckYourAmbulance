@@ -9,7 +9,8 @@ edited or removed. The vehicles that have used the slot are then reconciled, so 
 inspections follow the new times; one whose window is already open stays as it was.
 
 The form carries the revision it was drawn from and an operation id, so a page left open cannot
-overwrite a newer change and a resubmitted form replays rather than repeats.
+overwrite a newer change and a resubmitted form replays rather than repeats; the replay retries the
+reconciliation.
 """
 
 import logging
@@ -313,5 +314,7 @@ def schedules(request):
         return render_error(503, "The change could not be completed; nothing was changed.")
     if result.operation_reused:
         return render_error(409, admin_pages.REUSED)
-    saved = "1" if result.replayed or _reconcile(org, form["slot"]) else "partial"
+    # A replay reconciles too (it is idempotent): the first attempt may have saved the revision
+    # and then failed to update some vehicles.
+    saved = "1" if _reconcile(org, form["slot"]) else "partial"
     return HttpResponseRedirect(reverse("check-schedules") + "?" + urlencode({"saved": saved}))

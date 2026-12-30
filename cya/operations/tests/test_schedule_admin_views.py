@@ -122,6 +122,28 @@ class CheckSchedulePageTests(AttentionCase):
         self.assertRedirects(response, URL + "?saved=partial", fetch_redirect_response=False)
         self.assertEqual(len(self.revisions("test-0600")), 2)
 
+    def test_a_resubmitted_form_retries_a_failed_update_of_inspections(self):
+        fields = {
+            "operation_id": str(uuid.uuid4()),
+            "slot": "test-0600",
+            "expected_revision": "1",
+            "wall_time": "08:00",
+        }
+        with mock.patch(
+            "cya.operations.schedule_admin_views.reconcile_vehicle", side_effect=OperationalError
+        ):
+            for _attempt in range(2):
+                response = self.post(**fields)
+                self.assertRedirects(
+                    response, URL + "?saved=partial", fetch_redirect_response=False
+                )
+        self.assertIn((2, 6), self.selected_due_hours())
+        response = self.post(**fields)
+        self.assertRedirects(response, URL + "?saved=1", fetch_redirect_response=False)
+        self.assertIn((2, 8), self.selected_due_hours())
+        self.assertNotIn((2, 6), self.selected_due_hours())
+        self.assertEqual(len(self.revisions("test-0600")), 2)
+
     def test_refusals_change_nothing(self):
         cases = (
             ({"slot": "test-0600"}, "already used"),

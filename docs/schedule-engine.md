@@ -66,7 +66,7 @@ page for this. It creates a slot or appends a revision to one, effective now or 
 station time, and never in the past; windows are entered in whole minutes, up to seven days.
 It passes `publish_rule` the revision the form was drawn from, so an outdated form, a reused
 slot name or an unchanged revision is refused, and `effective_now`, so a resubmitted "now"
-form replays. After a change it reconciles the vehicles that have used the slot; an inspection
+form replays. After a change, and again when that form is resubmitted, it reconciles the vehicles that have used the slot; an inspection
 whose window is already open keeps its times. A revision already scheduled cannot be
 withdrawn, and a slot cannot be removed. Everyone but an Administrator is refused and audited.
 
