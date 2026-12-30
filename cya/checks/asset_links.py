@@ -10,18 +10,20 @@ from collections import defaultdict
 from django.db.models import Exists, OuterRef, Q
 
 from cya.checks.models import CheckEvent, CheckObligationLink, CheckRecord
+from cya.core.row_budget import RowBudget
 from cya.maintenance import asset_status
 from cya.obligations.models import ObligationSelection
 from cya.routing.registries import registered_hooks
 
 
-def made_before(organization_id, obligations, limits, *, at=None):
+def made_before(organization_id, obligations, limits, *, at=None, budget=None):
     """{first check id: obligation id} of checks that are older than the obligation they were for.
 
     A check brings its asset up to date before it is recorded. If that failed, the check is recorded
     all the same, without a link, and a later run creates the obligation. A link would claim that the
     obligation was in effect then, so none is added: the check counts by its time. ``limits`` are by
-    obligation id. Only checks recorded by ``at`` are named.
+    obligation id. Only checks recorded by ``at`` are named, and what is read is taken from
+    ``budget``.
 
     ``early_at`` is the opening here, also after a break in the module: one that lies inside a break
     was stored before the break, and then no check of its window is older than the row.
@@ -39,12 +41,13 @@ def made_before(organization_id, obligations, limits, *, at=None):
     )
     if at is not None:
         roots = roots.filter(recorded_at__lte=at)
+    roots = roots.values_list("pk", "asset_item_id", "recorded_at")
     of = defaultdict(list)
     for row in late:
         of[row.asset_item_id].append(row)
     return {
         pk: row.pk
-        for pk, item_id, made_at in roots.values_list("pk", "asset_item_id", "recorded_at")
+        for pk, item_id, made_at in (budget or RowBudget()).take(roots)
         for row in of[item_id]
         if row.early_at <= made_at < row.recorded_at
         and (limits[str(row.pk)].closed_at is None or made_at < limits[str(row.pk)].closed_at)

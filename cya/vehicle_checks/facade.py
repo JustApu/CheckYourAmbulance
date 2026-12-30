@@ -712,6 +712,46 @@ def asset_due_times(organization_id, asset_id, at, *, since, until):
     return due_times(organization_id, asset_id, at, since=since, until=until)
 
 
+def asset_check_history(organization_id, at, **filters):
+    """The checks of assets as they were at ``at``, for a report (RPT-12)."""
+    from cya.checks.asset_history import asset_checks
+
+    return asset_checks(organization_id, at, **filters)
+
+
+def asset_due_history(organization_id, at, **filters):
+    """What assets owed and what was done for it, as it was at ``at``, for a report (RPT-12)."""
+    from cya.core.row_budget import TooManyRows
+    from cya.maintenance.assets import TooManyStatusChanges
+    from cya.obligations.asset_history import asset_due
+
+    try:
+        return asset_due(organization_id, at, **filters)
+    except TooManyStatusChanges:
+        raise TooManyRows from None
+
+
+def asset_due_states():
+    """{state: its name} of an asset's due time in a report."""
+    from cya.obligations.asset_history import STATES
+
+    return dict(STATES)
+
+
+def asset_problem_history(organization_id, at, **filters):
+    """The problems of assets as they were at ``at``, for a report (RPT-12)."""
+    from cya.deficiencies.asset_history import asset_problems
+
+    return asset_problems(organization_id, at, **filters)
+
+
+def asset_problem_statuses():
+    """{status: its name} of a problem, in the order of its life."""
+    from cya.inspections.workflow_views import STATUS_LABELS
+
+    return dict(STATUS_LABELS)
+
+
 def asset_newest_due_times(organization_id, asset_ids, at):
     """{asset id: its newest open due times and those after them}, for many assets at once."""
     from cya.obligations.asset_due import newest_due_times

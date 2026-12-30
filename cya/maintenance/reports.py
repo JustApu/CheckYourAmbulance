@@ -150,6 +150,7 @@ class ReportResult:
     total: int
     unknown_costs: int = 0
     summaries: tuple[dict, ...] = ()
+    note: str = ""  # what the rows count, as the first line of a file
 
 
 _COLUMNS = {
@@ -579,6 +580,8 @@ def render_csv(result):
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     keys = [key for key, _label in result.columns]
+    if result.note:
+        writer.writerow([neutralize(result.note)])
     writer.writerow([label for _key, label in result.columns])
     for row in result.rows:
         writer.writerow([_csv_cell(result.kind, key, row.get(key)) for key in keys])
@@ -605,6 +608,8 @@ def render_xlsx(result):
     workbook = Workbook(write_only=True)
     sheet = workbook.create_sheet("Maintenance report")
     keys = [key for key, _label in result.columns]
+    if result.note:
+        sheet.append([neutralize(result.note)])
     sheet.append([label for _key, label in result.columns])
     for row in result.rows:
         values = []

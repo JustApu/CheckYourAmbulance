@@ -107,6 +107,20 @@ class CheckSubjectTests(SimpleTestCase):
                     "the chain of a check that the command of its own kind has locked",
                 ),
             ),
+            "cya/checks/asset_history.py": (
+                (
+                    "CheckRecord.filter",
+                    "the checks in a report about assets; the filter leaves out vehicles'",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "those without a link; the filter leaves out vehicles'",
+                ),
+                (
+                    "Obligation.filter",
+                    "what they may have been made for; the filter names the assets",
+                ),
+            ),
             "cya/checks/asset_links.py": (
                 (
                     "CheckRecord.filter",
@@ -183,6 +197,18 @@ class CheckSubjectTests(SimpleTestCase):
                 (
                     "DeficiencyProjection.filter",
                     "update by id after parent lock, avoiding the projection join",
+                ),
+            ),
+            "cya/obligations/asset_history.py": (
+                (
+                    "CheckRecord.filter",
+                    "the checks that count for assets' obligations; the filter names them by id",
+                ),
+            ),
+            "cya/deficiencies/asset_history.py": (
+                (
+                    "Deficiency.filter",
+                    "the problems in a report about assets; the filter leaves out vehicles'",
                 ),
             ),
             "cya/deficiencies/closure.py": (
