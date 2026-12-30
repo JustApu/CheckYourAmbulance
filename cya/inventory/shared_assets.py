@@ -5,9 +5,11 @@ condition or home-location data to a caller in another module.
 """
 
 import re
+from datetime import datetime
 from typing import NamedTuple
 
-from django.db.models import Q
+from django.db.models import Case, DateTimeField, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Cast, Coalesce
 
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
@@ -23,9 +25,11 @@ from cya.routing.modules import (
     has_module,
     module_is_subscribed,
 )
+from cya.routing.registries import registered_hooks
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 PLACE_CHOICE_LIMIT = 1000
+STATUS_ROWS = 10000  # as MAX_ROWS of the calculations for vehicles
 
 
 class AssetRecord(NamedTuple):
@@ -58,6 +62,19 @@ class AssetSubject(NamedTuple):
     @property
     def display_name(self):
         return f"{self.asset_tag} — {self.name}"
+
+
+class StatusChange(NamedTuple):
+    id: str
+    recorded_at: datetime
+    status: str
+    reason: str  # only of a change made in Equipment maintenance
+
+
+class StatusPage(NamedTuple):
+    offset: int  # of the first change here
+    total: int
+    changes: tuple
 
 
 PLACE_HIDDEN = "Place not visible"
@@ -151,6 +168,95 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
         AssetSubject(str(pk), tag, name, status not in property_assets.CLOSED_STATUSES)
         for pk, tag, name, status in rows.values_list("pk", "asset_tag", "name", "status")
     ]
+
+
+def _status_events(organization_id, **asset):
+    """Each asset's first event and its changes of status; the database lets no other event change it."""
+    if not _available(organization_id):
+        return PropertyAssetEvent.objects.none()
+    return PropertyAssetEvent.objects.filter(
+        Q(sequence=1) | Q(event_type="STATUS_CHANGED"), organization_id=organization_id, **asset
+    )
+
+
+_CHANGE = ("pk", "recorded_at", "status", "reason", "command__command_type")
+
+
+def _status_change(pk, recorded_at, status, reason, command_type):
+    """The reason of a change made in Inventory is left out: that of an issue can say to whom (EQC-14)."""
+    here = command_type.startswith("EQUIPMENT_ASSET_")
+    return StatusChange(str(pk), recorded_at, status, reason if here else "")
+
+
+def status_histories(organization_id, starts):
+    """{asset id: the changes of its status that matter from its start on, whoever made them}.
+
+    ``starts`` is {moment: asset ids}. Each history begins where the asset was last in service at or
+    before its moment: nothing earlier has a part in what it owes from then on. The answer is None for
+    more than STATUS_ROWS changes in all, because without some of them it could be wrong. For Equipment
+    maintenance, which has checked its own permission.
+    """
+    if not starts:
+        return {}
+    since = Case(
+        *(When(asset_id__in=ids, then=Value(moment)) for moment, ids in starts.items()),
+        output_field=DateTimeField(),
+    )
+    in_service = (
+        _status_events(organization_id, asset_id=OuterRef("asset_id"))
+        .filter(status="IN_SERVICE", recorded_at__lte=Cast(since, DateTimeField()))
+        .order_by("-sequence")
+        .values("sequence")[:1]
+    )
+    rows = list(
+        _status_events(organization_id, asset_id__in={pk for ids in starts.values() for pk in ids})
+        .filter(sequence__gte=Coalesce(Subquery(in_service), 1))
+        .order_by("asset_id", "sequence")
+        .values_list("asset_id", *_CHANGE)[: STATUS_ROWS + 1]
+    )
+    if len(rows) > STATUS_ROWS:
+        return None
+    found = {}
+    for asset_id, *change in rows:
+        found.setdefault(str(asset_id), []).append(_status_change(*change))
+    return {asset_id: tuple(changes) for asset_id, changes in found.items()}
+
+
+def status_page(organization_id, asset_id, offset, limit):
+    """At most ``limit`` changes of the asset's status, the newest first.
+
+    An offset past the end gives the last change, so that no link leads outside the list.
+    """
+    rows = _status_events(organization_id, asset_id=asset_id).order_by("-sequence")
+    total = rows.count()
+    offset = max(0, min(offset, total - 1))
+    rows = rows.values_list(*_CHANGE)[offset : offset + limit]
+    return StatusPage(offset, total, tuple(_status_change(*row) for row in rows))
+
+
+def status_until(organization_id, asset_id, statuses, before):
+    """The last moment up to ``before`` at which the asset had one of these statuses, or None."""
+    events = _status_events(organization_id, asset_id=asset_id).order_by("sequence")
+    last = events.filter(status__in=statuses, recorded_at__lte=before).last()
+    if last is None:
+        return None
+    after = events.filter(sequence__gt=last.sequence).first()
+    return before if after is None else min(before, after.recorded_at)
+
+
+def recorded_place(organization_id, asset_id):
+    """The asset's place under the names a check has for it; the caller holds the asset's lock."""
+    if not _available(organization_id):
+        return None
+    row = (
+        PropertyAsset.objects.filter(organization_id=organization_id, pk=asset_id)
+        .values_list("place_kind", "location_id", "place_vehicle_id", "place_name")
+        .first()
+    )
+    if row is None:
+        return None
+    names = ("place_kind", "place_location_id", "place_vehicle_id", "place_name")
+    return dict(zip(names, row, strict=True))
 
 
 def asset_record_contexts(user, asset_ids):
@@ -724,6 +830,74 @@ def move_equipment_asset(
             "place_name": place_name,
             "note": note,
         },
+        build,
+    )
+
+
+SERVICE_STATUSES = ("IN_SERVICE", "OUT_OF_SERVICE")
+
+
+def set_equipment_asset_status(*, asset_id, revision, status, reason, **context):
+    """Mark the asset out of service or back in service (EQC-12), with *manage checks* (MAZ-6).
+
+    The status is the one that Inventory keeps (EQC-14). While the agency has Inventory, that of an
+    asset in Inventory is changed only there, with its property permission. The asset is locked before
+    the time of the change is taken, so a check made meanwhile is wholly before or after it.
+    """
+    canonical_id(asset_id)
+    organization_id = str(context["organization_id"])
+    if status not in SERVICE_STATUSES:
+        raise CommandRefused("STATUS_NOT_AVAILABLE")
+    if not isinstance(reason, str) or len(reason) > 2000 or CONTROL.search(reason):
+        raise CommandRefused("INVALID_REASON")
+    reason = " ".join(reason.split())
+    if not reason:
+        raise CommandRefused("REASON_REQUIRED")
+
+    def build(actor):
+        from cya.accounts.models import Organization
+        from cya.maintenance.check_policy import check_access
+
+        if not module_is_subscribed(EQUIPMENT_MAINTENANCE):
+            raise CommandRefused("MODULE_UNAVAILABLE")
+        expected = property_assets._revision(revision)
+        Organization.objects.select_for_update().get(pk=organization_id)
+        if not check_access(actor.user).may("set_equipment_service_status"):
+            raise CommandDenied(actor)
+        row = (
+            PropertyAsset.objects.select_for_update()
+            .filter(organization_id=organization_id, pk=asset_id)
+            .first()
+        )
+        if row is None:
+            raise CommandRefused("ASSET_NOT_FOUND")
+        if has_module(agency_modules(organization_id), INVENTORY) and row.item_id is not None:
+            raise CommandRefused("ASSET_IN_INVENTORY")
+        property_assets._stale(row, expected)
+        if row.status in property_assets.CLOSED_STATUSES:
+            raise CommandRefused("ASSET_CLOSED")
+        if row.status not in SERVICE_STATUSES:
+            raise CommandRefused("ASSET_PERMANENTLY_ISSUED")
+        if row.status == status:
+            raise CommandRefused("NO_CHANGE")
+
+        def apply(receipt, current):
+            row.status = status
+            property_assets._save(receipt, current, row, ["status"], "STATUS_CHANGED", reason)
+            event_id = PropertyAssetEvent.objects.values_list("pk", flat=True).get(command=receipt)
+            registered_hooks("ASSET_PROBLEMS")["status_changed"](
+                receipt, asset_id, status, event_id
+            )
+
+        return property_assets._plan(
+            asset_id, apply, {"status": status, "reason": reason}, {"status": status}
+        )
+
+    build.cya_module = EQUIPMENT_MAINTENANCE
+    return property_assets._run(
+        context,
+        "EQUIPMENT_ASSET_STATUS",
+        {"asset_id": str(asset_id), "revision": revision, "status": status, "reason": reason},
         build,
     )
 

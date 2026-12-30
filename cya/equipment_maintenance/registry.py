@@ -39,9 +39,14 @@ PAGES = frozenset(
         "equipment-assets",
         "equipment-check-schedule",
         "equipment-checklist",
+        "equipment-checklist-copy",
         "equipment-maintenance",
         "equipment-maintenance-apply",
         "equipment-maintenance-asset",
+        "equipment-maintenance-checklist-template",
+        "equipment-maintenance-checklist-template-apply",
+        "equipment-maintenance-checklist-template-new",
+        "equipment-maintenance-checklist-templates",
         "equipment-maintenance-contract-history",
         "equipment-maintenance-contract-new",
         "equipment-maintenance-contract",
@@ -85,6 +90,7 @@ NOTIFICATION_EVENTS = frozenset(
         "equipment_problem.deadline_overdue",
         "equipment_problem.administrator_closed",
         "equipment_problem.reopened_by_administrator",
+        "equipment_asset.status_changed",  # out of service or back (issue #841)
     }
 )
 NOTIFICATION_VISIBILITY = {
@@ -114,6 +120,7 @@ MUTABLE_TABLES = frozenset({"equipment_checklist_draft", "equipment_checklist_op
 VERSIONED_TABLES = frozenset(
     {
         "equipment_check_schedule",
+        "equipment_check_template",
         "equipment_checklist_version",
         "equipment_checklist_version_item",
     }
@@ -122,6 +129,7 @@ VERSIONED_TABLES = frozenset(
 # first so retained-history triggers and their tenant-pinned keys do not block cleanup.
 TEST_TRUNCATE_TABLES = (
     "equipment_check_schedule",
+    "equipment_check_template",
     "equipment_checklist_version_item",
     "equipment_checklist_version_publication",
     "equipment_checklist_version",
@@ -131,16 +139,28 @@ TEST_TRUNCATE_TABLES = (
     "equipment_checklist_item",
     "equipment_checklist",
 )
-# What the shared problem commands ask about an asset (cya.deficiencies.subjects, issue #836).
+# What the shared session, check and problem commands ask about an asset
+# (cya.deficiencies.subjects, issues #836 and #837).
 ASSET_PROBLEMS = {
     "access": "cya.equipment_maintenance.problem_subject.access",
     "lock": "cya.equipment_maintenance.problem_subject.lock",
     "items": "cya.equipment_maintenance.problem_subject.items",
+    "checklist": "cya.equipment_maintenance.problem_subject.checklist",
+    "pinned_item": "cya.equipment_maintenance.problem_subject.pinned_item",
+    "pinned_items": "cya.equipment_maintenance.problem_subject.pinned_items",
+    "place": "cya.maintenance.assets.recorded_place",
     "people": "cya.equipment_maintenance.problem_subject.people",
+    "status_changed": "cya.equipment_maintenance.problem_subject.status_changed",
+    # What its schedule owes (issue #838).
+    "owed": "cya.equipment_maintenance.owed.owed",
+    "scheduled": "cya.equipment_maintenance.owed.scheduled_assets",
+    "limits": "cya.equipment_maintenance.owed.limits",
     "link": "cya.equipment_maintenance.problem_subject.link",
     # For the pages of maintenance work, which are core's (MWK-7).
     "shown": "cya.equipment_maintenance.problem_subject.shown",
 }
+# A change of the agency's time zone gives each check schedule a new revision (SPEC TIME-5).
+ZONE_SCHEDULES = {"equipment_check_schedules": "cya.equipment_maintenance.facade.zone_schedules"}
 HOME_PANELS = {"equipment_maintenance_attention": "cya.equipment_maintenance.facade.home_attention"}
 ACTIONS = frozenset({"configure_equipment_maintenance_expiry_warnings"})
 APPS = frozenset({"cya.equipment_maintenance"})

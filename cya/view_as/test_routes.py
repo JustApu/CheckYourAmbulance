@@ -204,6 +204,9 @@ def _route_path(name, pattern, route_values=None):
             kwargs["file_id"] = route_values.get(
                 f"{module}_maintenance_contract_file_id", kwargs["file_id"]
             )
+    if name.startswith("equipment-maintenance-checklist-template") and "template_id" in kwargs:
+        # A checklist template of an asset, which is not a template of maintenance rules (#835).
+        kwargs["template_id"] = route_values.get("check_template_id", kwargs["template_id"])
     if name.startswith("purchasing") and "kind" in kwargs:
         kwargs["kind"] = "locations"
     path = reverse(name, kwargs=kwargs)
@@ -640,6 +643,15 @@ class ReadableRouteViewAsTests(ScopeCase):
             if scope.has_readings:
                 values.update(reading_id=posted["entries"]["hours"], meter="hours")
             found.update({f"{scope.module}_{key}": value for key, value in values.items()})
+        if installed("equipment_maintenance"):
+            from cya.equipment_maintenance.check_templates import save_template
+
+            found["check_template_id"] = run(
+                save_template,
+                user=self.agency_admin,
+                name="Synthetic checklist",
+                items=[{"name": "Synthetic item", "kind": "condition"}],
+            )["template_id"]
         return found
 
     def _seed_route_family_fixtures(self):

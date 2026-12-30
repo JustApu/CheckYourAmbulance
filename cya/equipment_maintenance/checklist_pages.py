@@ -17,6 +17,13 @@ from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
 from cya.core.local_time import resolve_local
 from cya.equipment_maintenance import checklist_commands
+from cya.equipment_maintenance.change_pages import (
+    STALE_EFFECT,
+    Confirmation,
+    confirm_page,
+    item_names,
+    items_listed,
+)
 from cya.equipment_maintenance.models import (
     EquipmentChecklist,
     EquipmentChecklistDraft,
@@ -26,6 +33,8 @@ from cya.equipment_maintenance.models import (
     EquipmentChecklistVersionItem,
     EquipmentChecklistVersionPublication,
 )
+from cya.equipment_maintenance.schedule_values import as_row, schedule_from_json
+from cya.equipment_maintenance.schedule_words import schedule_text
 from cya.maintenance import assets
 from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
@@ -45,7 +54,6 @@ REFUSALS = {
     "CHECKLIST_HAS_NO_VERSION": "That checklist has no published version. Reload the page.",
     "CHECKLIST_ALREADY_ENDED": "That checklist has already ended.",
     "INVALID_CHECKLIST_ITEMS": "The checklist has too many items or its item list is invalid.",
-    "INVALID_CHECKLIST_ITEM": "Check the item details and try again.",
     "INVALID_CHECKLIST_REFERENCE": "The checklist reference is invalid. Reload the page.",
     "INVALID_CHECKLIST_REVISION": "The checklist draft changed. Reload the page.",
     "INVALID_CHECKLIST_ITEM_ID": "An item no longer belongs to this checklist. Reload the page.",
@@ -57,8 +65,16 @@ REFUSALS = {
     ),
     "STALE_CHECKLIST_DRAFT": "Someone else changed this draft. Reload the page before trying again.",
     "STALE_CHECKLIST_VERSION": "The checklist changed since this draft began. Reload the page.",
+    "STALE_EFFECT": STALE_EFFECT,
     "REMOVED_CHECKLIST_ITEM": "An item removed from this draft cannot be added back to it.",
 }
+
+
+def refused_text(refusal):
+    """What the page says; a refusal about one item names the item and what is wrong with it."""
+    if refusal.reason_code == "INVALID_CHECKLIST_ITEM":
+        return f"{refusal}."
+    return REFUSALS.get(refusal.reason_code, "The request was not valid.")
 
 
 def _user(request):
@@ -71,6 +87,11 @@ def _user(request):
             request, user, navigation.roles_for(user), "MANAGE_CHECKS_EQUIPMENT_MAINTENANCE"
         )
     return (user, access), None
+
+
+def sees_module(access):
+    """Whether the asset's page opens: check equipment and manage checks bring no view (MAZ-1)."""
+    return "view" in access.groups
 
 
 def _asset(request, asset_id):
@@ -232,6 +253,7 @@ def _page(
     }
     notice = {
         "saved": "Draft saved.",
+        "copied": "Draft started from the other asset's checklist. Publish it to put it in use.",
         "published": "Checklist version published.",
         "discarded": "Draft discarded.",
         "ended": "Checklist ended.",
@@ -264,12 +286,20 @@ def _page(
         "reload_required": reload_required,
         "notice": notice,
         "operation_ids": operation_ids,
+        "can_copy": record.active and opened is None and draft is None,
+        "draft_schedule": (
+            schedule_text(as_row(schedule_from_json(draft.schedule)))
+            if draft and draft.schedule
+            else None
+        ),
+        "leave_out_schedule": request.POST.get("leave_out_schedule") == "1",
+        "sees_module": sees_module(access),
         "cya_module_nav": module_nav(EQUIPMENT_MAINTENANCE, access.groups, "assets"),
     }
     return render(request, "equipment_maintenance/checklist_setup.html", context, status=status)
 
 
-def _run(request, command, **values):
+def _answer(request, command, values):
     context = {
         **admin_pages.context_ids(request.cya_user),
         "user": request.cya_user,
@@ -278,7 +308,7 @@ def _run(request, command, **values):
     if not context["operation_id"]:
         return None, (400, "Reload the page before trying again.")
     try:
-        result = command(**values, **context)
+        return command(**values, **context), None
     except CommandDenied:
         return None, (403, "Not permitted.")
     except CommandRefused as refusal:
@@ -288,58 +318,140 @@ def _run(request, command, **values):
             "CHECKLIST_EXISTS",
             "CHECKLIST_ENDED_OR_CHANGED",
             "SCHEDULED_VERSION_BLOCKS_EARLIER",
+            "STALE_EFFECT",
         }
         return None, (
             409 if refusal.reason_code in conflict else 400,
-            REFUSALS.get(refusal.reason_code, "The request was not valid."),
+            refused_text(refusal),
         )
     except (OperationConflict, ValueError):
         return None, (409, "Reload the page and try again.")
     except admin_pages.UNAVAILABLE as error:
         logger.error("equipment checklist change unavailable (%s)", type(error).__name__)
         return None, (503, INVALID)
+
+
+def _run(request, command, **values):
+    result, failure = _answer(request, command, values)
+    if failure:
+        return None, failure
     if result.operation_reused:
         return None, (409, "Reload the page and try again.")
     return result.body, None
 
 
-def _posted_items(request):
-    allowed = {
-        "csrfmiddlewaretoken",
-        "operation_id",
+def _change(request, asset_id, command, values, words, result, new_names=None):
+    """(the response, None), or (None, (status, text)) for a refusal.
+
+    The response is the step that shows the effect on what is owed, or when that was confirmed, the
+    page with the change made. ``words(change)`` words the step, and ``new_names`` has the names of
+    items that no version has yet. A first version changes nothing that is owed, so it has no such
+    step.
+    """
+    stale = False
+    if "effect" in request.POST:
+        _body, failure = _run(request, command, **values, effect=request.POST["effect"])
+        if failure is None:
+            return _done(asset_id, result), None
+        stale = failure[1] == STALE_EFFECT
+        if not stale:
+            return None, failure
+    effect, failure = _answer(request, command, {**values, "preview": True})
+    if failure:
+        # The command refuses it too, and records that. No effect has this digest.
+        _body, recorded = _run(request, command, **values, effect="")
+        return None, recorded or failure
+    if effect is None:
+        _body, failure = _run(request, command, **values)
+        return (None, failure) if failure else (_done(asset_id, result), None)
+    user, access = request._equipment_check_user
+    organization_id = str(user.organization_id)
+    checklist_id = effect.change.checklist_id
+    page = confirm_page(
+        request,
+        access,
+        words(effect.change),
+        effect,
+        names=item_names(organization_id, checklist_id) | (new_names or {}),
+        stale=stale,
+    )
+    return page, None
+
+
+def _done(asset_id, result):
+    url = reverse("equipment-checklist", args=[asset_id])
+    return HttpResponseRedirect(f"{url}?result={result}")
+
+
+def _words(request, asset_id, **values):
+    return Confirmation(
+        title=f"Checklist · {request._equipment_check_asset.name}",
+        back=reverse("equipment-checklist", args=[asset_id]),
+        **values,
+    )
+
+
+def _version_words(request, asset_id, draft):
+    """The step's words for the next version: which items it adds and removes."""
+
+    def words(change):
+        old = item_names(
+            request.cya_user.organization_id,
+            change.checklist_id,
+            version_id=draft.source_version_id,
+        )
+        added = [item["name"] for item in draft.items if not item.get("item_id")]
+        removed = [name for item_id, name in old.items() if item_id not in change.items]
+        items = []
+        if added:
+            note = "A new item is owed from the first window that opens after the version applies."
+            items.append(items_listed(added, label="New", kind="new", note=note))
+        if removed:
+            items.append(items_listed(removed, label="Removed", kind="removed"))
+        return _words(
+            request,
+            asset_id,
+            heading="Publish the next version",
+            summary=(f"It has {len(draft.items)} item{'' if len(draft.items) == 1 else 's'}.",),
+            items=tuple(items),
+            button="Publish version",
+        )
+
+    return words
+
+
+ITEM_FIELDS = (
+    "item_id",
+    "draft_item_id",
+    "item_name",
+    "instructions",
+    "kind",
+    "expected_count",
+    "unit",
+    "minimum",
+    "maximum",
+    "position",
+)
+DRAFT_FIELDS = frozenset(
+    {
         "checklist_id",
         "source_version_id",
         "expected_revision",
         "expected_draft_id",
-        "item_id",
-        "draft_item_id",
-        "item_name",
-        "instructions",
-        "kind",
-        "expected_count",
-        "unit",
-        "minimum",
-        "maximum",
-        "position",
-        "remove_item",
+        "leave_out_schedule",
     }
+)
+
+
+def _posted_items(request, others=DRAFT_FIELDS):
+    """The item rows of the form in their order; ``others`` are the fields it has besides.
+
+    A wrong value also leaves its row and field on the request, so that the page can mark it.
+    """
+    allowed = {"csrfmiddlewaretoken", "operation_id", "remove_item", *ITEM_FIELDS, *others}
     if set(request.POST) - allowed:
         raise ValueError("the form includes unknown checklist fields")
-    fields = {
-        key: request.POST.getlist(key)
-        for key in (
-            "item_id",
-            "draft_item_id",
-            "item_name",
-            "instructions",
-            "kind",
-            "expected_count",
-            "unit",
-            "minimum",
-            "maximum",
-            "position",
-        )
-    }
+    fields = {key: request.POST.getlist(key) for key in ITEM_FIELDS}
     size = len(fields["item_name"])
     if any(len(values) != size for values in fields.values()):
         raise ValueError("item fields do not have the same number of rows")
@@ -368,22 +480,24 @@ def _posted_items(request):
             "measurement": (expected,),
             "expiration_date": (unit, expected, minimum, maximum),
         }
+        label = name or f"Item {index + 1}"
         if kind in fields_for_kind and any(fields_for_kind[kind]):
-            label = name or f"Item {index + 1}"
             raise ValueError(f"{label} has values that do not match its selected kind.")
         if not item_id and not draft_item_id:
             draft_item_id = str(uuid.uuid4())
         try:
             position = int(fields["position"][index])
         except ValueError:
-            raise ValueError("item position is invalid") from None
+            position = 0
         if position < 1:
-            raise ValueError("item position is invalid")
+            request._wrong_item = index, "position"
+            raise ValueError(f"{label}: the position must be a whole number from 1.")
         item = {"name": name, "instructions": instructions, "kind": kind}
         item["item_id" if item_id else "draft_item_id"] = item_id or draft_item_id
         if kind == "count":
             if not expected.isascii() or not expected.isdigit():
-                raise ValueError("expected count is invalid")
+                request._wrong_item = index, "expected_count"
+                raise ValueError(f"{label}: the expected count must be a whole number, 0 or more.")
             item.update(expected_count=int(expected), unit=unit)
         elif kind == "measurement":
             item.update(unit=unit, minimum=minimum, maximum=maximum)
@@ -396,21 +510,10 @@ def _posted_items(request):
 
 def _posted_display_rows(request):
     """Keep the submitted fields visible when a malformed row cannot be parsed."""
-    names = (
-        "item_id",
-        "draft_item_id",
-        "item_name",
-        "instructions",
-        "kind",
-        "expected_count",
-        "unit",
-        "minimum",
-        "maximum",
-        "position",
-    )
-    fields = {name: request.POST.getlist(name) for name in names}
+    fields = {name: request.POST.getlist(name) for name in ITEM_FIELDS}
     size = max((len(values) for values in fields.values()), default=0)
     removed = set(request.POST.getlist("remove_item"))
+    wrong_row, wrong_field = getattr(request, "_wrong_item", (None, None))
     rows = []
     for index in range(size):
         values = {
@@ -431,6 +534,7 @@ def _posted_display_rows(request):
                     "unit": values["unit"],
                     "minimum": values["minimum"],
                     "maximum": values["maximum"],
+                    "wrong": wrong_field if index == wrong_row else None,
                 },
                 values["position"] or index + 1,
             )
@@ -510,6 +614,7 @@ def save_draft(request, asset_id):
         expected_revision=expected_revision,
         expected_draft_id=expected_draft_id or None,
         items=items,
+        leave_out_schedule=request.POST.get("leave_out_schedule") == "1",
     )
     if failure:
         return _page(
@@ -570,13 +675,26 @@ def publish_draft(request, asset_id):
             posted_draft_id=expected_draft_id,
             effective_at=request.POST.get("effective_at", ""),
         )
-    _body, failure = _run(
+    draft = EquipmentChecklistDraft.objects.filter(
+        organization_id=request.cya_user.organization_id, asset_id=asset_id
+    ).first()
+    response, failure = _change(
         request,
+        asset_id,
         checklist_commands.publish_checklist_draft,
-        asset_id=asset_id,
-        expected_revision=revision,
-        expected_draft_id=expected_draft_id or None,
-        effective_at=effective_at,
+        {
+            "asset_id": asset_id,
+            "expected_revision": revision,
+            "expected_draft_id": expected_draft_id or None,
+            "effective_at": effective_at,
+        },
+        _version_words(request, asset_id, draft),
+        "published",
+        {
+            item["draft_item_id"]: item["name"]
+            for item in (draft.items if draft else ())
+            if not item.get("item_id")
+        },
     )
     if failure:
         return _page(
@@ -589,9 +707,7 @@ def publish_draft(request, asset_id):
             posted_draft_id=expected_draft_id,
             reload_required=failure[0] == 409,
         )
-    return HttpResponseRedirect(
-        reverse("equipment-checklist", args=[asset_id]) + "?result=published"
-    )
+    return response
 
 
 @never_cache
@@ -645,13 +761,26 @@ def end_active_checklist(request, asset_id):
     asset_id, response = _prepare(request, asset_id)
     if response:
         return response
-    _body, failure = _run(
+    reason = request.POST.get("reason", "")
+    response, failure = _change(
         request,
+        asset_id,
         checklist_commands.end_checklist,
-        asset_id=asset_id,
-        checklist_id=request.POST.get("checklist_id", ""),
-        reason=request.POST.get("reason", ""),
+        {
+            "asset_id": asset_id,
+            "checklist_id": request.POST.get("checklist_id", ""),
+            "reason": reason,
+        },
+        lambda _change: _words(
+            request,
+            asset_id,
+            heading="End this checklist",
+            summary=(f"Reason: {reason.strip()}", "Ending is permanent."),
+            button="End checklist",
+            after="No later check is due. A new checklist can be started for this asset.",
+        ),
+        "ended",
     )
     if failure:
         return _page(request, asset_id, error=failure[1], status=failure[0])
-    return HttpResponseRedirect(reverse("equipment-checklist", args=[asset_id]) + "?result=ended")
+    return response

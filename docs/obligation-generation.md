@@ -241,6 +241,47 @@ local/venv/bin/python manage.py generate_obligations --organization <org-uuid>
 slot, an inactive or foreign vehicle/template, and any effective instant in the past or not after the previous
 revision. It reconciles the vehicle afterwards (logged, not fatal, on failure).
 
+## What an asset owes (issue #838)
+
+An asset of Equipment maintenance with a schedule on its checklist owes one check per item and due
+time (SPEC EQC-8, EQC-9). `cya/obligations/asset_obligations.py` creates these; what is owed comes
+from `cya/equipment_maintenance/owed.py`.
+
+- **The unit is one asset**, in its own worker command (`ASSET_OBLIGATIONS_RECONCILE`) under the lock
+  on the asset and its checklist. As above, a plan is made first, made again under the lock, and only
+  the same plan is written. A run with nothing to do writes nothing.
+- **The horizon counts to the opening of the window**, not to the due time, so a window of days or
+  weeks is created in time too. The version in force when the window opens decides the items.
+- **When it runs:** in `generate_obligations`, right after a schedule or checklist is changed, and
+  before a check of the asset is recorded. A failure in the last two is logged and does not stop the
+  command; the next run repairs it. A check recorded after such a failure has no link, and none is
+  added, because a link says that the obligation was in effect then. Once the obligation exists, the
+  check counts for it by its time (`asset_links.made_before`): in `due_times`, for the next check,
+  and for the completion of an *Unable to Inspect*. Applying a checklist template creates, for each asset, only what
+  opens within 2 hours; the hourly job creates the rest before it opens.
+- **Changes:** an obligation whose window has not opened is replaced or retired when the schedule or
+  checklist changes. One whose window has opened keeps its row. Whether it is still owed is [worked
+  out from the history](obligation-state.md#an-assets-obligation-issue-838) at every read, so a
+  change for later holds from its time on without a run. A check that is due at the very moment when
+  a schedule takes effect belongs to that schedule, and no longer to the one before. Only when the
+  new schedule has the very same due time, for example after a change of the grace, is the open row
+  replaced; until that run it stands for the new one.
+- **Checked for the same date (EQC-9, issue #839):** nothing is created for an item and a date for
+  which the item was checked under an earlier schedule, and a row that had been created is retired
+  before it opens. When that check is invalidated, the due time is owed again with its true opening.
+- **Without the module (EQC-17):** nothing runs. After the return, a due time from that moment on is
+  owed also if its window opened in between. One that opened and was due in between is not owed, and
+  is retired if it had been created before. One created before the break that is still owed keeps the
+  opening of its schedule, unless another version or schedule is in force at the return; then it is
+  replaced. `due_times` takes the return as its opening, also for a past moment inside a break.
+  Every break counts, not only the last one, so a run missed between two breaks loses nothing: what
+  opened while the agency had the module is created afterwards, also when it was due before the last
+  return. The lookback does not count the time without the module. A check
+  never counts for a due time inside a break, also while no run has retired it.
+- `generate_obligations` does this only for an agency that has Equipment maintenance and only while
+  equipment checks are open (issue #845). `--vehicle` leaves assets out. For an asset, the printed
+  line starts with the id of the asset and the time of the run.
+
 ## Reading
 
 `cya.obligations.queries` returns what is effective: `effective_selection`, `effective_obligations` and

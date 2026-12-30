@@ -283,6 +283,30 @@ own command (`EQUIPMENT_CHECK_SCHEDULE_SET`, `EQUIPMENT_CHECK_SCHEDULE_END`). No
 deleted. Composite keys with `organization_id` tie a row to its checklist and asset, and to the
 revision before it.
 
+A change of the agency's zone (issue #839, SPEC TIME-5) writes the only revisions without an
+`actor_user`. The trigger accepts one only from the receipt of `SCHEDULE_ZONE_CHANGE` with the
+service identity `operator.zone_change`, and only as a `SET` with the values of the revision before
+it in the agency's current zone. Its `effective_at` is the change's instant, which may be before
+`recorded_at`.
+
+#### Equipment check templates and copies (issue #835, SPEC §11.12 EQC-6)
+
+`equipment_check_template` is a versioned table: each row is one revision of a template, named by
+`template_key` and numbered from 1. It holds the name, whether the template is in use, the items as
+JSON (as a draft keeps them, without an identity) and an optional schedule as JSON without a first
+date. The commands validate both with the functions that check a draft and a schedule. The insert
+trigger holds the order of revisions, needs at least one item, and ties each row to the receipt of
+`EQUIPMENT_CHECK_TEMPLATE_SAVE` or `EQUIPMENT_CHECK_TEMPLATE_SET_ACTIVE`. No row is updated or
+deleted. No other table refers to a template: the receipt and audit record of
+`EQUIPMENT_CHECK_TEMPLATE_APPLY` name the revision that was applied.
+
+That one receipt writes the checklist, open pointer, item identities, version 1, its publication
+and the first schedule revision of every asset. `EQUIPMENT_CHECKLIST_COPY` writes only a first
+draft. `equipment_checklist_draft.schedule` holds the schedule that a copy brings, with its first
+date; a CHECK allows it only while the draft has no checklist. Publishing that draft writes
+schedule revision 1 under the `EQUIPMENT_CHECKLIST_PUBLISH` receipt. The schedule trigger accepts
+the receipts of publishing and applying for revision 1 only.
+
 #### Problems about an asset (issue #836, SPEC §11.12 EQC-11)
 
 An asset's problem uses the tables of a vehicle's. `deficiency` names exactly one of a vehicle and
@@ -296,8 +320,72 @@ The composite keys to `property_asset` and `equipment_checklist_version_item` an
 need more than one module's tables are in `cya_module_links` (`0010_asset_problems`); the other
 rules are in `cya_deficiencies` (`0005_asset_problem_rules`). The database asks for no built-in role
 on an asset's event, because Equipment maintenance's groups decide (MAZ-6), except that only an
-administrator closes or reopens a problem without verification. It refuses the event types that come
-from a vehicle's check. Undoing the migrations is refused while a problem about an asset exists.
+administrator closes or reopens a problem without verification. The events that a check causes are
+accepted from a check of the same asset (`0006_asset_verification`, issue #837). Undoing the
+migrations is refused while a problem about an asset exists.
+
+#### Sessions and checks about an asset (issue #837, SPEC §11.12 EQC-1 to EQC-11)
+
+An asset's sessions and checks use the tables of a vehicle's, and each row is about exactly one of
+the two for good. No row about a vehicle was copied or rewritten.
+
+- `inspection_session` names either `vehicle_id` and `checklist_version_id`, or `asset_id`,
+  `equipment_checklist_id` and `equipment_version_id`, all immutable. The version is the one in
+  force when the session opens, and the checklist has not ended. At most one session is in progress
+  for one `equipment_checklist_id`, by the same end instant as for a vehicle (SES-7, SES-9).
+- `check_record` names either the vehicle's item with its content source, or `asset_id`,
+  `asset_item_id` and `asset_item_version_id`, the version that it is judged by. A check of an
+  asset has no kit, paper entry or *Not Applicable*. It holds the place of the asset as recorded at
+  the save (`place_kind`, `place_location_id`, `place_vehicle_id`, `place_name`; EQC-10) and, for an
+  expiration date item, `observed_date`. Its corrections repeat all of this except the result.
+- The database checks that the value and the outcome fit the kind and limits of the item (EQC-3). It
+  cannot judge a date, because the day depends on the agency's time zone; the command does that.
+- A first check is refused for a retired or written-off asset, after the end of the checklist, or
+  with a version that is neither the session's nor in force. A correction is not (EQC-5, EQC-13).
+
+Every such insert locks the `property_asset` row before it reads anything, so checks, starts and
+ends for one asset wait for each other. The keys and rules that need another module's tables are in
+`cya_module_links` (`0011_asset_checks`), the others in `cya_inspections` (`0004_asset_sessions`) and
+`cya_checks` (`0005_asset_checks`). Undoing them is refused while such a row exists.
+
+### Obligations of an asset (SPEC EQC-9, issue #838)
+
+An `obligation` and an `obligation_selection` are about exactly one vehicle or one asset. An asset's
+has no vehicle, item, requirement version, kit or `late_seconds`, and is always routine.
+
+- `obligation` then holds `asset_id`, `asset_item_id`, `asset_item_version_id` (the version that
+  governs it), `check_schedule_id` (the `equipment_check_schedule` revision) and `next_opens_at?`
+  (when the next window of that revision opens). Unique by asset, item, due time, version and
+  revision. early_at ≤ due_at, and grace_at is before next_opens_at; a clock change can put grace_at
+  before due_at.
+- `obligation_selection` holds `asset_id` and `asset_item_id`; its stream is per asset, item and due
+  time. A row that was replaced can be selected again.
+- The late limit is not stored. It is when the next window opens under the history of the schedule,
+  so [the state](obligation-state.md#an-assets-obligation-issue-838) computes it.
+- `check_obligation_link` of an asset's check has ordinal 0 only: a check counts for at most one due
+  time. The database refuses a link to another asset or item, to an obligation that is not selected,
+  before the window, from the next window on, and after the schedule or checklist ended or the item
+  was removed. The time of the first check of the chain counts.
+- A check of an asset that was recorded before its obligation existed, after a failed run, has no link and
+  gets none. It counts by the time of its first check: inside the window as it opened, before the
+  obligation was recorded and before the due time ended (`asset_links.made_before`). A
+  `determination_check` accepts it on the same terms, and the database refuses it when it is too late, as
+  it does for a link. A read as of a moment before the obligation was
+  recorded shows neither.
+- Both database rules know one limit only in part. Which window a later schedule opened first follows
+  from its calendar and time zone, which SQL cannot compute, so they read it from the obligations of
+  that schedule. While a failed run has left those out, only the command decides, from the history of
+  the schedule (`asset_links.open_obligation`). The database does not refuse when they are missing: the
+  first window can lie weeks ahead, and a valid check would be lost.
+- `obligation_determination` of an asset has no vehicle. The roles that may complete one are a policy
+  (MAZ-6), so the command decides and the trigger's role test is for vehicles only.
+
+Each such insert locks the `property_asset` row first. The rules that need another module's tables
+are in `cya_module_links` (`0012_asset_obligations`), the others in `cya_obligations`
+(`0004_asset_obligations`), `cya_checks` (`0006_asset_links`) and `cya_conditions`
+(`0003_asset_determinations`). Undoing them is refused while such a row exists. Since issue #841 both
+rules also refuse a due time from before the asset was last restored (`cya_module_links`
+`0013_asset_status`, SPEC EQC-13).
 
 ### Obligations, sessions and readings
 
@@ -315,7 +403,7 @@ remain in Part B after [issue #73](https://github.com/JustApu/CheckYourAmbulance
 | `obligation_determination` | A | obligation_id ref, type (waive/reinstate/supervisor-complete/invalidate/supersede), rule_id? ref, prior_determination_id? ref, explanation?, immutable evaluated-input snapshot |
 | `requirement_binding` | A | vehicle_id ref, template_id ref, slot, revision, action (`BIND`, `UNBIND`), effective_at; unique vehicle/template/slot/revision; consecutive append-only revisions with strictly increasing effective instants; human actor attributed by an authorized command; latest revision in force decides whether the template is bound (SPEC §5; CFG-2, CFG-4) |
 | `determination_check` | A | organization_id, receipt/time and human actor attribution; determination_id and check_id refs; unique pair; UTI completion references its supporting Unable check(s) |
-| `inspection_session` | M | vehicle_id ref, pinned checklist_version_id ref, opened_at, resume_limit_hours (1 to 24, the organization's limit captured at open, SES-8); immutable header protected by trigger; cached state/activity only in separate `session_projection` |
+| `inspection_session` | M | vehicle_id? ref with pinned checklist_version_id? ref, or asset_id? ref with equipment_checklist_id? ref and pinned equipment_version_id? ref (SPEC EQC-1), opened_at, resume_limit_hours (1 to 24, the organization's limit captured at open, SES-8); immutable header protected by trigger; cached state/activity only in separate `session_projection` |
 | `session_participant` | A | session_id ref, user_id ref; unique pair |
 | `session_event` | A | session_id ref, type, effective_at, persisted_activity_command_id? ref; the job's ending is stamped at the end instant E = min(A + 6h, R*), R* = max(opened_at + resume_limit_hours, A): `AUTO_INCOMPLETE` at A + 6h when that is not after R*, else `DEADLINE_INCOMPLETE` at R* (SES-9); no JOIN or REOPEN at or after R* |
 | `roster_snapshot` | A | provider, fetched_at, availability, shift_start, shift_end, vehicle_id ref; normalized synthetic/stub inputs until integration is authorized |
@@ -364,7 +452,7 @@ and auto-close compare under the same lock so a delayed job cannot erase work.
 
 | Table | Kind | Columns and keys beyond common identity |
 |---|---|---|
-| `check_record` | A | operation_id, vehicle_id ref, item_id ref, item_def_id? ref, checklist_version_id? ref, session_id? ref, kit_id? ref, `kit_presence` boolean, asset_id? ref, outcome, quantity?, measurement?, explanation?, client_observed_at?, roster_snapshot_id? ref, root_check_id ref, predecessor_check_id? ref, basis_check_id? ref, acknowledges_check_id? ref, purpose, verification_for_deficiency_id? ref, bulk_group_id? (must be null in R1); exactly one source: item_def_id, kit_definition_item_id (placed kit content with kit_id), physical kit presence (`kit_presence=true` with kit_id), or legacy kit_requirement_id (historical kit-list count). Physical presence checks link to obligations for that same instance. Item-requirement-version checks outside kits retain their place pin (CHK-11). |
+| `check_record` | A | operation_id, vehicle_id? ref, item_id? ref, item_def_id? ref, checklist_version_id? ref, session_id? ref, kit_id? ref, `kit_presence` boolean, asset_id? ref, asset_item_id? ref, asset_item_version_id? ref, place_kind?, place_location_id? ref, place_vehicle_id? ref, place_name?, outcome, quantity?, measurement?, observed_date?, explanation?, client_observed_at?, roster_snapshot_id? ref, root_check_id ref, predecessor_check_id? ref, basis_check_id? ref, acknowledges_check_id? ref, purpose, verification_for_deficiency_id? ref, bulk_group_id? (must be null in R1); exactly one source: item_def_id, kit_definition_item_id (placed kit content with kit_id), physical kit presence (`kit_presence=true` with kit_id), or legacy kit_requirement_id (historical kit-list count). Physical presence checks link to obligations for that same instance. Item-requirement-version checks outside kits retain their place pin (CHK-11). |
 | `check_event` | A | root_check_id ref, selected_check_id ref, type (`CORRECTION`, `INVALIDATION`), replacement_check_id? ref, explanation?, replacement_paper_entry_batch_id? ref (only on an invalidation of a check mistakenly saved in Normal mode, SPEC 8.0.0 INV-8); correction replacement unique; invalidation unique per root |
 | `check_obligation_link` | A | check_id ref, obligation_id ref, ordinal, shared_rule_id? ref; unique check/obligation and check/ordinal |
 | `deficiency_category` | V | stable_category_id, revision, label, supply_related, active, effective_at; admin revisions link to receipt-backed audit snapshots |
@@ -695,7 +783,7 @@ creation command/actor/time columns it carries. Additional protected columns:
 | M header | Additional immutable columns |
 |---|---|
 | `user` | idp_issuer, idp_subject; email/display_name/active remain audited mutable attributes |
-| `inspection_session` | vehicle_id, checklist_version_id, opened_at, resume_limit_hours (all header facts) |
+| `inspection_session` | vehicle_id, checklist_version_id, asset_id, equipment_checklist_id, equipment_version_id, opened_at, resume_limit_hours (all header facts) |
 | `deficiency` | operation_id, reported_at, reporter, category_version_id, severity_version_id, summary, description, vehicle_id, item_id, kit_id, compartment_id (all creation facts) |
 | lock anchors | target IDs; locking must not retarget an anchor |
 
@@ -837,7 +925,7 @@ references a command receipt with an authorized `command_type`:
 | `inventory_discrepancy_event` | `cya_inv_disc_evt_bi` | `OPENED`: the source command's receipt (the source transaction's command when one is named); `'INVENTORY_DISCREPANCY_SET_STATUS'`, `'INVENTORY_DISCREPANCY_ASSIGN'`, `'INVENTORY_DISCREPANCY_NOTE'`, `'INVENTORY_DISCREPANCY_LINK_CORRECTION'`, each matched to its event type, actor and recorded_at (issue #589); `OPENED` of a count difference: `'INVENTORY_COUNT_RECONCILE'` of its line's count; `OPENED` of a property finding: `'PROPERTY_AUDIT_FINISH'` of its finding's audit (issue #616); `CORRECTION_LINKED` also `'INVENTORY_COUNT_LINE_ADJUST'` for its own adjustment of the line (issue #599); `CORRECTION_LINKED` never on a property finding (issue #616) |
 | `scan_label` | `cya_scan_label_bi` | `'SCAN_LABEL_ISSUE'` |
 | `recipient_event` | `cya_recipient_evt_bi` | `'RECIPIENT_CREATE'`, `'RECIPIENT_UPDATE'`, `'RECIPIENT_SET_ACTIVE'`, `'RECIPIENT_LINK_USER'`, each matched to its event type |
-| `property_asset_event` | `cya_property_asset_evt_bi` | `'PROPERTY_ASSET_CREATE'`, `'PROPERTY_ASSET_UPDATE'`, `'PROPERTY_ASSET_MOVE'`, `'PROPERTY_ASSET_CUSTODY'`, `'PROPERTY_ASSET_RESPONSIBILITY'`, `'PROPERTY_ASSET_REHOME'`, `'PROPERTY_ASSET_ATTACH'`, `'PROPERTY_ASSET_STATUS'`, `'PROPERTY_ASSET_COST_CORRECT'`, each matched to its event type, whose receipt names the event's asset; one event per command (issue #611). Also `'PROPERTY_ASSIGNMENT_ASSIGN'` and `'PROPERTY_ASSIGNMENT_RETURN'` for `CUSTODY_CHANGED` (to or from the assignment's recipient) and those two and `'PROPERTY_ASSIGNMENT_CONVERT'` for `STATUS_CHANGED` (issuing permanently with the asset's status as the prior status, or restoring exactly that prior status), each bound to the same command's assignment event; `'PROPERTY_ASSET_STATUS'` never sets or clears `PERMANENTLY_ISSUED` (issue #613). Since issue #617, `CONDITION_CHANGED` comes from `'PROPERTY_ASSET_CONDITION'`, or from `'PROPERTY_ASSET_MOVE'`, `'PROPERTY_ASSIGNMENT_ASSIGN'` `'PROPERTY_ASSIGNMENT_RETURN'` or `'PROPERTY_AUDIT_RECORD'` (whose response `condition_asset_ids` names the asset, issue #616) after that command's own event for the asset, always to another active condition value and never on a retired or written-off asset; `'PROPERTY_ASSET_STATUS'` never retires or writes off, and `'PROPERTY_INCIDENT_RESOLVE'` changes the status only to its incident's outcome, with its reason |
+| `property_asset_event` | `cya_property_asset_evt_bi` | `'PROPERTY_ASSET_CREATE'`, `'PROPERTY_ASSET_UPDATE'`, `'PROPERTY_ASSET_MOVE'`, `'PROPERTY_ASSET_CUSTODY'`, `'PROPERTY_ASSET_RESPONSIBILITY'`, `'PROPERTY_ASSET_REHOME'`, `'PROPERTY_ASSET_ATTACH'`, `'PROPERTY_ASSET_STATUS'`, `'PROPERTY_ASSET_COST_CORRECT'`, each matched to its event type, whose receipt names the event's asset; one event per command (issue #611). Also `'PROPERTY_ASSIGNMENT_ASSIGN'` and `'PROPERTY_ASSIGNMENT_RETURN'` for `CUSTODY_CHANGED` (to or from the assignment's recipient) and those two and `'PROPERTY_ASSIGNMENT_CONVERT'` for `STATUS_CHANGED` (issuing permanently with the asset's status as the prior status, or restoring exactly that prior status), each bound to the same command's assignment event; `'PROPERTY_ASSET_STATUS'` never sets or clears `PERMANENTLY_ISSUED` (issue #613). Since issue #617, `CONDITION_CHANGED` comes from `'PROPERTY_ASSET_CONDITION'`, or from `'PROPERTY_ASSET_MOVE'`, `'PROPERTY_ASSIGNMENT_ASSIGN'` `'PROPERTY_ASSIGNMENT_RETURN'` or `'PROPERTY_AUDIT_RECORD'` (whose response `condition_asset_ids` names the asset, issue #616) after that command's own event for the asset, always to another active condition value and never on a retired or written-off asset; `'PROPERTY_ASSET_STATUS'` never retires or writes off, and `'PROPERTY_INCIDENT_RESOLVE'` changes the status only to its incident's outcome, with its reason. Since issue #841, `'EQUIPMENT_ASSET_STATUS'` puts an asset in or out of service, with a reason, only from the other of these two statuses |
 | `property_assignment_event` | `cya_property_assignment_evt_bi` | `'PROPERTY_ASSIGNMENT_ASSIGN'` for `ASSIGNED`, `'PROPERTY_ASSIGNMENT_RETURN'` for `RETURNED`, `'PROPERTY_ASSIGNMENT_CONVERT'` for `CONVERTED`, `'PROPERTY_ASSIGNMENT_OVERRIDE'` for `POLICY_OVERRIDDEN`, whose response names the event's assignment (issue #613) |
 | `property_return_policy` | `cya_property_return_policy_bi` | `'PROPERTY_RETURN_POLICY_SET'`, whose response names the version (issue #613) |
 | `property_confirmation_policy` | `cya_property_confirmation_policy_bi` | `'PROPERTY_CONFIRMATION_POLICY_SET'`, whose response names the version (issue #614) |
@@ -900,9 +988,9 @@ references a command receipt with an authorized `command_type`:
 | `deficiency_requirement_map` | `cya_deficiency_requirement_map_bi` | `'ITEM_REQUIREMENT_CUTOVER'` |
 | `vehicle_position_key` | `cya_vehicle_position_key_bi` | `'CHECKLIST_CUTOVER'`, `'POSITION_ADD'`, `'POSITION_KEY_SET'`, `'VEHICLE_DUPLICATE'`, `'VEHICLE_IMPORT'` |
 | `requirement_version` | `cya_requirement_version_bi` | `'OBLIGATIONS_RECONCILE'` or `'AD_HOC_INSPECTION_REQUEST'` by binding origin |
-| `obligation` | `cya_obligation_bi` | `'OBLIGATIONS_RECONCILE'` or `'AD_HOC_INSPECTION_REQUEST'` by routine flag |
-| `obligation_selection` | `cya_obligation_selection_bi` | `'OBLIGATIONS_RECONCILE'`; also `'SCHEDULE_ZONE_CHANGE'`, for a `RETIRE` only (obligations 0021, issue #481) |
-| `obligation_determination` | `cya_obligation_determination_bi` | the commands that record determinations (last rewritten by checks 0023), plus `'SCHEDULE_ZONE_CHANGE'`, only for a first `SUPERSEDED` determination with an explanation, of an obligation with no other determination and no check or seal link (obligations 0021, issue #481) |
+| `obligation` | `cya_obligation_bi` | `'OBLIGATIONS_RECONCILE'` or `'AD_HOC_INSPECTION_REQUEST'` by routine flag; for an asset `'ASSET_OBLIGATIONS_RECONCILE'` (issue #838) |
+| `obligation_selection` | `cya_obligation_selection_bi` | `'OBLIGATIONS_RECONCILE'`; for an asset `'ASSET_OBLIGATIONS_RECONCILE'` (issue #838); also `'SCHEDULE_ZONE_CHANGE'`, for a `RETIRE` only (obligations 0021, issue #481) |
+| `obligation_determination` | `cya_obligation_determination_bi` | the commands that record determinations (last rewritten by conditions 0003, which adds `'ASSET_OBLIGATIONS_RECONCILE'`), plus `'SCHEDULE_ZONE_CHANGE'`, only for a first `SUPERSEDED` determination with an explanation, of an obligation with no other determination and no check or seal link (obligations 0021, issue #481) |
 | `odometer_obligation` | `cya_odometer_obligation_bi` | `'OBLIGATIONS_RECONCILE'` |
 | `audit_event` | `cya_audit_attribution_bi` | When `command_id` is non-null: `NEW.action = r.command_type` (or auxiliary actions `'ROSTER_CONFLICT_DETECTED'`, `'ROSTER_CONFLICT_NOTIFICATION_DELIVERED'`, `'ROSTER_CONFLICT_NOTIFICATION_FAILED'` when `r.command_type = 'RECORD_SESSION_ROSTER_CORRECTION'`) |
 

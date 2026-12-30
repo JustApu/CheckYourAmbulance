@@ -19,10 +19,25 @@ MANIFEST = {
     # exercises that public face for an equipment-only agency.
     "uses": {"vehicle_checks": ("cya.equipment_maintenance.tests.test_check_subject_facade",)},
     "integration_tests": (
+        "cya.maintenance.tests.test_asset_check_commands",
+        "cya.maintenance.tests.test_asset_check_database",
+        "cya.maintenance.tests.test_asset_check_migration",
+        "cya.maintenance.tests.test_asset_change_pages",
+        "cya.maintenance.tests.test_asset_obligation_commands",
+        "cya.maintenance.tests.test_asset_obligation_database",
+        "cya.maintenance.tests.test_asset_obligation_migration",
+        "cya.maintenance.tests.test_asset_schedule_changes",
+        "cya.maintenance.tests.test_asset_status",
         "cya.maintenance.tests.test_asset_problem_commands",
         "cya.maintenance.tests.test_asset_problem_database",
         "cya.maintenance.tests.test_asset_problem_migration",
         "cya.maintenance.tests.test_asset_problem_pages",
+        "cya.maintenance.tests.test_asset_session_database",
+        "cya.maintenance.tests.test_check_schedule_zone_migration",
+        "cya.maintenance.tests.test_many_asset_states",
+        # Their fixtures include a checklist template, whose pages they open.
+        "cya.tests.test_cross_organization_isolation",
+        "cya.view_as.test_routes",
     ),
     "host_checks": {"serial": ("cya.equipment_maintenance",)},
     "notes": (

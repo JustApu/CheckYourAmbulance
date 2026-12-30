@@ -282,8 +282,8 @@ denied and successful operations.
 ## Equipment check schedules
 
 [Issue #834](https://github.com/JustApu/CheckYourAmbulance/issues/834) adds the optional repeating
-schedule of an asset's checklist (SPEC §11.12 EQC-8). It stores and shows a schedule. Nothing is
-owed for a due time until issue #838, so a change has no effect on checks yet (issue #839).
+schedule of an asset's checklist (SPEC §11.12 EQC-8). What it owes is in
+[obligation generation](obligation-generation.md#what-an-asset-owes-issue-838).
 
 - **Calculator.** `cya/maintenance/check_schedule.py` turns a schedule into due times with their
   windows. It is pure. `cya/core/local_time.py` holds the one rule for local times on a day of a
@@ -293,6 +293,10 @@ owed for a due time until issue #838, so a change has no effect on checks yet (i
   set again. Each one applies at once or from a later local time, and always later than the one
   before it. So while a later change waits, an earlier one is refused, and the page shows the one
   that waits. A revision keeps the agency's zone of when it was written.
+- **Time zone.** A change of the agency's zone gives each schedule that is set, of a checklist in
+  use, a new revision with the same local values in the new zone (issue #839). Core's zone change
+  asks for them through the `ZONE_SCHEDULES` registry (`schedule_zone.py`), also while the agency
+  does not have the module. It is refused while a schedule has a revision at or after its instant.
 - **Starting times.** An empty time before or after is filled by the page with the usual one of
   EQC-8. The command always gets both, and never replaces one that was entered.
 - **Limits.** As for maintenance rules, up to 36,500 days or 1,200 months and first dates from 1900
@@ -300,12 +304,69 @@ owed for a due time until issue #838, so a change has no effect on checks yet (i
   window. The database cannot check that, because it needs the calendar.
 - **Rights.** The page is for everyone who may see checks of assets; *manage checks* may change the
   schedule. A retired asset's schedule and that of an ended checklist can be read and not changed.
+- **Before a change is made (CFG-6, issue #839).** Setting, changing or ending the schedule,
+  publishing a next version and ending the checklist have a step of their own (`change_pages.py`). It
+  shows what becomes of the checks that are open: how many items stay owed and until when, become
+  Missed, are no longer owed or are owed at once, and the next due times. For a change that applies
+  later, it is the state at that time if nothing else is checked before. The form carries a digest of
+  all that is shown: the change that was asked for, this effect and the next due times. The command
+  works it out again under its lock and refuses with `STALE_EFFECT` when the digest is another one;
+  the page then shows the change anew. A command without a digest goes through only when nothing
+  that is open changes.
 - **For later issues.** `next_due_times` and `in_force` answer from the revisions.
-  `schedule_columns` and `schedule_of` convert between a schedule and its columns, for a copy or a
-  template (issue #835). Records of issue #838 pin a revision with its asset or its checklist by
-  the keys `eq_sch_asset_pin` and `eq_sch_checklist_pin`.
+  `schedule_values.py` converts between a schedule, its columns and its JSON. Records of issue #838
+  pin a revision with its asset or its checklist by the keys `eq_sch_asset_pin` and
+  `eq_sch_checklist_pin`.
 - **Migrations.** `0003_check_schedule` adds the table and `0004_check_schedule_rules` its keys and
   triggers. They cannot be reversed while the table holds a row.
+
+## An asset in or out of service
+
+An asset has one status, on the shared record (SPEC EQC-12 to EQC-14, issue #841).
+`assets.set_equipment_asset_status` (`EQUIPMENT_ASSET_STATUS`) puts it out of service or back in
+service. It needs *manage checks* and a reason, and works under the locks of the agency and the asset.
+It is refused for an asset in Inventory while the agency has Inventory (`ASSET_IN_INVENTORY`), for a
+permanently issued one (`ASSET_PERMANENTLY_ISSUED`) and for a retired or written-off one
+(`ASSET_CLOSED`). Nothing else changes the status: no failed check, problem or overdue check does.
+The change sends the notice [`equipment_asset.status_changed`](notifications.md#which-events-notify-and-whom).
+A change made in Inventory sends none; that module has its own events.
+
+The asset page shows, to who may see equipment checks, the status, the exempt due times, the next due
+time and the history of the status. The exempt due times are shown for 31 days at a time, the newest
+first, with a link to earlier ones as far back as the asset was out of service; the history shows 20
+changes at a time. A reason is shown only of a change made here,
+because that of a permanent issue can say to whom. What the status does to the checks that are owed
+is in [obligation state](obligation-state.md#out-of-service-issued-and-retired-issue-841).
+
+## Checklist templates and copies
+
+[Issue #835](https://github.com/JustApu/CheckYourAmbulance/issues/835) starts checklists from a
+template for several assets, or from another asset's (SPEC §11.12 EQC-6). These templates are not
+the rule templates of `equipment-maintenance/setup/templates/`, which make maintenance rules.
+
+- **Templates.** `check_templates.py` keeps a template as revisions in `equipment_check_template`:
+  a name, whether it is in use, items in a set order and an optional schedule without a first date.
+  Every change is a new revision, and a template is never deleted.
+- **Applying.** One command gives each chosen asset its own checklist: version 1, new item
+  identities and, if the template has one, the schedule with the chosen first date, all in force at
+  once. It takes the two lists of the preview: the assets that start, and those left out with the
+  reason (a checklist, a draft, or retired). Under the locks of the agency and the assets it works
+  out the second list again and refuses everything when it differs, when the template changed, or
+  when it is out of use. At most 100 assets at a time, as for rule templates.
+- **Copying.** `checklist_copies.py` makes the first draft of an asset from the newest version of
+  another asset's checklist in use, also one that still waits, and also of a retired asset. An ended
+  checklist is no source. If the schedule is kept, the draft holds it with its new first date until
+  the draft is published, or until it is left out on the checklist page. It is the schedule in
+  force, or the first one that waits. The command refuses when the version or schedule is no longer
+  the one that the page showed.
+- **Months.** How few days lie between two due dates can depend on the first date. A template is
+  checked as if it counted from a 1 January, and applying checks it again with the real date.
+- **Rights.** Every page and command needs *manage checks*. Someone with that and without *view* is
+  offered no link to a page that would be refused.
+- **Migrations.** `0005_check_templates` adds the table and the draft's schedule, and
+  `0006_check_template_rules` the triggers. It also lets the triggers of checklists and schedules
+  accept the receipts of these commands. They cannot be reversed while a template exists or a draft
+  holds a schedule.
 
 ## Pages
 

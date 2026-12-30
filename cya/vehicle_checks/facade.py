@@ -212,16 +212,10 @@ def zone_receipt_exists(organization_id, operation_id):
     return zone_change.receipt_exists(organization_id, operation_id)
 
 
-def zone_current_revisions(organization_id):
+def zone_later_revisions(organization_id, new_zone, effective_at):
     from cya.schedules import zone_change
 
-    return zone_change.current_revisions(organization_id)
-
-
-def zone_later_revisions(current, effective_at):
-    from cya.schedules import zone_change
-
-    return zone_change.later_revisions(current, effective_at)
+    return zone_change.later_revisions(organization_id, new_zone, effective_at)
 
 
 def vehicles(organization_id):
@@ -360,6 +354,28 @@ def asset_problem_summaries(organization_id, *, asset_id=None, problem_ids=None)
     from cya.inspections import asset_problems
 
     return asset_problems.summaries(organization_id, asset_id=asset_id, problem_ids=problem_ids)
+
+
+def asset_schedule_changed(organization_id, asset_id, *, horizon=None):
+    """Bring what the asset owes up to date after its schedule or checklist changed (EQC-9), for
+    what opens within ``horizon`` hours, or the usual ones."""
+    from cya.obligations.asset_obligations import keep_up_to_date
+
+    keep_up_to_date(organization_id, asset_id, horizon=horizon)
+
+
+def asset_due_times(organization_id, asset_id, at, *, since, until):
+    """What the asset owed for these due times, with what was exempt (EQC-12)."""
+    from cya.obligations.asset_due import due_times
+
+    return due_times(organization_id, asset_id, at, since=since, until=until)
+
+
+def asset_change_effect(organization_id, asset_id, change, now):
+    """What a change of the asset's schedule or checklist would do to what is owed (CFG-6)."""
+    from cya.obligations.asset_effect import change_effect
+
+    return change_effect(organization_id, asset_id, change, now)
 
 
 def asset_problem_step_fields(step):

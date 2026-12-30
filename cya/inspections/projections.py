@@ -131,7 +131,7 @@ def current_state(session):
     """Read and validate one consistent event-history result set."""
     events = SessionEvent.objects.filter(session=session).order_by("sequence")
     latest = (
-        CheckRecord.objects.filter(session=session)
+        CheckRecord.all_subjects.filter(session=session)
         .order_by("-recorded_at", "-id")
         .values_list("recorded_at", "command_id")
         .first()
@@ -140,7 +140,7 @@ def current_state(session):
 
 
 def rebuild_session_projection(session):
-    """Caller owns a transaction and holds the vehicle row lock."""
+    """Caller owns a transaction and holds the lock on the vehicle's or the asset's row."""
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError("session projection rebuild requires a transaction")
     state = current_state(session)

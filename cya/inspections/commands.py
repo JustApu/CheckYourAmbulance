@@ -12,7 +12,7 @@ import json
 import logging
 from datetime import timedelta
 
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
 
 from cya.accounts.fields import new_id
@@ -24,6 +24,7 @@ from cya.authorization.policy import Role
 from cya.checklists.models import ChecklistTemplate, Vehicle
 from cya.checklists.overlay import ResolutionError, resolve_checklist
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
+from cya.deficiencies import subjects
 from cya.inspections.models import (
     InspectionSession,
     SessionEvent,
@@ -37,7 +38,9 @@ from cya.inspections.projections import (
     rebuild_session_projection,
 )
 from cya.inspections.resume_limit import resume_limit_hours
+from cya.maintenance.check_gate import equipment_checks_open
 from cya.notifications.recipients import notify
+from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, module_is_subscribed
 from tools.command_identity import worker_operation_id
 
 logger = logging.getLogger(__name__)
@@ -70,18 +73,23 @@ def _in_progress(org, vehicle_id, template_id, moment, *, exclude=None):
     authoritative even when a disposable projection is missing or stale. The caller holds the
     vehicle row lock, which every session writer takes first.
     """
+    sessions = InspectionSession.objects.filter(
+        organization_id=org,
+        vehicle_id=vehicle_id,
+        checklist_version__template_id=template_id,
+    )
+    yield from running(sessions, moment, exclude=exclude)
+
+
+def running(sessions, moment, *, exclude=None):
+    """Those of one checklist's sessions in progress at moment with their state, newest first."""
     latest_event = (
         SessionEvent.objects.filter(session_id=OuterRef("pk"))
         .order_by("-sequence")
         .values("event_type")[:1]
     )
     candidates = (
-        InspectionSession.objects.filter(
-            organization_id=org,
-            vehicle_id=vehicle_id,
-            checklist_version__template_id=template_id,
-        )
-        .annotate(latest_event_type=Subquery(latest_event))
+        sessions.annotate(latest_event_type=Subquery(latest_event))
         .filter(latest_event_type__in=("OPEN", "JOIN", "REOPEN"))
         .order_by("-opened_at", "-id")
     )
@@ -469,11 +477,14 @@ def auto_close_session(*, organization_id, session_id):
     committed first, is rejected by the check command. Refusals roll back and leave no receipt,
     so the same job may be offered again. An applied close is idempotent on the session's latest
     event: replaying it returns the original result; after a reopen the key is new.
+
+    A session about an asset ends in the same way, under the lock on the asset, as a command of
+    Equipment maintenance (EQC-1, EQC-17). A retired asset's session still closes.
     """
     canonical_id(organization_id)
     canonical_id(session_id)
-    session = InspectionSession.objects.filter(
-        organization_id=organization_id, pk=session_id, vehicle_id__isnull=False
+    session = InspectionSession.all_subjects.filter(
+        organization_id=organization_id, pk=session_id
     ).first()
     if session is None:
         raise SessionError("session is unavailable")
@@ -491,7 +502,10 @@ def auto_close_session(*, organization_id, session_id):
         return Actor(service_identity=SERVICE_IDENTITY, job_key=job_key)
 
     def build(actor):
-        _lock_vehicle(organization_id, str(session.vehicle_id))
+        if session.asset_id is None:
+            _lock_vehicle(organization_id, str(session.vehicle_id))
+        elif subjects.lock_asset(organization_id, str(session.asset_id)) is None:
+            raise SessionError("asset is unavailable")
         state = current_state(session)
         if str(state.last_event_id) != str(latest):
             raise SessionError("session changed since the job chose it")
@@ -531,18 +545,18 @@ def auto_close_session(*, organization_id, session_id):
         correlation_id=new_id(),
         request_attempt_id=new_id(),
         authorize=authorize,
-        prepare=build,
+        prepare=subjects.owned(build, session.asset_id),
     )
 
 
-def _settle_end(org, session_id):
+def _settle_end(org, session_id, *, about_asset=False):
     """Run the close the job would, for a session a caller names, so it never waits for the job.
 
     A refusal means another closer or new activity got there first, which is fine: the caller's
     own command re-reads the state under the lock and decides.
     """
-    session = InspectionSession.objects.filter(
-        organization_id=org, pk=session_id, vehicle_id__isnull=False
+    session = InspectionSession.all_subjects.filter(
+        organization_id=org, pk=session_id, asset_id__isnull=not about_asset
     ).first()
     if session is None:
         return
@@ -557,15 +571,20 @@ def due_sessions(*, limit=200, now=None):
     """Open sessions at or past their end instant, earliest first: (organization, session, E).
 
     Candidates come from the disposable projection, whose ends_at only moves later as activity
-    arrives, so a stale row can only offer a session early; the close re-checks history.
+    arrives, so a stale row can only offer a session early; the close re-checks history. Sessions
+    about vehicles follow Vehicle checks and those about assets Equipment maintenance: the job
+    leaves out what the agency does not have (AC-57).
     """
     if type(limit) is not int or not 1 <= limit <= 10_000:
         raise ValueError("limit must be an integer from 1 to 10000")
     instant = timezone.now() if now is None else now
+    offered = Q()
+    if not module_is_subscribed(VEHICLE_CHECKS):
+        offered &= Q(session__asset_id__isnull=False)
+    if not (module_is_subscribed(EQUIPMENT_MAINTENANCE) and equipment_checks_open()):
+        offered &= Q(session__vehicle_id__isnull=False)
     return list(
-        SessionProjection.objects.filter(
-            state="OPEN", ends_at__lte=instant, session__vehicle_id__isnull=False
-        )
+        SessionProjection.all_subjects.filter(offered, state="OPEN", ends_at__lte=instant)
         .order_by("ends_at", "id")
         .values_list("organization_id", "session_id", "ends_at")[:limit]
     )

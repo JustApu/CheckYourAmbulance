@@ -17,6 +17,7 @@
 <dt>Status</dt><dd>{{ status_label }}</dd>
 </dl>
 <p><a class="button primary" href="{% url 'equipment-maintenance-asset' record.id %}">Maintenance of this asset</a></p>
+{% include "equipment_maintenance/asset_service.html" %}
 {% if show_problems %}<section aria-labelledby="asset-problems"><h2 id="asset-problems">Open problems</h2>
 {% if open_problems %}<ul>{% for row in open_problems %}<li><a href="{{ row.url }}">{{ row.summary }}</a> · {{ row.status }} · {{ row.severity }} · {{ row.reported_at|station_time }}</li>{% endfor %}</ul>{% else %}<p>This asset has no open problem.</p>{% endif %}
 {% if may_report_problem %}<p><a class="button" href="{% url 'equipment-maintenance-problem-new' %}?asset={{ record.id }}">Report a problem</a></p>{% endif %}</section>{% endif %}

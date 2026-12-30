@@ -123,7 +123,9 @@ class RequiredModuleMarkTests(SimpleTestCase):
                     modules.INVENTORY
                     if event.startswith("inventory.")
                     else modules.EQUIPMENT_MAINTENANCE
-                    if event.startswith(("maintenance.equipment_", "equipment_problem."))
+                    if event.startswith(
+                        ("maintenance.equipment_", "equipment_problem.", "equipment_asset.")
+                    )
                     else modules.VEHICLE_MAINTENANCE
                     if event.startswith("maintenance.")
                     else modules.VEHICLE_CHECKS
@@ -386,6 +388,7 @@ class SharedRecordMarkTests(SimpleTestCase):
             {
                 "contexts",
                 "subjects",
+                "recorded_place",
                 "options",
                 "place_history",
                 "inventory_add_options",
@@ -398,6 +401,10 @@ class SharedRecordMarkTests(SimpleTestCase):
                 "retire",
                 "restore",
                 "add_to_inventory",
+                "set_status",
+                "status_histories",
+                "status_page",
+                "status_until",
             },
         )
         self.assertEqual(hooks["contexts"].__module__, "cya.inventory.facade")
@@ -642,6 +649,17 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
         run.assert_not_called()
         with open_equipment_checks():
             run, _out = self.run_job("notify_overdue", have=(modules.EQUIPMENT_MAINTENANCE,))
+        run.assert_called_once()
+
+        # So do its sessions, which the same job ends (issue #837).
+        for have, called in ((NONE, 0), ((modules.VEHICLE_CHECKS,), 1)):
+            run, _out = self.run_job("close_inactive_sessions", have=have)
+            self.assertEqual(run.call_count, called)
+        equipment = (modules.EQUIPMENT_MAINTENANCE,)
+        run, _out = self.run_job("close_inactive_sessions", have=equipment)
+        run.assert_not_called()
+        with open_equipment_checks():
+            run, _out = self.run_job("close_inactive_sessions", have=equipment)
         run.assert_called_once()
 
         # The one maintenance worker runs if either subject module is subscribed.

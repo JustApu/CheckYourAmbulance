@@ -39,14 +39,14 @@ class TimestampAddSeconds(models.Func):
     output_field = models.DateTimeField()
 
 
-def late_window_fields():
+def late_window_fields(*, null=False):
     """The captured w_late (SCH-3) and its fixed late limit L = G + w_late (SCH-2, issue #80).
 
     late_limit_at is a stored generated column, so existing rows get their limit from the
     migration without an UPDATE (the tables are append-only) and new rows cannot disagree.
     """
     return (
-        models.PositiveIntegerField(),
+        models.PositiveIntegerField(null=null),
         models.GeneratedField(
             expression=TimestampAddSeconds(models.F("late_seconds"), models.F("grace_at")),
             output_field=models.DateTimeField(),
@@ -428,24 +428,36 @@ class SharedSatisfactionRuleMember(Evidence):
 
 
 class Obligation(Evidence):
-    """One concrete dated instance of a requirement: (vehicle, item, due instant, version)."""
+    """One concrete dated instance of a requirement: (vehicle, item, due instant, version).
+
+    Or of an asset's checklist (SPEC §11.12 EQC-9): (asset, item, due instant, version of the
+    checklist, revision of its schedule). That one has no captured late limit, because the
+    schedule's history decides it. next_opens_at is when its own schedule opens the next window.
+    """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     vehicle = models.ForeignKey(
-        "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
     )
-    item = models.ForeignKey("cya_checklists.Item", on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(
+        "cya_checklists.Item", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    asset_id = IdentityIDField(null=True)
+    asset_item_id = IdentityIDField(null=True)
     kit_instance = models.ForeignKey(
         "cya_checklists.KitInstance", null=True, on_delete=models.PROTECT, related_name="+"
     )
     kit_key = IdentityIDField(default=NO_KIT)
     requirement_version = models.ForeignKey(
-        RequirementVersion, on_delete=models.PROTECT, related_name="+"
+        RequirementVersion, null=True, on_delete=models.PROTECT, related_name="+"
     )
+    asset_item_version_id = IdentityIDField(null=True)
+    check_schedule_id = IdentityIDField(null=True)
     due_at = models.DateTimeField()
     early_at = models.DateTimeField()
     grace_at = models.DateTimeField()
+    next_opens_at = models.DateTimeField(null=True)
     routine = models.BooleanField()
     explanation = models.TextField(null=True)  # noqa: DJ001 — null distinguishes routine evidence.
     # Every record made before this instant was considered when the requirement was resolved,
@@ -453,7 +465,7 @@ class Obligation(Evidence):
     # late repair resolves from the records before the cutoff it was judged against. Together
     # with early_at it fixes the instant after which changes can no longer reach this anchor.
     basis_at = models.DateTimeField()
-    late_seconds, late_limit_at = late_window_fields()
+    late_seconds, late_limit_at = late_window_fields(null=True)
 
     objects = VehicleOnlyManager()
     all_subjects = AllSubjectsManager()
@@ -477,6 +489,49 @@ class Obligation(Evidence):
             models.UniqueConstraint(
                 fields=["id", "vehicle", "item", "kit_key", "due_at"], name="obligation_anchor"
             ),
+            # MariaDB's unique keys skip a row with a NULL, so each kind has keys of its own.
+            models.UniqueConstraint(
+                fields=[
+                    "organization",
+                    "asset_id",
+                    "asset_item_id",
+                    "due_at",
+                    "asset_item_version_id",
+                    "check_schedule_id",
+                ],
+                name="obligation_asset_natural_key",
+            ),
+            models.UniqueConstraint(
+                fields=["id", "asset_id", "asset_item_id", "due_at"],
+                name="obligation_asset_anchor",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    vehicle__isnull=False,
+                    item__isnull=False,
+                    requirement_version__isnull=False,
+                    late_seconds__isnull=False,
+                    asset_id__isnull=True,
+                    asset_item_id__isnull=True,
+                    asset_item_version_id__isnull=True,
+                    check_schedule_id__isnull=True,
+                    next_opens_at__isnull=True,
+                )
+                | models.Q(
+                    vehicle__isnull=True,
+                    item__isnull=True,
+                    requirement_version__isnull=True,
+                    late_seconds__isnull=True,
+                    kit_instance__isnull=True,
+                    kit_key=NO_KIT,
+                    routine=True,
+                    asset_id__isnull=False,
+                    asset_item_id__isnull=False,
+                    asset_item_version_id__isnull=False,
+                    check_schedule_id__isnull=False,
+                ),
+                name="obligation_one_subject",
+            ),
             models.CheckConstraint(
                 condition=(
                     models.Q(routine=True, explanation__isnull=True)
@@ -489,8 +544,14 @@ class Obligation(Evidence):
             ),
             unit_key_matches("obligation_kit_key"),
             models.CheckConstraint(
+                # A clock change can end the grace of an asset's check before it is due, because
+                # its next window opens first (cya.maintenance.check_schedule.DueTime).
                 condition=models.Q(early_at__lte=models.F("due_at"))
-                & models.Q(due_at__lte=models.F("grace_at")),
+                & (
+                    models.Q(asset_id__isnull=True, due_at__lte=models.F("grace_at"))
+                    | models.Q(asset_id__isnull=False, next_opens_at__isnull=True)
+                    | models.Q(asset_id__isnull=False, grace_at__lt=models.F("next_opens_at"))
+                ),
                 name="obligation_window_order",
             ),
             models.CheckConstraint(
@@ -503,6 +564,9 @@ class Obligation(Evidence):
             # Window reads by due instant, without the vehicle's older rows (issue #63).
             models.Index(
                 fields=["organization", "vehicle", "due_at"], name="obligation_vehicle_due"
+            ),
+            models.Index(
+                fields=["organization", "asset_id", "due_at"], name="obligation_asset_due"
             ),
             # Check linking reads by grace deadline: open windows and w_late (issue #61).
             models.Index(
@@ -529,7 +593,8 @@ class Obligation(Evidence):
 class ObligationSelection(Evidence):
     """One event in the stream that decides which obligation is effective for an anchor.
 
-    The anchor is (organization, vehicle, item, due_at). Sequence 1 is a SELECT; later events
+    The anchor is (organization, vehicle, item, due_at), or (organization, asset, item, due_at)
+    for an asset. Sequence 1 is a SELECT; later events
     are REPLACE (names an obligation) or RETIRE (names none) and each references the event
     before it. The latest event wins; there is no mutable "effective" flag (contracts section 2).
     """
@@ -537,9 +602,13 @@ class ObligationSelection(Evidence):
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     vehicle = models.ForeignKey(
-        "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
     )
-    item = models.ForeignKey("cya_checklists.Item", on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(
+        "cya_checklists.Item", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    asset_id = IdentityIDField(null=True)
+    asset_item_id = IdentityIDField(null=True)
     kit_instance = models.ForeignKey(
         "cya_checklists.KitInstance", null=True, on_delete=models.PROTECT, related_name="+"
     )
@@ -560,6 +629,9 @@ class ObligationSelection(Evidence):
         related_name="+",
     )
 
+    objects = VehicleOnlyManager()
+    all_subjects = AllSubjectsManager()
+
     class Meta:
         db_table = "obligation_selection"
         constraints = [
@@ -571,6 +643,30 @@ class ObligationSelection(Evidence):
             # Target of the previous_selection key: the earlier event is of the same anchor.
             models.UniqueConstraint(
                 fields=["id", "vehicle", "item", "kit_key", "due_at"], name="selection_anchor_id"
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "asset_id", "asset_item_id", "due_at", "sequence"],
+                name="selection_asset_sequence",
+            ),
+            models.UniqueConstraint(
+                fields=["id", "asset_id", "asset_item_id", "due_at"], name="selection_asset_anchor"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    vehicle__isnull=False,
+                    item__isnull=False,
+                    asset_id__isnull=True,
+                    asset_item_id__isnull=True,
+                )
+                | models.Q(
+                    vehicle__isnull=True,
+                    item__isnull=True,
+                    kit_instance__isnull=True,
+                    kit_key=NO_KIT,
+                    asset_id__isnull=False,
+                    asset_item_id__isnull=False,
+                ),
+                name="selection_one_subject",
             ),
             unit_key_matches("selection_kit_key"),
             actor_kind("selection_actor_kind"),
@@ -609,6 +705,7 @@ class ObligationSelection(Evidence):
             models.Index(
                 fields=["organization", "vehicle", "due_at"], name="selection_vehicle_due"
             ),
+            models.Index(fields=["organization", "asset_id", "due_at"], name="selection_asset_due"),
         ]
 
     def __str__(self):

@@ -210,7 +210,7 @@ NOTIFICATION_MODULES = MappingProxyType(
 
 
 # Events about checks and problems of assets, which no agency has until they open (SPEC §2.1d).
-EQUIPMENT_CHECK_EVENTS = ("equipment_problem.",)
+EQUIPMENT_CHECK_EVENTS = ("equipment_problem.", "equipment_asset.")
 
 
 def notification_events(agency_id):
@@ -364,8 +364,10 @@ JOB_MODULES = MappingProxyType(
         "archive_deficiency_photos": CORE,
         "cleanup_purged_deficiency_photo_copies": CORE,
         "export_deficiency_photo_purges": CORE,
-        "generate_obligations": VEHICLE_CHECKS,
-        "close_inactive_sessions": VEHICLE_CHECKS,
+        # What the schedules of vehicles owe, and of assets once equipment checks are open.
+        "generate_obligations": CHECK_SETTINGS,
+        # Sessions about vehicles, and about assets once equipment checks are open.
+        "close_inactive_sessions": CHECK_SETTINGS,
         "notify_check_due": VEHICLE_CHECKS,
         "notify_expiration_warnings": VEHICLE_CHECKS,
         # Overdue problems of vehicles, and of assets once equipment checks are open.
@@ -499,9 +501,16 @@ def current_modules():
 def resumed_at(agency_id, module_key):
     """When the agency subscribed to the module again after ending it, or None when it has had
     the module without a break, or does not have it now (SPEC TEN-7, OQ-98)."""
+    found = breaks(agency_id, module_key)
+    return found[-1][1] if found else None
+
+
+def breaks(agency_id, module_key):
+    """((when the agency ended the module, when it had it again), ...), the oldest first. The
+    last one has None as its end when the agency does not have the module now."""
     from cya.routing.models import AgencyModuleChange
 
-    since, ended = None, False
+    found = []
     rows = (
         AgencyModuleChange.objects.using(ROUTING_ALIAS)
         .filter(agency_id=str(agency_id), module=module_key)
@@ -509,11 +518,12 @@ def resumed_at(agency_id, module_key):
         .values_list("subscribed", "recorded_at")
     )
     for subscribed, recorded_at in rows:
-        if not subscribed:
-            since, ended = None, True
-        elif ended:
-            since, ended = recorded_at, False
-    return None if ended else since
+        going_on = found and found[-1][1] is None
+        if not subscribed and not going_on:
+            found.append((recorded_at, None))
+        elif subscribed and going_on:
+            found[-1] = (found[-1][0], recorded_at)
+    return tuple(found)
 
 
 def current_resumed_at(module_key):
@@ -524,6 +534,15 @@ def current_resumed_at(module_key):
     if selection is None or _is_test_agency(selection):
         return None
     return resumed_at(selection.agency_id, module_key)
+
+
+def current_breaks(module_key):
+    """The breaks of the selected agency that are over; none for the test agency or with no
+    agency."""
+    selection = selected()
+    if selection is None or _is_test_agency(selection):
+        return ()
+    return tuple(each for each in breaks(selection.agency_id, module_key) if each[1] is not None)
 
 
 def has_module(modules, module_key):

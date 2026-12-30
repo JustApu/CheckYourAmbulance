@@ -14,6 +14,7 @@ from django.utils import timezone
 from cya.core.models import AuditEvent
 from cya.equipment_maintenance import asset_pages, checklist_commands, checklist_pages, schedules
 from cya.equipment_maintenance import schedule_pages as pages
+from cya.equipment_maintenance.schedule_words import duration_text, repetition_text
 from cya.equipment_maintenance.tests.test_schedules import KINDS, ScheduleCase
 from cya.maintenance import assets
 from cya.maintenance.check_schedule import DAY, HOUR
@@ -43,14 +44,12 @@ class WordTests(SimpleTestCase):
             (3 * DAY, "3 days"),
             (61, "61 seconds"),
         ):
-            self.assertEqual(pages.duration_text(seconds), text)
+            self.assertEqual(duration_text(seconds), text)
 
     def test_repetitions(self):
         def text(**values):
             schedule = schedules.build_schedule(**values)
-            return pages.repetition_text(
-                SimpleNamespace(**schedules.schedule_columns(schedule, "UTC"))
-            )
+            return repetition_text(SimpleNamespace(**schedules.schedule_columns(schedule, "UTC")))
 
         self.assertEqual(text(**KINDS["every day"]), "Every day")
         self.assertEqual(text(**KINDS["chosen days"]), "Every Monday, Thursday and Sunday")
@@ -84,7 +83,15 @@ class SchedulePageTests(ScheduleCase):
 
     def post_set(self, user=None, revision=0, **values):
         data = {**self.references(revision), **MONTHLY, **values}
-        return self.request(pages.set_schedule, user, "post", "set/", **data)
+        return self.confirmed(pages.set_schedule, user, "set/", data)
+
+    def confirmed(self, view, user, path, data):
+        """What the page answers once the step that shows the effect was confirmed, if it came."""
+        page = self.request(view, user, "post", path, **data)
+        shown = re.search(r'name="effect" value="(\w+)"', page.content.decode())
+        if shown is None:
+            return page
+        return self.request(view, user, "post", path, **data, effect=shown[1])
 
     def post_end(self, user=None, revision=1, **values):
         data = {
@@ -93,7 +100,7 @@ class SchedulePageTests(ScheduleCase):
             "end_effective_at": "",
             **values,
         }
-        return self.request(pages.end_schedule, user, "post", "end/", **data)
+        return self.confirmed(pages.end_schedule, user, "end/", data)
 
     def test_closed_the_page_does_not_exist(self):
         with open_equipment_checks(False):
@@ -296,10 +303,17 @@ class SchedulePageTests(ScheduleCase):
                 self.assertEqual(self.post_set(**values).status_code, 400)
         self.assertEqual(self.post_set(operation_id="1").status_code, 400)
         self.assertEqual(self.post_end(weekdays="1").status_code, 400)
-        operation_id = str(uuid4())
-        self.assertEqual(self.post_set(operation_id=operation_id).status_code, 302)
-        self.assertEqual(self.post_set(operation_id=operation_id).status_code, 302)
-        self.assertEqual(self.post_set(operation_id=operation_id, every="2").status_code, 409)
+
+    def test_a_second_press_of_the_confirmation_answers_as_the_first(self):
+        data = {**self.references(), **MONTHLY}
+        step = self.request(pages.set_schedule, None, "post", "set/", **data).content.decode()
+        self.assertEqual(self.rows(), [])
+        self.assertNotIn(data["operation_id"], step)
+        data["effect"] = re.search(r'name="effect" value="(\w+)"', step)[1]
+        for every, status in (("1", 302), ("1", 302), ("2", 409)):
+            data["every"] = every
+            page = self.request(pages.set_schedule, None, "post", "set/", **data)
+            self.assertEqual(page.status_code, status)
         self.assertEqual(len(self.rows()), 1)
 
     def test_without_a_checklist_in_use_there_is_no_form(self):

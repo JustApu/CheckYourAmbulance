@@ -127,6 +127,13 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
     )
 
 
+def asset_recorded_place(organization_id, asset_id):
+    """The place in the asset's record now, for a check that stores it; None if it is unknown."""
+    from cya.inventory import shared_assets
+
+    return shared_assets.recorded_place(organization_id, asset_id)
+
+
 def asset_record_options(user, *, active_only=True, limit=500, offset=0):
     """Bounded identity/place choices for Equipment maintenance."""
     from cya.inventory import shared_assets
@@ -218,6 +225,33 @@ def move_equipment_asset(
         place_name=place_name,
         note=note,
         **context,
+    )
+
+
+def asset_status_histories(organization_id, starts):
+    """When the status of assets changed; nothing about whom one is issued to (EQC-14)."""
+    from cya.inventory import shared_assets
+
+    return shared_assets.status_histories(organization_id, starts)
+
+
+def asset_status_page(organization_id, asset_id, offset, limit):
+    from cya.inventory import shared_assets
+
+    return shared_assets.status_page(organization_id, asset_id, offset, limit)
+
+
+def asset_status_until(organization_id, asset_id, statuses, before):
+    from cya.inventory import shared_assets
+
+    return shared_assets.status_until(organization_id, asset_id, statuses, before)
+
+
+def set_equipment_asset_status(*, asset_id, revision, status, reason, **context):
+    from cya.inventory import shared_assets
+
+    return shared_assets.set_equipment_asset_status(
+        asset_id=asset_id, revision=revision, status=status, reason=reason, **context
     )
 
 

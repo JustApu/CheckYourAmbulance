@@ -1,4 +1,4 @@
-"""Asset-owned checklists, their drafts, versions and schedules (SPEC §11.12 EQC-2 to EQC-8)."""
+"""Asset-owned checklists, their drafts, versions, schedules and templates (SPEC §11.12)."""
 
 from datetime import date
 
@@ -149,6 +149,8 @@ class EquipmentChecklistDraft(models.Model):
     items = models.JSONField(default=list)
     removed_item_ids = models.JSONField(default=list)
     removed_draft_item_ids = models.JSONField(default=list)
+    # The schedule that a copy brings (EQC-6), published with the first version. JSON as the items.
+    schedule = models.JSONField(null=True)
     recorded_at = models.DateTimeField()
     command = models.ForeignKey("cya_core.CommandReceipt", on_delete=models.PROTECT)
     actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
@@ -167,6 +169,11 @@ class EquipmentChecklistDraft(models.Model):
                     | models.Q(checklist_id__isnull=False, source_version_id__isnull=False)
                 ),
                 name="eq_chk_draft_source",
+            ),
+            # A checklist in use has its own schedule, which a draft of it does not change.
+            models.CheckConstraint(
+                condition=models.Q(schedule__isnull=True) | models.Q(checklist_id__isnull=True),
+                name="eq_chk_draft_schedule",
             ),
         ]
 
@@ -362,7 +369,8 @@ class EquipmentCheckSchedule(models.Model):
 
     A checklist has one line of revisions, each in force from ``effective_at`` until the next one.
     ``zone`` is the agency's when the revision was written: its due times keep that local time.
-    ``weekdays`` has a bit for each day, Monday the lowest.
+    ``weekdays`` has a bit for each day, Monday the lowest. A change of that zone writes a revision
+    of its own (TIME-5), which no user made, at the change's instant even when it is applied later.
     """
 
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
@@ -384,7 +392,9 @@ class EquipmentCheckSchedule(models.Model):
     reason = models.CharField(max_length=2_000, null=True)  # noqa: DJ001 (none when set)
     recorded_at = models.DateTimeField()
     command = models.ForeignKey("cya_core.CommandReceipt", on_delete=models.PROTECT)
-    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+    actor_user = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "equipment_check_schedule"
@@ -405,7 +415,8 @@ class EquipmentCheckSchedule(models.Model):
                 name="eq_sch_order",
             ),
             models.CheckConstraint(
-                condition=models.Q(effective_at__gte=models.F("recorded_at")),
+                condition=models.Q(effective_at__gte=models.F("recorded_at"))
+                | models.Q(actor_user__isnull=True, event="SET"),
                 name="eq_sch_effective",
             ),
             models.CheckConstraint(condition=_schedule_fields(), name="eq_sch_fields"),
@@ -417,3 +428,36 @@ class EquipmentCheckSchedule(models.Model):
 
     def __str__(self):
         return str(self.pk)
+
+
+class EquipmentCheckTemplate(models.Model):
+    """One revision of a checklist template (EQC-6); ``template_key`` is the template.
+
+    ``items`` are the items of a draft without an identity: nothing ever points at one.
+    ``schedule`` has no first date, which is chosen when the template is applied.
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = models.ForeignKey("cya_accounts.Organization", on_delete=models.PROTECT)
+    template_key = IdentityIDField()
+    revision = models.PositiveIntegerField()
+    name = models.CharField(max_length=MAX_ITEM_NAME)
+    active = models.BooleanField()
+    items = models.JSONField()
+    schedule = models.JSONField(null=True)
+    recorded_at = models.DateTimeField()
+    command = models.ForeignKey("cya_core.CommandReceipt", on_delete=models.PROTECT)
+    actor_user = models.ForeignKey("cya_accounts.User", on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        db_table = "equipment_check_template"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("organization", "template_key", "revision"), name="eq_tpl_revision"
+            ),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="eq_tpl_revision_pos"),
+            models.CheckConstraint(condition=non_blank("name"), name="eq_tpl_name"),
+        ]
+
+    def __str__(self):
+        return f"{self.template_key}/{self.revision}"

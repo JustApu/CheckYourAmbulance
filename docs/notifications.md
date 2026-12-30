@@ -77,8 +77,9 @@ notification is written by the command that causes it, in its transaction, throu
 | `equipment_problem.deadline_overdue` | the overdue job, for an asset's problem | the assignee and everyone who manages checks of equipment |
 | `equipment_problem.administrator_closed` | `ADMINISTRATOR_CLOSED` on an asset's problem | the assignee and the reporter |
 | `equipment_problem.reopened_by_administrator` | `ADMINISTRATOR_REOPENED` on an asset's problem | the assignee and the reporter |
+| `equipment_asset.status_changed` | an asset put out of service or back in service in Equipment maintenance (NOT-9, issue #841) | everyone who manages checks of equipment, and administrators who may see them |
 
-The `equipment_problem.*` events belong to Equipment maintenance, so an agency gets them without
+The `equipment_problem.*` and `equipment_asset.*` events belong to Equipment maintenance, so an agency gets them without
 Vehicle checks; the `deficiency.*` events stay with Vehicle checks and are only about vehicles. For
 an asset's problem "supervisors" are the holders of *manage checks*, and "administrators" are the
 Administrators who may see it (SPEC MAZ-6). Someone who may no longer see the problem

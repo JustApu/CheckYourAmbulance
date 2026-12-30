@@ -413,6 +413,10 @@ ASSET_RECORDS = MappingProxyType(
     {
         "contexts": "cya.inventory.facade.asset_record_contexts",
         "subjects": "cya.inventory.facade.asset_subjects",
+        "recorded_place": "cya.inventory.facade.asset_recorded_place",
+        "status_histories": "cya.inventory.facade.asset_status_histories",
+        "status_page": "cya.inventory.facade.asset_status_page",
+        "status_until": "cya.inventory.facade.asset_status_until",
         "options": "cya.inventory.facade.asset_record_options",
         "place_history": "cya.inventory.facade.asset_place_history",
         "inventory_add_options": "cya.inventory.facade.inventory_add_options",
@@ -422,6 +426,7 @@ ASSET_RECORDS = MappingProxyType(
         "create": "cya.inventory.facade.create_equipment_asset",
         "update": "cya.inventory.facade.update_equipment_asset",
         "move": "cya.inventory.facade.move_equipment_asset",
+        "set_status": "cya.inventory.facade.set_equipment_asset_status",
         "retire": "cya.inventory.facade.retire_equipment_asset",
         "restore": "cya.inventory.facade.restore_equipment_asset",
         "add_to_inventory": "cya.inventory.facade.add_shared_asset_to_inventory",

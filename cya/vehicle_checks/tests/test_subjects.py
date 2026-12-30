@@ -59,10 +59,120 @@ class CheckSubjectTests(SimpleTestCase):
     def test_all_subjects_queries_are_explicitly_allowlisted(self):
         root = Path(__file__).resolve().parents[3]
         allowlisted = {
-            "cya/checks/commands.py": (
+            "cya/checks/asset_checks.py": (
+                (
+                    "CheckRecord.filter",
+                    "the checks of assets; the filter leaves out vehicles'",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "whether a check was corrected, asked of a query about assets only",
+                ),
+                (
+                    "InspectionSession.filter",
+                    "a session about an asset; the filter leaves out vehicles'",
+                ),
+                (
+                    "CheckRecord.create",
+                    "the check of an asset",
+                ),
                 (
                     "DeficiencyProjection.filter",
                     "update after deficiency authorization, avoiding its projection join",
+                ),
+                (
+                    "CheckRecord.create",
+                    "the correction of a check of an asset",
+                ),
+            ),
+            "cya/checks/commands.py": (
+                (
+                    "Deficiency.values_list",
+                    "the verified problem, read under its lock and compared with the subject",
+                ),
+                (
+                    "DeficiencyProjection.filter",
+                    "update after deficiency authorization, avoiding its projection join",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "the chain of a check that the command of its own kind has locked",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "the chain of a check that the command of its own kind has locked",
+                ),
+                (
+                    "CheckRecord.get",
+                    "the chain of a check that the command of its own kind has locked",
+                ),
+            ),
+            "cya/checks/asset_links.py": (
+                (
+                    "CheckRecord.filter",
+                    "checks older than their obligation; the filter names the assets",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "the checks that count for an obligation; the filter names the asset",
+                ),
+                (
+                    "ObligationSelection.filter",
+                    "which obligation of an asset applies; the filter names the asset",
+                ),
+            ),
+            "cya/conditions/asset_uti.py": (
+                (
+                    "Obligation.filter",
+                    "an asset's obligation; the filter leaves out vehicles'",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "whether a check of an asset was corrected",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "a check of the asset that the obligation is about",
+                ),
+            ),
+            "cya/obligations/asset_due.py": (
+                (
+                    "ObligationSelection.filter",
+                    "which obligations of assets applied; the filter leaves out vehicles'",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "the checks linked to them; the filter names the assets",
+                ),
+                (
+                    "Obligation.filter",
+                    "the newest due times of assets; the filter names the assets",
+                ),
+                (
+                    "InspectionSession.filter",
+                    "a session about an asset; the filter leaves out vehicles'",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "the checks of that session; the filter names the asset",
+                ),
+            ),
+            "cya/obligations/asset_obligations.py": (
+                (
+                    "ObligationSelection.filter",
+                    "what applies for an asset; the filter names the asset",
+                ),
+                (
+                    "Obligation.filter",
+                    "the rows an asset has; the filter names the asset",
+                ),
+                (
+                    "Obligation.bulk_create",
+                    "the new obligations of an asset",
+                ),
+                (
+                    "ObligationSelection.bulk_create",
+                    "the new selections of an asset",
                 ),
             ),
             "cya/deficiencies/acknowledgement.py": (
@@ -96,6 +206,18 @@ class CheckSubjectTests(SimpleTestCase):
                 ),
             ),
             "cya/deficiencies/effects.py": (
+                (
+                    "CheckRecord.filter",
+                    "the evidence of one locked problem, which has one subject",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "the verifications of one locked problem, which has one subject",
+                ),
+                (
+                    "CheckRecord.filter",
+                    "whether one of those verifications was corrected",
+                ),
                 (
                     "DeficiencyProjection.filter",
                     "update by id after parent lock, avoiding the projection join",
@@ -237,7 +359,35 @@ class CheckSubjectTests(SimpleTestCase):
                     "the page of an asset's problem; the filter leaves out vehicles'",
                 ),
             ),
+            "cya/inspections/asset_sessions.py": (
+                (
+                    "InspectionSession.filter",
+                    "the sessions of assets; the filter leaves out vehicles'",
+                ),
+                (
+                    "InspectionSession.create",
+                    "the session about an asset",
+                ),
+            ),
+            "cya/inspections/commands.py": (
+                (
+                    "InspectionSession.filter",
+                    "the job ends sessions of both kinds, each under its own lock",
+                ),
+                (
+                    "InspectionSession.filter",
+                    "only a session of the kind that the caller is about",
+                ),
+                (
+                    "SessionProjection.filter",
+                    "the job offers the kinds whose module the agency has",
+                ),
+            ),
             "cya/inspections/projections.py": (
+                (
+                    "CheckRecord.filter",
+                    "a session has checks of its own kind only",
+                ),
                 (
                     "SessionProjection.update_or_create",
                     "rebuild by scoped session id without locking its parent through a join",

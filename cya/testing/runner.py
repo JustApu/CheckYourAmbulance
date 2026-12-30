@@ -2,6 +2,7 @@
 
 import unittest
 
+from django.test import TestCase
 from django.test.runner import DiscoverRunner, ParallelTestSuite
 from django.test.utils import iter_test_cases
 
@@ -34,6 +35,23 @@ def _init_guarded_worker(counter, *args, **kwargs):
     ParallelTestSuite.init_worker(counter, *args, **kwargs)
 
 
+def longest_first(subsuites):
+    """The test classes in the order they start, with those that undo migrations early.
+
+    They take minutes each. Started where they are found, one can be the last, and then it runs
+    alone while the other workers are idle (issue #838). Django's order stays otherwise: the
+    TestCase classes come first, because the others empty the tables.
+    """
+
+    def place(subsuite):
+        tests = list(subsuite)
+        if all(isinstance(test, TestCase) for test in tests):
+            return 0
+        return 1 if any("migration_rollback" in getattr(test, "tags", ()) for test in tests) else 2
+
+    return sorted(subsuites, key=place)
+
+
 class OfflineParallelTestSuite(ParallelTestSuite):
     """Each worker installs the guard before Django sets it up, whatever the start method.
 
@@ -42,6 +60,9 @@ class OfflineParallelTestSuite(ParallelTestSuite):
     """
 
     init_worker = _init_guarded_worker
+
+    def __init__(self, subsuites, *args, **kwargs):
+        super().__init__(longest_first(subsuites), *args, **kwargs)
 
 
 class OfflineTestRunner(DiscoverRunner):

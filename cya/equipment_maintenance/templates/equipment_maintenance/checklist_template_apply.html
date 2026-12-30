@@ -1,0 +1,32 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<p><a href="{% url 'equipment-maintenance-checklist-template-apply' template.template_key %}">Choose other assets</a></p>
+{% include "equipment_maintenance/_vehicle_note.html" %}
+{% if start %}<section aria-labelledby="start-heading">
+<h2 id="start-heading">Will get its own checklist</h2>
+<p>Nothing has been changed yet. Each of these assets gets the items below as version 1 of its own checklist, in use at once.</p>
+<ul>{% for asset in start %}<li>{{ asset.display_name }}</li>{% endfor %}</ul>
+</section>
+{% else %}<div class="banner" role="status"><div><p>None of the chosen assets can start a checklist.</p></div></div>{% endif %}
+{% if skipped %}<section aria-labelledby="skipped-heading">
+<h2 id="skipped-heading">Left out</h2>
+<ul>{% for asset in skipped %}<li>{{ asset.name }}: {{ asset.why }}</li>{% endfor %}</ul>
+</section>{% endif %}
+<section aria-labelledby="items-heading">
+<h2 id="items-heading">Items</h2>
+{% include "equipment_maintenance/_items_shown.html" %}
+</section>
+<section aria-labelledby="schedule-heading">
+<h2 id="schedule-heading">Schedule</h2>
+<p>{{ schedule|default:"None. The assets can be checked at any time, and no check is ever due." }}</p>
+</section>
+{% if start %}<form method="post" class="admin-form">
+{% csrf_token %}
+<input type="hidden" name="operation_id" value="{{ operation_id }}">
+<input type="hidden" name="revision" value="{{ template.revision }}">
+{% for asset in start %}<input type="hidden" name="asset" value="{{ asset.pk }}">{% endfor %}
+{% for asset in skipped %}<input type="hidden" name="skipped" value="{{ asset.value }}">{% endfor %}
+{% if first_date %}<input type="hidden" name="first_date" value="{{ first_date }}">{% endif %}
+<p><button type="submit" class="button primary" name="stage" value="apply">Start {{ start|length }} checklist{{ start|length|pluralize }}</button></p>
+</form>{% endif %}
+{% endblock %}

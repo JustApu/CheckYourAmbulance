@@ -322,8 +322,9 @@ steps as a vehicle's. What differs:
   and photos, links and records a repair, and an assignee needs it. *Manage checks* does what a
   Supervisor does for a vehicle. An Administrator closes without verification, reopens and purges.
 - **Verification.** A repair moves the problem to Pending Verification with the items in force then.
-  If none is left, someone who manages checks closes it as an empty scope. The check that verifies an
-  item, and the events only a check causes, are issue #837's.
+  If none is left, someone who manages checks closes it as an empty scope. A check of the asset
+  verifies an item ([asset checks](check-records.md#checks-of-an-asset-issue-837)), and what a check,
+  its correction or its invalidation does to a problem is the same as for a vehicle.
 - **Links.** A problem links to another asset's, or to a vehicle's by someone who may link both. It
   shows on both pages to those who may see both.
 - **Notices.** Their own events, [`equipment_problem.*`](notifications.md#which-events-notify-and-whom).

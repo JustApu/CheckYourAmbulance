@@ -388,6 +388,34 @@ deficiency has since changed. Routine acknowledgements keep their existing shape
 [crew verification screen](deficiency-workflows.md#crew-deficiency-actions-issue-15) uses these
 fields to distinguish a saved check from a verified or explicitly withheld closure.
 
+## Checks of an asset (issue #837)
+
+`cya/checks/asset_checks.py` records, corrects and invalidates a check of an equipment asset
+(SPEC §11.12). It shares the correction chain, the verification plan and the effects on problems with
+the commands above. What differs:
+
+- **What it names.** `asset_id`, `item_id` and `equipment_version_id`: the version of its session, or
+  the one in force. Another one is refused as `CHECKLIST_CHANGED` or `SESSION_MISMATCH`.
+- **The result (EQC-3).** The server judges. A count passes when it is the expected number, a
+  measurement within its limits, a date through its own day in the agency's time zone. The outcome may
+  be left out where the value decides it, and a stated outcome that contradicts the value is refused.
+  The person decides for a condition and for a measurement without limits. A date that is missing or
+  cannot be read is stated as Failed, without a date. *Unable to Inspect* needs a reason and has no value.
+- **When.** At any time, with or without a session (EQC-7). Refused for a retired asset
+  (`ASSET_RETIRED`) and without a checklist in use (`NO_CHECKLIST`), also in a session still open.
+- **The warning.** Without a due time to compare within, someone else's newest effective check of the
+  item warns unless it is `basis_check_id` or `acknowledges_check_id`. The item is the same across
+  versions. While a due time is open, only a check made since its window opened warns.
+- **Corrections.** By the author, of any value, and judged by the version and the day of the first
+  check. In a session, it must be open. They stay possible for a removed item, an ended checklist and a
+  retired asset, as does an invalidation. The outcomes a correction may give are a vehicle's.
+- **Who may.** `cya/maintenance/check_policy.py`: *check equipment* records, only the author corrects,
+  and only an Administrator who sees the check invalidates, never their own (MAZ-6).
+- **Locks.** The asset, then the problems by id; the instant of the check is taken after both.
+
+`newest_checks` is the authoritative read for a page: the newest effective check of each item. No
+route leads to any of this until issue #840, and nothing is open to an agency until issue #845.
+
 ## Not built yet, and refused
 
 Each of these is a valid part of the contract, so the command answers `422 NOT_YET_SUPPORTED`

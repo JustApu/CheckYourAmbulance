@@ -9,8 +9,9 @@ would be retired. The change takes the new zone, an effective instant (now or la
 (AGENCY_ZONE_CHANGE_RECORDED), whose outbox copy reaches the agency's own audit log. It is refused
 for a name that is not an IANA zone or is the agency's current zone, an agency that is not active
 or suspended, an agency that already has a Pending change ("Later instants": at most one, checked
-under the agency row's lock and by an insert trigger), and a slot whose schedule already has a
-revision effective at or after the instant (a new revision must take effect after it). Until its
+under the agency row's lock and by an insert trigger), and a schedule, of a slot or of an asset's
+checks, that already has a revision effective at or after the instant (a new revision must take
+effect after it). Until its
 fence is raised, and unless the agency's database already has it, the operator may cancel it
 (cancel_change, AGENCY_ZONE_CHANGE_CANCELLED).
 
@@ -20,7 +21,7 @@ fence is raised, and unless the agency's database already has it, the operator m
    operation id; AGENCY_ZONE_FENCE_ON), waits the migration drain for requests and live-update
    sockets that passed the fence before it went up, then takes the agency's lock, which waits for
    every running job. Before raising it, the run checks in the agency's database that the
-   agency's transaction would not be refused (the agency is still in the old zone and no slot has
+   agency's transaction would not be refused (the agency is still in the old zone and no schedule has
    since gained a revision effective at or after the instant), so a change that cannot apply
    alerts each run without taking the agency down. If the lock is not free within
    AGENCY_LOCK_TIMEOUT seconds, or the fence is already held by a migration, a restore, an
@@ -91,6 +92,7 @@ from cya.routing.schema import (
 RECORDED = "AGENCY_ZONE_CHANGE_RECORDED"
 CANCELLED = "AGENCY_ZONE_CHANGE_CANCELLED"
 APPLIED = "AGENCY_ZONE_CHANGE_APPLIED"
+LATER_SHOWN = 20
 FENCE_ON = "AGENCY_ZONE_FENCE_ON"
 FENCE_OFF = "AGENCY_ZONE_FENCE_OFF"
 TARGET = "agency_zone_change"
@@ -199,6 +201,18 @@ class Preview:
     effective_at: datetime
     revisions: list
     retirements: list
+    # What the schedules that other modules keep get, one line each (issue #839).
+    other_revisions: list
+
+
+def _later_text(later):
+    """Which schedules have a later revision; an agency may have one for each of many assets."""
+    more = f" and {len(later) - LATER_SHOWN} more" if len(later) > LATER_SHOWN else ""
+    return (
+        "these schedules have a revision effective at or after the instant: "
+        + ", ".join(later[:LATER_SHOWN])
+        + more
+    )
 
 
 def _read_agency(agency, new_zone, effective_at, reason):
@@ -223,13 +237,9 @@ def _read_agency(agency, new_zone, effective_at, reason):
         plan = plan_zone_change(
             str(agency.pk), ZoneChange("", old_zone, new_zone, effective_at, reason)
         )
-        later = later_revisions(plan.current, effective_at)
+        later = later_revisions(str(agency.pk), new_zone, effective_at)
         if later:
-            raise ZoneChangeRefused(
-                "schedule_revision_later",
-                "these slots have a schedule revision effective at or after the instant: "
-                + ", ".join(later),
-            )
+            raise ZoneChangeRefused("schedule_revision_later", _later_text(later))
         return old_zone, plan
 
 
@@ -260,6 +270,7 @@ def preview(agency_id, *, new_zone, effective_at=None, reason="", now=None):
         effective_at,
         plan.revisions(),
         [retirement.describe() for retirement in plan.retirements],
+        [line for part in plan.parts.values() for line in part.lines],
     )
 
 
@@ -475,7 +486,6 @@ def _check_applicable(agency, change):
     """Before the fence goes up: refuse a change the agency's transaction would refuse."""
     from cya.accounts.models import Organization
 
-    current_revisions = zone_change_hook("current_revisions")
     later_revisions = zone_change_hook("later_revisions")
     receipt_exists = zone_change_hook("receipt_exists")
 
@@ -489,13 +499,10 @@ def _check_applicable(agency, change):
                 "zone_not_current",
                 "the agency is no longer in the change's old zone; cancel the change",
             )
-        later = later_revisions(current_revisions(agency_id), change.effective_at)
+        later = later_revisions(agency_id, change.new_zone, change.effective_at)
         if later:
             raise ZoneChangeBlocked(
-                "schedule_revision_later",
-                "these slots have a schedule revision effective at or after the instant: "
-                + ", ".join(later)
-                + "; cancel the change",
+                "schedule_revision_later", _later_text(later) + "; cancel the change"
             )
 
 

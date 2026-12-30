@@ -13,9 +13,12 @@ from cya.equipment_maintenance.models import (
 from cya.maintenance import assets
 from cya.maintenance.access import group_holders
 from cya.maintenance.check_policy import check_access as access
+from cya.notifications.recipients import notify
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
-NOTICE_EVENTS = "equipment_problem."
+STATUS_CHANGED = "equipment_asset.status_changed"
+# Those of its problems, and of the asset itself.
+NOTICE_EVENTS = ("equipment_problem.", "equipment_asset.")
 
 
 def link(deficiency_id):
@@ -46,6 +49,20 @@ def people(organization_id):
             if may(action):
                 found[kind].add(str(user.pk))
     return found
+
+
+def status_changed(receipt, asset_id, status, event_id):
+    """Tell that a person put the asset out of service or back in service (NOT-9, EQC-12)."""
+    notify(
+        receipt,
+        event_type=STATUS_CHANGED,
+        source_event_type="property_asset_event",
+        source_event_id=event_id,
+        deep_link=f"/equipment-maintenance/assets/{asset_id}/",
+        payload={"asset_id": str(asset_id), "status": status},
+        actor_user_id=receipt.actor_user_id,
+        allowed=people(str(receipt.organization_id)),
+    )
 
 
 def assignees(organization_id):
@@ -99,18 +116,18 @@ def lock(organization_id, asset_id):
     return rows[0].active
 
 
-def items(organization_id, asset_id, now):
-    """{item id: version id} an asset can be checked for now; nothing for a retired asset."""
+def checklist(organization_id, asset_id, now):
+    """(checklist id, version id) in force for an asset in use, or None."""
     rows = assets.asset_subjects(organization_id, [asset_id])
     if not rows or not rows[0].active:
-        return {}
+        return None
     checklist_id = (
         EquipmentChecklistOpen.objects.filter(organization_id=organization_id, asset_id=asset_id)
         .values_list("checklist_id", flat=True)
         .first()
     )
     if checklist_id is None:
-        return {}
+        return None
     version_id = (
         EquipmentChecklistVersion.objects.filter(
             organization_id=organization_id,
@@ -124,10 +141,31 @@ def items(organization_id, asset_id, now):
         .values_list("pk", flat=True)
         .first()
     )
-    if version_id is None:
+    return None if version_id is None else (str(checklist_id), str(version_id))
+
+
+def pinned_item(organization_id, version_id, item_id):
+    return EquipmentChecklistVersionItem.objects.filter(
+        organization_id=organization_id, version_id=version_id, item_id=item_id
+    ).first()
+
+
+def pinned_items(organization_id, version_id):
+    """The ids of the items of that version, in its order."""
+    rows = EquipmentChecklistVersionItem.objects.filter(
+        organization_id=organization_id, version_id=version_id
+    ).order_by("position")
+    return [str(item_id) for item_id in rows.values_list("item_id", flat=True)]
+
+
+def items(organization_id, asset_id, now):
+    """{item id: version id} an asset can be checked for now; nothing for a retired asset."""
+    held = checklist(organization_id, asset_id, now)
+    if held is None:
         return {}
+    version_id = held[1]
     return {
-        str(item_id): str(version_id)
+        str(item_id): version_id
         for item_id in EquipmentChecklistVersionItem.objects.filter(
             organization_id=organization_id, version_id=version_id
         ).values_list("item_id", flat=True)

@@ -48,11 +48,16 @@ class InspectionSession(Evidence):
     id = IdentityIDField(primary_key=True, default=new_id, editable=False)
     organization = organization_fk()
     vehicle = models.ForeignKey(
-        "cya_checklists.Vehicle", on_delete=models.PROTECT, related_name="+"
+        "cya_checklists.Vehicle", null=True, on_delete=models.PROTECT, related_name="+"
     )
     checklist_version = models.ForeignKey(
-        "cya_checklists.ChecklistVersion", on_delete=models.PROTECT, related_name="+"
+        "cya_checklists.ChecklistVersion", null=True, on_delete=models.PROTECT, related_name="+"
     )
+    # An asset and a published version of its own checklist instead (SPEC EQC-1, issue #837).
+    # cya_module_links holds the keys to the other modules' tables.
+    asset_id = IdentityIDField(null=True)
+    equipment_checklist_id = IdentityIDField(null=True)
+    equipment_version_id = IdentityIDField(null=True)
     opened_at = models.DateTimeField()
     # The organization's resume limit when the session opened (SES-8). The resume deadline is
     # opened_at plus these hours; a later change of the limit never moves it.
@@ -70,6 +75,23 @@ class InspectionSession(Evidence):
                     resume_limit_hours__gte=1, resume_limit_hours__lte=MAX_RESUME_LIMIT_HOURS
                 ),
                 name="session_resume_limit_hours",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    vehicle__isnull=False,
+                    checklist_version__isnull=False,
+                    asset_id__isnull=True,
+                    equipment_checklist_id__isnull=True,
+                    equipment_version_id__isnull=True,
+                )
+                | models.Q(
+                    vehicle__isnull=True,
+                    checklist_version__isnull=True,
+                    asset_id__isnull=False,
+                    equipment_checklist_id__isnull=False,
+                    equipment_version_id__isnull=False,
+                ),
+                name="session_one_subject",
             ),
         ]
 

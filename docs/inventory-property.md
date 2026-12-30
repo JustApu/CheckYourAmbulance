@@ -46,12 +46,13 @@ A newly chosen custodian or responsible party must be an active recipient. A rec
 
 | Status | Outstanding | Set by |
 |---|---|---|
-| In service | Yes | `PROPERTY_ASSET_STATUS` |
-| Out of service | Yes | `PROPERTY_ASSET_STATUS` |
+| In service | Yes | `PROPERTY_ASSET_STATUS`; `EQUIPMENT_ASSET_STATUS` while the agency has no Inventory |
+| Out of service | Yes | `PROPERTY_ASSET_STATUS`; `EQUIPMENT_ASSET_STATUS` while the agency has no Inventory |
 | Permanently issued | No | A permanent [assignment](inventory-assignments.md) to a person (PROP-6, issue #613) |
 | Retired | No | Resolving a [property incident](inventory-incidents.md) (PROP-12, issue #617) |
 | Written off | No | Resolving a [property incident](inventory-incidents.md) (PROP-12, issue #617) |
 
+- **Equipment maintenance** follows this status for the asset's scheduled checks and changes it only for an asset that is not in Inventory, or while the agency has no Inventory ([an asset in or out of service](maintenance.md#an-asset-in-or-out-of-service), issue #841). For an asset in Inventory, *property* at its home location is enough; *manage checks* is neither needed nor enough (SPEC EQC-14).
 - **Outstanding** assets are counted as accountable and valued. Permanently issued, retired and written-off assets are not, though they keep their records and history.
 - **Issuing permanently** is an [assignment](inventory-assignments.md) (issue #613). The status command neither sets nor clears it (`PERMANENT_ISSUE_VIA_ASSIGNMENT`); the assignment records the asset's status before the issue and restores it when the asset is returned or the assignment converted back. A permanently issued asset keeps a custodian: clearing it is refused (`CUSTODIAN_REQUIRED`). An asset issued permanently with the status command before #613 has no assignment and stays permanently issued (test data only).
 - **Retiring and writing off** are refused here (`STATUS_NOT_AVAILABLE`); they are outcomes of [property incidents](inventory-incidents.md), and the database refuses them from the status command too.

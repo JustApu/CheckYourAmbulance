@@ -1,15 +1,13 @@
-{% extends "shell/base.html" %}{% load station_time %}{% block content %}<p>
+{% extends "shell/base.html" %}{% load station_time %}{% block content %}{% if sees_module %}<p>
 <a href="{% url 'equipment-asset' asset_id %}">Back to {{ record.name }}</a>
-</p>
+</p>{% endif %}
 <p>This page is for setting up the asset's checklist. Use the separate equipment-checking page to record an inspection.</p>
 <p>
-<a class="button" href="{% url 'equipment-check-schedule' asset_id %}">Check schedule</a>
+<a class="button" href="{% url 'equipment-check-schedule' asset_id %}">Check schedule</a>{% if can_copy %}
+<a class="button" href="{% url 'equipment-checklist-copy' asset_id %}">Copy from another asset</a>{% endif %}
+<a class="button" href="{% url 'equipment-maintenance-checklist-templates' %}">Checklist templates</a>
 </p>
-<div class="banner" role="note">
-<div>
-<p>An ambulance, a truck, or another motor vehicle is a vehicle, never equipment. A boat is equipment, even with a hull identification number or a VIN. A trailer without an odometer is equipment, even with a VIN. A trailer with an odometer is a vehicle only when it also has a 17-character VIN. An off-road vehicle that is not a truck is a vehicle only when it has both a 17-character VIN and an odometer. Vehicles are checked in Vehicle checks.</p>
-</div>
-</div>{% if error %}<div class="banner banner-error" role="alert">
+{% include "equipment_maintenance/_vehicle_note.html" %}{% if error %}<div class="banner banner-error" role="alert" id="form-error">
 <span class="indicator-icon" aria-hidden="true">&#9888;</span>
 <div>
 <p>{{ error }}</p>
@@ -45,60 +43,15 @@
 <input type="hidden" name="expected_draft_id" value="{{ expected_draft_id }}">
 <h2>{% if draft %}Edit draft{% elif active_checklist_id %}Start an edit from version {{ latest.revision }}{% else %}Start a checklist{% endif %}</h2>
 <p>Each asset has its own checklist. Keep items in one flat ordered list. Sections and nested items are not accepted.</p>
-<div class="checklist-items">{% for item in items %}<fieldset class="card checklist-item">
-<legend>Item position {{ forloop.counter }}</legend>
-{% if not item.item_id and not item.draft_item_id %}<p>Save the draft to add another item.</p>{% endif %}
-<input type="hidden" name="item_id" value="{{ item.item_id }}">
-<input type="hidden" name="draft_item_id" value="{{ item.draft_item_id }}">
+{% include "equipment_maintenance/_checklist_items.html" with add_help="Save the draft to add another item." %}
+{% if draft_schedule %}<fieldset class="card">
+<legend>Schedule</legend>
+<p>Publishing this draft also sets this schedule: {{ draft_schedule }}</p>
 <p>
-<label for="item-position-{{ forloop.counter }}">Position</label>
-<br>
-<input id="item-position-{{ forloop.counter }}" type="number" name="position" min="1" step="1" value="{{ item.position }}" required>
-</p>
-<p>
-<label for="item-name-{{ forloop.counter }}">Item name</label>
-<br>
-<input id="item-name-{{ forloop.counter }}" type="text" name="item_name" maxlength="200" value="{{ item.name|default:'' }}" {% if item.item_id or item.draft_item_id %}required{% endif %}>
-</p>
-<p>
-<label for="item-instructions-{{ forloop.counter }}">Instructions (optional)</label>
-<br>
-<textarea id="item-instructions-{{ forloop.counter }}" name="instructions" maxlength="2000" rows="3">{{ item.instructions|default:'' }}</textarea>
-</p>
-<p>
-<label for="item-kind-{{ forloop.counter }}">Kind</label>
-<br>
-<select id="item-kind-{{ forloop.counter }}" name="kind">
-<option value="condition"{% if item.kind == "condition" or not item.kind %} selected{% endif %}>Condition, record Passed or Failed</option>
-<option value="count"{% if item.kind == "count" %} selected{% endif %}>Count, compare with an exact number</option>
-<option value="measurement"{% if item.kind == "measurement" %} selected{% endif %}>Measurement, record a value</option>
-<option value="expiration_date"{% if item.kind == "expiration_date" %} selected{% endif %}>Expiration date, record the date</option>
-</select>
-</p>
-<p>
-<label for="item-count-{{ forloop.counter }}">Expected count (count items)</label>
-<br>
-<input id="item-count-{{ forloop.counter }}" type="number" name="expected_count" min="0" step="1" value="{{ item.expected_count }}">
-</p>
-<p>
-<label for="item-unit-{{ forloop.counter }}">Unit (count or measurement items)</label>
-<br>
-<input id="item-unit-{{ forloop.counter }}" type="text" name="unit" maxlength="40" value="{{ item.unit|default:'' }}">
-</p>
-<p>
-<label for="item-minimum-{{ forloop.counter }}">Lowest measurement (optional)</label>
-<br>
-<input id="item-minimum-{{ forloop.counter }}" type="number" name="minimum" step="0.001" value="{{ item.minimum }}">
-</p>
-<p>
-<label for="item-maximum-{{ forloop.counter }}">Highest measurement (optional)</label>
-<br>
-<input id="item-maximum-{{ forloop.counter }}" type="number" name="maximum" step="0.001" value="{{ item.maximum }}">
-</p>{% if item.item_id or item.draft_item_id %}<p>
 <label>
-<input type="checkbox" name="remove_item" value="{{ item.item_id|default:item.draft_item_id }}"> Remove this item from the draft</label>
-</p>{% endif %}</fieldset>{% endfor %}</div>
-<p>
+<input type="checkbox" name="leave_out_schedule" value="1"{% if leave_out_schedule %} checked{% endif %}> Leave out this schedule</label>
+</p>
+</fieldset>{% endif %}<p>
 <button type="submit" class="button primary"{% if not asset_active %} disabled{% endif %}>Save draft</button>
 </p>
 </form>{% endif %}{% if draft %}<form method="post" action="{% url 'equipment-checklist-draft-publish' asset_id %}" class="admin-form">{% csrf_token %}<input type="hidden" name="operation_id" value="{{ operation_ids.publish }}">

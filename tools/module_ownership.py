@@ -137,6 +137,10 @@ FULL_CONSUMES = (
     "cya/testing/resolution.py",
     # The full shared-link migration builds its guards from Inventory's frozen migration.
     "cya/inventory/migrations/0015_shared_asset_identity_and_places.py",
+    # It puts the rule of an asset's events in place again (issue #841).
+    "cya/inventory/migrations/0017_equipment_asset_status.py",
+    # It takes the test of a session in progress from the frozen rule for vehicles (issue #837).
+    "cya/inspections/migrations/0002_database_rules.py",
 )
 
 # Runtime imports excused from the registry-or-facade rule (issue #724). The list ended empty and
@@ -148,8 +152,11 @@ CONTRACT_TESTS = (
     "cya.tests.test_audit_integrity_db",
     "cya.tests.test_audit_schema",
     "cya.tests.test_cross_organization_isolation",
-    # The undo of problems about assets (issue #836).
+    # The undo of problems, and of sessions and checks, about assets (issues #836 and #837).
+    "cya.maintenance.tests.test_asset_check_migration",
+    "cya.maintenance.tests.test_asset_obligation_migration",
     "cya.maintenance.tests.test_asset_problem_migration",
+    "cya.maintenance.tests.test_check_schedule_zone_migration",
     # The schema the reset migrations build and the record move onto them (issue #720).
     "cya.tests.test_later_reset",
     "cya.tests.test_module_installation_contract",

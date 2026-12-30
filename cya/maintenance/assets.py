@@ -25,6 +25,44 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
     return _hook("subjects")(organization_id, asset_ids, active_only=active_only, lock=lock)
 
 
+def recorded_place(organization_id, asset_id):
+    """Where the asset's record says it is, as the place columns of a check (EQC-10).
+
+    For a record only: a page that shows it hides what the person may not see (EQA-4).
+    """
+    return _hook("recorded_place")(organization_id, asset_id)
+
+
+class TooManyStatusChanges(RuntimeError):
+    """More changes of status than may be read at once; an answer without some could be wrong."""
+
+
+def status_histories(organization_id, starts):
+    """{asset id: [(id, recorded_at, status, reason)] in order}, for the assets that have any.
+
+    ``starts`` is {moment: asset ids}. Each history starts where the asset was last in service at or
+    before its moment.
+    """
+    found = _hook("status_histories")(organization_id, starts)
+    if found is None:
+        raise TooManyStatusChanges("too many changes of status to calculate what is owed")
+    return found
+
+
+def status_history(organization_id, asset_id, since):
+    return status_histories(organization_id, {since: [str(asset_id)]}).get(str(asset_id), ())
+
+
+def status_page(organization_id, asset_id, *, offset, limit):
+    """(offset, total, at most ``limit`` of them, the newest first); the offset is kept in the list."""
+    return _hook("status_page")(organization_id, asset_id, offset, limit)
+
+
+def status_until(organization_id, asset_id, statuses, before):
+    """The last moment up to ``before`` at which the asset had one of these statuses, or None."""
+    return _hook("status_until")(organization_id, asset_id, statuses, before)
+
+
 def asset_options(user, *, active_only=True, limit=100, offset=0):
     return _hook("options")(user, active_only=active_only, limit=limit, offset=offset)
 
@@ -89,6 +127,12 @@ def move_equipment_asset(
         place_name=place_name,
         note=note,
         **context,
+    )
+
+
+def set_equipment_asset_status(*, asset_id, revision, status, reason, **context):
+    return _hook("set_status")(
+        asset_id=asset_id, revision=revision, status=status, reason=reason, **context
     )
 
 

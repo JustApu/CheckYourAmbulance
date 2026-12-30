@@ -96,6 +96,7 @@ The owner deferred options 2 and 3 on 2026-11-16 and asked to revisit them on 20
 - `cya/tests/test_test_sharding.py` loads the whole suite and checks that the configured shard count, run through the real runner, puts every test and every class in exactly one non-empty shard; it checks other counts with the same function.
 - Lint, the audit helper tests in `tests/` and the authorization policy tests run once, in shard 1.
 - Focused (template) runs stay in one job. Each extra job repeats the container start, dependency install, migrations and test-database creation, about 2 to 3 minutes of runner time, so sharding uses more runner minutes in exchange for shorter wall time.
+- In each shard, the test runner starts the classes tagged `migration_rollback` right after the `TestCase` classes. On 2026-12-29 shard 3 of PR #859 (run 52505533499) reached its 45-minute cap, because such a class started last and then ran alone for about 10 minutes (issue #838).
 - The test step prints the 15 slowest tests (`--durations 15`), so an unbalanced shard can be seen and the count or split revisited.
 
 **Option 2, routing the migration tests.** On a pull request, a full run passes `--exclude-tag migration_rollback` unless the PR changes one of these inputs (`is_migration_input` in `tools/ci_lanes.py`):

@@ -425,10 +425,29 @@ class ResumedModuleJobTests(ModuleChangeCase):
         )
         self.assertEqual(resumed_at(TEST_AGENCY_ID, MODULE_VEHICLE_CHECKS), again.get().recorded_at)
 
+    def test_breaks_are_all_the_times_without_the_module(self):
+        from cya.routing.modules import breaks
+
+        self.assertEqual(breaks(TEST_AGENCY_ID, MODULE_VEHICLE_CHECKS), ())
+        with ALL_AVAILABLE:
+            self.change(MODULE_INVENTORY, True)
+            for subscribed in (False, True, False):
+                self.change(MODULE_VEHICLE_CHECKS, subscribed)
+        off, on, off_again = (
+            AgencyModuleChange.objects.using(ROUTING_ALIAS)
+            .filter(module=MODULE_VEHICLE_CHECKS, source=AgencyModuleChange.CONSOLE)
+            .order_by("recorded_at", "id")
+            .values_list("recorded_at", flat=True)
+        )
+        self.assertEqual(
+            breaks(TEST_AGENCY_ID, MODULE_VEHICLE_CHECKS), ((off, on), (off_again, None))
+        )
+
     def test_the_test_agency_has_no_resumption(self):
-        from cya.routing.modules import VEHICLE_CHECKS, current_resumed_at
+        from cya.routing.modules import VEHICLE_CHECKS, current_breaks, current_resumed_at
 
         self.assertIsNone(current_resumed_at(VEHICLE_CHECKS))
+        self.assertEqual(current_breaks(VEHICLE_CHECKS), ())
 
     def test_generation_starts_no_earlier_than_the_resumption(self):
         from datetime import timedelta
