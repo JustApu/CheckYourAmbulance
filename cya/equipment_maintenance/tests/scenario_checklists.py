@@ -215,7 +215,7 @@ class ChecklistScenario(EquipmentScenario):
         self.assertNotIn("Fuel", self.new_pins)
         page = self.page("equipment-asset-check", self.boat, user=self.crew)
         self.assertContains(page, "Hull and keel")
-        self.assertNotContains(page, "Fuel")
+        self.assertContains(page, "This item is no longer on the current checklist.", count=1)
 
     def excluded_kinds_not_offered(self):
         self.assertEqual(set(self.refused), {"INVALID_CHECKLIST_ITEM"})

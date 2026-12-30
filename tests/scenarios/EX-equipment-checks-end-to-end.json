@@ -41,11 +41,26 @@
     "the problem is on the boat, and nothing has changed its status",
     "the boat is out of service from then on, and the monitor's change is refused here because Inventory keeps its status"
   ],
-  "status": "contract",
+  "steps": [
+    "equipment_agency_with_three_modules",
+    "supervisor_sets_up_two_checklists",
+    "two_people_check_monitor_and_ambulance",
+    "move_monitor_repair_and_verify",
+    "leave_two_items_until_next_day",
+    "crew_finds_hull_of_boat_failed",
+    "supervisor_changes_service_status",
+    "each_asset_has_its_own_checklist",
+    "problem_is_on_the_monitor_alone",
+    "problem_moves_and_verification_closes_it",
+    "items_left_become_missed",
+    "only_a_person_changes_service_status"
+  ],
+  "status": "bound",
+  "database": "commit",
   "spec_refs": [
     "§11.2",
     "§11.7",
     "§11.12"
   ],
-  "notes": "Synthetic end-to-end example for SPEC amendment 22.0.0 (issue #827). Not yet bound: it lists no steps until the feature is built."
+  "notes": "Synthetic end-to-end example for SPEC amendment 22.0.0 (issue #827). Its steps are in cya/equipment_maintenance/tests/scenario_end_to_end.py (issue #845)."
 }

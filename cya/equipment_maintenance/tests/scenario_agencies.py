@@ -1,7 +1,5 @@
 """AC-77, equipment checks across places, modules and people, as a scenario (issue #845)."""
 
-from contextlib import contextmanager
-
 from django.urls import reverse
 
 from cya.authorization.commands import change_role
@@ -18,9 +16,8 @@ from cya.equipment_maintenance import asset_attention, check_alerts, facade
 from cya.equipment_maintenance.models import EquipmentCheckAlert
 from cya.equipment_maintenance.tests.scenario_base import EquipmentScenario, condition
 from cya.inspections.commands import open_or_join_session
-from cya.inventory import assignment, catalog, conditions, recipients
+from cya.inventory import assignment, recipients
 from cya.inventory import property as property_assets
-from cya.inventory.commands import create_location
 from cya.maintenance import assets
 from cya.maintenance.alerts import AlertReport
 from cya.notifications.models import NotificationOutbox
@@ -28,7 +25,6 @@ from cya.routing.modules import (
     EQUIPMENT_MAINTENANCE,
     INVENTORY,
     VEHICLE_CHECKS,
-    test_agency_modules,
 )
 from cya.testing.agency_case import ids
 
@@ -37,14 +33,6 @@ ROLES = ("CREW", "SUPPLY_OFFICER", "VEHICLE_OFFICER", "SUPERVISOR", "ADMINISTRAT
 
 
 class AgencyScenario(EquipmentScenario):
-    @contextmanager
-    def using(self, *modules):
-        with (
-            test_agency_modules(set(modules), agency_id=str(self.org.pk)),
-            test_agency_modules(set(modules)),
-        ):
-            yield
-
     def checked_asset(self, tag, *names, clock=None):
         """An asset with these conditions to check, daily when ``clock`` says from when."""
         asset_id = self.new_asset(tag, f"Synthetic {tag}")
@@ -148,33 +136,6 @@ class AgencyScenario(EquipmentScenario):
             reverse("status"),
             reverse("deficiencies"),
             reverse("deficiency-queue"),
-        )
-
-    def in_inventory(self, asset_id):
-        """Give the asset an item and a home in Inventory, with that module on."""
-        item_id = catalog.create_item(
-            values={
-                "internal_id": "MON-1",
-                "name": "Synthetic cardiac monitor",
-                "base_unit": "each",
-                "kind": "INVENTORY",
-                "tracking_mode": "INDIVIDUAL",
-                "lot_policy": "NOT_TRACKED",
-                "expiry_policy": "NOT_TRACKED",
-            },
-            **self.context(self.admin),
-        ).body["item_id"]
-        self.station = create_location(
-            name="Synthetic station 1", kind="ORDINARY", **self.context(self.admin)
-        ).body["location_id"]
-        conditions.ensure_default_conditions(self.org.pk)
-        self.run_as(
-            self.admin,
-            assets.add_asset_to_inventory,
-            asset_id=asset_id,
-            revision=self.record_of(asset_id).revision,
-            item_id=item_id,
-            home_location_id=self.station,
         )
 
     def open_asset_with_inventory_only(self):

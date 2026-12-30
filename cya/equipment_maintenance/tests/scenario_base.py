@@ -5,6 +5,7 @@ A scenario is a class with one method for each step of the catalog, run in the c
 it. Everything goes through the audited commands and the pages; only the clock is set.
 """
 
+from contextlib import contextmanager
 from datetime import date, datetime, time
 from unittest.mock import patch
 from uuid import uuid4
@@ -31,9 +32,12 @@ from cya.equipment_maintenance.models import (
     EquipmentChecklistVersion,
     EquipmentChecklistVersionItem,
 )
+from cya.inventory import catalog, conditions
+from cya.inventory.commands import create_location
 from cya.maintenance import assets
 from cya.maintenance.tests.test_asset_obligation_commands import AssetOwedCase
 from cya.obligations import asset_due, asset_obligations, module_breaks
+from cya.routing.modules import test_agency_modules
 from cya.testing.equipment_checks import confirm
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
@@ -207,6 +211,14 @@ class EquipmentScenario(AssetOwedCase):
             **values,
         }
 
+    @contextmanager
+    def using(self, *modules):
+        with (
+            test_agency_modules(set(modules), agency_id=str(self.org.pk)),
+            test_agency_modules(set(modules)),
+        ):
+            yield
+
     # The equipment record -------------------------------------------------------------------------
 
     def record_of(self, asset_id):
@@ -229,6 +241,33 @@ class EquipmentScenario(AssetOwedCase):
             place_kind="VEHICLE",
             vehicle_id=str(vehicle.pk),
             **values,
+        )
+
+    def in_inventory(self, asset_id):
+        """Give the asset an item and a home in Inventory, with that module on."""
+        item_id = catalog.create_item(
+            values={
+                "internal_id": "MON-1",
+                "name": "Synthetic cardiac monitor",
+                "base_unit": "each",
+                "kind": "INVENTORY",
+                "tracking_mode": "INDIVIDUAL",
+                "lot_policy": "NOT_TRACKED",
+                "expiry_policy": "NOT_TRACKED",
+            },
+            **self.context(self.admin),
+        ).body["item_id"]
+        self.station = create_location(
+            name="Synthetic station 1", kind="ORDINARY", **self.context(self.admin)
+        ).body["location_id"]
+        conditions.ensure_default_conditions(self.org.pk)
+        self.run_as(
+            self.admin,
+            assets.add_asset_to_inventory,
+            asset_id=asset_id,
+            revision=self.record_of(asset_id).revision,
+            item_id=item_id,
+            home_location_id=self.station,
         )
 
     @staticmethod
