@@ -584,7 +584,8 @@ class AccessTests(PageCase):
         views = self.views()
         self.without_view()
         allowed = re.compile(
-            r"/equipment-maintenance/(assets/$|problems/$|setup/checklist-templates/|assets/[^/]+/checklist/)"
+            r"/equipment-maintenance/((assets|problems|check-reports)/$|setup/checklist-templates/"
+            r"|assets/[^/]+/checklist/)"
         )
         for view, *args in (*views, (checklist_pages.checklist_settings, self.pumps(1)[0])):
             with self.subTest(view.__name__):
@@ -596,6 +597,7 @@ class AccessTests(PageCase):
                     SETUP,
                     "/equipment-maintenance/assets/",
                     "/equipment-maintenance/problems/",
+                    "/equipment-maintenance/check-reports/",
                 ):
                     self.assertIn(entry, links)
                 self.assertEqual([link for link in links if not allowed.match(link)], [])

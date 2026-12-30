@@ -404,6 +404,8 @@ class SharedRecordMarkTests(SimpleTestCase):
                 "add_to_inventory",
                 "set_status",
                 "status_histories",
+                "recorded_places",
+                "places_at",
                 "status_page",
                 "status_until",
             },

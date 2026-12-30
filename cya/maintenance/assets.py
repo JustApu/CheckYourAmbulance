@@ -75,6 +75,19 @@ def place_history(user, asset_id):
     return _hook("place_history")(user, asset_id)
 
 
+def recorded_places(user, places):
+    """{key: name} of the places that records have: (asset id, kind, location, vehicle, name)."""
+    return _hook("recorded_places")(user, places)
+
+
+def places_at(user, moments, budget):
+    """{key: the name of the asset's place then} for {key: (asset id, instant)}.
+
+    The changes of the assets that this needs are taken from ``budget``.
+    """
+    return _hook("places_at")(user, moments, budget)
+
+
 def check_place_labels(user, asset_id, checks):
     """Names of places saved with checks, limited by the shared asset-place policy."""
     return _hook("check_place_labels")(user, asset_id, checks)
