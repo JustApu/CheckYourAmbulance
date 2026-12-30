@@ -189,7 +189,7 @@ class CheckPageActionTests(EquipmentCheckPageCase):
         for kind, check_id in check_ids.items():
             match = re.search(
                 rf'<select id="correct-outcome-{re.escape(check_id)}" name="outcome"'
-                r'[^>]*>(.*?)</select>',
+                r"[^>]*>(.*?)</select>",
                 html,
             )
             self.assertIsNotNone(match, f"missing correction result select for {kind}")
