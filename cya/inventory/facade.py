@@ -171,11 +171,11 @@ def asset_recorded_places(user, places):
     return shared_assets.recorded_places(user, places)
 
 
-def asset_places_at(user, moments, *, limit):
-    """Where each asset was at its moment, by name, for a report (RPT-12); None if too much."""
+def asset_places_at(user, moments, budget):
+    """Where each asset was at its moment, by name, for a report (RPT-12)."""
     from cya.inventory import shared_assets
 
-    return shared_assets.places_at(user, moments, limit=limit)
+    return shared_assets.places_at(user, moments, budget)
 
 
 def asset_check_place_labels(user, asset_id, checks):

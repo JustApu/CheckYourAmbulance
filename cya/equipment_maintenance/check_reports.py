@@ -14,6 +14,7 @@ from django.utils import timezone
 from cya.accounts.models import User
 from cya.authorization.backend import canonical_id
 from cya.core.local_time import resolve_local
+from cya.core.row_budget import RowBudget, TooManyRows
 from cya.equipment_maintenance.models import EquipmentChecklistVersionItem
 from cya.maintenance import assets
 from cya.maintenance.check_policy import check_access
@@ -199,17 +200,6 @@ def _time(value):
     return station_strftime(value, "%Y-%m-%d %H:%M") if value else ""
 
 
-def _bounded(found):
-    """What was read, or the refusal of a read that says it would be more than MAX_SOURCE_ROWS."""
-    if found is None:
-        raise ReportTooLarge("Narrow the filters and try again.")
-    return found
-
-
-def _places_at(user, moments):
-    return _bounded(assets.places_at(user, moments, limit=MAX_SOURCE_ROWS))
-
-
 class _Assets:
     """The names and categories of the agency's assets, for one report."""
 
@@ -245,19 +235,17 @@ def _reading(check):
     return check.observed_date.isoformat() if check.observed_date else ""
 
 
-def _checks(user, given, known):
-    found = _bounded(
-        checks.asset_check_history(
-            str(user.organization_id),
-            given["at"],
-            later="later" in given,
-            limit=MAX_SOURCE_ROWS,
-            asset_ids=known.wanted,
-            outcome=given.get("result", ""),
-            actor_id=given.get("person", ""),
-            since=given["since"],
-            until=given["until"],
-        )
+def _checks(user, given, known, budget):
+    found = checks.asset_check_history(
+        str(user.organization_id),
+        given["at"],
+        later="later" in given,
+        budget=budget,
+        asset_ids=known.wanted,
+        outcome=given.get("result", ""),
+        actor_id=given.get("person", ""),
+        since=given["since"],
+        until=given["until"],
     )
     places = assets.recorded_places(user, {check.id: check.place for check in found})
     if "place" in given:
@@ -265,8 +253,8 @@ def _checks(user, given, known):
     return found, places
 
 
-def _check_rows(user, given, known):
-    found, places = _checks(user, given, known)
+def _check_rows(user, given, known, budget):
+    found, places = _checks(user, given, known, budget)
     names = item_names(user.organization_id, {(check.version_id, check.item_id) for check in found})
     return [
         {
@@ -295,19 +283,17 @@ def _check_rows(user, given, known):
     ]
 
 
-def _due_rows(user, given, known):
+def _due_rows(user, given, known, budget):
     """Each item and due time with its own state; nothing is added up to one figure (RPT-7)."""
     organization_id = str(user.organization_id)
-    found = _bounded(
-        checks.asset_due_history(
-            organization_id,
-            given["at"],
-            # Named one by one: the index is by asset and then by due time.
-            asset_ids=set(known.names) if known.wanted is None else known.wanted,
-            since=given["since"],
-            until=given["until"],
-            limit=MAX_SOURCE_ROWS,
-        )
+    found = checks.asset_due_history(
+        organization_id,
+        given["at"],
+        # Named one by one: the index is by asset and then by due time.
+        asset_ids=set(known.names) if known.wanted is None else known.wanted,
+        since=given["since"],
+        until=given["until"],
+        budget=budget,
     )
     if "state" in given:
         found = [due for due in found if due.state == given["state"]]
@@ -316,13 +302,14 @@ def _due_rows(user, given, known):
     places = assets.recorded_places(
         user, {key: due.place for key, due in found.items() if due.place is not None}
     )
-    places |= _places_at(
+    places |= assets.places_at(
         user,
         {
             key: (due.asset_id, min(due.due_at, given["at"]))
             for key, due in found.items()
             if due.place is None
         },
+        budget,
     )
     if "place" in given:
         found = {key: due for key, due in found.items() if places[key] == given["place"]}
@@ -343,9 +330,9 @@ def _due_rows(user, given, known):
     ]
 
 
-def _people_rows(user, given, known):
+def _people_rows(user, given, known, budget):
     """Who checked which asset, how often and when; no quota or target (RPT-4)."""
-    found, _places = _checks(user, given, known)
+    found, _places = _checks(user, given, known, budget)
     of = defaultdict(list)
     for check in found:
         # A correction is no further check, and one that was invalidated is none.
@@ -367,22 +354,20 @@ def _people_rows(user, given, known):
     return sorted(rows, key=lambda row: (row["person"].casefold(), row["asset"].casefold()))
 
 
-def _problem_rows(user, given, known):
+def _problem_rows(user, given, known, budget):
     organization_id = str(user.organization_id)
-    found = _bounded(
-        checks.asset_problem_history(
-            organization_id,
-            given["at"],
-            limit=MAX_SOURCE_ROWS,
-            asset_ids=known.wanted,
-            since=given["since"],
-            until=given["until"],
-        )
+    found = checks.asset_problem_history(
+        organization_id,
+        given["at"],
+        budget=budget,
+        asset_ids=known.wanted,
+        since=given["since"],
+        until=given["until"],
     )
     if "status" in given:
         found = [problem for problem in found if problem.status == given["status"]]
-    places = _places_at(
-        user, {problem.id: (problem.asset_id, problem.reported_at) for problem in found}
+    places = assets.places_at(
+        user, {problem.id: (problem.asset_id, problem.reported_at) for problem in found}, budget
     )
     if "place" in given:
         found = [problem for problem in found if places[problem.id] == given["place"]]
@@ -445,8 +430,13 @@ def run_report(user, kind, values, *, now=None):
     now = timezone.now() if now is None else now
     given = clean(kind, values, user.organization.station_zone, now)
     _require_person(user, given)
-    rows = _ROWS[kind](user, given, _Assets(user, given))
-    if len(rows) > MAX_REPORT_ROWS:
+    # Every read of stored history takes its rows from this one budget.
+    budget = RowBudget(MAX_SOURCE_ROWS)
+    try:
+        rows = _ROWS[kind](user, given, _Assets(user, given), budget)
+    except TooManyRows:
+        rows = None
+    if rows is None or len(rows) > MAX_REPORT_ROWS:
         raise ReportTooLarge("Narrow the filters and try again.")
     shown = {key: value for key, value in values.items() if value}
     return ReportResult(

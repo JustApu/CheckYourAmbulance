@@ -495,12 +495,12 @@ def recorded_places(user, places):
     return {key: name(*place) for key, place in places.items()}
 
 
-def places_at(user, moments, *, limit):
+def places_at(user, moments, budget):
     """{key: the name of the asset's place then}; ``moments`` is {key: (asset id, instant)}.
 
     The place is the last one recorded by that instant. Of each asset's history only the last change
-    by the first of these moments is read, and what came after that up to the last one. The answer
-    is None when that is more than ``limit`` changes, because without some of them it could be wrong.
+    by the first of these moments is read, and what came after that up to the last one. These are
+    taken from ``budget``, a ``cya.core.row_budget.RowBudget``.
     """
     if not moments:
         return {}
@@ -520,7 +520,7 @@ def places_at(user, moments, *, limit):
         .annotate(start=Subquery(before))
         .values_list("start", flat=True)
     )
-    rows = list(
+    rows = budget.take(
         PropertyAssetEvent.objects.filter(
             Q(pk__in=[pk for pk in starts if pk is not None])
             | Q(recorded_at__gt=first, recorded_at__lte=last),
@@ -530,10 +530,8 @@ def places_at(user, moments, *, limit):
         .order_by("sequence")
         .values_list(
             "asset_id", "recorded_at", "place_kind", "location_id", "place_vehicle_id", "place_name"
-        )[: limit + 1]
+        )
     )
-    if len(rows) > limit:
-        return None
     of = defaultdict(list)
     for asset_id, *event in rows:
         of[str(asset_id)].append(event)

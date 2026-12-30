@@ -21,6 +21,7 @@ from cya.checks.models import (
 )
 from cya.checks.state import CheckDecision, CheckSnapshot, effective_checks
 from cya.conditions.models import ObligationDetermination
+from cya.core.row_budget import RowBudget, TooManyRows
 from cya.deficiencies.models import CheckSuspension
 from cya.inspections.models import InspectionSession
 from cya.maintenance import asset_status
@@ -97,10 +98,6 @@ class SessionItem:
     state: ObligationState | None
 
 
-class TooManyRows(Exception):
-    """More was stored for the assets and due times that were asked for than may be read at once."""
-
-
 def _stored(organization_id, asset_ids, at, since, until, item_id=None):
     """The stored rows of ``tails``, as a queryset."""
     rows = ObligationSelection.all_subjects.filter(
@@ -124,7 +121,7 @@ def _stored(organization_id, asset_ids, at, since, until, item_id=None):
     return rows
 
 
-def left_of(limit, rows):
+def _left_of(limit, rows):
     """What is left of ``limit`` after these stored rows; they are counted before they are read."""
     if limit is None:
         return None
@@ -133,11 +130,13 @@ def left_of(limit, rows):
     return limit - count
 
 
-def _applying(rows):
+def _applying(rows, budget=None):
     """The obligations that the stored rows select, the last one for each item and due time."""
     applying = {
         (row.asset_item_id, row.due_at): row.selected_obligation
-        for row in rows.select_related("selected_obligation").order_by("sequence")
+        for row in (budget or RowBudget()).take(
+            rows.select_related("selected_obligation").order_by("sequence")
+        )
     }
     return sorted(
         (row for row in applying.values() if row is not None),
@@ -145,19 +144,17 @@ def _applying(rows):
     )
 
 
-def tails(organization_id, asset_ids, at, since, until, item_id=None, limit=None):
+def tails(organization_id, asset_ids, at, since, until, item_id=None, budget=None):
     """The obligations of these assets that applied at ``at``, by due time; of all with None.
 
     ``since`` is a moment, or {asset id: its moment or None}; then some may be from a little earlier.
     """
-    rows = _stored(organization_id, asset_ids, at, since, until, item_id)
-    left_of(limit, rows)
-    return _applying(rows)
+    return _applying(_stored(organization_id, asset_ids, at, since, until, item_id), budget)
 
 
-def _checks(organization_id, obligations, before, supports, at):
+def _checks(organization_id, obligations, before, supports, at, budget):
     """Evidence of the checks that counted at ``at``, each with the time of its first check."""
-    links = list(
+    links = budget.take(
         CheckObligationLink.objects.filter(
             organization_id=organization_id, obligation_id__in=obligations, recorded_at__lte=at
         ).values_list("check_record_id", "check_record__root_check_id", "obligation_id")
@@ -165,15 +162,19 @@ def _checks(organization_id, obligations, before, supports, at):
     roots = {root_id for _check_id, root_id, _obligation_id in links} | set(before)
     rows = {
         str(row.pk): row
-        for row in CheckRecord.all_subjects.filter(
-            organization_id=organization_id,
-            asset_id__in={row.asset_id for row in obligations.values()},
-            root_check_id__in=roots,
-            recorded_at__lte=at,
+        for row in budget.take(
+            CheckRecord.all_subjects.filter(
+                organization_id=organization_id,
+                asset_id__in={row.asset_id for row in obligations.values()},
+                root_check_id__in=roots,
+                recorded_at__lte=at,
+            )
         )
     }
-    decisions = CheckEvent.objects.filter(
-        organization_id=organization_id, root_check_id__in=roots, recorded_at__lte=at
+    decisions = budget.take(
+        CheckEvent.objects.filter(
+            organization_id=organization_id, root_check_id__in=roots, recorded_at__lte=at
+        )
     )
     tips = {
         tip.check_id: tip
@@ -232,11 +233,11 @@ def _checks(organization_id, obligations, before, supports, at):
     return found
 
 
-def _suspensions(organization_id, rows, at):
+def _suspensions(organization_id, rows, at, budget):
     of = defaultdict(list)
     for obligation in rows:
         of[obligation.asset_item_id].append(obligation)
-    events = list(
+    events = budget.take(
         CheckSuspension.objects.filter(
             organization_id=organization_id,
             asset_id__in={row.asset_id for row in rows},
@@ -272,11 +273,13 @@ class ItemState:
         return self.state.obligation.early_at
 
 
-def item_states(organization_id, rows, at, breaks, change=None):
+def item_states(organization_id, rows, at, breaks, change=None, budget=None):
     """[ItemState] of these obligations at ``at``, without what was not owed then.
 
     ``change`` is one that nobody has made yet; see ``cya.equipment_maintenance.changes.Change``.
+    What was recorded about the obligations is taken from ``budget``.
     """
+    budget = budget or RowBudget()
     opened = {row.pk: opening(row.early_at, row.due_at, breaks) for row in rows}
     rows = [row for row in rows if opened[row.pk] is not None]
     if not rows:
@@ -291,25 +294,29 @@ def item_states(organization_id, rows, at, breaks, change=None):
             str(row.prior_determination_id) if row.prior_determination_id else None,
             actor_user_id=str(row.actor_user_id) if row.actor_user_id else None,
         )
-        for row in ObligationDetermination.objects.filter(
-            organization_id=organization_id, obligation_id__in=obligations, recorded_at__lte=at
+        for row in budget.take(
+            ObligationDetermination.objects.filter(
+                organization_id=organization_id, obligation_id__in=obligations, recorded_at__lte=at
+            )
         )
     ]
     supports = {
         (str(check_id), str(obligation_id)): str(determination_id)
-        for check_id, obligation_id, determination_id in DeterminationCheck.objects.filter(
-            organization_id=organization_id,
-            determination_id__in=[row.id for row in determinations],
-            recorded_at__lte=at,
+        for check_id, obligation_id, determination_id in budget.take(
+            DeterminationCheck.objects.filter(
+                organization_id=organization_id,
+                determination_id__in=[row.id for row in determinations],
+                recorded_at__lte=at,
+            )
+            .order_by("recorded_at", "determination_id")
+            .values_list("check_record_id", "determination__obligation_id", "determination_id")
         )
-        .order_by("recorded_at", "determination_id")
-        .values_list("check_record_id", "determination__obligation_id", "determination_id")
     }
     limits = registered_hooks("ASSET_PROBLEMS")["limits"](
         organization_id, rows, change=change, at=at
     )
-    before = made_before(organization_id, rows, limits, at=at)
-    checks = _checks(organization_id, obligations, before, supports, at)
+    before = made_before(organization_id, rows, limits, at=at, budget=budget)
+    checks = _checks(organization_id, obligations, before, supports, at, budget)
     checked = {check.obligation_id for check in checks}
     if any(limits[pk].replaced_at for pk in checked):
         limits = registered_hooks("ASSET_PROBLEMS")["limits"](
@@ -318,7 +325,7 @@ def item_states(organization_id, rows, at, breaks, change=None):
     evidence = {
         "determinations": determinations,
         "checks": checks,
-        "suspensions": _suspensions(organization_id, rows, at),
+        "suspensions": _suspensions(organization_id, rows, at, budget),
     }
     of = {name: defaultdict(list) for name in evidence}
     for name, found in evidence.items():
@@ -441,7 +448,7 @@ def newest_of(organization_id, asset_ids, at, *, until=None, item_id=None, limit
         reaches = _reaches(organization_id, left, at, count, item_id)
         since = {pk: reaches[pk] - SAME_DATE if pk in reaches else None for pk in left}
         rows = _stored(organization_id, left, at, since, until and until + SAME_DATE, item_id)
-        limit = left_of(limit, rows)
+        limit = _left_of(limit, rows)
         states = defaultdict(list)
         for each in item_states(organization_id, _applying(rows), at, breaks):
             states[str(each.row.asset_id)].append(each)
@@ -500,11 +507,11 @@ def due_times(organization_id, asset_id, at=None, *, since=None, until=None):
     return [DueTime(due_at, items, paused) for due_at, items in states.items()]
 
 
-def states_of(organization_id, asset_ids, at, *, since, until=None, limit=None):
+def states_of(organization_id, asset_ids, at, *, since, until=None, budget=None):
     """[ItemState] of what these assets, or all with None, owed at ``at`` for a range of due times.
 
-    By due time. The number of queries is the same for one asset and for many. More than ``limit``
-    stored rows raise ``TooManyRows``.
+    By due time. The number of queries is the same for one asset and for many. All that is
+    read of what was owed and done is taken from ``budget``.
     """
     organization_id = str(organization_id)
     rows = tails(
@@ -513,11 +520,11 @@ def states_of(organization_id, asset_ids, at, *, since, until=None, limit=None):
         at,
         since - SAME_DATE,
         until and until + SAME_DATE,
-        limit=limit,
+        budget=budget,
     )
     return [
         each
-        for each in item_states(organization_id, rows, at, _known_breaks(at))
+        for each in item_states(organization_id, rows, at, _known_breaks(at), budget=budget)
         if each.row.due_at >= since and (until is None or each.row.due_at <= until)
     ]
 

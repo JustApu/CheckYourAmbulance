@@ -21,6 +21,7 @@ from cya.accounts.models import Organization, User
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.audit_repository import append_receipt
 from cya.core.models import AuditEvent, CommandReceipt
+from cya.core.row_budget import RowBudget, TooManyRows
 from cya.inventory import catalog, conditions, facade, incidents, ledger, navigation, recipients
 from cya.inventory import property as assets
 from cya.inventory.commands import create_location, retire_location
@@ -1627,7 +1628,7 @@ class SharedAssetRecordTests(PropertyCase):
                 test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
                 test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}),
             ):
-                return tuple(places_at(self.supervisor, moments, limit=2).values())
+                return tuple(places_at(self.supervisor, moments, RowBudget(2)).values())
 
         self.allow("property", self.other_station)
         self.assertEqual(named(), ("Place not visible",) * 3)
@@ -1656,17 +1657,19 @@ class SharedAssetRecordTests(PropertyCase):
                 test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
                 test_agency_modules({INVENTORY, EQUIPMENT_MAINTENANCE}),
             ):
-                return places_at(self.supervisor, moments, limit=limit)
+                return places_at(self.supervisor, moments, RowBudget(limit))
 
         # One change for each asset, whatever came before it.
         of_both = {pk: (pk, after) for pk in ids}
         self.assertEqual(named(of_both, 2), dict.fromkeys(ids, "Synthetic station 1"))
-        self.assertIsNone(named(of_both, 1))
+        with self.assertRaises(TooManyRows):
+            named(of_both, 1)
         # The last change by the first moment and the two after it, and none of a later time.
         moments = {place: (ids[0], times[place]) for place in (1, 2, 3)}
         expected = {1: "Synthetic station 2", 2: "Synthetic station 1", 3: "Synthetic station 2"}
         self.assertEqual(named(moments, 3), expected)
-        self.assertIsNone(named(moments, 2))
+        with self.assertRaises(TooManyRows):
+            named(moments, 2)
 
     @requires_module(EQUIPMENT_MAINTENANCE)
     def test_named_and_vehicle_places_of_an_inventory_asset_need_its_home_property_access(self):

@@ -46,14 +46,16 @@ class AssetDue:
     place: tuple | None = None  # of that check, for assets.recorded_places
 
 
-def asset_due(organization_id, at, *, asset_ids=None, since, until=None, limit=None):
+def asset_due(organization_id, at, *, asset_ids=None, since, until=None, budget=None):
     """[AssetDue], the newest due time first, without what had not opened by ``at``.
 
-    ``until`` is before it. More than ``limit`` stored rows raise ``asset_due.TooManyRows``.
+    ``until`` is before it. What was owed and done is taken from ``budget``.
     """
     found = [
         each
-        for each in states_of(organization_id, asset_ids, at, since=since, until=until, limit=limit)
+        for each in states_of(
+            organization_id, asset_ids, at, since=since, until=until, budget=budget
+        )
         if each.opened_at <= at
         and (until is None or each.row.due_at < until)
         # Until it is due, the asset may be back in service.
@@ -66,7 +68,7 @@ def asset_due(organization_id, at, *, asset_ids=None, since, until=None, limit=N
         asset_id for asset_id, of in changes.items() if asset_status.paused_at(of, at) is not None
     }
     counting = {id(each): _counting(each) for each in found}
-    checks = {
+    checks = {  # Read a second time, and no more of them than were taken from the budget.
         str(row.pk): row
         for row in CheckRecord.all_subjects.filter(
             organization_id=organization_id,

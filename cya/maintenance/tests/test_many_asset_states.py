@@ -13,6 +13,7 @@ from django.test import SimpleTestCase
 from django.test.utils import CaptureQueriesContext
 
 from cya.core import admin_pages
+from cya.core.row_budget import RowBudget
 from cya.deficiencies import suspension
 from cya.equipment_maintenance import check_templates
 from cya.equipment_maintenance.models import EquipmentChecklistOpen
@@ -177,11 +178,21 @@ class ManyAssetsTests(ManyAssetsCase):
         self.assertEqual(asset_due.newest_of(self.org_id, [], self.when(0, 9)), {})
 
     def test_more_stored_rows_than_the_limit_are_refused(self):
+        self.check(0, 7)
         values = {"since": self.when(0), "until": self.when(1)}
-        count = len(asset_due.tails(self.org_id, self.all, self.when(0, 9), None, None))
-        asset_due.states_of(self.org_id, self.all, self.when(0, 9), limit=count, **values)
+
+        def states(limit):
+            budget = RowBudget(limit)
+            asset_due.states_of(self.org_id, self.all, self.when(0, 9), budget=budget, **values)
+            return limit - budget.left
+
+        # The obligations, and what was recorded about them.
+        count = states(1000)
+        owed = asset_due.tails(self.org_id, self.all, self.when(0, 9), None, None)
+        self.assertGreater(count, len(owed))
+        self.assertEqual(states(count), count)
         with self.assertRaises(asset_due.TooManyRows):
-            asset_due.states_of(self.org_id, self.all, self.when(0, 9), limit=1, **values)
+            states(count - 1)
         with self.assertRaises(asset_due.TooManyRows):
             asset_due.newest_of(self.org_id, self.all, self.when(0, 9), limit=1)
 
@@ -242,8 +253,8 @@ class ManyAssetsTests(ManyAssetsCase):
             left.append(left_of(limit, rows))
             return left[-1]
 
-        left_of = asset_due.left_of
-        with patch.object(asset_due, "left_of", noted):
+        left_of = asset_due._left_of
+        with patch.object(asset_due, "_left_of", noted):
             asset_due.newest_of(self.org_id, self.all, at, limit=1000)
         reads = [before - after for before, after in zip([1000, *left], left, strict=False)]
         total = sum(reads)

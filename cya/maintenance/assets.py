@@ -80,12 +80,12 @@ def recorded_places(user, places):
     return _hook("recorded_places")(user, places)
 
 
-def places_at(user, moments, *, limit):
+def places_at(user, moments, budget):
     """{key: the name of the asset's place then} for {key: (asset id, instant)}.
 
-    None when more than ``limit`` changes of the assets would have to be read.
+    The changes of the assets that this needs are taken from ``budget``.
     """
-    return _hook("places_at")(user, moments, limit=limit)
+    return _hook("places_at")(user, moments, budget)
 
 
 def check_place_labels(user, asset_id, checks):

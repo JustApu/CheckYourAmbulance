@@ -421,11 +421,13 @@ checked on assets, what was due, and their problems (SPEC RPT-12, MRP-1, EQC-16)
   states of many assets with as many queries as for one. No report, figure or readiness of vehicles
   reads any of it (RPT-5, RPT-5a).
 - **Size.** *Due, late and missed* starts 31 days back when no first day is chosen, and says so.
-  A report reads at most 20,000 stored records of checks, due times or problems with what was
-  decided about them, and at most 20,000 changes of the assets to find where they were. Of an
-  asset's changes it reads the last one before the first moment of the report and those after it, so
-  a long history before the chosen days doesn't count. More than that, or more than 5,000 rows, is
-  refused with a request to narrow the filters; nothing is cut off silently.
+  All reads of a report together take at most 20,000 stored records from one budget
+  (`cya/core/row_budget.py`): checks, due times or problems, what was recorded and decided about
+  them, and the changes that tell where an asset was. Of these changes it reads the last one before
+  the first moment of the report and those after it, so a long history before the chosen days
+  doesn't count. The changes of status have the limit of the state calculation, 10,000. More than
+  that, or more than 5,000 rows, is refused with a request to narrow the filters; nothing is cut off
+  silently.
 - **An export asked again.** The same request answers with the file of the first time, as of that
   moment. When a name in it has changed since, it is refused with a request to run the report again.
 
