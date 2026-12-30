@@ -2,8 +2,10 @@
 MAZ-6, AC-58(1), issue #832)."""
 
 import threading
+import time
 from http import HTTPStatus
 from io import StringIO
+from unittest import mock
 
 from django.core.management import CommandError, call_command
 from django.db import DatabaseError, connections, transaction
@@ -17,6 +19,7 @@ from cya.authorization.persistence import current_custom_role_ids
 from cya.authorization.policy import POLICY
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.core.models import AuditEvent, CommandReceipt
+from cya.maintenance import bootstrap, grants
 from cya.maintenance.access import module_groups, user_groups, with_included
 from cya.maintenance.bootstrap import bootstrap_maintenance_access, grant_check_groups
 from cya.maintenance.check_gate import equipment_checks_open, equipment_checks_page
@@ -433,6 +436,66 @@ class ExistingAgencyTests(GrantCase):
             for thread in threads:
                 thread.join(30)
             self.assertEqual(sorted(given), [False, True])
+            self.assertEqual(self.checks_of("CREW"), {"check_equipment"})
+
+    def race(self, first, second, reads):
+        """``second`` starts while ``first`` is inside the lock; ``reads`` is what it calls there."""
+        inside, waiting, done = threading.Event(), threading.Event(), {}
+        real = getattr(*reads)
+
+        def held(*args):
+            inside.set()
+            waiting.wait(10)
+            time.sleep(0.5)  # long enough for the other one to reach the lock
+            self.assertFalse(done)
+            return real(*args)
+
+        def run(call):
+            try:
+                if call is second:
+                    inside.wait(10)
+                    waiting.set()
+                with (
+                    test_agency_modules(BOTH),
+                    test_agency_modules(BOTH, agency_id=str(self.org.pk)),
+                ):
+                    call()
+                done[call] = "DONE"
+            except CommandRefused as refusal:
+                done[call] = refusal.reason_code
+            finally:
+                connections.close_all()
+
+        with mock.patch.object(*reads, side_effect=held):
+            threads = [threading.Thread(target=run, args=(call,)) for call in (first, second)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+        return done[first], done[second]
+
+    def test_an_administrators_change_at_once_is_kept_or_asked_again(self):
+        """Whoever has the lock of the agency second sees what the first one did."""
+        expected = self.groups_of(EQUIPMENT_MAINTENANCE, "CREW")
+
+        def save():
+            self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks", expected=expected)
+
+        with open_equipment_checks():
+            answers = self.race(save, self.give, (grants, "_latest"))
+            self.assertEqual(answers, ("DONE", "DONE"))
+            self.assertEqual(self.checks_of("CREW"), CHECKS)
+            self.assertEqual(self.checks_of("SUPPLY_OFFICER"), {"check_equipment"})
+
+    def test_an_administrators_change_after_it_is_refused_as_stale(self):
+        expected = self.groups_of(EQUIPMENT_MAINTENANCE, "CREW")
+
+        def save():
+            self.set_groups(EQUIPMENT_MAINTENANCE, "CREW", "manage_checks", expected=expected)
+
+        with open_equipment_checks():
+            answers = self.race(self.give, save, (bootstrap, "starting_grants"))
+            self.assertEqual(answers, ("DONE", "STALE_GROUPS"))
             self.assertEqual(self.checks_of("CREW"), {"check_equipment"})
 
 
