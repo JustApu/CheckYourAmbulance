@@ -25,7 +25,6 @@ from cya.equipment_maintenance.models import (
 )
 from cya.equipment_maintenance.schedules import next_due_times, revisions
 from cya.maintenance import asset_problems, assets
-from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
@@ -115,7 +114,6 @@ def _next_window(organization_id, checklist_id, now, zone):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD", "POST"])
 def asset_check(request, asset_id):
     """A flat, read-only-first checklist; only an authorized checker gets session actions."""

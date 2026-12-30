@@ -56,12 +56,12 @@ from cya.maintenance.tests.test_asset_problem_database import MODULES, AssetProb
 from cya.notifications.models import NotificationOutbox
 from cya.routing.modules import (
     EQUIPMENT_MAINTENANCE,
+    INVENTORY,
     VEHICLE_CHECKS,
     notification_events,
     test_agency_modules,
 )
 from cya.testing.agency_case import other_agency
-from cya.testing.equipment_checks import open_equipment_checks
 
 COMMAND = "cya.deficiencies.management.commands.notify_overdue"
 CHECK, MANAGE, ADMINISTRATOR = "check_equipment", "manage_checks", "administrator"
@@ -496,7 +496,7 @@ class AssetProblemRightsTests(AssetProblemCommandCase):
                     ),
                 )
 
-    def test_nothing_while_closed_or_without_the_module(self):
+    def test_nothing_without_the_module(self):
         problem_id = self.report()
         org = str(self.org.pk)
         calls = (
@@ -504,10 +504,6 @@ class AssetProblemRightsTests(AssetProblemCommandCase):
             lambda: self.do(dependency.add_progress_note, problem_id, note="Synthetic"),
         )
         events = DeficiencyEvent.objects.count()
-        with open_equipment_checks(False):
-            for call in calls:
-                with self.assertRaises(CommandDenied):
-                    call()
         only = frozenset({VEHICLE_CHECKS})
         with test_agency_modules(only), test_agency_modules(only, agency_id=org):
             for call in calls:
@@ -688,18 +684,11 @@ class AssetProblemNoticeTests(AssetProblemCommandCase):
         report = overdue.notify_overdue(org, now=late, about_asset=True)
         self.assertEqual((report.notified, report.skipped, report.errors), (0, 1, 0))
 
-    def test_the_events_are_offered_only_once_equipment_checks_open(self):
+    def test_the_events_are_offered(self):
         names = {name for name in notification_events(str(self.org.pk)) if "equipment_" in name}
         self.assertIn("equipment_problem.assigned", names)
         self.assertIn("maintenance.equipment_check_alert", names)
-        with open_equipment_checks(False):
-            closed = notification_events(str(self.org.pk))
-        self.assertFalse(
-            [n for n in closed if n.startswith(("equipment_problem.", "equipment_asset."))]
-        )
-        self.assertNotIn("maintenance.equipment_check_alert", closed)
-        # Those of the maintenance rules and contracts stay.
-        self.assertIn("maintenance.equipment_rule_due", closed)
+        self.assertIn("equipment_asset.status_changed", names)
 
     def test_each_modules_events_are_offered_to_its_own_agencies(self):
         def offered(*modules):
@@ -726,6 +715,4 @@ class AssetProblemNoticeTests(AssetProblemCommandCase):
         self.assertEqual(passes(VEHICLE_CHECKS), [False])
         self.assertEqual(passes(EQUIPMENT_MAINTENANCE), [True])
         self.assertEqual(passes(VEHICLE_CHECKS, EQUIPMENT_MAINTENANCE), [False, True])
-        with open_equipment_checks(False):
-            self.assertEqual(passes(VEHICLE_CHECKS, EQUIPMENT_MAINTENANCE), [False])
-            self.assertEqual(passes(EQUIPMENT_MAINTENANCE), [])
+        self.assertEqual(passes(INVENTORY), [])

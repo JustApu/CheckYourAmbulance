@@ -37,7 +37,6 @@ class EquipmentCheckPageCase(InventoryAuditCleanup, AgencyCase):
         super().setUp()
         self.enterContext(test_agency_modules(self.modules, agency_id=str(self.org.pk)))
         self.enterContext(test_agency_modules(self.modules))
-        self.enterContext(patch("cya.maintenance.check_gate._OPEN", True))
         bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
         self.asset_id = assets.create_equipment_asset(
             values={"asset_tag": "CHECK-PAGE", "name": "Portable monitor"},
@@ -143,14 +142,6 @@ class EquipmentCheckPageTests(EquipmentCheckPageCase):
         self.assertContains(page, "Read the equipment check schedule")
         self.assertNotContains(page, "Start or join check")
         self.assertNotContains(page, 'name="action" value="record"')
-
-    def test_module_gate_hides_check_page(self):
-        path = reverse("equipment-asset-check", args=[self.asset_id])
-        request = RequestFactory().get(path)
-        request.cya_user = self.crew
-        with patch("cya.maintenance.check_gate._OPEN", False):
-            with self.assertRaises(Http404):
-                check_pages.asset_check(request, self.asset_id)
 
     def test_check_only_user_cannot_post_maintenance_asset_changes(self):
         response = self.post(

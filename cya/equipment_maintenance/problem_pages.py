@@ -23,7 +23,6 @@ from cya.core.audit_commands import CommandDenied, OperationConflict
 from cya.core.local_time import resolve_local
 from cya.equipment_maintenance import problem_subject
 from cya.maintenance import assets
-from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.problems import asset_work_of_problem
 from cya.maintenance.rule_pages import module_nav
@@ -183,9 +182,7 @@ def _shown_or_unavailable(view):
 
 def _guarded(methods):
     def decorate(view):
-        return never_cache(
-            equipment_checks_page(require_http_methods(methods)(_shown_or_unavailable(view)))
-        )
+        return never_cache(require_http_methods(methods)(_shown_or_unavailable(view)))
 
     return decorate
 
@@ -509,7 +506,6 @@ def _problem_page(request, user, access, problem_id, step, failure):
 
 def _photo_view(name, methods):
     @never_cache
-    @equipment_checks_page
     @require_http_methods(methods)
     def view(request, problem_id, **values):
         user = request.cya_user

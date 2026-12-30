@@ -83,8 +83,8 @@ The `equipment_problem.*` and `equipment_asset.*` events belong to Equipment mai
 Vehicle checks; the `deficiency.*` events stay with Vehicle checks and are only about vehicles. For
 an asset's problem "supervisors" are the holders of *manage checks*, and "administrators" are the
 Administrators who may see it (SPEC MAZ-6). Someone who may no longer see the problem
-is not told, and no longer sees an earlier notice of it. The events are not offered while equipment
-checks are closed (SPEC §2.1d). No crew is told of a report, because an asset has none.
+is not told, and no longer sees an earlier notice of it. No crew is told of a report, because an
+asset has none.
 
 | `seal_audit.selected` | an audit program selected a kit or cabinet for a full-content audit ([below](#kit-and-cabinet-audits)) | the vehicle's current crew and all supervisors (administrators can be switched on) |
 | `seal_audit.fulfilled` | a full inspection and reseal fulfilled an audit that an audit program selected | all supervisors (the crew and administrators can be switched on) |
@@ -134,8 +134,7 @@ recipient must pass, and daily or weekly email digests: see
 An overdue deadline has no event, so `manage.py notify_overdue` runs a bounded pass per active
 organization (cron or a timer, like `deliver_notifications`; `--limit`, default 50 notices). The
 passes for vehicles' and for assets' problems are separate: each runs for an agency that has its
-module, with that module's resume time and its own limit, and assets only while equipment checks
-are open (issue #836). A retired or written-off asset's problem is skipped. A
+module, with that module's resume time and its own limit (issue #836). A retired or written-off asset's problem is skipped. A
 deficiency still being worked whose governing deadline (SPEC DEF-5) has passed is notified **once
 per governing deadline**: a later deadline revision or extension decision that also passes is a new
 notice. While an escalation acknowledgement is active (SPEC §8.4) the notice is suppressed; a later

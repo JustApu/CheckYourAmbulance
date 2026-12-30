@@ -41,7 +41,6 @@ from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.grants import set_role_groups
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, test_agency_modules
-from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.installed import requires_module
 from cya.testing.pages import page_text
 from cya.testing.property import record_asset
@@ -1993,7 +1992,6 @@ class EquipmentStatusTests(PropertyCase):
 
     def setUp(self):
         super().setUp()
-        self.enterContext(open_equipment_checks())
         bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
 
     @contextmanager
@@ -2154,7 +2152,6 @@ class EquipmentStatusMigrationTests(PropertyCase):
     @requires_module(EQUIPMENT_MAINTENANCE)
     def test_it_is_refused_while_such_a_change_exists(self):
         asset_id = self.add()
-        self.enterContext(open_equipment_checks())
         with (
             test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(self.org.pk)),
             test_agency_modules({EQUIPMENT_MAINTENANCE}),

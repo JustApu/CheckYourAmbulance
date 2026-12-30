@@ -16,8 +16,7 @@ missing its routes answer 404, its actions are denied and its commands are refus
 
 A record that several modules share (vehicles, meter readings, the supplier directory) has a mark
 of SHARED: available while the agency has at least one of the modules named there (issue #805).
-Check settings also use a SHARED mark, with a release gate for Equipment-only agencies (SPEC
-22.0.0 EQC-17, issues #831-#845).
+Check settings also use a SHARED mark (SPEC 22.0.0 EQC-17, issue #831).
 """
 
 import logging
@@ -59,7 +58,6 @@ ASSET_RECORDS = "asset-records"
 # What both maintenance modules use: the core-owned pages and records of cya.maintenance.
 MAINTENANCE = "maintenance"
 CHECK_SETTINGS = "check-settings"
-_check_settings_gate = None
 SHARED = MappingProxyType(
     {
         VEHICLE_RECORDS: frozenset({VEHICLE_CHECKS, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}),
@@ -207,22 +205,11 @@ NOTIFICATION_MODULES = MappingProxyType(
 )
 
 
-# Events about checks and problems of assets, which no agency has until they open (SPEC §2.1d).
-EQUIPMENT_CHECK_EVENTS = (
-    "equipment_problem.",
-    "equipment_asset.",
-    "maintenance.equipment_check_alert",
-)
-
-
 def notification_events(agency_id):
     """Visible event types for an agency; unknown event types are always hidden."""
     modules = agency_modules(agency_id)
     return frozenset(
-        event
-        for event, module in NOTIFICATION_MODULES.items()
-        if has_module(modules, module)
-        and (not event.startswith(EQUIPMENT_CHECK_EVENTS) or _equipment_checks_open())
+        event for event, module in NOTIFICATION_MODULES.items() if has_module(modules, module)
     )
 
 
@@ -366,13 +353,13 @@ JOB_MODULES = MappingProxyType(
         "archive_deficiency_photos": CORE,
         "cleanup_purged_deficiency_photo_copies": CORE,
         "export_deficiency_photo_purges": CORE,
-        # What the schedules of vehicles owe, and of assets once equipment checks are open.
+        # What the schedules of vehicles and of assets owe.
         "generate_obligations": CHECK_SETTINGS,
-        # Sessions about vehicles, and about assets once equipment checks are open.
+        # Sessions about vehicles and about assets.
         "close_inactive_sessions": CHECK_SETTINGS,
         "notify_check_due": VEHICLE_CHECKS,
         "notify_expiration_warnings": VEHICLE_CHECKS,
-        # Overdue problems of vehicles, and of assets once equipment checks are open.
+        # Overdue problems of vehicles and of assets.
         "notify_overdue": CHECK_SETTINGS,
         "select_kit_audits": VEHICLE_CHECKS,
         "prune_closed_deficiency_photo_copies": CORE,
@@ -558,28 +545,8 @@ def has_module(modules, module_key):
         return combined <= frozenset(modules)
     shared = SHARED.get(module_key)
     if shared is not None:
-        modules = frozenset(modules)
-        if module_key == CHECK_SETTINGS:
-            if VEHICLE_CHECKS in modules:
-                return True
-            if EQUIPMENT_MAINTENANCE not in modules:
-                return False
-            return _equipment_checks_open()
         return not shared.isdisjoint(modules)
     return module_key in MODULE_KEYS and module_key in modules
-
-
-def set_check_settings_gate(gate):
-    """Install the gate for Equipment-only shared settings; no callback means closed."""
-    if not callable(gate):
-        raise TypeError("the check-settings gate must be callable")
-    global _check_settings_gate
-    _check_settings_gate = gate
-
-
-def _equipment_checks_open():
-    """Read the one registered Equipment-checks release gate, failing closed by default."""
-    return bool(_check_settings_gate is not None and _check_settings_gate())
 
 
 def module_is_subscribed(module_key):

@@ -40,7 +40,6 @@ from cya.equipment_maintenance.schedule_values import (
 )
 from cya.equipment_maintenance.schedule_words import schedule_text
 from cya.maintenance import assets
-from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
@@ -183,7 +182,6 @@ def _whole(value):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD"])
 def template_list(request):
     found, response = _user(request)
@@ -320,7 +318,6 @@ def _save(request, prior):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD", "POST"])
 def template_new(request):
     found, response = _user(request)
@@ -350,7 +347,6 @@ def _to_template(template, result):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD", "POST"])
 def template(request, template_id):
     """One template: change it, take it out of use and back, and its history."""
@@ -440,7 +436,6 @@ def _first_date(request, template):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD", "POST"])
 def template_apply(request, template_id):
     """Choose assets, see what each will get, then start all of their checklists, or none."""
@@ -566,7 +561,6 @@ def _copy_page(request, access, asset_id, record, *, failed=None):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD", "POST"])
 def checklist_copy(request, asset_id):
     """Choose an asset, see its checklist, and start this asset's draft from it."""

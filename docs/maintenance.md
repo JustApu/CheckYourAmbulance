@@ -101,8 +101,9 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
   replaces it in the same step.
 - Work that names a rule with a distance or engine hours, and has no such reading, is posted only
   after a warning. That part is Unknown until a correction adds the reading (MWK-5).
-- A vehicle's problems exist only with Ambulance checks, and an asset's only while equipment checks
-  are open. Without them nothing can be linked, and earlier links are not shown. A link changes neither the problem nor the work (MWK-7).
+- A vehicle's problems exist only with Ambulance checks, and an asset's with Equipment maintenance.
+  Without the module nothing can be linked, and earlier links are not shown. A link changes neither
+  the problem nor the work (MWK-7).
 
 ## Costs and vendors
 
@@ -237,18 +238,14 @@ sent separately. The digest names the vehicle or asset, rule and state, includes
 and contains no cost. Work or usage readings entered with past effective dates do not start an email
 transition.
 
-## Equipment checks: groups, gate and policy
+## Equipment checks: groups and policy
 
-[Issue #832](https://github.com/JustApu/CheckYourAmbulance/issues/832) prepares the checklists,
-checks and problems of assets (SPEC 22.0.0 §11.12). Agencies see nothing of it yet.
+[Issue #832](https://github.com/JustApu/CheckYourAmbulance/issues/832) added the permission groups for
+the checklists, checks and problems of assets (SPEC 22.0.0 §11.12), and
+[issue #845](https://github.com/JustApu/CheckYourAmbulance/issues/845) opened them to every agency with
+Equipment maintenance. With the module off, each page answers 404, each command is refused and each
+job leaves assets out.
 
-- **Gate.** `check_gate.py` holds one switch, closed until issue #845. While it is closed the groups
-  *check equipment* and *manage checks* do not exist: nobody has them, the permissions page does not
-  offer them, a new subscriber is not given them, and they do not count for "someone keeps every
-  permission" (MAZ-3). The settings that both kinds of check share (EQC-17) also stay closed for an
-  agency with only Equipment maintenance. A page of equipment checks uses `equipment_checks_page` and answers 404. A job,
-  list or email asks `equipment_checks_open`. Tests open it with
-  `cya.testing.equipment_checks.open_equipment_checks`.
 - **Groups.** *Manage checks* includes *check equipment*. Neither brings view, as every other group
   does (`access.with_included`).
 - **Agencies that already have the module (issue #845).** `bootstrap.grant_check_groups` gives them the
@@ -256,7 +253,7 @@ checks and problems of assets (SPEC 22.0.0 §11.12). Agencies see nothing of it 
   other group then. A role and group that already have a history are left alone. It has its own fixed
   operation id, because a repeat of the first subscription's command gives nothing. The release that
   opens equipment checks runs it with `grant_equipment_check_groups`, and a new subscription runs it
-  too, for an agency that comes back. While the gate is closed it records nothing.
+  too, for an agency that comes back.
 - **Policy.** `check_policy.py` says who may do what with an asset's checks and problems (MAZ-6), by
   the names of the SPEC §3.3 rows. A command or page asks `check_access(user).may(action)`, with
   `author_id` where it matters who made the check or photo. No other code decides this.
@@ -274,8 +271,6 @@ item's kind creates a new identity. A later checklist after ending starts with f
 The setup page is separate from the day-to-day equipment-checking page. It names the four supported
 item kinds and contains no vehicle readings, seals, kits, compartments or *Not Applicable* option.
 It repeats VEH-1 so a user can choose the right module for an ambulance, truck, boat or trailer.
-Until the global issue-#845 gate opens, its routes and posted forms answer 404. A direct asset URL
-is sufficient for browser tests before the later list and attention entry points exist.
 
 `cya.equipment_maintenance.models` owns the checklist, open pointer, end record, stable item
 identity, mutable draft and immutable versions. A publication row seals each version after its item
@@ -373,7 +368,7 @@ facts remain behind the Vehicle checks facade.
 Issues [#842](https://github.com/JustApu/CheckYourAmbulance/issues/842) and
 [#843](https://github.com/JustApu/CheckYourAmbulance/issues/843) show and tell what needs someone
 (SPEC §11.12 EQC-10, EQC-15, EQC-16; MAL-1 to MAL-4). Nothing of it is stored except which emails
-were made, and all of it is off while equipment checks are closed (`check_gate.py`).
+were made.
 
 | File in `cya/equipment_maintenance/` | What it holds |
 |---|---|
@@ -439,7 +434,7 @@ checked on assets, what was due, and their problems (SPEC RPT-12, MRP-1, EQC-16)
 
 - **A page of its own.** *Check reports* at `equipment-maintenance/check-reports/` needs *check
   equipment* or *view*, so someone who only checks can open it. The reports below need *view* and
-  stay as they are. Until issue #845 opens equipment checks, the page and its export answer 404.
+  stay as they are.
 - **Four reports.** *Checks* has a row for each saved result, with its correction or invalidation
   named beside it. *Due, late and missed* has a row for each item and due time. *Checks by person*
   counts checks and items for each person and asset, without a quota (RPT-4). *Problems* has a row

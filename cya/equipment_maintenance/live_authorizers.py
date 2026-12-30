@@ -8,13 +8,11 @@ def asset(user, organization_id, asset_id):
     Equipment maintenance ``view`` group is not required when the user has ``check_equipment``.
     """
     from cya.maintenance import assets
-    from cya.maintenance.check_gate import equipment_checks_open
     from cya.maintenance.check_policy import check_access
 
     if (
         not user.active
         or str(user.organization_id) != str(organization_id)
-        or not equipment_checks_open()
         or not check_access(user).may("see_equipment_checks")
     ):
         return False

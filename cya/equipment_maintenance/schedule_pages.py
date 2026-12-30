@@ -30,7 +30,6 @@ from cya.equipment_maintenance.models import (
     EquipmentChecklistOpen,
 )
 from cya.equipment_maintenance.schedule_words import DAY_NAMES, schedule_text, schedule_words
-from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.check_schedule import DAY, HOUR, starting_window
 from cya.maintenance.rule_pages import module_nav
@@ -415,7 +414,6 @@ def _done(asset_id, result):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD"])
 def schedule(request, asset_id):
     asset_id, response = _open(request, asset_id)
@@ -423,7 +421,6 @@ def schedule(request, asset_id):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["POST"])
 def set_schedule(request, asset_id):
     asset_id, response = _open(request, asset_id)
@@ -466,7 +463,6 @@ def set_schedule(request, asset_id):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["POST"])
 def end_schedule(request, asset_id):
     asset_id, response = _open(request, asset_id)

@@ -6,11 +6,9 @@ from contextvars import copy_context
 from datetime import timedelta
 from threading import Barrier
 from types import SimpleNamespace
-from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, IntegrityError, connection
-from django.http import Http404
 from django.test import RequestFactory
 from django.utils import timezone
 
@@ -40,7 +38,6 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
 
     def setUp(self):
         super().setUp()
-        self.enterContext(patch("cya.maintenance.check_gate._OPEN", True))
         self.enterContext(test_agency_modules(self.modules, agency_id=str(self.org.pk)))
         self.enterContext(test_agency_modules(self.modules))
         bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
@@ -87,20 +84,6 @@ class EquipmentChecklistCase(InventoryAuditCleanup, AgencyCase):
         if draft_item_id:
             result["draft_item_id"] = draft_item_id
         return result
-
-    def test_closed_gate_hides_page_and_refuses_command(self):
-        request = RequestFactory().get(f"/equipment-maintenance/assets/{self.asset_id}/checklist/")
-        request.cya_user = self.admin
-        with patch("cya.maintenance.check_gate._OPEN", False):
-            with self.assertRaises(Http404):
-                checklist_pages.checklist_settings(request, self.asset_id)
-            with self.assertRaises(CommandDenied):
-                self.command(
-                    checklist_commands.save_checklist_draft,
-                    asset_id=self.asset_id,
-                    expected_revision=0,
-                    items=[],
-                )
 
     def test_setup_page_is_for_manage_checks_and_separate_from_checking(self):
         path = f"/equipment-maintenance/assets/{self.asset_id}/checklist/"

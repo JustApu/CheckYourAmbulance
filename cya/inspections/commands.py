@@ -38,7 +38,6 @@ from cya.inspections.projections import (
     rebuild_session_projection,
 )
 from cya.inspections.resume_limit import resume_limit_hours
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.notifications.recipients import notify
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, module_is_subscribed
 from tools.command_identity import worker_operation_id
@@ -581,7 +580,7 @@ def due_sessions(*, limit=200, now=None):
     offered = Q()
     if not module_is_subscribed(VEHICLE_CHECKS):
         offered &= Q(session__asset_id__isnull=False)
-    if not (module_is_subscribed(EQUIPMENT_MAINTENANCE) and equipment_checks_open()):
+    if not module_is_subscribed(EQUIPMENT_MAINTENANCE):
         offered &= Q(session__vehicle_id__isnull=False)
     return list(
         SessionProjection.all_subjects.filter(offered, state="OPEN", ends_at__lte=instant)

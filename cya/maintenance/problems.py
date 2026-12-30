@@ -2,8 +2,7 @@
 
 A link changes neither the work nor the problem: the problem is corrected and verified as SPEC
 §8.6 says. A vehicle's work links to that vehicle's problems. An asset's work links to that asset's
-problems, and to problems on vehicles while the agency has Vehicle checks. What an asset's work
-links to is hidden while equipment checks are closed (§2.1d).
+problems, and to problems on vehicles while the agency has Vehicle checks.
 """
 
 from django.db.models import Exists, OuterRef
@@ -12,7 +11,6 @@ from cya.authorization.backend import canonical_id
 from cya.core.audit_commands import Plan
 from cya.maintenance import asset_problems
 from cya.maintenance.access import has_group
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.maintenance.models import MaintenanceProblemLink
 from cya.maintenance.readings import hold_vehicle
 from cya.maintenance.rules import _evidence, _snapshot
@@ -57,8 +55,6 @@ def problems_of(organization_id, work_id):
 
 def problems_of_asset_work(user, work_id):
     """What an asset's work is linked to, for someone who may see it: (its asset's, vehicles')."""
-    if not equipment_checks_open():
-        return [], []
     organization_id = str(user.organization_id)
     ids = list(_linked(organization_id, work_id=work_id).values_list("problem_id", flat=True))
     if not ids:
@@ -71,8 +67,6 @@ def problems_of_asset_work(user, work_id):
 
 def open_problems_for_asset_work(user, asset_id):
     """What an asset's work may be linked to now: (its asset's open problems, vehicles')."""
-    if not equipment_checks_open():
-        return [], []
     return (
         asset_problems.shown(user, asset_id=asset_id),
         problems(str(user.organization_id), every_vehicle=True),
@@ -102,10 +96,8 @@ def work_of_problem(user, problem_id):
 
 def asset_work_of_problem(user, problem_id):
     """The assets' work linked to a problem that the caller shows, for who may see that work."""
-    if (
-        not equipment_checks_open()
-        or not module_is_subscribed(EQUIPMENT_MAINTENANCE)
-        or not has_group(user, EQUIPMENT_MAINTENANCE, "view")
+    if not module_is_subscribed(EQUIPMENT_MAINTENANCE) or not has_group(
+        user, EQUIPMENT_MAINTENANCE, "view"
     ):
         return []
     return _work_linked(str(user.organization_id), problem_id, ASSET_SCOPE)
@@ -115,8 +107,6 @@ def _may_link(scope, user, organization_id, work, problem_id):
     found = problems(organization_id, problem_ids=[problem_id])
     if scope.kind == "vehicle":
         return bool(found) and found[0].vehicle_id == work.vehicle_id
-    if not equipment_checks_open():
-        return False
     if found:
         return True
     own = asset_problems.shown(user, problem_ids=[problem_id])

@@ -6,11 +6,10 @@ Administrator changed since stays. An agency without Equipment maintenance is le
 the groups when it subscribes.
 """
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 
 from cya.accounts.models import Organization
 from cya.maintenance.bootstrap import grant_check_groups
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, module_is_subscribed
 
 
@@ -18,8 +17,6 @@ class Command(BaseCommand):
     help = "Give the groups for equipment checks to agencies that had the module before (once)."
 
     def handle(self, *args, **options):
-        if not equipment_checks_open():
-            raise CommandError("equipment checks are not open in this release")
         if not module_is_subscribed(EQUIPMENT_MAINTENANCE):
             self.stdout.write("Skipped: no Equipment maintenance")
             return

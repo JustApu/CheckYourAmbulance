@@ -34,7 +34,6 @@ from cya.obligations import asset_due
 from cya.obligations.models import ObligationSelection
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.agency_case import other_agency
-from cya.testing.equipment_checks import open_equipment_checks
 from cya.vehicle_checks import facade as vehicle_checks
 from cya.vehicle_checks.facade import CheckConflict, CheckError
 
@@ -597,13 +596,10 @@ class CommandTests(StatusCase):
         self.refused("ASSET_CLOSED", lambda: self.out(0, 6))
 
     def test_who_may_only_check_is_denied_and_it_is_audited(self):
-        for closed in (False, True):
-            if closed:
-                self.enterContext(open_equipment_checks(False))
-            before = AuditEvent.objects.filter(outcome="DENIED").count()
-            with self.assertRaises(CommandDenied):
-                self.out(0, 5, actor=self.admin if closed else self.crew)
-            self.assertEqual(AuditEvent.objects.filter(outcome="DENIED").count(), before + 1)
+        before = AuditEvent.objects.filter(outcome="DENIED").count()
+        with self.assertRaises(CommandDenied):
+            self.out(0, 5, actor=self.crew)
+        self.assertEqual(AuditEvent.objects.filter(outcome="DENIED").count(), before + 1)
 
     def told(self):
         rows = NotificationOutbox.objects.filter(
@@ -857,9 +853,3 @@ class PageTests(StatusCase):
         self.assertIn("This asset is in service.", page.content.decode())
         self.assertNotIn("Mark out of service", page.content.decode())
         self.assertEqual(self.page(0, 5, user=self.crew, **self.form()).status_code, 403)
-
-    def test_while_checks_are_closed_nothing_of_it_is_there(self):
-        self.enterContext(open_equipment_checks(False))
-        self.assertNotIn("service-status", self.page(0, 5).content.decode())
-        self.assertEqual(self.page(0, 5, **self.form()).status_code, 400)
-        self.assertEqual(self.record_now().status, IN)

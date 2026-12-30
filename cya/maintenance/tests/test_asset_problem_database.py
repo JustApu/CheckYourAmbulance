@@ -11,7 +11,6 @@ require_module_for_tests("equipment_maintenance")
 
 import importlib
 from datetime import timedelta
-from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
@@ -65,7 +64,6 @@ class Rollback(Exception):
 class AssetProblemDatabaseCase(InventoryAuditCleanup, ChecklistCase):
     def setUp(self):
         super().setUp()
-        self.enterContext(patch("cya.maintenance.check_gate._OPEN", True))
         self.enterContext(test_agency_modules(MODULES, agency_id=str(self.org.pk)))
         self.enterContext(test_agency_modules(MODULES))
         bootstrap_maintenance_access(str(self.org.pk), EQUIPMENT_MAINTENANCE)
