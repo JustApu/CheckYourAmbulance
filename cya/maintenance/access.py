@@ -7,6 +7,7 @@ from cya.maintenance.models import (
     EQUIPMENT_GROUPS,
     GRANT_GROUPS,
     GRANT_MODULES,
+    GRANT_ROLES,
     MaintenanceGrant,
 )
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, module_is_subscribed
@@ -37,6 +38,11 @@ def with_included(groups):
     if held - CHECK_GROUPS:
         held.add("view")
     return frozenset(held)
+
+
+def role_filter(role_id):
+    """The column of a grant that names this role, built-in or custom."""
+    return {"built_in_role": role_id} if role_id in GRANT_ROLES else {"custom_role_id": role_id}
 
 
 def role_ids(user):

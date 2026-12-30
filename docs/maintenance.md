@@ -251,6 +251,12 @@ checks and problems of assets (SPEC 22.0.0 §11.12). Agencies see nothing of it 
   `cya.testing.equipment_checks.open_equipment_checks`.
 - **Groups.** *Manage checks* includes *check equipment*. Neither brings view, as every other group
   does (`access.with_included`).
+- **Agencies that already have the module (issue #845).** `bootstrap.grant_check_groups` gives them the
+  two groups once: to the roles of the MAZ-2 table, and to any other active role that holds every
+  other group then. A role and group that already have a history are left alone. It has its own fixed
+  operation id, because a repeat of the first subscription's command gives nothing. The release that
+  opens equipment checks runs it with `grant_equipment_check_groups`, and a new subscription runs it
+  too, for an agency that comes back. While the gate is closed it records nothing.
 - **Policy.** `check_policy.py` says who may do what with an asset's checks and problems (MAZ-6), by
   the names of the SPEC §3.3 rows. A command or page asks `check_access(user).may(action)`, with
   `author_id` where it matters who made the check or photo. No other code decides this.
