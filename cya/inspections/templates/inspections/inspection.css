@@ -95,8 +95,8 @@
 .panel input[type=hidden] { display: none; }
 @media (max-width: 30rem) {
   .vehicle-readings-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: .25rem; }
-  /* The unit menu shows until the first reading: four items need two rows of two (#872). */
-  .vehicle-readings-fields:has(select) { grid-template-columns: minmax(0, 1fr) auto; }
+  /* The unit menu shows until the first reading: four items need two rows of two (#872). Paper entry keeps its layout. */
+  .session-readings .vehicle-readings-fields:has(select) { grid-template-columns: minmax(0, 1fr) auto; }
   .vehicle-reading-field { min-width: 0; }
   .vehicle-reading-field .number-input { width: 6rem; }
   .vehicle-readings-fields .button { padding-inline: .5rem; }

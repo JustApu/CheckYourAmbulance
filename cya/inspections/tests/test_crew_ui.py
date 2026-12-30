@@ -388,6 +388,7 @@ class PageTests(CrewUiCase):
         self.assertIn("Vehicle readings", html)
         self.assertIn("Mileage", html)
         self.assertIn("Engine hours (optional)", html)
+        self.assertIn('class="panel vehicle-readings session-readings"', html)
         self.assertIn("Record readings", html)
         self.assertIn("Audited history", html)
         self.assertIn('aria-describedby="readings-save-help"', html)

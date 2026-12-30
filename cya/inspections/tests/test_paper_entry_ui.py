@@ -237,6 +237,7 @@ class PaperScreenTests(PaperUiCase):
             "Keep the paper sheet until every record you copied from it shows Saved", page
         )
         self.assertIn('id="odometer-form"', page)
+        self.assertIn('class="panel vehicle-readings"', page, "paper keeps its own layout")
         self.assertNotIn('id="view-normal"', page)
         self.assertNotIn('id="checklist-bar"', page)
         self.assertNotIn("Sealed kits and cabinets", page)

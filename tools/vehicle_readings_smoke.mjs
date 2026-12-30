@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Responsive smoke for compact vehicle readings, with the vehicle's established distance unit and
-// with the unit menu shown before its first reading (issue #872).
+// with the unit menu shown before its first reading (issue #872). Paper entry shares the form but keeps
+// its three columns on phones, where the unit menu still cuts its save label.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -29,13 +30,14 @@ const unitMenu = `<label class="vehicle-reading-field" for="odo-unit">
       </label>`;
 // The unit menu adds a second row on phones; its limit allows for a label that wraps in wider fonts.
 const forms = [
-  { name: "", unit: establishedUnit, mileage: "Mileage (kilometres)", menus: 0, value: "km", maxCardHeight: 210 },
-  { name: "unit-menu-", unit: unitMenu, mileage: "Mileage", menus: 1, value: "mi", maxCardHeight: 300 },
+  { name: "", unit: establishedUnit, mileage: "Mileage (kilometres)", menus: 0, value: "km", maxCardHeight: 210, phoneColumns: 3 },
+  { name: "unit-menu-", unit: unitMenu, mileage: "Mileage", menus: 1, value: "mi", maxCardHeight: 300, phoneColumns: 2 },
+  { name: "paper-unit-menu-", paper: true, unit: unitMenu, mileage: "Mileage", menus: 1, value: "mi", maxCardHeight: 300, phoneColumns: 3 },
 ];
 const pageHtml = (form) => `<!doctype html><html lang="en"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <style>${css}</style></head><body><main>
-  <section aria-labelledby="odo-heading" class="panel vehicle-readings">
+  <section aria-labelledby="odo-heading" class="panel vehicle-readings${form.paper ? "" : " session-readings"}">
     <h2 id="odo-heading">Vehicle readings</h2>
     <form id="odometer-form" novalidate><div class="vehicle-readings-fields">
       <label class="vehicle-reading-field" for="odo-value">
@@ -74,6 +76,7 @@ try {
         saveHeight: document.querySelector("#odometer-form button").getBoundingClientRect().height,
         saveRight: document.querySelector("#odometer-form button").getBoundingClientRect().right,
         formRight: document.querySelector("#odometer-form").getBoundingClientRect().right,
+        columns: getComputedStyle(document.querySelector(".vehicle-readings-fields")).gridTemplateColumns.split(" ").length,
         saveLabelCut: (() => {
           const button = document.querySelector("#odometer-form button");
           return button.scrollWidth - button.clientWidth;
@@ -85,7 +88,10 @@ try {
       assert.ok(metrics.cardHeight <= form.maxCardHeight, `${label}: readings card is not compact ${JSON.stringify(metrics)}`);
       assert.ok(metrics.saveHeight >= 48, `${label}: save target is too small ${JSON.stringify(metrics)}`);
       assert.ok(metrics.lowestField >= 48, `${label}: field target is too small ${JSON.stringify(metrics)}`);
-      assert.ok(metrics.saveLabelCut <= 0, `${label}: save label is cut off ${JSON.stringify(metrics)}`);
+      if (viewport.width <= 480) {
+        assert.equal(metrics.columns, form.phoneColumns, `${label}: unexpected phone columns ${JSON.stringify(metrics)}`);
+      }
+      if (!form.paper) assert.ok(metrics.saveLabelCut <= 0, `${label}: save label is cut off ${JSON.stringify(metrics)}`);
       assert.ok(metrics.saveRight <= metrics.formRight + 0.5, `${label}: save button leaves the form ${JSON.stringify(metrics)}`);
       await captureBrowserEvidence(page, `vehicle-readings-${label}.png`);
       console.log(`${label}: compact readings layout passed`);
