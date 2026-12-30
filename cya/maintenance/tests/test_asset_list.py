@@ -33,7 +33,7 @@ class AssetListTests(RoutingAuditCleanup, StatesCase):
     def as_(self, user):
         return self.harness.sign_in(user.idp_subject)[0]
 
-    def tags(self, *when, user=None, **query):
+    def listed_tags(self, *when, user=None, **query):
         found = asset_list.listing(
             user or self.admin, query, self.when(*when), offset=0, size=asset_pages.PAGE_SIZE
         )
@@ -63,8 +63,8 @@ class AssetListTests(RoutingAuditCleanup, StatesCase):
             ((0, 9), "no such state", set()),
         ):
             with self.subTest(when=when, state=state):
-                self.assertEqual(set(self.tags(*when, state=state)), expected)
-        self.assertEqual(len(self.tags(0, 9)), len(assets.asset_subjects(self.org_id)))
+                self.assertEqual(set(self.listed_tags(*when, state=state)), expected)
+        self.assertEqual(len(self.listed_tags(0, 9)), len(assets.asset_subjects(self.org_id)))
 
     def test_place_and_category_narrow_the_list_together_with_the_state(self):
         self.generate(0, 5, 30)
@@ -74,10 +74,10 @@ class AssetListTests(RoutingAuditCleanup, StatesCase):
                 **self.context(self.admin),
             )
         self.set_place(self.pumps[0], "Training room")
-        self.assertEqual(self.tags(0, 7, category="Bags"), ["BAG-1"])
-        self.assertEqual(self.tags(0, 7, category="Bags", state="due"), [])
-        self.assertEqual(self.tags(0, 7, place="Training room", state="due"), ["PUMP-7"])
-        self.assertEqual(self.tags(0, 7, place="No such place"), [])
+        self.assertEqual(self.listed_tags(0, 7, category="Bags"), ["BAG-1"])
+        self.assertEqual(self.listed_tags(0, 7, category="Bags", state="due"), [])
+        self.assertEqual(self.listed_tags(0, 7, place="Training room", state="due"), ["PUMP-7"])
+        self.assertEqual(self.listed_tags(0, 7, place="No such place"), [])
 
     def set_place(self, asset_id, name):
         revision = assets.asset_contexts(self.admin, [asset_id])[asset_id].revision
@@ -101,7 +101,7 @@ class AssetListTests(RoutingAuditCleanup, StatesCase):
             }
 
         with patch.object(assets, "asset_contexts", withheld):
-            self.assertEqual(self.tags(0, 7, place="Locked cabinet"), [])
+            self.assertEqual(self.listed_tags(0, 7, place="Locked cabinet"), [])
             page = self.as_(self.crew).get(self.url)
         self.assertContains(page, "Place not visible")
         self.assertNotContains(page, "Locked cabinet")
@@ -160,13 +160,13 @@ class AssetListTests(RoutingAuditCleanup, StatesCase):
     def test_another_agency_s_assets_are_never_listed(self):
         other, stranger = other_agency()
         with test_agency_modules({EQUIPMENT_MAINTENANCE}, agency_id=str(other.pk)):
-            self.assertEqual(self.tags(0, 7, user=stranger), [])
-            self.assertEqual(self.tags(0, 7, user=stranger, state="due"), [])
+            self.assertEqual(self.listed_tags(0, 7, user=stranger), [])
+            self.assertEqual(self.listed_tags(0, 7, user=stranger, state="due"), [])
 
     def test_the_page_reads_only_its_own_assets_unless_a_state_is_asked(self):
         def queries(**query):
             with CaptureQueriesContext(connection) as made:
-                self.tags(0, 7, **query)
+                self.listed_tags(0, 7, **query)
             return len(made.captured_queries)
 
         with patch.object(asset_list, "asset_states", wraps=asset_list.asset_states) as read:
