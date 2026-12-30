@@ -176,3 +176,18 @@ class AssetListTests(RoutingAuditCleanup, StatesCase):
             everything = assets.asset_subjects(self.org_id)
             self.assertEqual(list(read.call_args.args[1]), everything)
         self.assertEqual(queries(), queries(state="due"))
+
+    def test_the_plain_list_opens_when_the_states_cannot_be_worked_out(self):
+        self.generate(0, 5, 30)
+        target = "cya.vehicle_checks.facade.asset_newest_due_times"
+        for user in (self.admin, self.crew):  # the crew may only check equipment
+            client = self.as_(user)
+            with (
+                self.subTest(user=user.display_name),
+                self.at(0, 9),
+                patch(target, side_effect=assets.TooManyStatusChanges("x")),
+            ):
+                page = client.get(self.url, {"state": "overdue"})
+                self.assertContains(page, "The state of the checks is unavailable right now.")
+                self.assertContains(page, "PUMP-7")
+                self.assertNotContains(page, "Filter the assets")

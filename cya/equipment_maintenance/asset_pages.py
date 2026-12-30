@@ -17,6 +17,7 @@ from cya.core import admin_pages
 from cya.core.audit_commands import CommandDenied, CommandRefused, OperationConflict
 from cya.equipment_maintenance import schedules
 from cya.equipment_maintenance.asset_list import listing
+from cya.equipment_maintenance.asset_states import StatesUnavailable
 from cya.equipment_maintenance.models import EquipmentChecklistOpen
 from cya.maintenance import asset_problems, asset_status, assets
 from cya.maintenance.access import user_groups
@@ -191,9 +192,14 @@ def asset_list(request):
         offset = min(max(0, int(request.GET.get("offset", "0"))), 1_000_000)
     except ValueError:
         offset = 0
+    unavailable = False
     if show_checks:
-        context = listing(user, request.GET, timezone.now(), offset=offset, size=PAGE_SIZE)
-    else:
+        try:
+            context = listing(user, request.GET, timezone.now(), offset=offset, size=PAGE_SIZE)
+        except StatesUnavailable:
+            logger.exception("equipment list without the state of the checks")
+            show_checks, unavailable = False, True
+    if not show_checks:
         records = assets.asset_options(user, active_only=False, limit=PAGE_SIZE + 1, offset=offset)
         context = {
             "rows": [{"record": record} for record in records[:PAGE_SIZE]],
@@ -215,6 +221,7 @@ def asset_list(request):
             **context,
             "title": "Equipment assets",
             "show_checks": show_checks,
+            "checks_unavailable": unavailable,
             "has_custody": bool(custody),
             "groups": groups,
         },

@@ -383,7 +383,7 @@ were made, and all of it is off while equipment checks are closed (`check_gate.p
 - **Who sees it.** The list is for *view* or *check equipment*. The section on Home is for *check
   equipment* only. The vehicle's page lists the assets that are recorded on it for those who may
   see both. They are no part of the vehicle's inspection, problems or readiness.
-- **When it cannot be read,** Home and the vehicle's page still open and say so in that section.
+- **When it cannot be worked out,** the list, Home and the vehicle's page still open and say so.
 - **Emails.** `notify_maintenance_due_alerts` also checks these, once a day. An event is an asset
   and the due time that became overdue, or an asset, an item, its date and the warning interval (0
   once it passed). Everyone with *manage checks* at that moment is told once.

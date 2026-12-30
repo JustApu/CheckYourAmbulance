@@ -5,6 +5,7 @@
 <p>Equipment identity and current place are shared with Inventory when an asset is added there.</p>
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}{% endif %}
 {% if can_manage_equipment %}<p><a class="button primary" href="{% url 'equipment-asset-new' %}">Add equipment asset</a></p>{% endif %}
+{% if checks_unavailable %}<p class="notice" role="status">The state of the checks is unavailable right now.</p>{% endif %}
 {% if show_checks and any_asset %}<form method="get" action="{% url 'equipment-assets' %}" class="admin-form stock-filters" role="search" aria-label="Filter the assets">
 {% for name, label, empty, chosen, options in filters %}<p><label for="filter-{{ name }}">{{ label }}</label><select id="filter-{{ name }}" name="{{ name }}"><option value="">{{ empty }}</option>{% for value, text in options %}<option value="{{ value }}"{% if value == chosen %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></p>
 {% endfor %}<p class="stock-filter-actions"><button type="submit" class="button">Show</button>{% if filtered %} <a href="{% url 'equipment-assets' %}">Show all</a>{% endif %}</p>
