@@ -113,10 +113,13 @@ class Migration(migrations.Migration):
                 name="check_vehicle_item_date",
             ),
         ),
+        # Not kit first: MariaDB would then drop the index of the foreign key on kit, and the undo
+        # would make another in its place, so the schema would not come back the same.
         migrations.AddIndex(
             model_name="checkrecord",
             index=models.Index(
-                fields=["kit", "item", "date_reading", "recorded_at"], name="check_kit_item_date"
+                fields=["organization", "kit", "item", "date_reading", "recorded_at"],
+                name="check_kit_item_date",
             ),
         ),
         # The reverse guard is last, so it runs first.

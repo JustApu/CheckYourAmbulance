@@ -319,7 +319,8 @@ class CheckRecord(Evidence):
                 name="check_vehicle_item_date",
             ),
             models.Index(
-                fields=["kit", "item", "date_reading", "recorded_at"], name="check_kit_item_date"
+                fields=["organization", "kit", "item", "date_reading", "recorded_at"],
+                name="check_kit_item_date",
             ),
         ]
 
