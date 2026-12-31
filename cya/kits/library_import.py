@@ -32,6 +32,7 @@ from cya.authorization.guard import PermissionDenied, Principal, require_permiss
 from cya.authorization.locking import locked_identities
 from cya.authorization.persistence import DatabaseRoleBackend, digest
 from cya.authorization.policy import Role
+from cya.checklists import measurement_text
 from cya.checklists.models import Item
 from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
 from cya.kits import library_files
@@ -72,6 +73,7 @@ class KitPlan:
 class LibraryPlan:
     kits: list = field(default_factory=list)
     new_items: list = field(default_factory=list)  # labels, in first-seen order
+    kept_rules: list = field(default_factory=list)  # notes: limits an older file leaves (IMP-8)
     errors: list = field(default_factory=list)
     base_token: str = ""
 
@@ -110,6 +112,7 @@ def _version_contents(version, labels_by_id):
             "allowed_outcomes": list(row.allowed_outcomes),
             "expiration_tracked": row.expiration_tracked,
             "instructions": row.instructions,
+            "measurement_rules": row.measurement_rules,
         }
         for row in rows
     ]
@@ -160,12 +163,38 @@ def _check_kit(index, kit, errors):
             continue
         try:
             entries.append({"item": item, **content_rules(entry, spot)})
+            if "measurement_rules" not in entry:
+                del entries[-1]["measurement_rules"]  # not stated; _keep_rules settles it
         except KitDefinitionError as error:
             errors.append(str(error))
     seen = [e["item"] for e in entries]
     for label in sorted({label for label in seen if seen.count(label) > 1}):
         errors.append(f"{where} ({kit['key']}): item {label!r} appears more than once")
     return entries
+
+
+def _keep_rules(plan, kit, entries, latest):
+    """Give each entry that does not state its limits the ones it has now (IMP-8)."""
+    unstated = [e for e in entries if "measurement_rules" not in e]
+    current = {}
+    if latest is not None and unstated:
+        current = {
+            row.item.label: row
+            for row in KitDefinitionItem.objects.filter(version=latest).select_related("item")
+        }
+    for entry in unstated:
+        row = current.get(entry["item"])
+        try:
+            entry["measurement_rules"] = measurement_text.kept_rules(entry, row)
+        except measurement_text.MeasurementRuleError as error:
+            entry["measurement_rules"] = None
+            plan.errors.append(f"kit {kit['key']!r}, item {entry['item']!r}: {error}")
+        if entry["measurement_rules"]:
+            plan.kept_rules.append(
+                measurement_text.kept_note(
+                    f"{kit['label']}, {entry['item']}", entry["measurement_rules"], entry["unit"]
+                )
+            )
 
 
 def _resolve_items(organization_id, labels, errors):
@@ -230,6 +259,7 @@ def build_plan(organization_id, kits, lock=False, source=""):
                 f"kit {kit['key']!r} is inactive; reactivate it before importing changes"
             )
             continue
+        _keep_rules(plan, kit, entries, latest)
         same = current is not None and _version_contents(latest, labels_by_id) == entries
         action = CREATE if current is None else (UNCHANGED if same else CHANGE)
         plan.kits.append(

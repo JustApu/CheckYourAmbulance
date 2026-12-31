@@ -70,6 +70,8 @@ def _choices(value):
         label = choice["label"].strip() if isinstance(choice["label"], str) else ""
         if not label or len(label) > MAX_CHOICE_LABEL:
             raise MeasurementRuleError(f"{where} needs a label of 1-{MAX_CHOICE_LABEL} characters")
+        if "|" in label or not label.isprintable():
+            raise MeasurementRuleError(f"{where}: a label is one line of text without |")
         number = _number(choice["value"], where)
         if label.casefold() in labels:
             raise MeasurementRuleError(f"{where} repeats the label {label!r}")

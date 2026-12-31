@@ -7,6 +7,7 @@ from django.db import DatabaseError, connection, transaction
 from cya.checks.commands import CheckError, correct_check, invalidate_chain, record_check
 from cya.checks.models import CheckRecord
 from cya.core.models import AuditEvent
+from cya.inspections.workflows import _observed
 from cya.kits.tests.support import KitCase
 from cya.seals.dates_in_use import DateKey, dates_in_use
 
@@ -68,6 +69,17 @@ class DatedCase(KitCase):
         key = DateKey(str((vehicle or self.vehicle).pk), str((item or self.suction).pk))
         found = dates_in_use(str(self.org.pk), [key], at=at or self.clock.now).get(key)
         return found and found.expires_on
+
+
+class HistoryTests(DatedCase):
+    def test_history_shows_the_date_or_why_there_is_none(self):  # EXD-1, EXD-3
+        row = self.record(expiration_date=SOON)
+        self.assertEqual(_observed(row, row.item_def)["expires_on"], SOON)
+        row.observed_date, row.date_reading = None, "UNREADABLE"
+        shown = _observed(row, row.item_def)
+        self.assertEqual(shown["no_date"], "Expiration date missing or not readable")
+        self.assertTrue(shown["tracked"])
+        self.assertIsNone(_observed(row, None)["kind"], "a kit presence check has no definition")
 
 
 class RecordedDateTests(DatedCase):

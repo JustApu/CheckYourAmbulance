@@ -94,6 +94,9 @@ MANIFEST = {
             "cya/inspections/templates/inspections/vehicle.js": (
                 "cya/inspections/tests/vehicle_script_harness.js"
             ),
+            "cya/inspections/templates/inspections/observation.js": (
+                "cya/inspections/tests/workflow_script_harness.js"
+            ),
             "cya/inspections/templates/inspections/photos.js": (
                 "cya/inspections/tests/photos_script_harness.js"
             ),

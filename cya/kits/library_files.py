@@ -7,7 +7,8 @@ either format, so an export re-imports unchanged.
 
 The normal form of one kit is {"key", "label", "contents": [entry, ...]}; an entry is
 {"item", "kind", "expected_quantity", "unit", "allowed_outcomes", "expiration_tracked",
-"instructions"}, in file order. "item" is the item's label: files never carry database ids.
+"instructions", "measurement_rules"}, in file order. "item" is the item's label: files never carry database ids.
+A file from before measurement limits (IMP-8) has no "measurement_rules" in its entries.
 
 CSV cells that a spreadsheet would run as a formula (starting with = + - @, tab or carriage
 return), and cells that already start with an apostrophe, are written with one more leading
@@ -19,6 +20,7 @@ import csv
 import io
 import json
 
+from cya.checklists import measurement_text
 from cya.core.csv_safety import neutralize as _neutralize
 from cya.core.csv_safety import unneutralize as _unneutralize
 
@@ -41,10 +43,22 @@ CSV_COLUMNS = (
     "outcomes",
     "expiration_tracked",
     "instructions",
+    *measurement_text.FIELDS,
 )
+# A file from before measurement limits leaves these columns out (IMP-8).
+OLD_CSV_COLUMNS = tuple(c for c in CSV_COLUMNS if c not in measurement_text.FIELDS)
 JSON_KIT_FIELDS = frozenset({"key", "label", "contents"})
 JSON_CONTENT_FIELDS = frozenset(
-    {"item", "kind", "quantity", "unit", "outcomes", "expiration_tracked", "instructions"}
+    {
+        "item",
+        "kind",
+        "quantity",
+        "unit",
+        "outcomes",
+        "expiration_tracked",
+        "instructions",
+        "measurement_rules",
+    }
 )
 FORMATS = ("json", "csv")
 
@@ -94,6 +108,10 @@ def parse(data, fmt):
 # --- JSON ------------------------------------------------------------------------------------
 
 
+def _json_rules(raw):
+    return {"measurement_rules": raw["measurement_rules"]} if "measurement_rules" in raw else {}
+
+
 def _json_entry(raw, where, found):
     if not isinstance(raw, dict):
         found.add(where, "must be an object")
@@ -109,6 +127,7 @@ def _json_entry(raw, where, found):
         "allowed_outcomes": raw.get("outcomes", list(DEFAULT_OUTCOMES)),
         "expiration_tracked": raw.get("expiration_tracked", False),
         "instructions": raw.get("instructions", ""),
+        **_json_rules(raw),
     }
 
 
@@ -157,7 +176,10 @@ def _csv_rows(text, found):
         header = next(reader, None)
         if header is None:
             raise FileErrors(["file: the file has no header row"])
-        if len(set(header)) != len(header) or set(header) != set(CSV_COLUMNS):
+        if len(set(header)) != len(header) or set(header) not in (
+            set(CSV_COLUMNS),
+            set(OLD_CSV_COLUMNS),
+        ):
             missing = sorted(set(CSV_COLUMNS) - set(header))
             extra = sorted(set(header) - set(CSV_COLUMNS))
             raise FileErrors(
@@ -219,6 +241,17 @@ def _csv_bool(value, where, found):
     return False
 
 
+def _csv_rules(row, where, found):
+    """The row's limits, step and choices, or nothing when the file has no such columns."""
+    if "lowest" not in row:
+        return {}
+    try:
+        return {"measurement_rules": measurement_text.from_text(row)}
+    except measurement_text.MeasurementRuleError as error:
+        found.add(where, str(error))
+        return {"measurement_rules": None}
+
+
 def _csv_entry(number, row, found):
     outcomes = (
         [o.strip() for o in row["outcomes"].split("|")]
@@ -235,6 +268,7 @@ def _csv_entry(number, row, found):
             row["expiration_tracked"], f"row {number}, expiration_tracked", found
         ),
         "instructions": row["instructions"],
+        **_csv_rules(row, f"row {number}", found),
     }
 
 
@@ -285,6 +319,7 @@ def render(kits, fmt):
                             "outcomes": e["allowed_outcomes"],
                             "expiration_tracked": e["expiration_tracked"],
                             "instructions": e["instructions"],
+                            "measurement_rules": e.get("measurement_rules"),
                         }
                         for e in kit["contents"]
                     ],
@@ -311,6 +346,7 @@ def render(kits, fmt):
                 "|".join(e["allowed_outcomes"]),
                 "yes" if e["expiration_tracked"] else "no",
                 e["instructions"],
+                *measurement_text.to_text(e.get("measurement_rules")).values(),
             ]
             writer.writerow([_neutralize(c) for c in cells])
     return out.getvalue().encode("utf-8")

@@ -46,6 +46,28 @@ class RoundTripTests(SimpleTestCase):
             vehicle_files.parse(csv_text.replace(",yes,", ",maybe,").encode(), "csv")
         self.assertTrue(any("expiration_tracked" in e for e in caught.exception.errors))
 
+    def test_measurement_limits_round_trip_and_a_missing_field_stays_unstated(self):  # IMP-8
+        vehicle = copy.deepcopy(vehicle_files.TEMPLATE_VEHICLE)
+        vehicle["items"][0].update(
+            kind="MEASUREMENT",
+            unit="psi",
+            expected_quantity=None,
+            allowed_outcomes=["PASSED", "FAILED"],
+            measurement_rules={
+                "lowest": {"value": "500", "inclusive": True},
+                "highest": {"value": "2200", "inclusive": False},
+                "step": "50",
+            },
+        )
+        for fmt in vehicle_files.FORMATS:
+            with self.subTest(fmt=fmt):
+                parsed = vehicle_files.parse(vehicle_files.render(vehicle, fmt), fmt)
+                self.assertEqual(parsed, vehicle)
+        document = json.loads(vehicle_files.render(vehicle, "json"))
+        del document["vehicle"]["items"][0]["measurement_rules"]
+        parsed = vehicle_files.parse(json.dumps(document).encode(), "json")
+        self.assertNotIn("measurement_rules", parsed["items"][0])
+
 
 class MalformedFileTests(SimpleTestCase):
     def errors(self, data, fmt):

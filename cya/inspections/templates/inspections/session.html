@@ -120,6 +120,7 @@
 </dialog>
 <dialog id="outcome-dialog" class="focus-managed-dialog" role="dialog" aria-labelledby="outcome-title" tabindex="-1" hidden>
   <h2 id="outcome-title">Record a failed or unable check</h2>
+  <p id="outcome-why" hidden></p>
   <form id="outcome-form" class="panel" novalidate>
     <label id="outcome-reason-label">Reason <textarea name="outcome_explanation" maxlength="4000"></textarea></label>
     <label>Choose an existing problem, or report a new one
@@ -133,4 +134,4 @@
   </form>
 </dialog>
 {% endblock %}
-{% block scripts %}<script>{% include "shell/command_flow.js" %}</script><script>{% include "inspections/checklist.js" %}</script>{% if not verification and not paper %}<script>{% include "inspections/find_item.js" %}</script>{% endif %}{% endblock %}
+{% block scripts %}<script>{% include "shell/command_flow.js" %}</script><script>{% include "inspections/observation.js" %}</script><script>{% include "inspections/checklist.js" %}</script>{% if not verification and not paper %}<script>{% include "inspections/find_item.js" %}</script>{% endif %}{% endblock %}

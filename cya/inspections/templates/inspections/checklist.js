@@ -16,6 +16,8 @@
   var entries = {};       // item key -> {status, payload, text, operationId}
   var verificationRows = {}, verificationNotice = "";
   var drafts = {};        // item key -> typed value, kept across re-renders
+  var dateDrafts = {};    // item key -> {text, reason}: the expiration date, or why there is none
+  var observation = window.CyaObservation;
   var rows = [], groupProgressRows = [], focusIntent = null, focusMessageKey = null;
   var ITEM_MISSING_MESSAGE = "This item is no longer on the checklist. Refresh and try again.";
   var view = config.view, onlyAttention = config.needs_attention_only;
@@ -165,6 +167,7 @@
     DEFICIENCY_NOT_ACTIVE: "That report is closed or Reported in Error. Choose another report.",
     VERIFICATION_NOT_PENDING: "This problem is no longer Pending Verification. Refresh its history.",
     NOT_IN_VERIFICATION_SCOPE: "This item and kit are no longer in the verification scope. Refresh history.",
+    EXPIRATION_DATE_REQUIRED: "Enter the earliest expiration date, or say that it is missing or cannot be read.",
     INVALID_OBSERVATION: "That value is not accepted for this item.",
     INVALID_OUTCOME: "That result is not allowed for this item.",
     FORBIDDEN: "You are not permitted to record this.",
@@ -232,14 +235,15 @@
       if (row.kind === "QUANTITY") { p.quantity = entry.value; }
       else {
         p.outcome = entry.outcome || "PASSED";
-        if (row.kind === "MEASUREMENT") { p.measurement = {value: entry.value, unit: row.unit}; }
+        if (row.kind === "MEASUREMENT" && entry.value !== null) { p.measurement = {value: entry.value, unit: row.unit}; }
       }
     }
+    if (entry.dated && entry.outcome !== "UNABLE_TO_INSPECT") { Object.assign(p, entry.dated); }
     if (entry.deficiency) { p.deficiency = entry.deficiency; }
     if (entry.explanation) { p.explanation = entry.explanation; }
     return p;
   }
-  function startCheck(row, value, outcome, deficiency, explanation, decision) {
+  function startCheck(row, value, outcome, deficiency, explanation, decision, dated) {
     // A focused action may stay in the DOM until focus moves, so use the newest server row
     // rather than the snapshot captured by that action's original click handler.
     row = latestRow(row);
@@ -251,7 +255,7 @@
     decision = decision || visibleCheckContext(row);
     var entry = {status: "pending", operationId: uuid4(), basis: decision.basis, value: value,
                  retryable: true, outcome: outcome, deficiency: deficiency, explanation: explanation,
-                 dueAt: decision.dueAt};
+                 dueAt: decision.dueAt, dated: dated || null};
     entries[k] = entry;
     if (config.verification_for_deficiency_id) { verificationRows[k] = row; }
     send(row, entry);
@@ -314,7 +318,7 @@
           verificationNotice = "Saved. " + detail;
           $("session-message").textContent = verificationNotice;
         }
-        delete drafts[key(row)];
+        delete drafts[key(row)]; delete dateDrafts[key(row)];
         // The toast is the announcement: the item's own Saved line is rebuilt on every render.
         toast("Saved: " + (outcomeWords[entry.savedOutcome] || "check") + " for " + row.item_label +
           (row.kit_label ? " (" + row.kit_label + ")" : "") + ".");
@@ -434,25 +438,78 @@
   var outcomeDialog = $("outcome-dialog"), outcomeForm = $("outcome-form");
   var outcomeChoice = $("outcome-existing"), outcomeGeneration = 0;
   function outcomeValue(name) { var input = outcomeForm.querySelector('[name="' + name + '"]'); return input ? input.value.trim() : ""; }
-  function openOutcome(row, outcome, observation) {
+  // The day this check is judged by (EXD-4): the sheet's day, else today, in the agency's zone.
+  // null when this browser cannot say; the server still judges the date.
+  function checkDay() {
+    try {
+      return window.CyaTimezones.localDate(paper ? paper.performed_at : new Date().toISOString(), config.time_zone);
+    } catch (_error) { return null; }
+  }
+  // What the person has entered for a row: {error}, or its value, its date part of the request, and
+  // why it can only be Failed ("" when it can pass). A Failed check needs its problem report, so
+  // the page works this out before sending; the server decides.
+  function observe(row, failing) {
+    var typed = (drafts[key(row)] || "").trim(), dates = dateDrafts[key(row)] || {};
+    var date = String(dates.text || "").trim(), reason = dates.reason || "";
+    var seen = {value: null, dated: null, fails: ""}, rules = row.measurement_rules;
+    var missing = failing ? "Enter the observation before reporting Fail." : "Enter a number first.";
+    var absent = !!row.expiration_tracked && reason === "NO_UNITS";
+    if (row.kind === "QUANTITY") {
+      if (!/^[0-9]{1,6}$/.test(typed)) { return {error: missing}; }
+      seen.value = parseInt(typed, 10);
+      absent = seen.value === 0;
+      if (seen.value !== row.expected_quantity) { seen.fails = "The count is " + seen.value + "; " + row.expected_quantity + " expected."; }
+    } else if (row.kind === "MEASUREMENT") {
+      if (absent && typed) { return {error: "Clear the value: nothing is there to measure."}; }
+      if (!absent) {
+        if (!observation.isNumber(typed)) { return {error: rules && rules.choices ? "Choose a value first." : missing}; }
+        if (!observation.accepts(rules, typed)) { return {error: "Use " + observation.rulesText({step: rules.step}, row.unit).toLowerCase() + "."}; }
+        seen.value = typed;
+        if (!observation.within(rules, typed)) { seen.fails = "The value is outside the limits: " + observation.limitsText(rules, row.unit).toLowerCase() + "."; }
+      }
+    }
+    if (!row.expiration_tracked) { return seen; }
+    if (absent) {
+      if (date || (reason && reason !== "NO_UNITS")) { return {error: "Clear the expiration date: nothing is there to read it from."}; }
+      seen.dated = {no_date_reason: "NO_UNITS"};
+      if (row.kind !== "QUANTITY") {
+        if (row.allowed_outcomes.indexOf("FAILED") === -1) { return {error: "This item cannot be recorded as not there. Read its date, or use another result."}; }
+        seen.fails = "Nothing is there.";
+      }
+      return seen;
+    }
+    if (date && reason) { return {error: "Give the expiration date or say why there is none, not both."}; }
+    if (reason) {
+      seen.dated = {no_date_reason: reason};
+      seen.fails = (seen.fails + " The expiration date is missing or cannot be read.").trim();
+      return seen;
+    }
+    var read = observation.readDate(date);
+    if (!read) { return {error: date ? "That is not a date. Use MM/YYYY or MM/DD/YYYY." : MESSAGES.EXPIRATION_DATE_REQUIRED}; }
+    seen.dated = {expiration_date: read.date};
+    var day = checkDay();
+    if (day && read.date < day) { seen.fails = (seen.fails + " It expired on " + read.date + ".").trim(); }
+    return seen;
+  }
+  function refuseEntry(row, text) {
+    entries[key(row)] = {status: "failed", text: text, operationId: uuid4()};
+    render();
+  }
+  function openOutcome(row, outcome, observed, dated, why) {
     if (entries[key(row)] && (entries[key(row)].status === "pending" || entries[key(row)].status === "unconfirmed")) { return; }
     if (config.verification_for_deficiency_id) {
       if (outcome !== "FAILED") { return; }
-      if (row.kind === "QUANTITY" || row.kind === "MEASUREMENT") {
-        var observed = observation === undefined ? (drafts[key(row)] || "").trim() : String(observation);
-        var validObservation = row.kind === "QUANTITY" ? /^[0-9]{1,6}$/.test(observed) : /^-?[0-9]+(\.[0-9]+)?$/.test(observed);
-        if (!validObservation) { entries[key(row)] = {status: "failed", text: "Enter the observation before reporting Fail."}; render(); return; }
-        observation = row.kind === "QUANTITY" ? parseInt(observed, 10) : observed;
-      }
-      startCheck(row, observation, "FAILED"); return;
     }
-    if (outcome === "FAILED" && (row.kind === "QUANTITY" || row.kind === "MEASUREMENT") && observation === undefined) {
-      var raw = (drafts[key(row)] || "").trim();
-      var valid = row.kind === "QUANTITY" ? /^[0-9]{1,6}$/.test(raw) : /^-?[0-9]+(\.[0-9]+)?$/.test(raw);
-      if (!valid) { entries[key(row)] = {status: "failed", text: "Enter the observation before reporting Fail."}; render(); return; }
-      observation = row.kind === "QUANTITY" ? parseInt(raw, 10) : raw;
+    if (outcome === "FAILED" && observed === undefined) {
+      var seen = observe(row, true);
+      if (seen.error) { refuseEntry(row, seen.error); return; }
+      observed = seen.value; dated = seen.dated; why = seen.fails;
     }
-    outcomeForm.reset(); outcomeDialog.row = row; outcomeDialog.decision = visibleCheckContext(row); outcomeDialog.outcome = outcome; outcomeDialog.observation = observation;
+    if (config.verification_for_deficiency_id) {
+      startCheck(row, observed, "FAILED", undefined, undefined, undefined, dated); return;
+    }
+    outcomeForm.reset(); outcomeDialog.row = row; outcomeDialog.decision = visibleCheckContext(row); outcomeDialog.outcome = outcome; outcomeDialog.observation = observed; outcomeDialog.dated = dated || null;
+    if ($("outcome-why")) { $("outcome-why").textContent = why || ""; $("outcome-why").hidden = !why; }
     $("outcome-title").textContent = (outcome === "FAILED" ? "Fail: " : "Unable to inspect: ") + row.item_label + (row.kit_label ? " — " + row.kit_label : "");
     outcomeForm.querySelector('[name="outcome_explanation"]').required = outcome === "UNABLE_TO_INSPECT";
     $("outcome-error").textContent = ""; $("outcome-create-fields").hidden = false;
@@ -525,7 +582,7 @@
       return;
     }
     var decision = outcomeDialog.decision;
-    startCheck(row, outcomeDialog.observation, outcome, deficiency, explanation, decision);
+    startCheck(row, outcomeDialog.observation, outcome, deficiency, explanation, decision, outcomeDialog.dated);
     closeOutcome(true);
   });
 
@@ -619,6 +676,59 @@
     }
     return p;
   }
+  // The earliest expiration date among the units there, or why there is none (EXD-1 to EXD-5). The
+  // date on file is never filled in; its own button records that the person read the same date.
+  function dateControls(row, box, label, li, busy) {
+    var k = key(row), draft = dateDrafts[k] || {};
+    function keep(change) { dateDrafts[k] = Object.assign({}, dateDrafts[k], change); }
+    var date = el("input", "date-input");
+    date.type = "text"; date.inputMode = "text"; date.autocomplete = "off"; date.placeholder = "MM/YYYY";
+    date.id = "exp-" + li.id; date.value = draft.text || ""; date.disabled = busy; date.maxLength = 10;
+    date.dataset.action = "expiration";
+    date.setAttribute("aria-label", "Earliest expiration date for " + label);
+    var hint = el("span", "muted date-hint", observation.dateHint(draft.text));
+    hint.id = date.id + "-hint"; hint.dataset.part = "date-hint"; hint.setAttribute("role", "status");
+    date.setAttribute("aria-describedby", hint.id);
+    date.addEventListener("input", function () {
+      keep({text: date.value});
+      // A refresh can replace the hint beside a field that kept its focus, so find the shown one.
+      Array.prototype.forEach.call(date.parentNode ? date.parentNode.children : [], function (node) {
+        if (node.dataset && node.dataset.part === "date-hint") { node.textContent = observation.dateHint(date.value); }
+      });
+    });
+    box.appendChild(date); box.appendChild(hint);
+    if (row.date_in_use && !paper) {
+      var same = el("button", "button", "Still " + row.date_in_use.expires_on);
+      same.type = "button"; same.dataset.action = "same-date";
+      same.setAttribute("aria-label", "I read " + label + " again and the date is still " + row.date_in_use.expires_on);
+      same.addEventListener("click", function () {
+        var newest = latestRow(row), waiting = entries[k] && (entries[k].status === "pending" || entries[k].status === "unconfirmed");
+        if (!newest || !newest.date_in_use || waiting) { return; }
+        rememberFocus(row, "same-date");
+        keep({text: newest.date_in_use.expires_on, reason: ""});
+        render();
+      });
+      box.appendChild(same);
+    }
+    var reason = el("select", "date-reason");
+    [["", "Date is readable"], ["UNREADABLE", "Date missing or not readable"]]
+      .concat(row.kind === "QUANTITY" ? [] : [["NO_UNITS", "None is there"]]).forEach(function (pair) {
+        var option = el("option", "", pair[1]); option.value = pair[0]; reason.appendChild(option);
+      });
+    reason.value = draft.reason || ""; reason.disabled = busy; reason.dataset.action = "no-date";
+    reason.setAttribute("aria-label", "If there is no expiration date for " + label);
+    reason.addEventListener("change", function () { keep({reason: reason.value}); });
+    box.appendChild(reason);
+  }
+  function dateInUseLine(row) {
+    var found = row.date_in_use;
+    if (!found) { return el("p", "muted date-in-use", "No expiration date on file."); }
+    var line = el("p", "date-in-use"), by = (found.read_by || []).join(", ");
+    if (found.expired) { line.appendChild(el("strong", "", "Expired. ")); }
+    line.appendChild(document.createTextNode("Expiration date on file: " + found.expires_on + ", read " +
+      when(found.read_at) + (by ? " by " + by : "")));
+    return line;
+  }
   function controls(row, li) {
     var k = key(row), entry = entries[k], busy = entry && (entry.status === "pending" || entry.status === "unconfirmed");
     var box = el("div", "item-controls");
@@ -638,33 +748,39 @@
     button.type = "button";
     button.dataset.action = row.kind === "QUANTITY" || row.kind === "MEASUREMENT" ? "record" : "pass";
     button.setAttribute("aria-label", (row.kind === "QUANTITY" ? "Record count for " : "Record Pass for ") + label);
+    var rules = row.kind === "MEASUREMENT" && row.measurement_rules || null, choices = rules && rules.choices;
     if (row.kind === "QUANTITY" || row.kind === "MEASUREMENT") {
-      var input = el("input", "number-input");
+      var input = el(choices ? "select" : "input", "number-input");
       input.disabled = !!busy;
-      input.type = "text"; input.inputMode = row.kind === "QUANTITY" ? "numeric" : "decimal";
+      if (choices) {
+        [{label: "Choose a value", value: ""}].concat(choices).forEach(function (choice) {
+          var option = el("option", "", choice.label); option.value = choice.value; input.appendChild(option);
+        });
+      } else { input.type = "text"; input.inputMode = row.kind === "QUANTITY" ? "numeric" : "decimal"; }
       input.id = "in-" + li.id; input.value = drafts[k] || "";
       input.dataset.action = "observation";
       input.setAttribute("aria-label", (row.kind === "QUANTITY" ? "Counted quantity" : "Measured value" + (row.unit ? " in " + row.unit : "")) + " for " + label);
-      input.addEventListener("input", function () { drafts[k] = input.value; });
+      input.addEventListener(choices ? "change" : "input", function () { drafts[k] = input.value; });
       box.appendChild(input);
       if (row.kind === "QUANTITY") { box.appendChild(el("span", "muted", "Expected " + row.expected_quantity)); }
       if (row.unit && row.kind === "MEASUREMENT") { box.appendChild(el("span", "muted", row.unit)); }
-      button.addEventListener("click", function () {
-        rememberFocus(row, "record");
-        var raw = (input.value || "").trim();
-        var ok = row.kind === "QUANTITY" ? /^[0-9]{1,6}$/.test(raw) : /^-?[0-9]+(\.[0-9]+)?$/.test(raw);
-        if (!ok) {
-          entries[k] = {status: "failed", text: "Enter a number first.", operationId: uuid4()};
-          render(); return;
-        }
-        var observed = row.kind === "QUANTITY" ? parseInt(raw, 10) : raw;
-        if (row.kind === "QUANTITY" && observed !== row.expected_quantity) { openOutcome(row, "FAILED", observed); }
-        else { startCheck(row, observed); }
-      });
-      if (row.kind === "MEASUREMENT") { button.textContent = "Record and pass"; }
-    } else {
-      button.addEventListener("click", function () { rememberFocus(row, "pass"); startCheck(row, null); });
+      var limits = observation.rulesText(rules, row.unit);
+      if (limits) { box.appendChild(el("span", "muted", limits)); }
+      if (row.kind === "MEASUREMENT") {
+        // With limits the value decides, so the button does not promise a Pass (MSL-1).
+        button.textContent = observation.hasLimits(rules) ? "Record value" : "Record and pass";
+        if (observation.hasLimits(rules)) { button.setAttribute("aria-label", "Record value for " + label); }
+      }
     }
+    if (row.expiration_tracked) { dateControls(row, box, label, li, !!busy); }
+    button.addEventListener("click", function () {
+      rememberFocus(row, button.dataset.action);
+      if (input) { drafts[k] = input.value || ""; }
+      var seen = observe(row, false);
+      if (seen.error) { refuseEntry(row, seen.error); return; }
+      if (seen.fails) { openOutcome(row, "FAILED", seen.value, seen.dated, seen.fails); }
+      else { startCheck(row, seen.value, undefined, undefined, undefined, undefined, seen.dated); }
+    });
     if (row.allowed_outcomes.indexOf("PASSED") !== -1) { markRecorded(button, "PASSED", recorded, entry); box.appendChild(button); }
     ["FAILED", "UNABLE_TO_INSPECT"].forEach(function (outcome) {
       if (row.allowed_outcomes.indexOf(outcome) === -1 || (config.verification_for_deficiency_id && outcome === "UNABLE_TO_INSPECT")) { return; }
@@ -958,6 +1074,7 @@
         (outcomeWords[row.paper_entry_check.outcome] || "recorded")));
       li.appendChild(copiedLine);
     }
+    if (row.expiration_tracked) { li.appendChild(dateInUseLine(row)); }
     li.appendChild(controls(row, li));
     if (entry && entry.status !== "idle") { li.appendChild(saveIndicator(entry)); }
     return li;
@@ -982,7 +1099,7 @@
       });
       Object.keys(replacement.dataset).forEach(function (name) { current.dataset[name] = replacement.dataset[name]; });
     }
-    ["aria-label", "aria-disabled"].forEach(function (name) {
+    ["aria-label", "aria-disabled", "aria-describedby"].forEach(function (name) {
       var value = replacement.getAttribute(name);
       if (value === null) { current.removeAttribute(name); }
       else { current.setAttribute(name, value); }

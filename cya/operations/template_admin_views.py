@@ -26,7 +26,9 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from cya.checklists import measurement_text
 from cya.checklists.commands import publish_template_version, save_template_draft
+from cya.checklists.measurement import MeasurementRuleError
 from cya.checklists.models import (
     KINDS,
     ChecklistItemDef,
@@ -103,7 +105,9 @@ class PageError(ValueError):
 
 # Which field a refusal is about, by words in its message, so the page can show it next to that
 # field as well as in the summary (docs/application-shell.md, "Forms"). First match wins.
+MEASUREMENT_WORDS = ("limits", "lowest value", "highest value", "the step", "choice ", "choices")
 ITEM_FIELDS = (
+    ("measurement", MEASUREMENT_WORDS),
     ("display_order", ("order",)),
     ("expected_quantity", ("quantity",)),
     ("unit", ("unit",)),
@@ -722,6 +726,7 @@ def _item_form(spec, choices):
         "instructions": spec["instructions"],
         "outcomes": set(spec["allowed_outcomes"]),
         "expiration_tracked": spec["expiration_tracked"],
+        **measurement_text.form_values(spec["measurement_rules"]),
         "place": place,
         "kit_id": spec["kit_id"] or "",
         "display_order": spec["display_order"],
@@ -769,6 +774,10 @@ def _spec_from(post, item_id, specs, allow_unplaced=False):
     if kit_id and kind_of_place != "COMPARTMENT":
         raise PageError("a kit is in a compartment; choose a compartment or no kit")
     order = post.get("display_order", "").strip()
+    try:
+        measurement_rules = measurement_text.posted_rules(post, kind)
+    except MeasurementRuleError as error:
+        raise PageError(str(error)) from None
     spec = {
         "display_order": _whole(order, "order") if order else _next_order(specs),
         "kind": kind,
@@ -782,6 +791,7 @@ def _spec_from(post, item_id, specs, allow_unplaced=False):
         "allowed_outcomes": ["PASSED"]
         + [code for code, _label in OPTIONAL_OUTCOMES if post.get(f"outcome-{code}") == "on"],
         "expiration_tracked": post.get("expiration_tracked") == "on",
+        "measurement_rules": measurement_rules,
         "compartment_id": row_id if kind_of_place == "COMPARTMENT" else None,
         "system_id": row_id if kind_of_place == "SYSTEM" else None,
         "kit_id": kit_id,
@@ -964,6 +974,7 @@ def _posted_form(post):
         "outcomes": {code for code, _l in OPTIONAL_OUTCOMES if post.get(f"outcome-{code}") == "on"}
         | {"PASSED"},
         "expiration_tracked": post.get("expiration_tracked") == "on",
+        **measurement_text.posted_values(post),
         "place": post.get("place", ""),
         "kit_id": post.get("kit_id", ""),
         "display_order": post.get("display_order", ""),

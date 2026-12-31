@@ -46,6 +46,7 @@
     <p>Passed is always allowed.</p>
     {% for code, label in optional_outcomes %}<label><input type="checkbox" name="outcome-{{ code }}"{% if code in form.outcomes %} checked{% endif %}> {{ label }}</label><br>{% endfor %}
   </fieldset>
+  {% include "operations/_measurement_fields.html" %}
   <p><label><input type="checkbox" name="expiration_tracked"{% if form.expiration_tracked %} checked{% endif %}> Record an expiration date</label></p>
   <p><label for="item-order">Order</label><br>
   <input id="item-order" name="display_order" value="{{ form.display_order|default_if_none:'' }}" inputmode="numeric" pattern="[0-9]*" aria-describedby="item-order-help{% if field_errors.display_order %} order-error{% endif %}"{% if field_errors.display_order %} aria-invalid="true"{% endif %}><br>

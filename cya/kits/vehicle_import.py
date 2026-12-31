@@ -30,6 +30,7 @@ from django.utils import timezone
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
+from cya.checklists import measurement, measurement_text
 from cya.checklists.models import (
     KINDS,
     ChecklistItemDef,
@@ -113,6 +114,8 @@ class VehiclePlan:
     # SPEC 6.0.0 CHK-11 (issue #256 C4): what publishing the drafts would do to the vehicle's
     # item requirements, as readable notes; refusals are errors.
     requirement_notes: list = field(default_factory=list)
+    # SPEC 23.2.0 IMP-8: notes on limits, a step or choices that a file does not mention.
+    kept_rules: list = field(default_factory=list)
 
     def summary(self):
         return {
@@ -186,7 +189,10 @@ def _check_item(entry, where, errors):
             raise ChecklistValidationError(f"kind must be one of {list(KINDS)}")
         quantity, unit = _quantity_and_unit(spec)
         outcomes = _outcomes(spec)
-    except ChecklistValidationError as error:
+        rules = measurement.clean(
+            entry.get("measurement_rules"), kind=spec["kind"], allowed_outcomes=outcomes
+        )
+    except (ChecklistValidationError, measurement.MeasurementRuleError) as error:
         errors.append(f"{where}: {error}")
         return None
     instructions = entry.get("instructions") or ""
@@ -203,8 +209,24 @@ def _check_item(entry, where, errors):
         "unit": unit,
         "allowed_outcomes": list(outcomes),
         "expiration_tracked": tracked,
+        "measurement_rules": rules,
         "instructions": instructions,
     }
+
+
+def keep_rules(entry, fields, current, label, where, errors, notes):
+    """Keep the item's limits, step and choices when the file does not mention them (IMP-8)."""
+    if "measurement_rules" in entry:
+        return
+    try:
+        fields["measurement_rules"] = measurement_text.kept_rules(fields, current)
+    except measurement.MeasurementRuleError as error:
+        errors.append(f"{where}: {error}")
+        return
+    if fields["measurement_rules"]:
+        note = measurement_text.kept_note(label, fields["measurement_rules"], fields["unit"])
+        if note not in notes:
+            notes.append(note)
 
 
 def _signature(fields, kind, slot):
@@ -214,6 +236,7 @@ def _signature(fields, kind, slot):
         fields["unit"],
         tuple(fields["allowed_outcomes"]),
         fields["expiration_tracked"],
+        fields["measurement_rules"],
         fields["instructions"],
         kind,
         str(slot),
@@ -230,6 +253,7 @@ def _requirement_signature(requirement, slot_of):
             "unit": requirement.unit,
             "allowed_outcomes": list(requirement.allowed_outcomes),
             "expiration_tracked": requirement.expiration_tracked,
+            "measurement_rules": requirement.measurement_rules,
             "instructions": requirement.instructions,
         },
         kind,
@@ -474,6 +498,7 @@ def build_plan(organization_id, vehicle, source=""):
         item_id = active[0] if active else None
         slot = slots[kind].get(key)
         current = effective.get(item_id) if item_id else None
+        keep_rules(entry, fields, current, label, where, errors, plan.kept_rules)
         if (
             current is not None
             and slot is not None
@@ -505,7 +530,7 @@ def build_plan(organization_id, vehicle, source=""):
         context.by_label = _active_items_by_label(org, all_labels)
         by_label = context.by_label
         plan.checklists, plan.new_items = vehicle_import_v2.plan_checklists(
-            context, vehicle.get("checklists") or [], _check_item
+            context, vehicle.get("checklists") or [], _check_item, plan.kept_rules
         )
         plan.requirement_notes = vehicle_import_v2.requirement_notes(
             context, plan.checklists, vehicle
@@ -651,6 +676,7 @@ def build_plan(organization_id, vehicle, source=""):
     plan.base_token = digest(
         {
             "source": source,
+            "kept_rules": plan.kept_rules,
             "vehicle": [found.pk, found.display_name, found.number] if found else None,
             "rows": sorted(
                 (
@@ -869,6 +895,7 @@ def _apply(org, plan, receipt, current, vehicle_id, kit_ids):
                     unit=old.unit,
                     allowed_outcomes=old.allowed_outcomes,
                     expiration_tracked=old.expiration_tracked,
+                    measurement_rules=old.measurement_rules,
                     compartment_id=old.compartment_id,
                     system_id=old.system_id,
                     kit_id=old.kit_id,
@@ -1166,6 +1193,7 @@ def vehicle_file(organization_id, vehicle_id, template_id=None):
                 "unit": requirement.unit,
                 "allowed_outcomes": list(requirement.allowed_outcomes),
                 "expiration_tracked": requirement.expiration_tracked,
+                "measurement_rules": requirement.measurement_rules,
                 "instructions": requirement.instructions,
             }
         )

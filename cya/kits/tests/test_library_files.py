@@ -46,6 +46,28 @@ class ParseTests(SimpleTestCase):
             with self.subTest(fmt=fmt):
                 self.assertEqual(files.parse(files.render(kits, fmt), fmt), kits)
 
+    def test_limits_and_choices_round_trip_and_an_older_file_leaves_them_unstated(self):  # IMP-8
+        rules = {
+            "lowest": {"value": "0.5", "inclusive": False},
+            "choices": [{"label": "1/2", "value": "0.5"}, {"label": "Full", "value": "1"}],
+        }
+        gauge = {"item": "Fuel", "kind": "MEASUREMENT", "unit": "tanks", "measurement_rules": rules}
+        kits = files.parse(json_file([{**KIT, "contents": [gauge]}]), "json")
+        self.assertEqual(kits[0]["contents"][0]["measurement_rules"], rules)
+        for fmt in files.FORMATS:
+            with self.subTest(fmt=fmt):
+                self.assertEqual(files.parse(files.render(kits, fmt), fmt), kits)
+        (older,) = files.parse(json_file([KIT]), "json")
+        self.assertNotIn("measurement_rules", older["contents"][1])
+        old_header = [
+            c for c in files.CSV_COLUMNS if c not in ("lowest", "highest", "step", "choices")
+        ]
+        values = {"file_type": "kit-library", "kit_key": "jump-kit", "kit_label": "Jump kit"}
+        values |= {"item": "Gauge", "kind": "MEASUREMENT", "unit": "psi"}
+        data = ",".join(old_header) + "\r\n" + ",".join(values.get(c, "") for c in old_header)
+        (older,) = files.parse((data + "\r\n").encode(), "csv")
+        self.assertNotIn("measurement_rules", older["contents"][0])
+
     def test_csv_groups_rows_by_kit_trims_names_and_keeps_order(self):
         header = ",".join(files.CSV_COLUMNS)
         text = "\r\n".join(

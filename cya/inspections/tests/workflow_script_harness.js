@@ -134,6 +134,7 @@ function environment(config, forms = []) {
     requestAnimationFrame(fn) { frames.push(fn); return frames.length; },
     CyaTimezones: {
       toUtc(text) { return new Date(text + "Z").toISOString(); },
+      localDate(text) { return new Date(text).toISOString().slice(0, 10); },
       formatUtc(text) { const date = new Date(text); return isNaN(date) ? "" : date.toISOString(); },
     },
     cyaShell: {toasts: [], alerts: [], clearedAlerts: [], toast(text, options) { this.toasts.push({text, announce: !(options && options.announce === false)}); },
@@ -222,6 +223,7 @@ function checklist(state = "OPEN", extra = {}) {
   if (config.test_wide) run.window.matchMedia = () => ({matches: true, addEventListener() {}});
   run.run("cya/shell/templates/shell/command_flow.js");
   run.run("cya/shell/templates/shell/dialogs.js"); run.window.CyaDialogs.strict = true;
+  run.run("cya/inspections/templates/inspections/observation.js");
   run.run("cya/inspections/templates/inspections/checklist.js", source => source.replace("  // ---- start ",
     "  globalThis.testUI={startCheck,retryCheck,openOutcome,askConflict,stateText,controls,reload,render,setLayout,selectGroup(key,group){layoutMode=\"COMPARTMENTS\";selectedGroupKey=key;groupProgressRows=[group];render();},setRows(value){rows=value;loadedOnce=true;},setGroups(value){groupProgressRows=value;},groups(){return groupProgressRows;},nextUnchecked,goToFound,drafts,getEntry(row){return entries[key(row)];},odo,submitOdometer};\n  // ---- start "));
   // Verification regressions exercise item actions, including the no-session retry path.
@@ -1989,5 +1991,95 @@ function generic(kind) {
     unsafe.form.fields.explanation.value = "Synthetic reason."; unsafe.form.fire("submit");
     assert.equal(unsafe.posts().length, 0, "a '..' check id never posts");
   }
-  console.log("Offline workflow script regressions passed: paper history invalidation forms (issue #9 B6b), paper entry mode (issue #9 B6), checklist item reads (issue #278 B), checklist pushed rows (SPEC 8.3.0), checklist live hints (own saves read once), checklist scroll/focus preservation, Retry conflict focus and stale-alert clearing (issue #112), checklist bar progress and Next unchecked item, loading placeholders, split view, outcomes, kit scope, explicit match choice, reasons, exact retries, full conflict payloads, hidden rows, labels, permissions, single-flight forms and supervisor forms.");
+  {
+    // Issue #880: the shared reading of dates and values (EXD-2, MSL-1, MSL-2).
+    const o = checklist().window.CyaObservation, read = text => { const f = o.readDate(text); return f && f.date; };
+    for (const [typed, date] of [["02/2028", "2028-02-29"], ["2/2027", "2027-02-28"], ["032027", "2027-03-31"], ["2027-03", "2027-03-31"],
+      ["03/15/2027", "2027-03-15"], ["03152027", "2027-03-15"], ["2027-03-15", "2027-03-15"]]) assert.equal(read(typed), date, typed);
+    for (const typed of ["", "03/27", "13/2027", "02/30/2027", "00/2027", "soon", "2027", "03/15/27"]) assert.equal(read(typed), null, typed);
+    assert(/2027-03-31 \(last day of the month\)/.test(o.dateHint("03/2027")));
+    const bounds = {lowest: {value: "0.5", inclusive: false}, highest: {value: "2200", inclusive: true}};
+    for (const [value, ok] of [["0.5", false], ["0.50", false], ["0.5000000001", true], ["2200.0", true], ["2200.0000000001", false], ["-1", false]]) assert.equal(o.within(bounds, value), ok, value);
+    assert.equal(o.accepts({step: "0.1"}, "0.3"), true, "steps are exact, not floating point");
+    assert.equal(o.accepts({step: "50"}, "525"), false);
+    assert.equal(o.accepts({choices: [{label: "1/2", value: "0.5"}]}, "0.50"), true);
+    assert.equal(o.limitsText(bounds, "tanks"), "More than 0.5 and at most 2200 tanks");
+  }
+  {
+    // Issue #880: a tracked item sends its date; the date on file is shown and only confirmed by its own button.
+    const show = (extra, config) => {
+      const run = checklist("OPEN", config), item = {...row, obligation_state: "DUE", expiration_tracked: true,
+        date_in_use: {expires_on: "2199-03-31", expired: false, read_at: "2026-05-01T00:00:00Z", read_by: ["Sam Example"], source: "check"}, ...extra};
+      if (config) run.get("layout-flat").fire("click");
+      run.context.testUI.setRows([item]); run.context.testUI.render();
+      const find = action => findAction(run.elements.items, action);
+      const type = (action, value, event = "input") => { const node = find(action); node.value = value; node.fire(event); };
+      return {run, item, find, type, error: () => run.context.testUI.getEntry(item).text};
+    };
+    {
+      const t = show({});
+      assert(/on file: 2199-03-31, read .* by Sam Example/.test(t.run.elements.items.textContent), "date in use, when and by whom");
+      assert.equal(t.find("expiration").value, "", "the date on file is never filled in");
+      t.find("pass").fire("click");
+      assert.equal(t.run.posts().length, 0); assert(/Enter the earliest expiration date/.test(t.error()));
+      t.type("expiration", "03/2198");
+      assert(/2198-03-31 \(last day of the month\)/.test(t.run.elements.items.textContent), "the full date shows before saving");
+      t.find("pass").fire("click");
+      assert.equal(t.run.posts()[0].body.expiration_date, "2198-03-31"); assert.equal(t.run.posts()[0].body.outcome, "PASSED");
+      assert.equal("no_date_reason" in t.run.posts()[0].body, false);
+    }
+    {
+      const t = show({}); t.find("same-date").fire("click");
+      assert.equal(t.run.posts().length, 0, "confirming records nothing by itself");
+      t.find("pass").fire("click"); assert.equal(t.run.posts()[0].body.expiration_date, "2199-03-31");
+    }
+    {
+      const t = show({kind: "QUANTITY", expected_quantity: 2, allowed_outcomes: ["PASSED", "UNABLE_TO_INSPECT"]});
+      t.type("observation", "2"); t.type("expiration", "01/2020"); t.find("record").fire("click");
+      assert.equal(t.run.posts().length, 0); assert.equal(t.run.get("outcome-dialog").open, true, "an expired date asks for its problem");
+      assert(/expired on 2020-01-31/.test(t.run.get("outcome-why").textContent));
+      const form = t.run.get("outcome-form"); t.run.get("outcome-existing").value = "problem"; form.fire("submit");
+      const sent = t.run.posts()[0].body;
+      assert.deepEqual([sent.outcome, sent.quantity, sent.expiration_date], ["FAILED", 2, "2020-01-31"]);
+    }
+    {
+      const t = show({kind: "QUANTITY", expected_quantity: 0}); t.type("observation", "0"); t.find("record").fire("click");
+      assert.equal(t.run.posts()[0].body.no_date_reason, "NO_UNITS", "no unit, no date asked");
+    }
+    {
+      const t = show({}); t.type("no-date", "UNREADABLE", "change"); t.find("failed").fire("click");
+      t.run.get("outcome-existing").value = "problem"; t.run.get("outcome-form").fire("submit");
+      assert.equal(t.run.posts()[0].body.no_date_reason, "UNREADABLE");
+    }
+    {
+      const t = show({}); t.type("no-date", "UNREADABLE", "change"); t.type("expiration", "03/2198"); t.find("failed").fire("click");
+      assert.equal(t.run.posts().length, 0); assert(/not both/.test(t.error()));
+    }
+    {
+      const t = show({}); t.find("unable_to_inspect").fire("click");
+      t.run.get("outcome-form").fields.outcome_explanation.value = "Synthetic reason."; t.run.get("outcome-existing").value = "problem";
+      t.run.get("outcome-form").fire("submit");
+      assert.equal("expiration_date" in t.run.posts()[0].body || "no_date_reason" in t.run.posts()[0].body, false, "Unable has no date");
+    }
+    {
+      const paper = {batch_id: "batch", performed_at: "2020-01-31T10:00:00Z", performers: [], has_records: false};
+      const t = show({}, {paper_entry: paper, session_id: null});
+      assert.equal(t.find("same-date"), null, "paper entry never confirms the date on file");
+      t.type("expiration", "01/2020"); t.find("pass").fire("click");
+      assert.equal(t.run.posts()[0].body.outcome, "PASSED", "paper is judged by the day the work was done");
+    }
+    {
+      const fuel = {kind: "MEASUREMENT", unit: "tanks", expiration_tracked: false, date_in_use: null,
+        measurement_rules: {lowest: {value: "0.5", inclusive: false}, choices: [{label: "1/2", value: "0.5"}, {label: "5/8", value: "0.625"}]}};
+      const t = show(fuel);
+      assert.equal(t.find("record").textContent, "Record value"); assert.equal(t.find("expiration"), null);
+      t.type("observation", "0.625", "change"); t.find("record").fire("click");
+      assert.deepEqual({...t.run.posts()[0].body.measurement}, {value: "0.625", unit: "tanks"});
+      const low = show(fuel); low.type("observation", "0.5", "change"); low.find("record").fire("click");
+      assert.equal(low.run.posts().length, 0); assert(/more than 0.5 tanks/.test(low.run.get("outcome-why").textContent));
+      const stepped = show({...fuel, measurement_rules: {step: "50"}}); stepped.type("observation", "525"); stepped.find("record").fire("click");
+      assert.equal(stepped.run.posts().length, 0); assert(/steps of 50/.test(stepped.error()), "off-step is refused, never rounded");
+    }
+  }
+  console.log("Offline workflow script regressions passed: item dates, limits, steps and choices (issue #880), paper history invalidation forms (issue #9 B6b), paper entry mode (issue #9 B6), checklist item reads (issue #278 B), checklist pushed rows (SPEC 8.3.0), checklist live hints (own saves read once), checklist scroll/focus preservation, Retry conflict focus and stale-alert clearing (issue #112), checklist bar progress and Next unchecked item, loading placeholders, split view, outcomes, kit scope, explicit match choice, reasons, exact retries, full conflict payloads, hidden rows, labels, permissions, single-flight forms and supervisor forms.");
 })().catch(error => { console.error(error); process.exitCode = 1; });

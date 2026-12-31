@@ -112,12 +112,13 @@ Unknown fields are refused. Download the blank template for an exact, valid exam
 
 The header row must hold exactly these columns, in any order:
 
-`file_type, record, vin, display_name, number, template, schedule, key, label, item, compartment, system, kind, quantity, unit, outcomes, expiration_tracked, instructions, kit, count`
+`file_type, record, vin, display_name, number, template, schedule, key, label, item, compartment, system, kind, quantity, unit, outcomes, expiration_tracked, instructions, kit, count, lowest, highest, step, choices`
 
 - Every row's `file_type` is `vehicle`.
 - `record` says what the row is: `vehicle` (exactly one), `compartment`, `system`, `item` or `kit`. A row leaves empty every column its record type does not use.
 - `outcomes` separates values with `|`.
 - `expiration_tracked` is `yes` or `no`; an empty cell means no. A CSV file without this column is refused, so an older file cannot silently turn tracking off. Export again to get the current columns.
+- `lowest`, `highest`, `step` and `choices` hold a measurement's limits, step and choices ([issue #880](https://github.com/JustApu/CheckYourAmbulance/issues/880), SPEC MSL-1, MSL-2). A limit is a number that itself passes (`500`), or has `>` or `<` in front when that number itself fails (`>0.5`, `<2200`). Choices are `label=value`, separated with `|`, in the order to show. These four columns may all be left out: such a file says nothing about limits (IMP-8, below).
 - Formula-like cells are neutralized with a leading `'` exactly as in [kit-library files](kit-library-files.md#csv), so files round-trip.
 
 ## Fields
@@ -134,9 +135,12 @@ The header row must hold exactly these columns, in any order:
 | `compartment` or `system` | exactly one | Position key of the item's place. It must be on the vehicle or in the file. |
 | `kind`, `quantity`, `unit`, `outcomes`, `instructions` | as a checklist item | As in a checklist template. `outcomes` defaults to all three. |
 | `expiration_tracked` | no | Whether the item's expiration is recorded, as in a checklist template ([issue #152](https://github.com/JustApu/CheckYourAmbulance/issues/152)). The default is no. Entries carried into a new draft override keep their value. |
+| `measurement_rules` / `lowest`, `highest`, `step`, `choices` | no; `MEASUREMENT` only | Limits, and a step or choices, not both. In JSON: `{"lowest": {"value": "0.5", "inclusive": false}, "highest": {"value": "1", "inclusive": true}, "choices": [{"label": "1/2", "value": "0.5"}, …]}` or `"step": "50"`; numbers are text. An item with limits must allow `FAILED`. |
 | `kit` | yes | Active kit definition key. |
 | kit `compartment` | yes | Compartment position key. |
 | `count` | yes | Exact required number of that kit there (KDEF-9), at least 1. A definition appears once per compartment. |
+
+An older file, without `measurement_rules` (JSON) or the four columns (CSV), is accepted and never removes limits: an item that has them keeps them, and the preview lists each such item. If the file also changes the item's unit, it is refused until it states them. `"measurement_rules": null`, or empty cells, says that the item has none (IMP-8).
 
 ## Export and templates
 

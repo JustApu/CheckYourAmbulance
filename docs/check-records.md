@@ -388,6 +388,33 @@ deficiency has since changed. Routine acknowledgements keep their existing shape
 [crew verification screen](deficiency-workflows.md#crew-deficiency-actions-issue-15) uses these
 fields to distinguish a saved check from a verified or explicitly withheld closure.
 
+## Expiration dates and measurement limits (issue #880)
+
+`cya/checks/judging.py` `settle` decides the outcome of every vehicle check: live, paper, correction
+and verification (SPEC MSL-1, MSL-2, EXD-1 to EXD-4). It is pure and gets the agency's day of the
+check: today, the day the paper work was performed, or the day of the check being corrected.
+
+- **Request fields.** `expiration_date` (`YYYY-MM-DD`) or `no_date_reason` (`UNREADABLE` or
+  `NO_UNITS`), never both, and only for an item that tracks expiration. With neither, the check is
+  refused as `EXPIRATION_DATE_REQUIRED` and nothing is saved. A count of 0 is `NO_UNITS` without
+  saying so. *Unable to Inspect* takes neither.
+- **What fails.** A date before the day, or an unreadable one, whatever the count or value is, also
+  where the item does not allow Failed. A value outside the limits. The outcome may be left out
+  where the count, the limits or the date decide it; one they contradict is refused, never changed.
+- **What is refused.** A value off the step or not in the choices. It is never rounded.
+- **What is stored.** `observed_date`, and `date_reading`: `DATED`, `UNREADABLE`, `NO_UNITS`, or null
+  for an item without a date and for every check from before this field. The value is stored as a
+  number in the item's unit; the label of a choice comes from the item version the check pins.
+- **Corrections.** A new date replaces the old one. Without one the corrected check's date is kept,
+  but a statement that there was none is not: a Pass needs a date. The original item version judges.
+- **The date in use (EXD-6).** `cya/seals/dates_in_use.py` finds, for a loose item's requirement or an
+  item in one physical kit, the date of the latest effective check or completed seal inspection that
+  has one. A later `NO_UNITS` ends it. `cya/seals/expiry.py` turns these dates and the seals' marked
+  dates into warnings (AEX-1, AEX-3), and `cya/operations/expiry_notices.py` into notices (AEX-4).
+
+A page left open from before this release sends no date, so its check of a tracked item is refused,
+nothing is saved, and the person has to reload.
+
 ## Checks of an asset (issue #837)
 
 `cya/checks/asset_checks.py` records, corrects and invalidates a check of an equipment asset
@@ -478,7 +505,7 @@ These are small, reversible choices made without a SPEC rule; none changes store
 Decided with the owner: a superseded checklist version is a `409`, not an accepted
 older-version check; and a quantity item's Pass or Fail is derived from the count, with the crew
 able only to make it worse. A measurement's Pass or Fail is whatever the crew member states,
-because definitions carry no thresholds.
+unless the item has limits (SPEC 23.2.0 MSL-1).
 
 ## Reversing reference migrations on cloned test databases
 

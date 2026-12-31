@@ -84,6 +84,28 @@ class ExportTests(VehicleFileV3Case):
         self.publish_requirement(self.masks, expected_quantity=9)
         self.assertEqual(self.requirement(self.document(), self.masks)["quantity"], 9)
 
+    def test_limits_are_exported_and_an_older_file_keeps_them(self):  # IMP-8
+        rules = {"lowest": {"value": "500", "inclusive": True}, "step": "50"}
+        self.publish_requirement(
+            self.suction,
+            kind="MEASUREMENT",
+            unit="psi",
+            allowed_outcomes=["PASSED", "FAILED"],
+            measurement_rules=rules,
+        )
+        document = self.document()
+        self.assertEqual(self.requirement(document, self.suction)["measurement_rules"], rules)
+        plan = self.preview(self.export("csv"), "csv")
+        self.assertEqual((plan.errors, plan.kept_rules), ([], []))
+        for requirement in document["vehicle"]["requirements"]:
+            del requirement["measurement_rules"]
+        plan = self.preview(json.dumps(document).encode())
+        self.assertEqual(plan.errors, [])
+        self.assertEqual(len(plan.kept_rules), 1)
+        self.assertEqual(plan.requirement_notes, [], "the kept limits are not a change")
+        self.requirement(document, self.suction)["unit"] = "bar"
+        self.assertTrue(self.preview(json.dumps(document).encode()).errors)
+
     def test_a_requirement_no_checklist_inspects_is_still_exported(self):
         self.publish_checklist(self.first, [self.own_items()[0], self.own_items()[2]])
         document = self.document()

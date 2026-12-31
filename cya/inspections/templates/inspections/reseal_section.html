@@ -19,7 +19,7 @@ only: no results or personal data.
   <tbody>
   {% for row in reseal.rows %}
     <tr>
-      <th scope="row" class="item">{{ row.label }}{% if row.expected %} <span class="expected">Expected: {{ row.expected }}</span>{% endif %}</th>
+      <th scope="row" class="item">{{ row.label }}{% if row.expected %} <span class="expected">Expected: {{ row.expected }}</span>{% endif %}{% if row.limits %} <span class="expected">{{ row.limits }}</span>{% endif %}</th>
       <td class="outcomes" data-label="Result">{% for label in row.outcomes %}<span class="tick"><span class="box" aria-hidden="true"></span>{{ label }}</span>{% endfor %}</td>
       <td class="value" data-label="Fresh count or value">{% if row.value_unit is not None %}<span class="blank short"></span>{% if row.value_unit %} {{ row.value_unit }}{% endif %}{% endif %}</td>
       <td class="expiry" data-label="Fresh expiration date">{% if row.expiration %}<span class="blank"></span>{% endif %}</td>

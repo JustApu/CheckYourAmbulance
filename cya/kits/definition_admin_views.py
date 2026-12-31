@@ -22,6 +22,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from cya.authorization.persistence import digest
+from cya.checklists import measurement_text
+from cya.checklists.measurement import MeasurementRuleError
 from cya.checklists.models import KINDS, ChecklistPublication, Item
 from cya.checklists.overlay import effective_template_version
 from cya.kits import admin_pages
@@ -49,6 +51,7 @@ from cya.operations.template_admin_views import (
     ITEM_CHOICES,
     KIND_LABELS,
     MAX_QUERY,
+    MEASUREMENT_WORDS,
     OPTIONAL_OUTCOMES,
     SCHEDULED_LIMIT,
     VERSION_PAGE,
@@ -78,6 +81,7 @@ CONTENT_FIELDS = (
     "unit",
     "allowed_outcomes",
     "expiration_tracked",
+    "measurement_rules",
 )
 SAVED = {
     "create": "Kit definition created. Add its first content item to start a draft.",
@@ -89,6 +93,7 @@ SAVED = {
     "inactive": "Kit definition deactivated. Kit instances keep it.",
 }
 CONTENT_RULES = (
+    ("measurement", MEASUREMENT_WORDS),
     ("display_order", ("order",)),
     ("expected_quantity", ("quantity",)),
     ("unit", ("unit",)),
@@ -503,6 +508,7 @@ def _content_form(spec):
         "instructions": spec["instructions"],
         "outcomes": set(spec["allowed_outcomes"]),
         "expiration_tracked": spec["expiration_tracked"],
+        **measurement_text.form_values(spec["measurement_rules"]),
         "display_order": spec["display_order"],
     }
 
@@ -518,6 +524,7 @@ def _posted(post):
         "outcomes": {code for code, _l in OPTIONAL_OUTCOMES if post.get(f"outcome-{code}") == "on"}
         | {"PASSED"},
         "expiration_tracked": post.get("expiration_tracked") == "on",
+        **measurement_text.posted_values(post),
         "display_order": post.get("display_order", ""),
     }
 
@@ -527,6 +534,10 @@ def _content_from(post, item_id, contents):
     if kind not in KIT_KINDS:
         raise PageError("choose what kind of check this item is")
     order = post.get("display_order", "").strip()
+    try:
+        measurement_rules = measurement_text.posted_rules(post, kind)
+    except MeasurementRuleError as error:
+        raise PageError(str(error)) from None
     spec = {
         "display_order": _whole(order, "order")
         if order
@@ -540,6 +551,7 @@ def _content_from(post, item_id, contents):
         "allowed_outcomes": ["PASSED"]
         + [code for code, _label in OPTIONAL_OUTCOMES if post.get(f"outcome-{code}") == "on"],
         "expiration_tracked": post.get("expiration_tracked") == "on",
+        "measurement_rules": measurement_rules,
     }
     if item_id is not None:
         return {"item_id": item_id, **spec}

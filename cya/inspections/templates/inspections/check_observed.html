@@ -1,0 +1,4 @@
+{# The count, value and expiration date a check recorded (SPEC MSL-3, EXD-1, EXD-3). #}
+{% if quantity is not None %}<p>Count: {{ quantity }}</p>{% endif %}
+{% if observed.value_text %}<p>Value: {{ observed.value_text }}</p>{% endif %}
+{% if observed.expires_on %}<p>Expiration date: <time>{{ observed.expires_on.isoformat }}</time></p>{% elif observed.no_date %}<p>{{ observed.no_date }}</p>{% endif %}
