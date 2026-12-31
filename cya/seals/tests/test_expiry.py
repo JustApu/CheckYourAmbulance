@@ -10,6 +10,7 @@ from django.core.management import call_command
 from django.db import DatabaseError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 
+from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied
@@ -35,7 +36,7 @@ from cya.operations.expiry_notices import (
     notify_expiration_warnings,
 )
 from cya.routing.modules import INVENTORY, module_is_subscribed
-from cya.seals.expiry import warnings
+from cya.seals.expiry import _tracked_keys, warnings
 from cya.seals.readers import subjects
 from cya.seals.reseal import reseal
 from cya.shell import home
@@ -272,6 +273,52 @@ class ExpiryWarningTests(SealedKitCase):
                 self.assertRaisesMessage(ValueError, "exceed their supported size"),
             ):
                 self.current(days=11)
+
+    def test_every_read_that_builds_the_stocks_stops_at_the_bound(self):
+        with (
+            patch("cya.seals.expiry.MAX_STOCKS", 40),
+            patch("cya.seals.expiry.has_cutover", return_value=False),
+            patch("cya.seals.expiry.KitInstanceDefinition.objects.filter") as of_kits,
+            CaptureQueriesContext(connection) as queries,
+        ):
+            of_kits.return_value.values_list.return_value = [(self.kit_id, new_id())]
+            _tracked_keys(str(self.org.pk), [str(self.vehicle.pk)], self.at(hours=6))
+        limits = [
+            (table, query["sql"].rstrip().endswith("LIMIT 41"))
+            for query in queries
+            for table in (
+                "vehicle_item_requirement_version",
+                "checklist_item_def",
+                "kit_instance",
+                "kit_definition_item",
+            )
+            if f"FROM `{table}`" in query["sql"].split("WHERE")[0]
+        ]
+        # The checklists are read twice: for loose items and for items in kits.
+        self.assertEqual(
+            sorted(limits),
+            [
+                ("checklist_item_def", True),
+                ("checklist_item_def", True),
+                ("kit_definition_item", True),
+                ("kit_instance", True),
+                ("vehicle_item_requirement_version", True),
+            ],
+        )
+
+    def test_the_items_of_the_seals_are_read_to_twice_the_bound(self):
+        with (
+            patch("cya.seals.expiry.MAX_STOCKS", 40),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            self.current(days=1)
+        read = [
+            query["sql"]
+            for query in queries
+            if query["sql"].rstrip().endswith("LIMIT 81")
+            and "FROM `seal_inspection_item`" in query["sql"]
+        ]
+        self.assertEqual(len(read), 1)
 
     def test_beyond_the_bound_home_and_the_notice_job_say_so(self):
         output, errors = StringIO(), StringIO()

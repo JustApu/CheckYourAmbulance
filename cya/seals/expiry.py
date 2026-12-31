@@ -76,11 +76,16 @@ def _of_seal(row, sealed_on):
     }
 
 
-def _within_bound(found):
+def _within_bound(found, times=1):
     """found, unless it is more than one pass may hold; a cut list would hide warnings."""
-    if len(found) > MAX_STOCKS:
+    if len(found) > times * MAX_STOCKS:
         raise ValueError("expiration warnings exceed their supported size")
     return found
+
+
+def _bounded(rows, times=1):
+    """The rows of a queryset, read no further than one past the bound (times: rows per stock)."""
+    return _within_bound(list(rows[: times * MAX_STOCKS + 1]), times)
 
 
 def _tracked_keys(organization_id, vehicle_ids, at):
@@ -92,41 +97,49 @@ def _tracked_keys(organization_id, vehicle_ids, at):
     )
     keys = {
         DateKey(str(vehicle_id), str(item_id), None, str(requirement_id))
-        for vehicle_id, item_id, requirement_id in VehicleItemRequirementVersion.objects.filter(
-            ~Exists(later),
-            organization_id=organization_id,
-            vehicle_id__in=vehicle_ids,
-            effective_at__lte=at,
-            expiration_tracked=True,
-        ).values_list("vehicle_id", "item_id", "requirement_id")[: MAX_STOCKS + 1]
+        for vehicle_id, item_id, requirement_id in _bounded(
+            VehicleItemRequirementVersion.objects.filter(
+                ~Exists(later),
+                organization_id=organization_id,
+                vehicle_id__in=vehicle_ids,
+                effective_at__lte=at,
+                expiration_tracked=True,
+            ).values_list("vehicle_id", "item_id", "requirement_id")
+        )
     }
     listed = ChecklistItemDef.objects.filter(
         organization_id=organization_id, expiration_tracked=True
     )
     if not has_cutover(organization_id):
-        for item_id in listed.filter(kit__isnull=True).values_list("item_id", flat=True).distinct():
+        for item_id in _bounded(
+            listed.filter(kit__isnull=True).values_list("item_id", flat=True).distinct()
+        ):
             keys |= {DateKey(vehicle_id, str(item_id)) for vehicle_id in vehicle_ids}
             _within_bound(keys)
-    _within_bound(keys)
-    # A checklist from before kit definitions names a kit's items itself.
-    in_any_kit = {
-        str(item_id)
-        for item_id in listed.filter(kit__isnull=False).values_list("item_id", flat=True).distinct()
-    }
-    kits = _within_bound(
-        dict(
+    kits = dict(
+        _bounded(
             KitInstance.objects.filter(
                 organization_id=organization_id, vehicle_id__in=vehicle_ids, active=True
-            ).values_list("pk", "vehicle_id")[: MAX_STOCKS + 1]
+            ).values_list("pk", "vehicle_id")
         )
     )
+    if not kits:
+        return keys
+    # A checklist from before kit definitions names a kit's items itself. Each of these items, and
+    # each item of a definition in use, is a stock of at least one kit: the bound holds for them.
+    in_any_kit = {
+        str(item_id)
+        for item_id in _bounded(
+            listed.filter(kit__isnull=False).values_list("item_id", flat=True).distinct()
+        )
+    }
     definitions = dict(
         KitInstanceDefinition.objects.filter(
             organization_id=organization_id, kit_id__in=list(kits)
         ).values_list("kit_id", "definition_id")
     )
     of_definition = defaultdict(set)
-    for definition_id, item_id in (
+    for definition_id, item_id in _bounded(
         KitDefinitionItem.objects.filter(
             organization_id=organization_id,
             version__definition_id__in=set(definitions.values()),
@@ -269,14 +282,9 @@ def _sealed_keys(organization_id, counting):
             organization_id=organization_id, reseal_id__in=list(counting)
         ).values_list("pk", "reseal_id")
     }
-    return {
-        DateKey(
-            vehicle_of[inspections[inspection_id]],
-            str(item_id),
-            str(kit_id) if kit_id else None,
-            str(requirement_id) if requirement_id else None,
-        ): inspections[inspection_id]
-        for inspection_id, item_id, kit_id, requirement_id in SealInspectionItem.objects.filter(
+    # An item in a sealed kit in a sealed cabinet has a row for each of the two seals.
+    rows = _bounded(
+        SealInspectionItem.objects.filter(
             organization_id=organization_id,
             inspection_id__in=list(inspections),
             expiration__isnull=False,
@@ -284,7 +292,17 @@ def _sealed_keys(organization_id, counting):
         .order_by("recorded_at", "pk")
         .values_list(
             "inspection_id", "item_id", "kit_id", "item_requirement_version__requirement_id"
-        )
+        ),
+        times=2,
+    )
+    return {
+        DateKey(
+            vehicle_of[inspections[inspection_id]],
+            str(item_id),
+            str(kit_id) if kit_id else None,
+            str(requirement_id) if requirement_id else None,
+        ): inspections[inspection_id]
+        for inspection_id, item_id, kit_id, requirement_id in rows
     }
 
 
