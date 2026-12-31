@@ -1,12 +1,15 @@
 """Check schedule slots (SPEC 5.2, §3.3 "Configure schedules"; issue #874).
 
-Administrators (configure_schedules_thresholds_notifications) create a schedule slot and change
-one, from now or from a later station-local date and time. Anyone else gets 403 and an audited
-denial, and the command refuses a direct post the same way.
+Administrators (configure_schedules_thresholds_notifications) create a schedule slot, rename one,
+and change one's times, from now or from a later station-local date and time. Anyone else gets 403
+and an audited denial, and the command refuses a direct post the same way.
 
 A change appends a revision (cya.schedules.commands.publish_rule); earlier revisions are never
 edited or removed. The vehicles that have used the slot are then reconciled, so their upcoming
 inspections follow the new times; one whose window is already open stays as it was.
+
+People see and choose a slot's name; the key that identifies it is generated when the slot is
+created and shown only on the slot's own page, for vehicle files (cya.schedules.names, issue #878).
 
 The form carries the revision it was drawn from and an operation id, so a page left open cannot
 overwrite a newer change and a resubmitted form replays rather than repeats; the replay retries the
@@ -26,20 +29,24 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from cya.accounts.models import Organization
+from cya.checklists.aliases import fold
 from cya.core.audit_commands import CommandDenied, OperationConflict
 from cya.kits import admin_pages
 from cya.kits.views import UNAVAILABLE, _context_ids
 from cya.obligations.generation import reconcile_vehicle
 from cya.obligations.models import RequirementBinding
-from cya.schedules.commands import ScheduleRefused, publish_rule
+from cya.schedules.commands import ScheduleRefused, publish_rule, rename_slot
 from cya.schedules.engine import Rule
-from cya.schedules.models import ScheduleRule
+from cya.schedules.models import MAX_SLOT_NAME, ScheduleRule
+from cya.schedules.names import NameRefused, generated_key, latest_name, slot_names
 
 logger = logging.getLogger(__name__)
 
 ACTION = "configure_schedules_thresholds_notifications"
 DENIAL = "CONFIGURE_CHECK_SCHEDULES"
 SAVED = "Saved."
+INVALID = "The form was not valid; reload the page and try again"
+RENAMED = "The name was changed."
 NOT_RECONCILED = "Saved. Some upcoming inspections could not be updated yet; the next scheduled run updates them."
 MAX_WINDOW_MINUTES = 7 * 24 * 60
 MAX_INTERVAL_DAYS = 3660
@@ -49,7 +56,7 @@ RECURRENCE_LABELS = (
     ("WEEKEND", "Weekends (Saturday and Sunday)"),
     ("INTERVAL", "Every few days, counted from a date"),
 )
-FIELDS = ("slot", "recurrence", "wall_time", "interval_days", "anchor_date", "early", "grace")
+FIELDS = ("name", "recurrence", "wall_time", "interval_days", "anchor_date", "early", "grace")
 
 
 def _whole(value, low, high, message):
@@ -161,19 +168,22 @@ def _describe(rule):
 
 def _rows(org, now):
     counts = _vehicle_counts(org, now)
+    found = _revisions(org)
+    names = slot_names(org, found)
     rows = []
-    for slot, revisions in _revisions(org).items():
+    for slot, revisions in found.items():
         current = next((r for r in revisions if r.effective_at <= now), None)
         later = sorted((r for r in revisions if r.effective_at > now), key=lambda r: r.revision)
         rows.append(
             {
                 "slot": slot,
+                "name": names[slot],
                 "current": _describe(current) if current else None,
                 "later": [_describe(r) for r in later],
                 "vehicles": counts.get(slot, 0),
             }
         )
-    return rows
+    return sorted(rows, key=lambda row: (fold(row["name"]), row["slot"]))
 
 
 def _defaults(rule):
@@ -188,7 +198,6 @@ def _defaults(rule):
             "at": "",
         }
     return {
-        "slot": rule.slot,
         "recurrence": rule.recurrence,
         "wall_time": rule.wall_time.isoformat("minutes"),
         "interval_days": rule.interval_days or "",
@@ -204,13 +213,34 @@ def _latest(org, slot):
     return ScheduleRule.objects.filter(organization_id=org, slot=slot).order_by("-revision").first()
 
 
-def _page(request, org, *, changing=None, form=None, status=200, errors=None, expected=None):
+def _page(
+    request,
+    org,
+    *,
+    changing=None,
+    form=None,
+    rename=None,
+    status=200,
+    errors=None,
+    expected=None,
+):
+    """The list with the form for a new slot, or for the slot being changed.
+
+    form and rename are what was posted in a refused schedule or name form, to show again.
+    """
     now = timezone.now()
     saved = request.GET.get("saved")
+    named = latest_name(org, changing.slot) if changing else None
+    shown = slot_names(org, [changing.slot])[changing.slot] if changing else None
     context = {
         "title": "Check schedules",
         "rows": _rows(org, now),
         "changing": changing.slot if changing else None,
+        "changing_name": shown,
+        # A refused name form keeps the revision it was drawn from, as the schedule form does.
+        "rename": rename or {"name": shown, "expected": named.revision if named else 0},
+        "rename_operation_id": admin_pages.new_operation_id(),
+        "max_name": MAX_SLOT_NAME,
         "form": form or _defaults(changing),
         "expected_revision": (
             expected if expected is not None else (changing.revision if changing else 0)
@@ -221,7 +251,7 @@ def _page(request, org, *, changing=None, form=None, status=200, errors=None, ex
         "max_window": MAX_WINDOW_MINUTES,
         "max_interval": MAX_INTERVAL_DAYS,
         "errors": errors or [],
-        "saved": {"1": SAVED, "partial": NOT_RECONCILED}.get(saved, ""),
+        "saved": {"1": SAVED, "renamed": RENAMED, "partial": NOT_RECONCILED}.get(saved, ""),
     }
     return render(request, "operations/admin_schedules.html", context, status=status)
 
@@ -255,19 +285,78 @@ def _reconcile(org, slot):
     return complete
 
 
-def _publish(user, post, form, expected, operation_id):
-    """Publish what the form describes; returns the command's result."""
+def _publish(user, post, form, expected, operation_id, slot):
+    """Publish what the form describes, naming a new slot; returns the command's result."""
     org = str(user.organization_id)
     at = admin_pages.local_effective_at(post, ScheduleRefused)
     now = timezone.now()
     zone = Organization.objects.get(pk=org).station_zone
     return publish_rule(
-        slot=form["slot"],
+        slot=slot,
+        name=None if expected else form["name"],
         rule=_rule(form, zone, at or now),
         effective_now=at is None,
         expected_revision=expected,
         **{**_context_ids(user), "operation_id": operation_id},
     )
+
+
+def _number(raw):
+    return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 9 else None
+
+
+def _run(request, render_error, call):
+    """(the command's result, None) on success, else (None, the error response)."""
+    try:
+        result = call()
+    except (ScheduleRefused, NameRefused) as error:
+        return None, render_error(400, str(error))
+    except ValueError:
+        return None, render_error(400, INVALID)
+    except CommandDenied:
+        return None, render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
+    except OperationConflict:
+        return None, render_error(409, admin_pages.REUSED)
+    except UNAVAILABLE as error:
+        logger.error("schedule change unavailable (%s)", type(error).__name__)
+        return None, render_error(503, "The change could not be completed; nothing was changed.")
+    if result.operation_reused:
+        return None, render_error(409, admin_pages.REUSED)
+    return result, None
+
+
+def _saved(state):
+    return HttpResponseRedirect(reverse("check-schedules") + "?" + urlencode({"saved": state}))
+
+
+def _rename(request, user, org):
+    slot = request.POST.get("slot", "")
+    changing = _latest(org, slot)
+    if changing is None:
+        raise Http404("no such schedule slot")
+    name = request.POST.get("name", "")
+    expected = _number(request.POST.get("expected_name_revision", ""))
+    operation_id = admin_pages.operation_id_from(request)
+
+    def render_error(status, message):
+        rename = None if expected is None else {"name": name, "expected": expected}
+        return _page(
+            request, org, changing=changing, rename=rename, status=status, errors=[message]
+        )
+
+    if operation_id is None or expected is None:
+        return render_error(400, INVALID)
+    _result, failed = _run(
+        request,
+        render_error,
+        lambda: rename_slot(
+            slot=slot,
+            name=name,
+            expected_revision=expected,
+            **{**_context_ids(user), "operation_id": operation_id},
+        ),
+    )
+    return failed or _saved("renamed")
 
 
 @never_cache
@@ -285,13 +374,15 @@ def schedules(request):
             raise Http404("no such schedule slot")
         return _page(request, org, changing=changing)
 
+    if request.POST.get("stage") == "rename":
+        return _rename(request, user, org)
     form = {name: request.POST.get(name, "").strip() for name in (*FIELDS, "when", "at")}
-    raw = request.POST.get("expected_revision", "")
+    slot = request.POST.get("slot", "")
     operation_id = admin_pages.operation_id_from(request)
-    expected = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 9 else None
+    expected = _number(request.POST.get("expected_revision", ""))
 
     def render_error(status, message):
-        changing = _latest(org, form["slot"]) if expected else None
+        changing = _latest(org, slot) if expected else None
         # The form keeps the revision it was drawn from, so sending it again still refuses
         # to overwrite a change made since.
         return _page(
@@ -305,23 +396,16 @@ def schedules(request):
         )
 
     if operation_id is None or expected is None:
-        return render_error(400, "The form was not valid; reload the page and try again")
-    try:
-        result = _publish(user, request.POST, form, expected, operation_id)
-    except ScheduleRefused as error:
-        return render_error(400, str(error))
-    except ValueError:
-        return render_error(400, "Use 1 to 100 lowercase letters, digits or hyphens for the name")
-    except CommandDenied:
-        return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
-    except OperationConflict:
-        return render_error(409, admin_pages.REUSED)
-    except UNAVAILABLE as error:
-        logger.error("schedule change unavailable (%s)", type(error).__name__)
-        return render_error(503, "The change could not be completed; nothing was changed.")
-    if result.operation_reused:
-        return render_error(409, admin_pages.REUSED)
+        return render_error(400, INVALID)
+    if expected == 0:
+        slot = generated_key(form["name"], operation_id)
+    _result, failed = _run(
+        request,
+        render_error,
+        lambda: _publish(user, request.POST, form, expected, operation_id, slot),
+    )
+    if failed:
+        return failed
     # A replay reconciles too (it is idempotent): the first attempt may have saved the revision
     # and then failed to update some vehicles.
-    saved = "1" if _reconcile(org, form["slot"]) else "partial"
-    return HttpResponseRedirect(reverse("check-schedules") + "?" + urlencode({"saved": saved}))
+    return _saved("1" if _reconcile(org, slot) else "partial")

@@ -32,6 +32,7 @@ from cya.kits.views import UNAVAILABLE, _can, _context_ids
 from cya.operations import duplication
 from cya.operations import vehicles as vehicle_rules
 from cya.operations.models import VehicleStatusEvent
+from cya.schedules.names import slot_names
 
 logger = logging.getLogger(__name__)
 
@@ -339,9 +340,10 @@ def _shown(user, vehicle, preview):
     compartments = {
         p["stable_slot_id"]: p["label"] for p in preview["positions"] if p["kind"] == "COMPARTMENT"
     }
+    names = slot_names(org, {b["slot"] for b in (*preview["bindings"], *preview["assignments"])})
     bindings = {}
     for binding in preview["bindings"]:
-        bindings.setdefault(binding["template_id"], []).append(binding["slot"])
+        bindings.setdefault(binding["template_id"], []).append(names[binding["slot"]])
     return {
         "positions": preview["positions"],
         "kit_list_in_force": preview["kit_list_in_force"],
@@ -370,7 +372,7 @@ def _shown(user, vehicle, preview):
                 "label": templates.get(c["checklist_id"], c["checklist_id"]),
                 "items": len(c["items"]),
                 "slots": [
-                    a["slot"]
+                    names[a["slot"]]
                     for a in preview["assignments"]
                     if a["checklist_id"] == c["checklist_id"]
                 ],

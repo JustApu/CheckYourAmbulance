@@ -73,6 +73,7 @@ from cya.kits.models import (
 )
 from cya.obligations.models import RequirementBinding
 from cya.schedules.models import ScheduleRule
+from cya.schedules.names import NO_SCHEDULE
 from cya.shell.templatetags.station_time import station_time
 
 IMPORT_ACTION = "import_configuration"
@@ -603,7 +604,7 @@ def build_plan(organization_id, vehicle, source=""):
             bound = {slot for slot, b in latest.items() if b.action == "BIND"}
         schedule = vehicle.get("schedule")
         if schedule is not None and not isinstance(schedule, str):
-            errors.append("schedule: must be a schedule name")
+            errors.append("schedule: must be a schedule key")
             schedule = None
         if bound:
             if schedule is not None and schedule not in bound:
@@ -623,7 +624,7 @@ def build_plan(organization_id, vehicle, source=""):
                         "schedule: name the schedule to use (the organization has several)"
                     )
             elif schedule not in slots_known:
-                errors.append("schedule: no schedule has that name")
+                errors.append(f"schedule: {NO_SCHEDULE}")
             else:
                 plan.binding_slot = schedule
         if plan.binding_slot is not None and found is not None:

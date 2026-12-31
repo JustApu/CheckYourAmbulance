@@ -26,6 +26,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from cya.checklists.aliases import fold
 from cya.checklists.models import ChecklistTemplate
 from cya.checklists.ownership import cutover_at
 from cya.core.audit_commands import CommandDenied, OperationConflict
@@ -37,6 +38,7 @@ from cya.obligations.projections import ProjectionBoundExceeded
 from cya.obligations.unbinding import PreviewTooLarge, unbind_preview
 from cya.operations.schedule_admin_views import ACTION as SCHEDULE_ACTION
 from cya.schedules.models import ScheduleRule
+from cya.schedules.names import slot_names
 from cya.shell import navigation
 
 logger = logging.getLogger(__name__)
@@ -101,7 +103,9 @@ def _chains(organization_id, vehicle_id, per_vehicle=False):
 
 def _rows(organization_id, vehicle_id, now, per_vehicle=False):
     rows = []
-    for revision in _chains(organization_id, vehicle_id, per_vehicle):
+    revisions = _chains(organization_id, vehicle_id, per_vehicle)
+    names = slot_names(organization_id, {revision.slot for revision in revisions})
+    for revision in revisions:
         bound = revision.action == "BIND"
         upcoming = revision.effective_at > now
         if bound:
@@ -112,6 +116,7 @@ def _rows(organization_id, vehicle_id, now, per_vehicle=False):
             {
                 "template": revision.template,
                 "slot": revision.slot,
+                "slot_name": names[revision.slot],
                 "state": state,
                 "effective_at": revision.effective_at,
                 # The page unbinds now, and a revision must take effect after the previous one,
@@ -119,7 +124,7 @@ def _rows(organization_id, vehicle_id, now, per_vehicle=False):
                 "can_unbind": bound and not upcoming,
             }
         )
-    return rows
+    return sorted(rows, key=lambda r: (r["template"].label.casefold(), fold(r["slot_name"])))
 
 
 def _templates(organization_id, vehicle_id=None):
@@ -133,7 +138,7 @@ def _templates(organization_id, vehicle_id=None):
 
 
 def _slots(organization_id):
-    """Each published schedule slot with its latest rule, for the bind form."""
+    """Each published schedule slot with its name and latest rule, by name, for the bind form."""
     tops = list(
         ScheduleRule.objects.filter(organization_id=organization_id)
         .values("slot")
@@ -151,7 +156,9 @@ def _slots(organization_id):
         )
         if rule is not None:
             rules[rule["slot"]] = rule
-    return [rules[slot] for slot in sorted(rules)]
+    names = slot_names(organization_id, rules)
+    found = [{**rule, "name": names[slot]} for slot, rule in rules.items()]
+    return sorted(found, key=lambda s: (fold(s["name"]), s["slot"]))
 
 
 def _page(request, user, vehicle, *, status=200, errors=None, form=None, preview=None):
@@ -219,6 +226,7 @@ def _preview(user, vehicle, template, slot):
     return {
         "template": template,
         "slot": slot,
+        "slot_name": slot_names(user.organization_id, [slot])[slot],
         "result": result,
         "continuing": continuing,
         "operation_id": admin_pages.new_operation_id(),
@@ -275,6 +283,8 @@ def bindings(request, vehicle_id):
     if template is None:
         return render_error(400, ["choose a checklist template"])
     slot = form["slot"]
+    if not slot:
+        return render_error(400, ["choose a schedule slot"])
 
     if stage == "unbind-preview":
         try:
