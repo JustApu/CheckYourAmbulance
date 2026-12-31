@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Responsive smoke for compact vehicle readings, with the vehicle's established distance unit and
-// with the unit menu shown before its first reading (issue #872). Paper entry shares the form but keeps
-// its three columns on phones, where the unit menu still cuts its save label.
+// with the unit menu shown before its first reading (issues #872 and #876). Paper entry
+// shares the form, with a longer heading and note.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -28,17 +28,23 @@ const unitMenu = `<label class="vehicle-reading-field" for="odo-unit">
         <span>Distance unit</span>
         <select id="odo-unit"><option value="mi">miles</option><option value="km">kilometres</option></select>
       </label>`;
-// The unit menu adds a second row on phones; its limit allows for a label that wraps in wider fonts.
+const sessionText = { heading: "Vehicle readings", note: "Audited history: select Record after entering complete values." };
+const paperText = {
+  heading: "Vehicle readings from the sheet",
+  note: "Copy the readings written on the sheet; they are saved as performed at the sheet's time. Audited history: select Record after entering complete values.",
+};
+// The unit menu adds a second row on phones; the limits allow for text that wraps in wider fonts.
 const forms = [
-  { name: "", unit: establishedUnit, mileage: "Mileage (kilometres)", menus: 0, value: "km", maxCardHeight: 210, phoneColumns: 3 },
-  { name: "unit-menu-", unit: unitMenu, mileage: "Mileage", menus: 1, value: "mi", maxCardHeight: 300, phoneColumns: 2 },
-  { name: "paper-unit-menu-", paper: true, unit: unitMenu, mileage: "Mileage", menus: 1, value: "mi", maxCardHeight: 300, phoneColumns: 3 },
+  { name: "", text: sessionText, unit: establishedUnit, mileage: "Mileage (kilometres)", menus: 0, value: "km", maxCardHeight: 210, phoneColumns: 3 },
+  { name: "unit-menu-", text: sessionText, unit: unitMenu, mileage: "Mileage", menus: 1, value: "mi", maxCardHeight: 300, phoneColumns: 2 },
+  { name: "paper-", text: paperText, unit: establishedUnit, mileage: "Mileage (kilometres)", menus: 0, value: "km", maxCardHeight: 310, phoneColumns: 3 },
+  { name: "paper-unit-menu-", text: paperText, unit: unitMenu, mileage: "Mileage", menus: 1, value: "mi", maxCardHeight: 380, phoneColumns: 2 },
 ];
 const pageHtml = (form) => `<!doctype html><html lang="en"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <style>${css}</style></head><body><main>
-  <section aria-labelledby="odo-heading" class="panel vehicle-readings${form.paper ? "" : " session-readings"}">
-    <h2 id="odo-heading">Vehicle readings</h2>
+  <section aria-labelledby="odo-heading" class="panel vehicle-readings">
+    <h2 id="odo-heading">${form.text.heading}</h2>
     <form id="odometer-form" novalidate><div class="vehicle-readings-fields">
       <label class="vehicle-reading-field" for="odo-value">
         <span>Mileage${form.menus ? "" : ' <span class="muted">(kilometres)</span>'}</span>
@@ -51,7 +57,7 @@ const pageHtml = (form) => `<!doctype html><html lang="en"><head>
       </label>
       <button type="submit" class="button primary">Record readings</button>
     </div></form>
-    <p class="muted readings-save-note">Audited history: select Record after entering complete values.</p>
+    <p class="muted readings-save-note">${form.text.note}</p>
   </section></main></body></html>`;
 
 const browser = await chromium.launch({ headless: true });
@@ -61,7 +67,7 @@ try {
     const page = await browser.newPage({ viewport });
     try {
       await page.setContent(pageHtml(form), { waitUntil: "load" });
-      assert.equal(await page.getByRole("heading", { name: "Vehicle readings" }).count(), 1);
+      assert.equal(await page.getByRole("heading", { name: form.text.heading, exact: true }).count(), 1);
       assert.equal(await page.getByLabel(form.mileage, { exact: true }).getAttribute("inputmode"), "decimal");
       assert.equal(await page.getByLabel("Engine hours (optional)").getAttribute("inputmode"), "decimal");
       assert.equal(await page.locator("#odo-unit").inputValue(), form.value);
@@ -91,10 +97,10 @@ try {
       if (viewport.width <= 480) {
         assert.equal(metrics.columns, form.phoneColumns, `${label}: unexpected phone columns ${JSON.stringify(metrics)}`);
       }
-      if (!form.paper) assert.ok(metrics.saveLabelCut <= 0, `${label}: save label is cut off ${JSON.stringify(metrics)}`);
+      assert.ok(metrics.saveLabelCut <= 0, `${label}: save label is cut off ${JSON.stringify(metrics)}`);
       assert.ok(metrics.saveRight <= metrics.formRight + 0.5, `${label}: save button leaves the form ${JSON.stringify(metrics)}`);
       await captureBrowserEvidence(page, `vehicle-readings-${label}.png`);
-      console.log(`${label}: compact readings layout passed`);
+      console.log(`${label}: compact readings layout passed (card ${Math.round(metrics.cardHeight)}px)`);
     } finally {
       await page.close();
     }
