@@ -1014,7 +1014,7 @@
   function groupToggle(groupKey) {
     for (var i = 0; i < list.children.length; i++) {
       var child = list.children[i];
-      if (child.dataset.groupHeaderKey === groupKey) { return child.children[0]; }
+      if (child.dataset.groupHeaderKey === groupKey) { return child.children[0].children[0]; }
     }
     return null;
   }
@@ -1041,7 +1041,7 @@
       labelIndexes[bucket.label] = (labelIndexes[bucket.label] || 0) + 1;
       stableKitNumbers[bucket.kitId] = labelIndexes[bucket.label];
     });
-    buckets.forEach(function (bucket) {
+    buckets.forEach(function (bucket, bucketIndex) {
       var label;
       if (bucket.kitId) {
         label = "Kit instance: " + bucket.label;
@@ -1051,12 +1051,17 @@
       var toggle = el("button", "kit-group-toggle", "");
       toggle.type = "button"; toggle.dataset.groupAction = "toggle"; toggle.dataset.groupKey = bucket.key;
       toggle.setAttribute("aria-expanded", String(!collapsedGroups[bucket.key]));
+      var headingLabel = el("h4", "kit-group-title-heading");
       var title = el("span", "kit-group-title", label);
       toggle.appendChild(title);
-      toggle.appendChild(el("span", "kit-group-summary", kitGroupSummary(bucket.rows)));
       toggle.addEventListener("click", function () { toggleGroup(bucket.key); });
       heading.dataset.groupHeaderKey = bucket.key;
-      heading.appendChild(toggle); target.appendChild(heading);
+      headingLabel.appendChild(toggle);
+      heading.appendChild(headingLabel);
+      var summary = el("span", "kit-group-summary", kitGroupSummary(bucket.rows));
+      summary.id = "kit-group-summary-" + bucketIndex;
+      toggle.setAttribute("aria-describedby", summary.id);
+      heading.appendChild(summary); target.appendChild(heading);
       bucket.rows.forEach(function (row, rowIndex) {
         var item = itemNode(row, index++, bucket.key);
         item.className += " kit-group-item" + (rowIndex === 0 ? " kit-group-first" : "") +

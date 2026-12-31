@@ -1454,11 +1454,13 @@ function generic(kind) {
     run.context.testUI.selectGroup(area.key, area);
     const heading = key => run.elements.items.children.find(child => child.dataset.groupHeaderKey === key);
     const items = key => run.elements.items.children.filter(child => child.dataset.kitGroupKey === key);
-    const toggle = key => heading(key).children[0];
+    const toggle = key => heading(key).children[0].children[0];
     assert.equal(run.elements.items.children.filter(child => child.className.includes("kit-group-heading")).length, 3,
       "two same-definition physical kits and the loose items each have their own header");
-    assert.equal(heading("kit:kit-a").children[0].getAttribute("aria-expanded"), "true");
-    assert.match(heading("kit:kit-a").children[0].textContent, /2 items · 0 checked · 1 due · 0 due soon · 1 overdue · 1 open problem/,
+    assert.equal(heading("kit:kit-a").children[0].tagName, "H4", "kit disclosure remains reachable by heading navigation");
+    assert.equal(toggle("kit:kit-a").getAttribute("aria-expanded"), "true");
+    assert.equal(toggle("kit:kit-a").getAttribute("aria-describedby"), "kit-group-summary-0");
+    assert.match(heading("kit:kit-a").textContent, /2 items · 0 checked · 1 due · 0 due soon · 1 overdue · 1 open problem/,
       "the collapsed summary carries item progress, due, overdue and problem indicators");
     toggle("kit:kit-a").fire("click");
     assert.equal(toggle("kit:kit-a").getAttribute("aria-expanded"), "false");

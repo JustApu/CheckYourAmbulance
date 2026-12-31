@@ -1108,16 +1108,15 @@ def _effective_position_order(organization_id, vehicle_id, at):
         .annotate(position_kind=Value("SYSTEM", output_field=CharField()))
         .values_list("position_kind", "id", "stable_slot_id", "revision", "label", "display_order")
     )
+    revisions = list(compartments.union(systems, all=True))
     latest = {}
-    for kind, row_id, stable_slot_id, revision, label, display_order in compartments.union(
-        systems, all=True
-    ):
+    for kind, row_id, stable_slot_id, revision, label, display_order in revisions:
         key = (kind, str(stable_slot_id))
         previous = latest.get(key)
         if previous is None or revision > previous[0]:
             latest[key] = (revision, str(row_id), label, display_order)
 
-    ranked = {}
+    rank_by_slot = {}
     for kind in ("COMPARTMENT", "SYSTEM"):
         positions = [
             (
@@ -1126,18 +1125,22 @@ def _effective_position_order(organization_id, vehicle_id, at):
                 natural_position_sort_key(
                     SimpleNamespace(label=label, stable_slot_id=stable_slot_id)
                 ),
-                row_id,
+                stable_slot_id,
             )
             for (position_kind, stable_slot_id), (
                 _revision,
-                row_id,
+                _row_id,
                 label,
                 display_order,
             ) in latest.items()
             if position_kind == kind
         ]
-        for index, (_unset, _order, _natural, row_id) in enumerate(sorted(positions)):
-            ranked[(kind, row_id)] = index
+        for index, (_unset, _order, _natural, stable_slot_id) in enumerate(sorted(positions)):
+            rank_by_slot[(kind, stable_slot_id)] = index
+
+    ranked = {}
+    for kind, row_id, stable_slot_id, _revision, _label, _display_order in revisions:
+        ranked[(kind, str(row_id))] = rank_by_slot[(kind, str(stable_slot_id))]
     return ranked
 
 

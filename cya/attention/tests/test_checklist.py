@@ -867,6 +867,17 @@ class AreaOrderTests(AttentionCase):
                 f"compartment:{self.current_compartment(ten).pk}",
             ],
         )
+        ranked = _effective_position_order(str(self.org.pk), str(self.vehicle.pk), self.clock.now)
+        current_ten = self.current_compartment(ten)
+        current_two = self.current_compartment(two)
+        self.assertEqual(
+            ranked[("COMPARTMENT", str(ten.pk))],
+            ranked[("COMPARTMENT", str(current_ten.pk))],
+        )
+        self.assertEqual(
+            ranked[("COMPARTMENT", str(two.pk))],
+            ranked[("COMPARTMENT", str(current_two.pk))],
+        )
 
 
 class MissedObligationTests(AttentionCase):
