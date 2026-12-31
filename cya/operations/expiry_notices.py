@@ -1,4 +1,4 @@
-"""Scheduled Ambulance expiration warning notices (SPEC 18.0.0 AEX-4, NOT-6; issue #609).
+"""Scheduled vehicle expiration warning notices (SPEC 10.15 AEX-4, NOT-6; issues #609, #880).
 
 A seal coming close to its expiration has no event of its own, so a bounded daily job reads the
 current warnings (cya.seals.expiry) and sends **one notice per seal, marked expiration and
@@ -8,15 +8,21 @@ EXPIRATION_WARNING_NOTICE, job key ["<seal event id>","<expiration>","<days>"]) 
 is derived from the key, so a repeat or a second worker replays without writing. A reseal is a
 new seal event, so its warnings start again.
 
+An item's date in use gives notices of its own, with the job key ["<kit, item requirement or
+vehicle>","<item>","<expiration>","<days>"], and one more when the item is *Expired* (AEX-4;
+"expired" in place of the days). The item is named by its stock, so a kit that moves is not
+notified again. While the seal that recorded the date still counts, the seal's own notices cover
+the item.
+
 Recipients follow §13 (event vehicle.expiration_warning in
 cya/notifications/default_recipients.json): by default the vehicle's current crew and the
-Supervisors; Administrators can be switched on. The seal's items are not notified one by one:
-the seal's marked date is the earliest of them, and Home lists each item.
+Supervisors; Administrators can be switched on. A sealed item is not notified by itself: the
+seal's marked date is the earliest of them, and Home lists each item.
 
 With not_before (the instant the agency subscribed to Ambulance checks again), an interval the
 seal entered before that instant gets no notice: nothing for the time the module was off (TEN-7).
 A seal enters an interval at the later of the interval's start (station midnight of its first
-day) and the instant the seal was recorded, so a seal made after the module came back gets every
+day) and the instant the seal was recorded (an item: when its date was read), so a seal made after the module came back gets every
 notice, and an interval that began earlier the same day does not. Home still shows the warning.
 
 A cabinet seal's marked date includes its nested kit seals' (SEAL-8, CAB-6), so one expiring
@@ -59,10 +65,34 @@ class ExpiryNoticeReport:
 
 
 def _key(entry):
-    return json.dumps(
-        [entry["seal_id"], entry["expires_on"].isoformat(), str(entry["interval"])],
-        separators=(",", ":"),
+    when = [
+        entry["expires_on"].isoformat(),
+        "expired" if entry["expired"] else str(entry["interval"]),
+    ]
+    subject = (
+        [entry["seal_id"]]
+        if entry["what"] == "seal"
+        else [
+            entry["kit_id"] or entry["item_requirement_id"] or entry["vehicle_id"],
+            entry["item_id"],
+        ]
     )
+    return json.dumps(subject + when, separators=(",", ":"))
+
+
+def _payload(entry):
+    """Ids and dates only (NOT-4)."""
+    values = {
+        "vehicle_id": entry["vehicle_id"],
+        "seal_id": entry["seal_id"],
+        "subject_kind": entry["subject_kind"],
+        "subject_id": entry["subject_id"],
+        "expires_on": entry["expires_on"].isoformat(),
+        "interval_days": entry["interval"],
+    }
+    if entry["what"] == "item":
+        values |= {"item_id": entry["item_id"], "expired": entry["expired"]}
+    return values
 
 
 def _operation(organization_id, key):
@@ -72,14 +102,8 @@ def _operation(organization_id, key):
 def _notify_one(organization_id, entry):
     key = _key(entry)
     correlation = str(uuid4())
-    values = {
-        "vehicle_id": entry["vehicle_id"],
-        "seal_id": entry["seal_id"],
-        "subject_kind": entry["subject_kind"],
-        "subject_id": entry["subject_id"],
-        "expires_on": entry["expires_on"].isoformat(),
-        "interval_days": entry["interval"],
-    }
+    values = _payload(entry)
+    page = f"/inspection/vehicles/{entry['vehicle_id']}/"
 
     def authorize(org):
         org = Organization.objects.select_for_update().get(pk=org.pk)
@@ -94,7 +118,7 @@ def _notify_one(organization_id, entry):
                 event_type=EVENT,
                 source_event_type=SOURCE,
                 source_event_id=receipt.pk,
-                deep_link=f"/inspection/vehicles/{entry['vehicle_id']}/seals/",
+                deep_link=f"{page}seals/" if entry["what"] == "seal" else page,
                 payload=values,
                 crew_vehicle_id=entry["vehicle_id"],
             )
@@ -120,16 +144,18 @@ def _notify_one(organization_id, entry):
 
 
 def _entered_before(entry, not_before, zone):
-    """Whether the seal entered this interval before the instant not_before.
+    """Whether the seal or item entered this interval before the instant not_before.
 
     A seal entered the interval when both held: the interval had begun (station midnight of its
     first day) and the seal was recorded. Instants are compared, not days, so an interval that
     began at midnight while the module was off gets no notice after a same-day return, and a
     seal made after the module came back always gets its notices.
     """
-    first_day = entry["expires_on"] - timedelta(days=entry["interval"])
+    # An item is Expired from the day after its date (AEX-3).
+    days = -1 if entry["expired"] else entry["interval"]
+    first_day = entry["expires_on"] - timedelta(days=days)
     begun = datetime.combine(first_day, time.min, tzinfo=zone)
-    return max(begun, entry["sealed_at"]) < not_before
+    return max(begun, entry["since"]) < not_before
 
 
 def notify_expiration_warnings(organization_id, *, now=None, limit=50, not_before=None):
@@ -140,7 +166,11 @@ def notify_expiration_warnings(organization_id, *, now=None, limit=50, not_befor
     report = ExpiryNoticeReport()
     org = Organization.objects.get(pk=organization_id)
     zone = ZoneInfo(org.station_zone)
-    entries = [e for e in warnings(str(organization_id), at=now) if e["what"] == "seal"]
+    entries = [
+        e
+        for e in warnings(str(organization_id), at=now)
+        if e["what"] == "seal" or e["seal_id"] is None
+    ]
     operations = {_key(e): _operation(organization_id, _key(e)) for e in entries}
     done = {
         str(op)
@@ -160,8 +190,8 @@ def notify_expiration_warnings(organization_id, *, now=None, limit=50, not_befor
         try:
             result = _notify_one(organization_id, entry)
         except DatabaseError:
-            # One seal's failure never blocks the others; its notice stays due.
-            logger.error("expiration warning notice unavailable for one seal")
+            # One failure never blocks the others; its notice stays due.
+            logger.error("expiration warning notice unavailable for one seal or item")
             report.errors += 1
             continue
         if result.replayed:

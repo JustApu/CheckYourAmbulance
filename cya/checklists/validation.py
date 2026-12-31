@@ -8,6 +8,7 @@ constraints and organization-pair foreign keys.
 """
 
 from cya.authorization.backend import canonical_id
+from cya.checklists import measurement
 from cya.checklists.models import (
     KINDS,
     OUTCOMES,
@@ -27,6 +28,7 @@ FIELDS = frozenset(
         "unit",
         "allowed_outcomes",
         "expiration_tracked",
+        "measurement_rules",
         "compartment_id",
         "system_id",
         "kit_id",
@@ -166,6 +168,13 @@ def validate_definition(organization_id, spec, new_item_ids=frozenset(), vehicle
     expiration_tracked = spec.get("expiration_tracked", False)
     if type(expiration_tracked) is not bool:
         raise ChecklistValidationError("expiration_tracked must be true or false")
+    outcomes = _outcomes(spec)
+    try:
+        rules = measurement.clean(
+            spec.get("measurement_rules"), kind=spec["kind"], allowed_outcomes=outcomes
+        )
+    except measurement.MeasurementRuleError as error:
+        raise ChecklistValidationError(str(error)) from None
     if isinstance(spec["item_id"], str) and spec["item_id"] in new_item_ids:
         item_id = spec["item_id"]
     else:
@@ -204,8 +213,9 @@ def validate_definition(organization_id, spec, new_item_ids=frozenset(), vehicle
         "instructions": instructions,
         "expected_quantity": quantity,
         "unit": unit,
-        "allowed_outcomes": _outcomes(spec),
+        "allowed_outcomes": outcomes,
         "expiration_tracked": expiration_tracked,
+        "measurement_rules": rules,
         "compartment_id": compartment,
         "system_id": system,
         "kit_id": kit,

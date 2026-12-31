@@ -152,6 +152,7 @@ def placed_contents(organization_id, resolved, item_id, at, recorded_before=None
                 system_id=None,
                 kit_id=placement.placement_id,
                 expiration_tracked=content.expiration_tracked,
+                measurement_rules=content.measurement_rules,
             )
             found.append(
                 ResolvedItem(

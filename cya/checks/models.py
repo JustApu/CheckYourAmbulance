@@ -28,7 +28,7 @@ OUTCOMES = ("PASSED", "FAILED", "UNABLE_TO_INSPECT", "NOT_APPLICABLE")
 PURPOSES = ("ROUTINE", "VERIFICATION")
 # A row is about a vehicle's item or about an asset's item (SPEC EQC-1, issue #837).
 ASSET_ITEM = ("asset_id", "asset_item_id", "asset_item_version_id", "place_kind")
-ASSET_ONLY = (*ASSET_ITEM, "place_location_id", "place_vehicle_id", "place_name", "observed_date")
+ASSET_ONLY = (*ASSET_ITEM, "place_location_id", "place_vehicle_id", "place_name")
 VEHICLE_ONLY = (
     "item",
     "item_def",
@@ -116,8 +116,13 @@ class CheckRecord(Evidence):
     quantity = models.PositiveIntegerField(null=True)
     measurement_value = models.DecimalField(max_digits=30, decimal_places=10, null=True)
     measurement_unit = models.CharField(max_length=40, null=True)  # noqa: DJ001
-    # The date read from an asset's expiration date item; null when it was missing (EQC-3).
+    # The expiration date read: of an asset's date item (EQC-3), or the earliest one of a
+    # vehicle's item that tracks expiration (EXD-1). Null when there was none to record.
     observed_date = models.DateField(null=True)
+    # For a vehicle's item that tracks expiration: DATED, or why there is no date, UNREADABLE
+    # (also missing) or NO_UNITS (EXD-3). Null for any other item and on checks before issue
+    # #880. The indexes below find the date in use by it without reading older checks (EXD-6).
+    date_reading = models.CharField(max_length=10, null=True)  # noqa: DJ001
     explanation = models.CharField(max_length=MAX_TEXT, null=True)  # noqa: DJ001
     # What the client claims it observed; informational only, never used for compliance.
     client_observed_at = models.DateTimeField(null=True)
@@ -275,6 +280,27 @@ class CheckRecord(Evidence):
                 ),
                 name="check_one_subject",
             ),
+            # A vehicle's check has a date or the reason for none, and neither when it could not
+            # be inspected or counts kits (EXD-3). An asset's date is judged by its own trigger.
+            models.CheckConstraint(
+                condition=models.Q(asset_id__isnull=False, date_reading__isnull=True)
+                | models.Q(
+                    asset_id__isnull=True, observed_date__isnull=True, date_reading__isnull=True
+                )
+                | (
+                    models.Q(asset_id__isnull=True, kit_presence=False)
+                    & models.Q(kit_requirement__isnull=True)
+                    & ~models.Q(outcome="UNABLE_TO_INSPECT")
+                    & (
+                        models.Q(observed_date__isnull=False, date_reading="DATED")
+                        | models.Q(
+                            observed_date__isnull=True, date_reading="UNREADABLE", outcome="FAILED"
+                        )
+                        | models.Q(observed_date__isnull=True, date_reading="NO_UNITS")
+                    )
+                ),
+                name="check_date_or_reason",
+            ),
         ]
         indexes = [
             # The checklist and dashboard read only recent checks of each vehicle item (issue #63).
@@ -285,6 +311,14 @@ class CheckRecord(Evidence):
             models.Index(
                 fields=["organization", "asset_id", "asset_item_id", "recorded_at"],
                 name="check_asset_item_time",
+            ),
+            # The date in use of a loose item and of an item in a kit, on any vehicle (EXD-6).
+            models.Index(
+                fields=["organization", "vehicle", "item", "kit", "date_reading", "recorded_at"],
+                name="check_vehicle_item_date",
+            ),
+            models.Index(
+                fields=["kit", "item", "date_reading", "recorded_at"], name="check_kit_item_date"
             ),
         ]
 

@@ -232,10 +232,37 @@ class ExpiryWarningTests(SealedKitCase):
         self.set(scope=VEHICLE_CHECKS, days=[5])
         self.assertEqual(self.current(), [])
 
-    def test_the_expiration_day_warns_and_the_day_after_does_not(self):
+    def test_from_the_day_after_only_the_item_is_shown_as_expired(self):
+        # AEX-3: the seal is SEAL-8's to handle then; the item stays until a later date is read.
         self.set(scope=DEFAULT, days=[7])
         self.assertEqual({e["days_left"] for e in self.current(days=10)}, {0})
-        self.assertEqual(self.current(days=11), [])  # expired: SEAL-8, not a warning
+        self.assertEqual({e["expired"] for e in self.current(days=10)}, {False})
+        (entry,) = self.current(days=11)
+        self.assertEqual((entry["what"], entry["expired"], entry["days_left"]), ("item", True, -1))
+        self.assertEqual((entry["kit_id"], entry["seal_id"]), (self.kit_id, None))
+        self.assertEqual(entry["subject"], "Synthetic kit")
+
+    def test_an_expired_item_is_shown_without_any_interval(self):
+        self.assertEqual(self.current(days=10), [])
+        self.assertEqual([e["expired"] for e in self.current(days=11)], [True])
+
+    def test_an_item_whose_kit_left_the_vehicle_is_not_warned(self):
+        self.deactivate(self.kit_id)
+        self.assertEqual(self.current(days=11), [])
+
+    def test_an_item_is_not_warned_once_nothing_requires_it(self):
+        self.published_version([self.spec(self.suction)])
+        self.assertEqual(self.current(days=11), [])
+
+    def test_one_notice_when_an_item_expires(self):
+        # AEX-4: the seal's notices covered the item while the seal counted.
+        report = notify_expiration_warnings(str(self.org.pk), now=self.at(hours=6, days=11))
+        self.assertEqual(report.notified, 1)
+        again = notify_expiration_warnings(str(self.org.pk), now=self.at(hours=6, days=12))
+        self.assertEqual((again.notified, again.already), (0, 1))
+        payload = NotificationOutbox.objects.filter(event_type=EVENT).first().payload
+        self.assertEqual((payload["expired"], payload["item_id"]), (True, str(self.kit_item.pk)))
+        self.assertNotIn(self.kit_item.label, str(payload))
 
     def test_a_warning_changes_no_seal_obligation_or_readiness(self):
         # AEX-3, EXW-5, AC-54 (3).

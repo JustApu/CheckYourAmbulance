@@ -4,13 +4,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from types import SimpleNamespace
 
-from cya.checks.commands import (
-    CheckError,
-    _check_observation,
-    _check_outcome,
-    _measurement,
-    _quantity,
-)
+from cya.checks.commands import _measurement, _quantity
+from cya.checks.judging import CheckError, check_observation, check_outcome, derive_outcome
 from cya.kits.seal_rules import InspectionEntry, InspectionRequirement, inspection_summary
 from cya.seals.scope import MAX_SCOPE
 
@@ -74,15 +69,18 @@ def validate_inspection(scope, observations, *, today):
         except CheckError as error:
             raise ValueError(str(error)) from None
         outcome = row["outcome"]
-        if outcome is None and item.kind == "QUANTITY" and count is not None:
-            outcome = "PASSED" if count == item.expected_quantity else "FAILED"
-        if outcome not in ("PASSED", "FAILED"):
-            raise ValueError("a full inspection requires a passed or failed observation")
         shape = {"outcome": outcome, "quantity": count, "measurement": measurement}
         resolved = SimpleNamespace(requirement=item, effective_quantity=item.expected_quantity)
+        if outcome is None:
+            try:
+                outcome = shape["outcome"] = derive_outcome(resolved, shape)
+            except CheckError:
+                pass  # refused below: the person must say
+        if outcome not in ("PASSED", "FAILED"):
+            raise ValueError("a full inspection requires a passed or failed observation")
         try:
-            _check_outcome(resolved, shape)
-            _check_observation(resolved, shape)
+            check_outcome(resolved, shape)
+            check_observation(resolved, shape)
         except CheckError as error:
             raise ValueError(str(error)) from None
         expiration = row["expiration"]
