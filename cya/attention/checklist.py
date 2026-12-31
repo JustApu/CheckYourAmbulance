@@ -1,4 +1,1072 @@
-YªçŠx-®éÜj×¢ëiºÚ+Š§j[h‘éÜ¢éíÛM9Õ:-jZ.¶›­–)Þ³R""%F†RW"×fV†–6ÆR6†V6¶Æ—7BVW'’&V†–æBF†R7&Wr67&VVâ…5T2bãRerÓâåerÓ2ÂrãRÂ’ãB’à §fV†–6ÆUö6†V6¶Æ—7B&WGW&ç2öæR&÷rW"6†V6¶Æ—7B—FVÒÂæBW"¶—B–ç7Fæ6Rf÷"â—FVÒ–ç6–FR¦¶—BÂv—F‚—G2ö&Æ–vF–öâ7FFRÂ—FVÒGFVçF–öâ7FFRæBF†RVç&W6öÇfVBFVf–6–Væ6–W2F†@¦6öæ6W&â—BÂÇW2F†RfV†–6ÆRw2÷W&F–öæÂ7FGW2âWfW'—F†–ær—2FW&—fVBg&öÒWF†÷&—FF—fP¦WfVçG22öbâ–ç7FçBÂ6òF†R6ÖR6ÆÂBF†R6ÖR–ç7FçBv—fW2F†R6ÖRç7vW"gFW"ÆFW ¦WfVçG2…5T2’ã2’âæ÷F†–ær†W&Rw&—FW2ÂæBF†R7F÷&VBf–Wr&VfW&Væ6R—2æ÷BÆ–VC¢F†P¦6ÆÆW"76W2F†Rf–WræBf–ÇFW"‡F†R…EEÆ–W"FVfVÇG2F†VÒg&öÒF†RW6W"w2&VfW&Væ6R’à ¥f–Ww2âæ÷&ÖÂ&Vw&÷W2föÆÆ÷rF†RfV†–6ÆRw2VffV7F—fR6ö×'FÖVçBæB7—7FVÒ÷6—F–öç3²—FV×0¦–ç6–FRV6‚w&÷W¶VW6†V6¶Æ—7B÷&FW"ÂæBF†RfÆBÆ—7B¶VW26†V6¶Æ—7B÷&FW"â&–÷&—G’WG0¦—FV×2v—F‚GFVçF–öâf—'7BÂF†Vâ—FV×2F†BæVVB7F–öâ„÷fW&GVRÂGVRÂ7W'&VçB’ÂF†VâF†R&W7Bà ¤V6‚&÷r6†÷w2—G2Ö÷7BW&vVçBö&Æ–vF–öâ–âF†Rv–æF÷rââö&Æ–vF–öâ7F–ÆÂVç6F—6f–VBgFW ¦—G2ÆFRÖ6ö×ÆWF–öâÆ–Ö—BÂ„rÇW2F†RuöÆFR–ææVBv†Vâ—Bv27&VFVC²5T244‚Ó"Â—77VP¢3ƒ’—2Ö—76VC¢æò6†V6²6â6ö×ÆWFP¦—BÂ6ò—B7F—2–â†—7F÷'’æB&W÷'G2'WBæòÆöævW"FV6–FW2F†R&÷rÂv†–6‚6†÷w2F†R—FVÒw0¦æW‡Bö&Æ–vF–öâ–ç7FVBâVçF–ÂÂ—B6†÷w2÷fW&GVRæB7F—27F–öæ&ÆRà ¤æVVG2GFVçF–öâöæÇ’¶VW2&÷rF†B—2&VBÂ÷"v†÷6Rö&Æ–vF–öâ7F–ÆÂæVVG27F–öã¢÷fW&GVRÀ¤GVR÷"7W'&VçB‚&7F–öæ&ÆRGVRÂ÷fW&GVRÂ–æ6ö×ÆWFR"’âW6öÖ–ærÂ6F—6f–VBÂW†V×BæBv—fV@§&÷w2&Ræ÷B7F–öæ&ÆRâ&÷rv†÷6R&÷WF–æR6†V6²7WW'f—6÷"7W7VæFVBf÷"¶æ÷vâFVf–6–Væ7¢…5T2‚ã’’6†÷w2ö&Æ–vF–öâ7FFR5U5TäDTB‚$¶æ÷vâFVf–6–Væ7’(	B6†V6²7W7VæFVB"“¢—B—2æWfW ¦7F–öæ&ÆRæBÂv†–ÆRF†B7W7Vç6–öâ—2–âf÷&6RÂ—2ÆVgB÷WBöbæVVG2GFVçF–öâöæÇ’WfVâF†÷Vv€¦—G2FVf–6–Væ7’Ö¶W2—B&VB…erÓ"Â2Ó‚’Â'WB—B7F—2–âF†RgVÆÂ6†V6¶Æ—7Bv—F‚—G2FVf–6–Væ7¦Æ—7FVBââö&Æ–vF–öâF†B7F—27W7VæFVB–â†—7F÷'’gFW"—G27W7Vç6–öâVæFVB&æ·2Æ7BÂ6òF†P§&÷r6†÷w2—G27W'&VçBö&Æ–vF–öâv–ââ&÷r7F–ÆÂ6†÷w2÷fW&GVRÂGVR÷"7W'&VçBÂæB7F—2–âF†P¦f–ÇFW"Âv†Vâæ÷F†W"öb—G2ö&Æ–vF–öç2æVVG27F–öâÂ7V6‚2öæRÖ—76VB&Vf÷&RF†R7W7Vç6–öà§7F'FVBæB7F–ÆÂv—F†–â—G2ÆFRÖ6ö×ÆWF–öâÆ–Ö—Bâ7W7Vç6–öç2&R&VBg&öÒ7F÷&vR'’F†P¦ö&Æ–vF–öâ&VFW#²7W7Vç6–öåöÆöö·W&WÆ6W2F†BWf–FVæ6Rv†Vâ7WÆ–VBà¢""  ¦g&öÒFF6Æ76W2–×÷'BFF6Æ72Âf–VÆBÂ&WÆ6P¦g&öÒFFWF–ÖR–×÷'BFFWF–ÖRÂF–ÖVFVÇF¦g&öÒG—W2–×÷'B6–×ÆTæÖW76P¦g&öÒ¦öæV–æfò–×÷'B¦öæT–æfð ¦g&öÒF¦ævòæF"æÖöFVÇ2–×÷'B6†$f–VÆBÂfÇVP¦g&öÒF¦ævòçWF–Ç2–×÷'BF–ÖW¦öæP ¦g&öÒ7–æGFVçF–öâæf7G2–×÷'BFVf–6–Væ7•öf7G2ÂÆFW7EöVffV7F—fUö6†V6·0¦g&öÒ7–æGFVçF–öâç7FFR–×÷'BGFVçF–öâÂÆ–W2ÂGFVçF–öå÷7FFW2ÂÆFW7Eö6†V6·0¦g&öÒ7–æWF†÷&—¦F–öâæ&6¶VæB–×÷'B6æöæ–6Åö–@¦g&öÒ7–æ6†V6¶Æ—7G2æÖöFVÇ2–×÷'B€¢6†V6¶Æ—7EFV×ÆFRÀ¢6ö×'FÖVçBÀ¢—FVÒÀ¢¶—D–ç7Fæ6RÀ¢fV†–6ÆRÀ¢fV†–6ÆU7—7FVÒÀ¢¦g&öÒ7–æ6†V6¶Æ—7G2æ÷fW&Æ’–×÷'B€¢æôVffV7F—fUfW'6–öäW'&÷"À¢&W6öÇWF–öäW'&÷"À¢ö7F—fUöFWf–F–öç2À¢&W6öÇfUö6†V6¶Æ—7BÀ¢¦g&öÒ7–æFVf–6–Væ6–W2æÖöFVÇ2–×÷'BFVf–6–Væ7’ÂFVf–6–Væ7”WfVç@¦g&öÒ7–æ¶—G2æ†—7F÷'’–×÷'B7F—fUö¶—G2Â6Æ÷Eööe÷&VfW&Væ6Uö¶—@¦g&öÒ7–æ¶—G2æÖöFVÇ2–×÷'B6†V6¶Æ—7D¶—EÆ6VÖVçBÂ¶—DFVf–æ—F–öà¦g&öÒ7–æ¶—G2çÆ6VÖVçG2–×÷'BÆ6VEö—FV×0¦g&öÒ7–æ¶—G2ç÷6—F–öç2–×÷'BæGW&Å÷÷6—F–öå÷6÷'Eö¶W¦g&öÒ7–æ¶—G2ç&W6Væ6R–×÷'B€¢”å5Dä4Uõ$U4Tä4Uõ4õU$4RÀ¢$U4Tä4Uõ4õU$4RÀ¢–ç7Fæ6U÷&W6Væ6U÷&W6öÇfVEö—FVÒÀ¢Æ–æU÷Væ—Eö¶W—2À¢&W6Væ6U÷&W6öÇfVEö—FVÒÀ¢¦g&öÒ7–æö&Æ–vF–öç2æÖöFVÇ2–×÷'Bö&Æ–vF–öâÂ&WV—&VÖVçEfW'6–öà¦g&öÒ7–æö&Æ–vF–öç2ç&ö¦V7F–öç2–×÷'B€¢&ö¦V7F–öä&÷VæDW†6VVFVBÀ¢vWE÷fV†–6ÆUöö&Æ–vF–öç5ö5ööbÀ¢&VEö–å÷'G2À¢¦g&öÒ7–æö&Æ–vF–öç2ç&WV—&VÖVçG2–×÷'B&÷VæE÷FV×ÆFUö–G0¦g&öÒ7–æö&Æ–vF–öç2ç7FFR–×÷'Bäõô´•BÂ7FFP¦g&öÒ7–æ÷W&F–öç2ç7FGW2–×÷'B7FGW5ö@¦g&öÒ7–ç6VÇ2æFFW5ö–å÷W6R–×÷'BFFT¶W’ÂFFW5ö–å÷W6RÂ&VFW%öæÖW0 ¤äõ$ÔÂÂ$”õ$•E’Ò$äõ$ÔÂ"Â%$”õ$•E’ ¢2Ö÷7BW&vVçBf—'7C²F†Rf—'7B7FFRf÷VæBf÷"&÷r—2F†RöæR6†÷vâà¥5DDUõ$ä²Ò€¢7FFRäõdU$ETRÀ¢7FFRäETRÀ¢7FFRä5U%$TåBÀ¢7FFRå5U5TäDTBÀ¢7FFRäU„TÕBÀ¢7FFRåt•dTBÀ¢7FFRå4D•4d”TBÀ¢7FFRåU4ôÔ”ärÀ¢¤5D”ôä$ÄRÒ…7FFRäõdU$ETRÂ7FFRäETRÂ7FFRä5U%$TåB  ¦6Æ726†V6¶Æ—7EVW'”W'&÷"…fÇVTW'&÷"“ ¢""%F†R&WVW7B6ææ÷B&Rç7vW&VC²6öFR—2F†R7F&ÆRv—&R6öFRâ""  ¢FVbõö–æ—Eõò‡6VÆbÂ6öFRÂÖW76vRÂ7FGW3ÓC#"“ ¢7WW"‚’åõö–æ—Eõò†ÖW76vR¢6VÆbæ6öFRÂ6VÆbç7FGW2Ò6öFRÂ7FGW0  ¤FF6Æ72†g&÷¦VãÕG'VR¦6Æ726†V6¶Æ—7E&÷s ¢—FVÕö–C¢7G ¢—FVÕöÆ&VÃ¢7G ¢¶—Eö–C¢7G"ÂæöæP¢¶—EöÆ&VÃ¢7G"ÂæöæP¢FVf–æ—F–öåö–C¢7G ¢¶–æC¢7G ¢–ç7G'V7F–öç3¢7G ¢6ö×'FÖVçEö–C¢7G"ÂæöæP¢6ö×'FÖVçEöÆ&VÃ¢7G"ÂæöæP¢7—7FVÕö–C¢7G"ÂæöæP¢7—7FVÕöÆ&VÃ¢7G"ÂæöæP¢F—7Æ•ö÷&FW#¢–ç@¢ö&Æ–vF–öå÷7FFS¢7G"ÂæöæP¢GVUöC¢FFWF–ÖRÂæöæP¢GFVçF–öã¢GFVçF–öà¢æVVG5ö7F–öã¢&ööÀ¢FVf–6–Væ6–W3¢GWÆRÒf–VÆB†FVfVÇCÒ‚’¢2v†B7&Wr67&VVâæVVG2Fò&V6÷&B6†V6²v—F†÷WB6V6öæBÆöö·W†—77VRƒR†‡GG3¢òöv—F‡V"æ6öÒô§W7DRô6†V6µ–÷W$Ö'VÆæ6RÖ&6†—fRö—77VW2óƒR’’à¢6†V6¶Æ—7E÷fW'6–öåö–C¢7G"Ò" ¢W‡V7FVE÷VçF—G“¢–çBÂæöæRÒæöæP¢Væ—C¢7G"ÂæöæRÒæöæP¢ÆÆ÷vVEö÷WF6öÖW3¢GWÆRÒ‚¢2F†RæWvW7BVffV7F—fR6†V6²öbF†—2—FVÒ†æB¶—B–ç7Fæ6R’Â&VB÷"æ÷C¢F†R&6—2¢26Æ–VçB6VæG22&6—5ö6†V6µö–B…5T2rãB4ôâÓ2’âGFVçF–öâæ6†V6µö–B—26WBöæÇ’v†Vâ&VBà¢ÆFW7Eö6†V6µö–C¢7G"ÂæöæRÒæöæP¢ÆFW7Eö6†V6µö÷WF6öÖS¢7G"ÂæöæRÒæöæP¢ÆFW7Eö6†V6µöC¢FFWF–ÖRÂæöæRÒæöæP¢ö&Æ–vF–öåö÷WF6öÖS¢7G"ÂæöæRÒæöæP¢2v†VâF†R6†÷vâö&Æ–vF–öâv26F—6f–VB†—G26F—6g––ær6†V6²÷"7WW'f—6÷"6ö×ÆWF–öâ“°¢2æWvW"6†V6²—2–âF†R6ÖRv–æF÷r†—77VR3C’à¢ö&Æ–vF–öåö6ö×ÆWFVEöC¢FFWF–ÖRÂæöæRÒæöæP¢2F†R6†÷vâö&Æ–vF–öâ—2VæFW"7WW'f—6÷"6†V6²7W7Vç6–öâ7F–ÆÂ–âf÷&6R…5T2‚ã’’à¢6†V6µ÷7W7VæFVC¢&ööÂÒfÇ6P¢2ÆVv7’¶—BÖÆ—7B&W6Væ6R&÷s²7W'&VçB‡—6–6Â&W6Væ6R&÷w2W6R¶—E÷&W6Væ6RæB¶—Eö–Bà¢¶—E÷&WV—&VÖVçEö–C¢7G"ÂæöæRÒæöæP¢¶—E÷&W6Væ6S¢&ööÂÒfÇ6P¢25T2bãã4„²Ó¢F†R—FVÒ&WV—&VÖVçBöbÆö÷6R—FVÒw2&÷rgFW"F†R7WF÷fW"†öæP¢27Fö6²–âöæRÆ6R“²v—F‚F†R—FVÒ—B–FVçF–f–W2F†R&÷rà¢—FVÕ÷&WV—&VÖVçEö–C¢7G"ÂæöæRÒæöæP¢25T2Rãã4„²Ó“¢6†V6¶Æ—7B—FVÒv—F‚æò÷6—F–öââ—B—27F–ÆÂGVRæB6†V6¶VBÂæB—0¢2Æ—7FVBVæFW"$æ÷BÆ6VB"ÂæWfW"VæFW"6ö×'FÖVçB÷"7—7FVÒà¢æ÷E÷Æ6VC¢&ööÂÒfÇ6P¢2W"ÖVçG'’&VB…5T2‚ããÄDRÓb“¢F†—2&÷rw2VffV7F—fR6†V6²6÷–VBVæFW"F†R&F6‚à¢W%öVçG'•ö6†V6µö–C¢7G"ÂæöæRÒæöæP¢W%öVçG'•ö6†V6µö÷WF6öÖS¢7G"ÂæöæRÒæöæP¢2v†WF†W"6†V6²öbF†R—FVÒ&V6÷&G2—G2W‡—&F–öâFFR„U„BÓ’ÂæBF†RFFR–âW6Rv—F€¢2v†ò&VB—BæBv†Vâ„U„BÓRÂU„BÓb“¢¶W‡—&W5ööâÂW‡—&VBÂ&VEöBÂ&VEö'’Â6÷W&6WÒà¢W‡—&F–öå÷G&6¶VC¢&ööÂÒfÇ6P¢FFUö–å÷W6S¢F–7BÂæöæRÒæöæP¢2Æ–Ö—G2Â7FWæB6†ö–6W2öbÖV7W&VÖVçB„Õ4ÂÓÂÕ4ÂÓ#²7–æ6†V6¶Æ—7G2æÖV7W&VÖVçB’à¢ÖV7W&VÖVçE÷'VÆW3¢F–7BÂæöæRÒæöæP  ¤FF6Æ72†g&÷¦VãÕG'VR¦6Æ72fV†–6ÆT6†V6¶Æ—7C ¢fV†–6ÆUö–C¢7G ¢5ööc¢FFWF–ÖP¢f–Ws¢7G ¢æVVG5öGFVçF–öåööæÇ“¢&ööÀ¢fV†–6ÆU÷7FGW3¢F–7@¢&÷w3¢GWÆP¢w&÷W÷&öw&W73¢GWÆP  ¤FF6Æ72†g&÷¦VãÕG'VR¦6Æ72õ–ã ¢""$6W76–öâw26†V6¶Æ—7BÂ&W6öÇfVB2F†R6W76–öâ÷VæVBv—F‚—B…5T24„²ÓBÂRãrã’à ¢&W6öÇfVB—2F†R&W6öÇfVD6†V6¶Æ—7B6†V6²&V6÷&FVB–âF†R6W76–öâ—2§VFvVBv–ç7@¢†7–æ6†V6·2æ6öÖÖæG2å÷&W6öÇfVEö—FVÒ“¢2öbF†R6W76–öâw2÷Væ–ærÂv—F‚F†RV&Æ–6F–öç0¢&V6÷&FVB'’F†VââÆ6VB¶—B6öçFVçBW6W2F†R6ÖR–ç7FçG3²WfW'—F†–ærVÇ6R&÷WB&÷p¢†ö&Æ–vF–öç2ÂGFVçF–öâÂ6†V6·2Â¶—G2&W6VçBÂ¶—BÆ—7BÆ–æW2’—2&VB2öbF†RVW'’à¢""  ¢&W6öÇfVC¢ö&¦V7@¢÷VæVEöC¢FFWF–ÖP¢&V6÷&FVEö&Vf÷&S¢FFWF–ÖRÂæöæP¢2W"ÖVçG'’&F6‚w2–â…5T2‚ããÄDRÓB“¢F†R¶—BÖFVf–æ—F–öâfW'6–öç2&–çFVBöâ—G0¢2¶—B&VfW&Væ6RÂF†RW&f÷&Öæ6R–ç7FçB¶—G2öâF†RfV†–6ÆR&R&VBBÂæBF†R&F6‚à¢&–çFVC¢F–7BÂæöæRÒæöæP¢¶—G5öC¢FFWF–ÖRÂæöæRÒæöæP¢W%ö&F6…ö–C¢7G"ÂæöæRÒæöæP  ¦FVb÷W%÷–â†÷&væ—¦F–öåö–BÂfV†–6ÆUö–BÂ&F6‚“ ¢""$W"ÖVçG'’&F6‚w2õ–ã¢—G2&–çFVBfW'6–öâ2W"6†V6²&W6öÇfW2—Bà ¢Ö—'&÷'27–æ6†V6·2æ6öÖÖæG2å÷W%÷&W6öÇfVEö—FVÓ¢F†R&–çFVB6†V6¶Æ—7BfW'6–öâ2–âf÷&6P¢BF†RW&f÷&Öæ6R–ç7FçBB†WfVâgFW"ÆFW"fW'6–öâ&WÆ6VB—B’Âv—F‚7Fö6¶–æp¢FWf–F–öç2BBÂ¶—B6öçFVçBöæÇ’F‡&÷Vv‚F†R¶—BÖFVf–æ—F–öâfW'6–öç2&–çFVBöâF†R&F6‚À¢æB¶—G2öâF†RfV†–6ÆR2BBâö&Æ–vF–öç2ÂGFVçF–öâÂ6†V6·2æBFVf–6–Væ6–W2&R7F–ÆÀ¢&VB2öbF†RVW'’Â6òF†R67&VVâ6†÷w2v†BF†RfV†–6ÆRæVVG2æ÷rà¢"" ¢g&öÒ7–çW"æÖöFVÇ2–×÷'BW$VçG'”¶—EfW'6–öà ¢–b7G"†&F6‚çfV†–6ÆUö–B’Ò7G"‡fV†–6ÆUö–B“ ¢&—6R6†V6¶Æ—7EVW'”W'&÷"‚$äõEôdõTäB"Â'W"ÖVçG'’&F6‚v2æ÷Bf÷VæB"ÂCB¢G'“ ¢&W6öÇfVBÒ&W6öÇfUö6†V6¶Æ—7B€¢÷&væ—¦F–öåö–CÖ÷&væ—¦F–öåö–BÀ¢fV†–6ÆUö–C×fV†–6ÆUö–BÀ¢FV×ÆFUö–CÖ&F6‚æ6†V6¶Æ—7E÷fW'6–öâçFV×ÆFUö–BÀ¢5ööcÖ&F6‚çW&f÷&ÖVEöBÀ¢FV×ÆFU÷fW'6–öåö–CÖ&F6‚æ6†V6¶Æ—7E÷fW'6–öåö–BÀ¢¢W†6WB&W6öÇWF–öäW'&÷"2W'&÷# ¢&—6R6†V6¶Æ—7EVW'”W'&÷"‚$4„T4´Ä•5EõTäd”Ä$ÄR"Â7G"†W'&÷"’ÂC’’g&öÒæöæP¢–b7G"‡&W6öÇfVBçFV×ÆFU÷fW'6–öåö–B’Ò7G"†&F6‚æ6†V6¶Æ—7E÷fW'6–öåö–B“ ¢&—6R6†V6¶Æ—7EVW'”W'&÷"€¢$4„T4´Ä•5EõTäd”Ä$ÄR"Â'F†R&–çFVB6†V6¶Æ—7BfW'6–öâ6ææ÷B&R&W6öÇfVB"ÂC¢¢&–çFVBÒ°¢7G"†FVf–æ—F–öâ“¢7G"‡fW'6–öâ¢f÷"FVf–æ—F–öâÂfW'6–öâ–âW$VçG'”¶—EfW'6–öâæö&¦V7G2æf–ÇFW"†&F6ƒÖ&F6‚’çfÇVW5öÆ—7B€¢&¶—EöFVf–æ—F–öå÷fW'6–öåõöFVf–æ—F–öåö–B"Â&¶—EöFVf–æ—F–öå÷fW'6–öåö–B ¢¢Ð¢&WGW&âõ–â€¢&W6öÇfVBÀ¢&F6‚çW&f÷&ÖVEöBÀ¢æöæRÀ¢&–çFVC×&–çFVBÀ¢¶—G5öCÖ&F6‚çW&f÷&ÖVEöBÀ¢W%ö&F6…ö–C×7G"†&F6‚ç²’À¢  ¦FVb÷6W76–öå÷–â†÷&væ—¦F–öåö–BÂfV†–6ÆUö–BÂ6W76–öâÂ–ç7FçB“ ¢""%F†R6W76–öâw2õ–ââöæÇ’â7F—fR7Fö6¶–ærFWf–F–öâ—2&VB2öb–ç7FçBÂ6ò6÷VçBw0¢F&vWB—2F†RöæR6†V6²&V6÷&FVBæ÷r—2§VFvVBv–ç7B†7–æ6†V6·2æ6öÖÖæG2å÷&W6öÇfVEö—FVÒ’à¢"" ¢–b7G"‡6W76–öâçfV†–6ÆUö–B’Ò7G"‡fV†–6ÆUö–B“ ¢&—6R6†V6¶Æ—7EVW'”W'&÷"‚$äõEôdõTäB"Â'6W76–öâv2æ÷Bf÷VæB"ÂCB¢&V6÷&FVEö&Vf÷&RÒ6W76–öâç&V6÷&FVEöB²F–ÖVFVÇF†Ö–7&÷6V6öæG3Ó¢G'“ ¢&W6öÇfVBÒ&W6öÇfUö6†V6¶Æ—7B€¢÷&væ—¦F–öåö–CÖ÷&væ—¦F–öåö–BÀ¢fV†–6ÆUö–C×fV†–6ÆUö–BÀ¢FV×ÆFUö–C×6W76–öâæ6†V6¶Æ—7E÷fW'6–öâçFV×ÆFUö–BÀ¢5ööc×6W76–öâæ÷VæVEöBÀ¢&V6÷&FVEö&Vf÷&S×&V6÷&FVEö&Vf÷&RÀ¢¢W†6WB&W6öÇWF–öäW'&÷"2W'&÷# ¢&—6R6†V6¶Æ—7EVW'”W'&÷"‚$4„T4´Ä•5EõTäd”Ä$ÄR"Â7G"†W'&÷"’ÂC’’g&öÒæöæP¢–b7G"‡&W6öÇfVBçFV×ÆFU÷fW'6–öåö–B’Ò7G"‡6W76–öâæ6†V6¶Æ—7E÷fW'6–öåö–B“ ¢&—6R6†V6¶Æ—7EVW'”W'&÷"€¢$4„T4´Ä•5EõTäd”Ä$ÄR"Â'F†R6W76–öâw26†V6¶Æ—7BfW'6–öâ6ææ÷B&R&W6öÇfVB"ÂC¢¢6÷VçFVBÒ¶’ç&WV—&VÖVçBæ—FVÕö–Bf÷"’–â&W6öÇfVBæ—FV×2–b’ç&WV—&VÖVçBæ¶–æBÓÒ%TåD•E’%Ð¢–b6÷VçFVC ¢FWf–F–öç2Òö7F—fUöFWf–F–öç2†÷&væ—¦F–öåö–BÂfV†–6ÆUö–BÂ6÷VçFVBÂ–ç7FçB ¢FVb7W'&VçE÷F&vWB†—FVÒ“ ¢–b—FVÒç&WV—&VÖVçBæ¶–æBÒ%TåD•E’# ¢&WGW&â—FVÐ¢FWf–F–öâÒFWf–F–öç2ævWB†—FVÒç&WV—&VÖVçBæ—FVÕö–B¢&WGW&â&WÆ6R€¢—FVÒÀ¢VffV7F—fU÷VçF—G“Ò€¢FWf–F–öâæÇFW&æFU÷VçF—G¢–bFWf–F–öà¢VÇ6R—FVÒç&WV—&VÖVçBæW‡V7FVE÷VçF—G¢’À¢FWf–F–öåö–CÖFWf–F–öâç²–bFWf–F–öâVÇ6RæöæRÀ¢ ¢&W6öÇfVBÒ&WÆ6R‡&W6öÇfVBÂ—FV×3×GWÆR†7W'&VçE÷F&vWB†’’f÷"’–â&W6öÇfVBæ—FV×2’¢&WGW&âõ–â‡&W6öÇfVBÂ6W76–öâæ÷VæVEöBÂ&V6÷&FVEö&Vf÷&R  ¦FVbö—FV×5ööb†÷&FW"Â&W6öÇfVB“ ¢"""†÷&FW"Â—FVÒ–BÂ&W6öÇfVD—FVÒÂfW'6–öâ–B’W"—FVÒöböæR&W6öÇfVB6†V6¶Æ—7Bâ"" ¢6†÷6VâÂ6VVâÒµÒÂ6WB‚¢f÷"—FVÒ–â&W6öÇfVBæ—FV×3 ¢—FVÕö–BÒ7G"†—FVÒç&WV—&VÖVçBæ—FVÕö–B¢–b—FVÕö–Bæ÷B–â6VVã ¢6VVâæFB†—FVÕö–B¢6†÷6VâæVæB‚†÷&FW"Â—FVÕö–BÂ—FVÒÂ7G"‡&W6öÇfVBçFV×ÆFU÷fW'6–öåö–B’’¢&WGW&â6†÷6Và  ¦FVbö&÷VæE÷&W6öÇfVB†÷&væ—¦F–öåö–BÂfV†–6ÆUö–BÂ5ööb“ ¢"""‡FV×ÆFR÷&FW"Â&W6öÇfVD6†V6¶Æ—7B’W"FV×ÆFR&÷VæBFòF†RfV†–6ÆRB5ööbà ¢öæÇ’FV×ÆFW2v—F‚$”äB–âf÷&6Rf÷"F†—2fV†–6ÆRB5ööbÇ’ÂæBöæÇ’V&Æ–6F–öç0¢æB&–æF–æw2&V6÷&FVB'’5ööb6÷VçBÂ6ò7Bç7vW"—2&W&öGV6–&ÆRâFV×ÆFRv—F‚æð¢VffV7F—fRfW'6–öâ—26¶—VBâöæR&VB&W6öÇfW2V6‚6†V6¶Æ—7Böæ6RæB6†&W2—B&WGvVVà¢—G2—FV×2ÂÆ6VB¶—B6öçFVçBæB&W6Væ6R&÷w2†—77VR3#s‚'Br’à¢"" ¢f÷VæBÒµÐ¢&÷VæBÒ6WB†&÷VæE÷FV×ÆFUö–G2†÷&væ—¦F–öåö–BÂfV†–6ÆUö–BÂ5ööb’¢FV×ÆFW2Ò6†V6¶Æ—7EFV×ÆFRæö&¦V7G2æf–ÇFW"†÷&væ—¦F–öåö–CÖ÷&væ—¦F–öåö–B’æ÷&FW%ö'’‚'²"¢f÷"÷&FW"ÂFV×ÆFR–âVçVÖW&FR‡Bf÷"B–âFV×ÆFW2–b7G"‡Bç²’–â&÷VæB“ ¢G'“ ¢&W6öÇfVBÒ&W6öÇfUö6†V6¶Æ—7B€¢÷&væ—¦F–öåö–CÖ÷&væ—¦F–öåö–BÀ¢fV†–6ÆUö–C×fV†–6ÆUö–BÀ¢FV×ÆFUö–C×FV×ÆFRç²À¢5ööcÖ5ööbÀ¢&V6÷&FVEö&Vf÷&SÖ5ööb²F–ÖVFVÇF†Ö–7&÷6V6öæG3Ó’À¢¢W†6WBæôVffV7F—fUfW'6–öäW'&÷# ¢6öçF–çVP¢W†6WB&W6öÇWF–öäW'&÷"2W'&÷# ¢&—6R6†V6¶Æ—7EVW'”W'&÷"‚$4„T4´Ä•5EõTäd”Ä$ÄR"Â7G"†W'&÷"’ÂC’’g&öÒæöæP¢f÷VæBæVæB‚†÷&FW"Â&W6öÇfVB’¢&WGW&âf÷Væ@  ¦FVb÷&W6öÇfVEö—FV×2†÷&væ—¦F–öåö–BÂfV†–6ÆUö–BÂ5ööbÂ–ãÔæöæRÂ&÷VæCÔæöæR“ ¢"""‡FV×ÆFR÷&FW"Â—FVÒ–BÂ&W6öÇfVD—FVÒÂfW'6–öâ–B’W"—FVÒöbV6‚&÷VæB6†V6¶Æ—7Bà ¢öæÇ’FV×ÆFW2v—F‚$”äB–âf÷&6Rf÷"F†—2fV†–6ÆRB5ööbÇ’†FV×ÆFRV&Æ—6†V@¢f÷"æ÷F†W"fV†–6ÆRFöW2æ÷B’ÂæBöæÇ’V&Æ–6F–öç2æB&–æF–æw2&V6÷&FVB'’5ööb6÷VçBÀ¢6ò7Bç7vW"—2&W&öGV6–&ÆRââ—FVÒGvò6†V6¶Æ—7G2&÷F‚Æ—7BV'2öæ6Rf÷"V6€¢…5T2bããerÓR’Â–âFV×ÆFR÷&FW#²ööæU÷W%ö¶W’¶VW2F†Rf—'7Bf÷"fV†–6ÆR×v–FR&VBà¢v—F‚–âÂöæÇ’F†R6W76–öâw2÷vâ6†V6¶Æ—7BÆ–W2Âv†FWfW"—2&÷VæBæ÷rà¢"" ¢–b–â—2æ÷BæöæS ¢&WGW&âö—FV×5ööbƒÂ–âç&W6öÇfVB¢6†÷6VâÒµÐ¢–b&÷VæB—2æöæS ¢&÷VæBÒö&÷VæE÷&W6öÇfVB†÷&væ—¦F–öåö–BÂfV†–6ÆUö–BÂ5ööb¢f÷"÷&FW"Â&W6öÇfVB–â&÷VæC ¢6†÷6VâæW‡FVæB…ö—FV×5ööb†÷&FW"Â&W6öÇfVB’¢&WGW&â6†÷6Và  ¦FVböf—'7E÷&W6öÇfVEö—FV×2†÷&væ—¦F–öåö–BÂfV†–6ÆUö–BÂ5ööb“ ¢""'¶—FVÒ–C¢‡FV×ÆFR÷&FW"Â&W6öÇfVD—FVÒÂfW'6–öâ–B—ÒÂF†Rf—'7BFV×ÆFR'’–Bv–ææ–ærà ¢F†RöæRÖVçG'’×W"Ö—FVÒf–Wröb÷&W6öÇfVEö—FV×2Âf÷"6ÆÆW'2F†B–ââ—FVÒFò6–ævÆP¢6†V6¶Æ—7BfW'6–öâ†B†ö2–ç7V7F–öç2ÂtÓm¢G§²ÚîÆ­yÕd[key][0] if key in copied else None,
+"""The per-vehicle checklist query behind the crew screen (SPEC 6.5 VW-1..VW-3, 7.5, 19.4).
+
+vehicle_checklist returns one row per checklist item, and per kit instance for an item inside a
+kit, with its obligation state, item attention state and the unresolved deficiencies that
+concern it, plus the vehicle's operational status. Everything is derived from authoritative
+events as of an instant, so the same call at the same instant gives the same answer after later
+events (SPEC 19.3). Nothing here writes, and the stored view preference is not applied: the
+caller passes the view and filter (the HTTP layer defaults them from the user's preference).
+
+Views. Normal area groups follow the vehicle's effective compartment and system positions; items
+inside each group keep checklist order, and the flat list keeps checklist order. Priority puts
+items with Attention first, then items that need action (Overdue, Due, Current), then the rest.
+
+Each row shows its most urgent obligation in the window. An obligation still unsatisfied after
+its late-completion limit L (G plus the w_late pinned when it was created; SPEC SCH-2, issue
+#80) is missed: no check can complete
+it, so it stays in history and reports but no longer decides the row, which shows the item's
+next obligation instead. Until L it shows Overdue and stays actionable.
+
+Needs Attention Only keeps a row that is red, or whose obligation still needs action: Overdue,
+Due or Current ("actionable due, overdue, incomplete"). Upcoming, Satisfied, Exempt and Waived
+rows are not actionable. A row whose routine check a supervisor suspended for a known deficiency
+(SPEC 8.9) shows obligation state SUSPENDED ("Known Deficiency â€” Check Suspended"): it is never
+actionable and, while that suspension is in force, is left out of Needs Attention Only even though
+its deficiency makes it red (VW-2, AC-18), but it stays in the full checklist with its deficiency
+listed. An obligation that stays Suspended in history after its suspension ended ranks last, so the
+row shows its current obligation again. A row still shows Overdue, Due or Current, and stays in the
+filter, when another of its obligations needs action, such as one missed before the suspension
+started and still within its late-completion limit. Suspensions are read from storage by the
+obligation reader; ``suspension_lookup`` replaces that evidence when supplied.
+"""
+
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+from django.db.models import CharField, Value
+from django.utils import timezone
+
+from cya.attention.facts import deficiency_facts, latest_effective_checks
+from cya.attention.state import Attention, applies, attention_states, latest_checks
+from cya.authorization.backend import canonical_id
+from cya.checklists.models import (
+    ChecklistTemplate,
+    Compartment,
+    Item,
+    KitInstance,
+    Vehicle,
+    VehicleSystem,
+)
+from cya.checklists.overlay import (
+    NoEffectiveVersionError,
+    ResolutionError,
+    _active_deviations,
+    resolve_checklist,
+)
+from cya.deficiencies.models import Deficiency, DeficiencyEvent
+from cya.kits.history import active_kits, slot_of_reference_kit
+from cya.kits.models import ChecklistKitPlacement, KitDefinition
+from cya.kits.placements import placed_items
+from cya.kits.positions import natural_position_sort_key
+from cya.kits.presence import (
+    INSTANCE_PRESENCE_SOURCE,
+    PRESENCE_SOURCE,
+    instance_presence_resolved_item,
+    line_unit_keys,
+    presence_resolved_item,
+)
+from cya.obligations.models import Obligation, RequirementVersion
+from cya.obligations.projections import (
+    ProjectionBoundExceeded,
+    get_vehicle_obligations_as_of,
+    read_in_parts,
+)
+from cya.obligations.requirements import bound_template_ids
+from cya.obligations.state import NO_KIT, State
+from cya.operations.status import status_at
+from cya.seals.dates_in_use import DateKey, dates_in_use, reader_names
+
+NORMAL, PRIORITY = "NORMAL", "PRIORITY"
+# Most urgent first; the first state found for a row is the one shown.
+STATE_RANK = (
+    State.OVERDUE,
+    State.DUE,
+    State.CURRENT,
+    State.SUSPENDED,
+    State.EXEMPT,
+    State.WAIVED,
+    State.SATISFIED,
+    State.UPCOMING,
+)
+ACTIONABLE = (State.OVERDUE, State.DUE, State.CURRENT)
+
+
+class ChecklistQueryError(ValueError):
+    """The request cannot be answered; code is the stable wire code."""
+
+    def __init__(self, code, message, status=422):
+        super().__init__(message)
+        self.code, self.status = code, status
+
+
+@dataclass(frozen=True)
+class ChecklistRow:
+    item_id: str
+    item_label: str
+    kit_id: str | None
+    kit_label: str | None
+    definition_id: str
+    kind: str
+    instructions: str
+    compartment_id: str | None
+    compartment_label: str | None
+    system_id: str | None
+    system_label: str | None
+    display_order: int
+    obligation_state: str | None
+    due_at: datetime | None
+    attention: Attention
+    needs_action: bool
+    deficiencies: tuple = field(default=())
+    # What a crew screen needs to record a check without a second lookup (issue 85 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/85)).
+    checklist_version_id: str = ""
+    expected_quantity: int | None = None
+    unit: str | None = None
+    allowed_outcomes: tuple = ()
+    # The newest effective check of this item (and kit instance), red or not: the basis a
+    # client sends as basis_check_id (SPEC 7.4 CON-3). attention.check_id is set only when red.
+    latest_check_id: str | None = None
+    latest_check_outcome: str | None = None
+    latest_check_at: datetime | None = None
+    obligation_outcome: str | None = None
+    # When the shown obligation was satisfied (its satisfying check or supervisor completion);
+    # a newer check is in the same window (issue #140).
+    obligation_completed_at: datetime | None = None
+    # The shown obligation is under a supervisor check suspension still in force (SPEC 8.9).
+    check_suspended: bool = False
+    # Legacy kit-list presence row; current physical presence rows use kit_presence and kit_id.
+    kit_requirement_id: str | None = None
+    kit_presence: bool = False
+    # SPEC 6.0.0 CHK-11: the item requirement of a loose item's row after the cutover (one
+    # stock in one place); with the item it identifies the row.
+    item_requirement_id: str | None = None
+    # SPEC 5.0.0 CHK-9: a checklist item with no position. It is still due and checked, and is
+    # listed under "Not placed", never under a compartment or system.
+    not_placed: bool = False
+    # A paper-entry read (SPEC 8.0.0 LATE-6): this row's effective check copied under the batch.
+    paper_entry_check_id: str | None = None
+    paper_entry_check_outcome: str | None = None
+    # Whether a check of the item records its expiration date (EXD-1), and the date in use with
+    # who read it and when (EXD-5, EXD-6): {expires_on, expired, read_at, read_by, source}.
+    expiration_tracked: bool = False
+    date_in_use: dict | None = None
+    # Limits, step and choices of a measurement (MSL-1, MSL-2; cya.checklists.measurement).
+    measurement_rules: dict | None = None
+
+
+@dataclass(frozen=True)
+class VehicleChecklist:
+    vehicle_id: str
+    as_of: datetime
+    view: str
+    needs_attention_only: bool
+    vehicle_status: dict
+    rows: tuple
+    group_progress: tuple
+
+
+@dataclass(frozen=True)
+class _Pin:
+    """A session's checklist, resolved as the session opened with it (SPEC CHK-4, 5.7.1).
+
+    resolved is the ResolvedChecklist a check recorded in the session is judged against
+    (cya.checks.commands._resolved_item): as of the session's opening, with the publications
+    recorded by then. Placed kit content uses the same instants; everything else about a row
+    (obligations, attention, checks, kits present, kit list lines) is read as of the query.
+    """
+
+    resolved: object
+    opened_at: datetime
+    recorded_before: datetime | None
+    # A paper-entry batch's pin (SPEC 8.0.0 LATE-4): the kit-definition versions printed on its
+    # kit reference, the performance instant kits on the vehicle are read at, and the batch.
+    printed: dict | None = None
+    kits_at: datetime | None = None
+    paper_batch_id: str | None = None
+
+
+def _paper_pin(organization_id, vehicle_id, batch):
+    """A paper-entry batch's _Pin: its printed version as a paper check resolves it.
+
+    Mirrors cya.checks.commands._paper_resolved_item: the printed checklist version as in force
+    at the performance instant t (even after a later version replaced it), with stocking
+    deviations at t, kit content only through the kit-definition versions printed on the batch,
+    and kits on the vehicle as at t. Obligations, attention, checks and deficiencies are still
+    read as of the query, so the screen shows what the vehicle needs now.
+    """
+    from cya.paper.models import PaperEntryKitVersion
+
+    if str(batch.vehicle_id) != str(vehicle_id):
+        raise ChecklistQueryError("NOT_FOUND", "paper-entry batch was not found", 404)
+    try:
+        resolved = resolve_checklist(
+            organization_id=organization_id,
+            vehicle_id=vehicle_id,
+            template_id=batch.checklist_version.template_id,
+            as_of=batch.performed_at,
+            template_version_id=batch.checklist_version_id,
+        )
+    except ResolutionError as error:
+        raise ChecklistQueryError("CHECKLIST_UNAVAILABLE", str(error), 409) from None
+    if str(resolved.template_version_id) != str(batch.checklist_version_id):
+        raise ChecklistQueryError(
+            "CHECKLIST_UNAVAILABLE", "the printed checklist version cannot be resolved", 409
+        )
+    printed = {
+        str(definition): str(version)
+        for definition, version in PaperEntryKitVersion.objects.filter(batch=batch).values_list(
+            "kit_definition_version__definition_id", "kit_definition_version_id"
+        )
+    }
+    return _Pin(
+        resolved,
+        batch.performed_at,
+        None,
+        printed=printed,
+        kits_at=batch.performed_at,
+        paper_batch_id=str(batch.pk),
+    )
+
+
+def _session_pin(organization_id, vehicle_id, session, instant):
+    """The session's _Pin. Only an active stocking deviation is read as of instant, so a count's
+    target is the one a check recorded now is judged against (cya.checks.commands._resolved_item).
+    """
+    if str(session.vehicle_id) != str(vehicle_id):
+        raise ChecklistQueryError("NOT_FOUND", "session was not found", 404)
+    recorded_before = session.recorded_at + timedelta(microseconds=1)
+    try:
+        resolved = resolve_checklist(
+            organization_id=organization_id,
+            vehicle_id=vehicle_id,
+            template_id=session.checklist_version.template_id,
+            as_of=session.opened_at,
+            recorded_before=recorded_before,
+        )
+    except ResolutionError as error:
+        raise ChecklistQueryError("CHECKLIST_UNAVAILABLE", str(error), 409) from None
+    if str(resolved.template_version_id) != str(session.checklist_version_id):
+        raise ChecklistQueryError(
+            "CHECKLIST_UNAVAILABLE", "the session's checklist version cannot be resolved", 409
+        )
+    counted = [i.requirement.item_id for i in resolved.items if i.requirement.kind == "QUANTITY"]
+    if counted:
+        deviations = _active_deviations(organization_id, vehicle_id, counted, instant)
+
+        def current_target(item):
+            if item.requirement.kind != "QUANTITY":
+                return item
+            deviation = deviations.get(item.requirement.item_id)
+            return replace(
+                item,
+                effective_quantity=(
+                    deviation.alternate_quantity
+                    if deviation
+                    else item.requirement.expected_quantity
+                ),
+                deviation_id=deviation.pk if deviation else None,
+            )
+
+        resolved = replace(resolved, items=tuple(current_target(i) for i in resolved.items))
+    return _Pin(resolved, session.opened_at, recorded_before)
+
+
+def _items_of(order, resolved):
+    """(order, item id, ResolvedItem, version id) per item of one resolved checklist."""
+    chosen, seen = [], set()
+    for item in resolved.items:
+        item_id = str(item.requirement.item_id)
+        if item_id not in seen:
+            seen.add(item_id)
+            chosen.append((order, item_id, item, str(resolved.template_version_id)))
+    return chosen
+
+
+def _bound_resolved(organization_id, vehicle_id, as_of):
+    """(template order, ResolvedChecklist) per template bound to the vehicle at as_of.
+
+    Only templates with a BIND in force for this vehicle at as_of apply, and only publications
+    and bindings recorded by as_of count, so a past answer is reproducible. A template with no
+    effective version is skipped. One read resolves each checklist once and shares it between
+    its items, placed kit content and presence rows (issue #278 Part G).
+    """
+    found = []
+    bound = set(bound_template_ids(organization_id, vehicle_id, as_of))
+    templates = ChecklistTemplate.objects.filter(organization_id=organization_id).order_by("pk")
+    for order, template in enumerate(t for t in templates if str(t.pk) in bound):
+        try:
+            resolved = resolve_checklist(
+                organization_id=organization_id,
+                vehicle_id=vehicle_id,
+                template_id=template.pk,
+                as_of=as_of,
+                recorded_before=as_of + timedelta(microseconds=1),
+            )
+        except NoEffectiveVersionError:
+            continue
+        except ResolutionError as error:
+            raise ChecklistQueryError("CHECKLIST_UNAVAILABLE", str(error), 409) from None
+        found.append((order, resolved))
+    return found
+
+
+def _resolved_items(organization_id, vehicle_id, as_of, pin=None, bound=None):
+    """(template order, item id, ResolvedItem, version id) per item of each bound checklist.
+
+    Only templates with a BIND in force for this vehicle at as_of apply (a template published
+    for another vehicle does not), and only publications and bindings recorded by as_of count,
+    so a past answer is reproducible. An item two checklists both list appears once for each
+    (SPEC 6.0.0 VW-5), in template order; _one_per_key keeps the first for a vehicle-wide read.
+    With a pin, only the session's own checklist applies, whatever is bound now.
+    """
+    if pin is not None:
+        return _items_of(0, pin.resolved)
+    chosen = []
+    if bound is None:
+        bound = _bound_resolved(organization_id, vehicle_id, as_of)
+    for order, resolved in bound:
+        chosen.extend(_items_of(order, resolved))
+    return chosen
+
+
+def _first_resolved_items(organization_id, vehicle_id, as_of):
+    """{item id: (template order, ResolvedItem, version id)}, the first template by id winning.
+
+    The one-entry-per-item view of _resolved_items, for callers that pin an item to a single
+    checklist version (ad hoc inspections, cya.obligations.adhoc).
+    """
+    chosen = {}
+    for order, item_id, item, version_id in _resolved_items(organization_id, vehicle_id, as_of):
+        chosen.setdefault(item_id, (order, item, version_id))
+    return chosen
+
+
+def _is_kit(unit, requirement):
+    """Whether a row's unit is a kit instance (not a presence line or an item requirement)."""
+    return bool(
+        unit
+        and requirement.source != PRESENCE_SOURCE
+        and str(unit) != str(getattr(requirement, "item_requirement_id", None) or "")
+    )
+
+
+def _one_per_key(placed):
+    """The first entry per (item, kit) key, in build order: one row per item vehicle-wide.
+
+    _placements lists checklists in template order, so this keeps the first template by id for an
+    item two checklists both list, as the vehicle-wide read always has.
+    """
+    kept, seen = [], set()
+    for entry in placed:
+        key = (entry[2], entry[3] or NO_KIT)
+        if key not in seen:
+            seen.add(key)
+            kept.append(entry)
+    return kept
+
+
+def _placed_content(organization_id, vehicle_id, as_of, pin=None, bound=None):
+    """(template order, ResolvedItem, version id, kits) per placed kit content entry (KDEF-4).
+
+    Like _resolved_items, only bound templates and records made by as_of count. Each entry is one
+    instance of the placed definition on the vehicle at as_of, in its own compartment, from
+    assignment history (SPEC 2.0.0 KDEF-4). With a pin, the session's checklist places them as a
+    check in that session resolves them.
+    """
+    if pin is not None:
+        version_id = str(pin.resolved.template_version_id)
+        return [
+            (0, item, version_id, list(item.kits))
+            for item in placed_items(
+                organization_id, pin.resolved, pin.opened_at, pin.recorded_before, pin.printed
+            )
+        ]
+    found = []
+    recorded_before = as_of + timedelta(microseconds=1)
+    if bound is None:
+        bound = _bound_resolved(organization_id, vehicle_id, as_of)
+    for order, resolved in bound:
+        # One item per kit present, in its own compartment, from the assignment history as of
+        # as_of (resolve_checklist), so a past instant never reads the current kit rows.
+        for item in placed_items(organization_id, resolved, as_of, recorded_before):
+            kits = list(item.kits)
+            found.append((order, item, str(resolved.template_version_id), kits))
+    return found
+
+
+def _pinned_presence_lines(placed, keys, obligations):
+    """{key: (line id, required count)} for presence rows whose shown obligation pins a line
+    other than the row's (KDEF-12).
+
+    A presence row comes from the kit list in force, but an obligation created under an earlier
+    revision of that list stays on the same stream (the unit key) and pins its own line. The
+    count a crew member records must name that pinned line, or it could not satisfy it.
+    """
+    wanted = {}
+    for entry, key in zip(placed, keys, strict=True):
+        requirement = entry[5].requirement
+        state = obligations.get(key)
+        if requirement.source == PRESENCE_SOURCE and state is not None:
+            wanted[key] = state.obligation.requirement_version_id
+    if not wanted:
+        return {}
+    lines = {
+        str(pk): (str(line), count)
+        for pk, line, count in RequirementVersion.objects.filter(
+            pk__in=set(wanted.values())
+        ).values_list("pk", "kit_requirement_id", "kit_requirement__required_count")
+    }
+    found = {}
+    for entry, key in zip(placed, keys, strict=True):
+        if key in wanted and wanted[key] in lines:
+            line, count = lines[wanted[key]]
+            if line != str(entry[5].requirement.definition_id):
+                found[key] = (line, count)
+    return found
+
+
+def _with_line(resolved, line_id, count):
+    """A presence ResolvedItem retargeted to another line of the same position."""
+    return replace(
+        resolved,
+        requirement=replace(resolved.requirement, definition_id=line_id, expected_quantity=count),
+        effective_quantity=count,
+    )
+
+
+def _presence_of(organization_id, order, resolved, as_of):
+    """_presence_rows' entries for one resolved checklist, with kit list lines as of as_of."""
+    found = []
+    definitions = {
+        str(pk): str(item)
+        for pk, item in KitDefinition.objects.filter(
+            pk__in=[p.definition_id for p in resolved.placements]
+        ).values_list("pk", "presence_item_id")
+    }
+    for placement in resolved.placements:
+        for line in placement.lines:
+            item = presence_resolved_item(
+                organization_id,
+                resolved,
+                line.requirement_id,
+                definitions[placement.definition_id],
+                as_of,
+            )
+            if item is None:
+                continue
+            unit = line_unit_keys([line.requirement_id])[line.requirement_id]
+            found.append(
+                (order, item, str(resolved.template_version_id), unit, placement.display_order)
+            )
+    return found
+
+
+def _presence_rows(organization_id, vehicle_id, as_of, pin=None, bound=None):
+    """(order, resolved presence item, version, kit id, label, placement order) per assigned unit.
+
+    A paper pin reads the kits on the vehicle at its performance instant, with every
+    assignment known now, as a paper presence check does.
+    """
+    kit_at, kit_before = _kit_instant(pin, as_of)
+    if pin is not None:
+        resolved_rows = [(0, pin.resolved, str(pin.resolved.template_version_id))]
+    else:
+        if bound is None:
+            bound = _bound_resolved(organization_id, vehicle_id, as_of)
+        resolved_rows = [
+            (order, resolved, str(resolved.template_version_id)) for order, resolved in bound
+        ]
+    found = []
+    presence_ids = {
+        str(pk): str(item)
+        for pk, item in KitDefinition.objects.filter(
+            organization_id=organization_id,
+            pk__in={
+                p.definition_id for _, resolved, _ in resolved_rows for p in resolved.placements
+            },
+        ).values_list("pk", "presence_item_id")
+    }
+    from cya.kits.history import active_kits_on_vehicle
+
+    assignment_events = {
+        kit.kit_id: kit
+        for kit in active_kits_on_vehicle(
+            organization_id, vehicle_id, kit_at, recorded_before=kit_before
+        )
+    }
+    compartment_ids = {
+        str(kit[2])
+        for _, resolved, _ in resolved_rows
+        for placement in resolved.placements
+        for kit in placement.kits
+        if kit[2]
+    }
+    compartment_labels = dict(
+        Compartment.objects.filter(
+            organization_id=organization_id, pk__in=compartment_ids
+        ).values_list("pk", "label")
+    )
+    for order, resolved, version_id in resolved_rows:
+        for placement in resolved.placements:
+            item_id = presence_ids.get(str(placement.definition_id))
+            if item_id is None:
+                continue
+            for kit_id, label, _compartment in placement.kits:
+                row = instance_presence_resolved_item(
+                    organization_id,
+                    resolved,
+                    placement,
+                    kit_id,
+                    item_id,
+                    compartment_labels=compartment_labels,
+                    as_of=kit_at,
+                    recorded_before=kit_before,
+                    assignment_events=assignment_events,
+                )
+                if row is not None:
+                    found.append(
+                        (order, row, version_id, str(kit_id), label, placement.display_order)
+                    )
+    return found
+
+
+def _kit_instant(pin, as_of):
+    """(instant, recorded_before) to read kits on the vehicle at: as of the query, or at a
+    paper pin's performance instant with every assignment known now (as its checks do)."""
+    if pin is not None and pin.kits_at is not None:
+        return pin.kits_at, None
+    return as_of, as_of + timedelta(microseconds=1)
+
+
+def _kits_at(organization_id, vehicle_id, reference_kit_id, as_of, slots, recorded_before):
+    """(kit id, label) of the vehicle's kits in the reference kit's slot, from assignment history.
+
+    The kit_instance row is only the current placement, so a past instant must not read it.
+    recorded_before is as _kit_instant gives it.
+    """
+    if reference_kit_id not in slots:
+        slots[reference_kit_id] = slot_of_reference_kit(reference_kit_id)
+    if slots[reference_kit_id] is None:
+        return []
+    active = active_kits(
+        organization_id,
+        vehicle_id,
+        slots[reference_kit_id],
+        as_of,
+        recorded_before=recorded_before,
+    )
+    labels = dict(
+        KitInstance.objects.filter(
+            organization_id=organization_id, pk__in=[k.kit_id for k in active]
+        ).values_list("pk", "label")
+    )
+    return sorted(
+        ((k.kit_id, labels.get(k.kit_id, "")) for k in active), key=lambda k: (k[1], k[0])
+    )
+
+
+def _rank(state):
+    """Urgency of one obligation state; an ended suspension is history and ranks last."""
+    if state.state == State.SUSPENDED and not state.suspension_in_force:
+        return len(STATE_RANK)
+    return STATE_RANK.index(state.state)
+
+
+def _missed(state, as_of):
+    """Unsatisfied past its pinned late-completion limit L at as_of (SPEC SCH-2, issue #80).
+
+    No check can complete it any more, so it stays Overdue (missed) in history and reports but
+    no longer decides the row: only a later obligation of the item can be checked. The limit is
+    inclusive, as in linking (a check at exactly L still completes it).
+    """
+    return state.state == State.OVERDUE and as_of > state.obligation.late_limit()
+
+
+def _fact_item_id(facts):
+    """The item of one stored projection row, read without evaluating it."""
+    evidence = getattr(facts, "evidence", None)
+    return str(evidence[0].item_id if evidence is not None else facts["obligation"]["item_id"])
+
+
+MAX_ITEM_IDS = 20  # items one partial checklist read may name (issue #278)
+
+
+def _obligation_by_key(
+    organization_id, vehicle_id, as_of, suspension_lookup, *, current=False, item_ids=None
+):
+    """The most urgent obligation state per (item_id, kit_key), leaving out missed ones.
+
+    With item_ids, only those items' obligations are evaluated (issue #278): each key's state
+    depends on its own obligations alone, so the result for those keys is the same.
+    """
+
+    def read(part, kit_keys=None, due_range=None, obligation_ids=None):
+        """States of the vehicle's window, or of those items (kit units, due span): the current
+        projection when it serves the request, else the immutable history (issue #347)."""
+        states = None
+        if current and suspension_lookup is None:
+            states = _current_states(
+                organization_id, vehicle_id, as_of, part, kit_keys, due_range, obligation_ids
+            )
+        if states is None:
+            states = get_vehicle_obligations_as_of(
+                vehicle_id,
+                as_of,
+                organization_id=organization_id,
+                suspension_lookup=suspension_lookup,
+                include_all_ad_hoc=True,
+                item_ids=part,
+                kit_keys=kit_keys,
+                due_range=due_range,
+                obligation_ids=obligation_ids,
+            )
+        return states
+
+    best = {}
+    try:
+        states = read(item_ids)
+    except ProjectionBoundExceeded:
+        # Issue #347: the window passed the row bound. Each (item, kit) key's state depends on
+        # its own obligations alone, so read the items in parts, and an item still past the
+        # bound in parts of its kit units, keeping only each part's best states.
+        from cya.obligations.current import (
+            window_due_span,
+            window_item_ids,
+            window_kit_keys,
+            window_obligation_ids,
+        )
+
+        items = (
+            sorted(item_ids)
+            if item_ids is not None
+            else window_item_ids(organization_id, vehicle_id, as_of, include_all_ad_hoc=True)
+        )
+
+        def units_of(item_id):
+            return window_kit_keys(
+                organization_id, vehicle_id, item_id, as_of, include_all_ad_hoc=True
+            )
+
+        def ranges_of(item_id, kit_key):
+            return window_due_span(
+                organization_id, vehicle_id, item_id, kit_key, as_of, include_all_ad_hoc=True
+            )
+
+        def ids_of(item_id, kit_key, due_range):
+            return window_obligation_ids(
+                organization_id,
+                vehicle_id,
+                item_id,
+                kit_key,
+                due_range,
+                as_of,
+                include_all_ad_hoc=True,
+            )
+
+        for part in read_in_parts(read, items, units_of, ranges_of, ids_of):
+            _keep_best(best, part, as_of, item_ids)
+        return best
+    _keep_best(best, states, as_of, item_ids)
+    return best
+
+
+def _current_states(
+    organization_id, vehicle_id, as_of, item_ids, kit_keys=None, due_range=None, obligation_ids=None
+):
+    """The current projection's states for the vehicle (or those items), sorted; None if none."""
+    from cya.obligations.current import current_rows, evaluate_facts
+
+    cached = current_rows(
+        organization_id,
+        [vehicle_id],
+        as_of,
+        include_all_ad_hoc=True,
+        item_ids=item_ids,
+        kit_keys=kit_keys,
+        due_range=due_range,
+        obligation_ids=obligation_ids,
+    )
+    if cached is None:
+        return None
+    facts = cached[vehicle_id]
+    if item_ids is not None:
+        facts = [f for f in facts if _fact_item_id(f) in item_ids]
+    return sorted(
+        (evaluate_facts(f, as_of) for f in facts),
+        key=lambda s: (
+            s.obligation.due_at,
+            s.obligation.item_id,
+            s.obligation.unit_key,
+            s.obligation.id,
+        ),
+    )
+
+
+def _keep_best(best, states, as_of, item_ids):
+    """Fold states into best: the most urgent state per (item_id, kit_key), not missed."""
+    for state in states:
+        if _missed(state, as_of):
+            continue
+        if item_ids is not None and str(state.obligation.item_id) not in item_ids:
+            continue
+        key = (state.obligation.item_id, state.obligation.unit_key)
+        current = best.get(key)
+        if current is None or (_rank(state), state.obligation.due_at) < (
+            _rank(current),
+            current.obligation.due_at,
+        ):
+            best[key] = state
+
+
+def _vehicle_status(organization_id, vehicle_id, as_of):
+    event = status_at(organization_id, vehicle_id, as_of)
+    if event is None:
+        return {"status": "IN_SERVICE", "restrictions": None, "since": None}
+    return {
+        "status": event.status,
+        "restrictions": event.restrictions,
+        "since": event.recorded_at,
+    }
+
+
+def _levels_as_of(organization_id, deficiency_ids, as_of):
+    """Severity level per deficiency in force at as_of: the newest re-grade recorded by then, else
+    the creation header's (absent from the result). Re-grades are append-only, so this is exact."""
+    levels = {}
+    events = (
+        DeficiencyEvent.objects.filter(
+            organization_id=organization_id,
+            deficiency_id__in=deficiency_ids,
+            event_type="SEVERITY_CHANGED",
+            recorded_at__lte=as_of,
+        )
+        .select_related("severity_version")
+        .order_by("sequence")
+    )
+    for event in events:
+        levels[str(event.deficiency_id)] = event.severity_version
+    return levels
+
+
+def _deficiency_dtos(organization_id, facts, as_of):
+    levels = _levels_as_of(organization_id, [f.deficiency_id for f in facts], as_of)
+    headers = {
+        str(d.pk): d
+        for d in Deficiency.objects.filter(
+            organization_id=organization_id, pk__in=[f.deficiency_id for f in facts]
+        ).select_related("severity_version")
+    }
+    return {
+        fact.deficiency_id: {
+            "id": fact.deficiency_id,
+            "status": fact.status,
+            "summary": headers[fact.deficiency_id].summary,
+            "severity_code": levels.get(
+                fact.deficiency_id, headers[fact.deficiency_id].severity_version
+            ).code,
+            "severity_label": levels.get(
+                fact.deficiency_id, headers[fact.deficiency_id].severity_version
+            ).label,
+            "reported_at": headers[fact.deficiency_id].reported_at,
+        }
+        for fact in facts
+    }
+
+
+def _ordered_rows(organization_id, vehicle_id, placed, obligations):
+    """Retain explicit orders when publication or kit movement removes a current row."""
+    keys = {(p[2], p[3] or NO_KIT) for p in placed}
+    missing = [
+        state.obligation
+        for key, state in obligations.items()
+        if key not in keys and not state.obligation.routine
+    ]
+    pins = RequirementVersion.objects.filter(
+        organization_id=organization_id, pk__in=[o.requirement_version_id for o in missing]
+    ).select_related("publication__checklist_version", "kit_instance")
+    by_id = {str(pin.pk): pin for pin in pins}
+    for obligation in missing:
+        pin = by_id[obligation.requirement_version_id]
+        resolved = resolve_checklist(
+            organization_id=organization_id,
+            vehicle_id=vehicle_id,
+            template_id=pin.publication.checklist_version.template_id,
+            as_of=obligation.due_at,
+            recorded_before=obligation.recorded_at + timedelta(microseconds=1),
+        )
+        row = next(
+            r for r in resolved.items if str(r.requirement.definition_id) == str(pin.item_def_id)
+        )
+        placed.append(
+            (
+                len(placed),
+                (row.requirement.display_order,),
+                obligation.item_id,
+                obligation.kit_instance_id
+                or (obligation.kit_key if pin.item_requirement_version_id else None),
+                pin.kit_instance.label if pin.kit_instance_id else None,
+                row,
+                str(pin.publication.checklist_version_id),
+            )
+        )
+    return placed
+
+
+def _placements(organization_id, vehicle_id, as_of, pin=None):
+    """(placed, labels): one entry per checklist row each bound template defines, before any
+    obligation is consulted, and the item labels by id. Shared by the full and label-only paths.
+
+    An item or kit two checklists both list has one entry per checklist (SPEC 6.0.0 VW-5);
+    callers that read the vehicle as a whole keep one per key with _one_per_key. With a pin, the
+    entries are the session's checklist's own (CHK-4).
+    """
+    # Each bound checklist is resolved once for its items, placed content and presence rows.
+    bound = None if pin is not None else _bound_resolved(organization_id, vehicle_id, as_of)
+    items = _resolved_items(organization_id, vehicle_id, as_of, pin, bound)
+    labels = dict(
+        Item.objects.filter(
+            organization_id=organization_id, pk__in={entry[1] for entry in items}
+        ).values_list("pk", "label")
+    )
+    # (order, display key, item_id, kit id, kit label, ResolvedItem, version id). The display key
+    # is a tuple: (display_order,) for a checklist item; for a placed kit definition, its
+    # placement's order, then 0 for a presence line or 1 for kit content, then the entry's order,
+    # so each kit's presence line comes before its contents (KDEF-10).
+    placed = []
+    slots = {}
+    kit_at, kit_before = _kit_instant(pin, as_of)
+    for order, item_id, resolved, version_id in items:
+        requirement = resolved.requirement
+        if requirement.kit_id:  # one row per kit instance; none means nothing is owed
+            kits = _kits_at(
+                organization_id, vehicle_id, str(requirement.kit_id), kit_at, slots, kit_before
+            )
+            for kit_id, kit_label in kits:
+                placed.append(
+                    (
+                        order,
+                        (requirement.display_order,),
+                        item_id,
+                        kit_id,
+                        kit_label,
+                        resolved,
+                        version_id,
+                    )
+                )
+        else:
+            # SPEC 6.0.0 CHK-11: after the cutover a loose item's row is keyed by its item
+            # requirement, the unit of its obligation stream (None before it).
+            unit = getattr(requirement, "item_requirement_id", None)
+            placed.append(
+                (order, (requirement.display_order,), item_id, unit, None, resolved, version_id)
+            )
+    # Content of kits placed by definition (issue #129): one row per kit of that definition, in
+    # each checklist that places it.
+    present = {(row[6], row[2], row[3]) for row in placed}
+    content = _placed_content(organization_id, vehicle_id, as_of, pin, bound)
+    placement_order = dict(
+        ChecklistKitPlacement.objects.filter(
+            pk__in={entry[1].requirement.kit_id for entry in content}
+        ).values_list("pk", "display_order")
+    )
+    placement_order = {str(pk): value for pk, value in placement_order.items()}
+    for order, resolved, version_id, kits in content:
+        item_id = str(resolved.requirement.item_id)
+        for kit_id, kit_label in kits:
+            if (version_id, item_id, kit_id) in present:
+                continue
+            present.add((version_id, item_id, kit_id))
+            placed.append(
+                (
+                    order,
+                    (
+                        placement_order[str(resolved.requirement.kit_id)],
+                        1,
+                        resolved.requirement.display_order,
+                    ),
+                    item_id,
+                    kit_id,
+                    kit_label,
+                    resolved,
+                    version_id,
+                )
+            )
+    # Physical-kit presence is one row per assigned instance, never per stock unit.
+    for order, resolved, version_id, kit_id, kit_label, placement_display in _presence_rows(
+        organization_id, vehicle_id, as_of, pin, bound
+    ):
+        item_id = str(resolved.requirement.item_id)
+        if (version_id, item_id, kit_id) not in present:
+            present.add((version_id, item_id, kit_id))
+            placed.append(
+                (
+                    order,
+                    (placement_display, 0, resolved.requirement.display_order),
+                    item_id,
+                    kit_id,
+                    kit_label,
+                    resolved,
+                    version_id,
+                )
+            )
+    if any(item_id not in labels for _o, _d, item_id, *_rest in placed):
+        labels.update(
+            Item.objects.filter(
+                organization_id=organization_id, pk__in=[row[2] for row in placed]
+            ).values_list("pk", "label")
+        )
+    return placed, labels
+
+
+def _date_key(vehicle_id, unit, requirement):
+    """The stock whose expiration date a row's check records, or None (EXD-1, EXD-6)."""
+    if not requirement.expiration_tracked or requirement.kind == "VEHICLE_READING":
+        return None
+    return DateKey(
+        str(vehicle_id),
+        str(requirement.item_id),
+        str(unit) if _is_kit(unit, requirement) else None,
+        str(requirement.item_requirement_id) if requirement.item_requirement_id else None,
+    )
+
+
+def tracked_stock(organization_id, vehicle_id, as_of):
+    """{DateKey: where it is} for what the vehicle's checklists require with a date (AEX-1)."""
+    placed, _labels = _placements(organization_id, str(vehicle_id), as_of)
+    found = {}
+    for _order, _display, _item_id, unit, kit_label, resolved, _version_id in placed:
+        key = _date_key(vehicle_id, unit, resolved.requirement)
+        if key is not None:
+            place = kit_label if key.kit_id else resolved.compartment_label
+            found.setdefault(key, place or resolved.system_label or "Not placed")
+    return found
+
+
+def _dates_in_use(organization_id, vehicle_id, placed, as_of):
+    """{DateKey: what a row shows about its date in use}, for the rows that track expiration."""
+    keys = {_date_key(vehicle_id, p[3], p[5].requirement) for p in placed} - {None}
+    if not keys:
+        return {}
+    found = dates_in_use(organization_id, keys, at=as_of)
+    names = reader_names(organization_id, found.values())
+    zone = Vehicle.objects.values_list("organization__station_zone", flat=True).get(pk=vehicle_id)
+    today = as_of.astimezone(ZoneInfo(zone)).date()
+    return {
+        key: {
+            "expires_on": date.expires_on,
+            "expired": date.expires_on < today,
+            "read_at": date.read_at,
+            "read_by": [names.get(user_id, "Former crew member") for user_id in date.reader_ids],
+            "source": date.source,
+        }
+        for key, date in found.items()
+    }
+
+
+def _rows(
+    organization_id,
+    vehicle_id,
+    as_of,
+    suspension_lookup,
+    *,
+    current=False,
+    checklist_version_id=None,
+    pin=None,
+    item_ids=None,
+):
+    placed, labels = _placements(organization_id, vehicle_id, as_of, pin)
+    if pin is not None:
+        # A session's rows are its pinned version's (CHK-4), even after a newer one governs.
+        checklist_version_id = str(pin.resolved.template_version_id)
+    if checklist_version_id is None:
+        placed = _one_per_key(placed)
+    if item_ids is not None:
+        # Issue #278: only these items' rows. Every later step is per (item, kit) key, so each
+        # row comes out exactly as in the whole list.
+        placed = [p for p in placed if p[2] in item_ids]
+    obligations = _obligation_by_key(
+        organization_id, vehicle_id, as_of, suspension_lookup, current=current, item_ids=item_ids
+    )
+    placed = _ordered_rows(organization_id, vehicle_id, placed, obligations)
+    if checklist_version_id is not None:
+        # One checklist's rows (VW-5): every item it lists, sharing the vehicle's obligation and
+        # attention state by (item, kit) key with any other checklist that lists the same item.
+        placed = [p for p in placed if p[6] == checklist_version_id]
+    labels.update(
+        Item.objects.filter(
+            organization_id=organization_id, pk__in=[p[2] for p in placed]
+        ).values_list("pk", "label")
+    )
+    placed.sort(key=lambda p: (p[0], p[1], p[2], str(p[3] or "")))
+    keys = [(p[2], str(p[3]) if p[3] else NO_KIT) for p in placed]
+    facts = deficiency_facts(organization_id, vehicle_id, as_of, item_ids)
+    checks = latest_effective_checks(organization_id, vehicle_id, keys, as_of)
+    attention = attention_states(keys, checks, facts)
+    newest = latest_checks(checks)
+    dtos = _deficiency_dtos(organization_id, facts, as_of)
+    dates = _dates_in_use(organization_id, vehicle_id, placed, as_of)
+    pinned = _pinned_presence_lines(placed, keys, obligations)
+    copied = {}
+    if pin is not None and pin.paper_batch_id is not None:
+        from cya.paper.readers import batch_effective_checks
+
+        copied = batch_effective_checks(organization_id, pin.paper_batch_id, as_of)
+    rows = []
+    for (_order, _display, item_id, kit_id, kit_label, resolved, version_id), key in zip(
+        placed, keys, strict=True
+    ):
+        state = obligations.get(key)
+        if key in pinned:
+            # The shown obligation pins an earlier line of this position: count against it.
+            resolved = _with_line(resolved, *pinned[key])
+        requirement = resolved.requirement
+        att = attention[key]
+        last = newest.get(key)
+        rows.append(
+            ChecklistRow(
+                item_id=item_id,
+                item_label=labels.get(item_id, ""),
+                # Physical presence rows retain the assigned unit id; legacy line rows do not.
+                # A loose item's is its item requirement (SPEC 6.0.0 CHK-11).
+                kit_id=str(kit_id) if _is_kit(kit_id, requirement) else None,
+                item_requirement_id=getattr(requirement, "item_requirement_id", None),
+                kit_label=kit_label,
+                definition_id=str(requirement.definition_id),
+                kind=requirement.kind,
+                instructions=requirement.instructions,
+                compartment_id=str(resolved.compartment_id) if resolved.compartment_id else None,
+                compartment_label=resolved.compartment_label,
+                system_id=str(resolved.system_id) if resolved.system_id else None,
+                system_label=resolved.system_label,
+                not_placed=_not_placed(requirement, resolved),
+                display_order=requirement.display_order,
+                obligation_state=state.state.value if state else None,
+                due_at=state.obligation.due_at if state else None,
+                attention=att,
+                needs_action=state is not None and state.state in ACTIONABLE,
+                deficiencies=tuple(
+                    dtos[f.deficiency_id] for f in facts if applies(f, item_id, key[1])
+                ),
+                checklist_version_id=version_id,
+                expected_quantity=resolved.effective_quantity,
+                unit=requirement.unit,
+                allowed_outcomes=tuple(requirement.allowed_outcomes),
+                obligation_outcome=state.outcome if state else None,
+                obligation_completed_at=state.completed_at if state else None,
+                kit_requirement_id=(
+                    str(requirement.definition_id)
+                    if requirement.source == PRESENCE_SOURCE
+                    else None
+                ),
+                kit_presence=requirement.source == INSTANCE_PRESENCE_SOURCE,
+                check_suspended=state is not None and state.suspension_in_force,
+                latest_check_id=last.check_id if last else None,
+                latest_check_outcome=last.outcome if last else None,
+                # Normalized performance time (SPEC 8.0.0 19.4), as the obligation's completion.
+                latest_check_at=(last.performed_at or last.recorded_at) if last else None,
+                paper_entry_check_id=copied[key][0] if key in copied else None,
                 paper_entry_check_outcome=copied[key][1] if key in copied else None,
                 expiration_tracked=requirement.expiration_tracked,
                 date_in_use=dates.get(_date_key(vehicle_id, kit_id, requirement)),
