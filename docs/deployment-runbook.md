@@ -1350,8 +1350,9 @@ and runs after a host reboot. Failed runs of these jobs alert through [operation
   instant (issue #202). Releases before issue #202 part 3 do not have the command;
   the host profiles' unit skips the run on such a release instead of failing.
 - **Expiration warning notices:** run `manage.py notify_expiration_warnings --limit 50`
-  every hour (`cya-notify-expiration-warnings`). It notifies once per seal, marked expiration
-  and warning interval (SPEC 18.0.0 AEX-4, issue #609); releases before #609 skip the run.
+  every hour (`cya-notify-expiration-warnings`). It notifies once per seal or item, expiration
+  and warning interval, and once when an item is expired (SPEC 10.15 AEX-4, issues #609 and
+  #880); releases before #609 skip the run.
 - **Kit and cabinet audits:** run `manage.py select_kit_audits` every hour
   (`cya-kit-audits`, at minute 17). For each active audit program it selects the current
   period once (a rerun replays, so a late or repeated pass selects nothing twice), and it

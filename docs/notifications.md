@@ -170,7 +170,8 @@ is logged and counted and never blocks the others.
 
 ### Expiration warnings
 
-SPEC 18.0.0 AEX-1 to AEX-4 and EXW-4 ([issue #609](https://github.com/JustApu/CheckYourAmbulance/issues/609)).
+SPEC 10.15 AEX-1 to AEX-4 and EXW-4 ([issue #609](https://github.com/JustApu/CheckYourAmbulance/issues/609),
+[issue #880](https://github.com/JustApu/CheckYourAmbulance/issues/880)).
 
 **Intervals.** An Administrator sets them on *Administration → Expiration warnings*. Five scopes
 are stored as revisions in `expiry_warning_setting`:
@@ -197,10 +198,12 @@ warned. Stock warnings are shown only; they send no notice.
 **What is warned** (`cya/seals/expiry.py`):
 - the marked earliest expiration of each current seal that still counts (SEALED or
   AUDIT_PENDING), for both kit seals and cabinet seals;
-- each item that recorded an expiration on the inspection that made that seal.
+- the date in use (EXD-6, `cya/seals/dates_in_use.py`) of each item that the vehicle's checklists
+  require with an expiration date, loose or in a kit. It comes from the latest check or completed
+  seal inspection with a date.
 
-Ordinary check records carry no expiration date. Seals marked "no expiration", open seals and
-expired seals are never warned. An entry is "expiring within N days" for the smallest interval N
+Seals marked "no expiration", open seals and expired seals are never warned. From the day after
+its date an item is *Expired* (AEX-3), even with no intervals set. An entry is "expiring within N days" for the smallest interval N
 with 0 ≤ days left ≤ N, in the station's zone. The expiration day itself is 0 days left, because
 an item is usable on its expiration date (OQ-46).
 
@@ -216,11 +219,15 @@ sends **one notice per seal, marked expiration and interval**. A seal crossing 3
 - Each notice is a worker command: service `worker.expiration_warning`, command
   `EXPIRATION_WARNING_NOTICE`, job key `["<seal event id>","<expiration>","<days>"]`. A repeat
   replays.
-- Items are not notified one by one. The seal's date is the earliest of them, and Home lists
-  each item.
+- While the seal whose inspection recorded an item's date still counts, the seal's notices cover
+  the item; its date is the earliest of them, and Home lists each item.
+- Any other item gets one notice per date and interval, and one when it is *Expired* (AEX-4). Its
+  job key is `["<kit, item requirement or vehicle id>","<item id>","<expiration>","<days>"]`, with
+  `expired` in place of the days for the last one.
 - After the agency subscribes to Ambulance checks again, an interval entered before that day
   gets no notice. Home still shows it.
-- The payload holds ids, dates and the interval only.
+- The payload holds ids, the subject's kind, the date, the interval and whether the item is
+  expired. A value that does not apply is left out.
 
 ### Kit and cabinet audits
 
