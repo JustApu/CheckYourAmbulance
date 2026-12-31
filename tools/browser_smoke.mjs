@@ -90,6 +90,7 @@ function inspectionMarkup(userId, sessionId, timeZone = "America/New_York") {
   <section aria-labelledby="odo-heading" class="panel vehicle-readings"><h2 id="odo-heading">Vehicle readings</h2><form id="odometer-form" novalidate><div class="vehicle-readings-fields"><label class="vehicle-reading-field" for="odo-value"><span>Mileage <span class="muted">(miles)</span></span><input id="odo-value" class="number-input" type="text" inputmode="decimal" autocomplete="off" required></label><input id="odo-unit" type="hidden" value="mi"><label class="vehicle-reading-field" for="odo-hours"><span>Engine hours (optional)</span><input id="odo-hours" class="number-input" type="text" inputmode="decimal" autocomplete="off"></label><button type="submit" class="button primary" aria-describedby="readings-save-help">Record readings</button></div></form><p id="readings-save-help" class="muted readings-save-note">Audited history: select Record after entering complete values.</p><div id="odo-confirm" hidden><label for="odo-why">Why is this reading correct? (optional)</label><textarea id="odo-why" rows="2" maxlength="1000"></textarea><button id="odo-confirm-button" class="button" type="button">The reading is correct. Save it.</button></div><p id="odometer-state" class="save-state" role="status" hidden><span class="indicator-icon"></span><span class="save-state-text"></span></p></section>
   <section><h2 id="checklist-heading" tabindex="-1">Checklist</h2><div class="view-controls"><button id="view-normal" class="button" type="button">Normal</button><button id="view-priority" class="button" type="button">Priority</button><label><input id="only-attention" type="checkbox"> Needs attention only</label></div><p id="pref-state" role="status"></p>
   <div id="layout-controls" class="view-controls" role="group" aria-label="Inspection layout"><button id="layout-compartments" class="button" type="button">Compartments</button><button id="layout-flat" class="button" type="button">All items</button></div>
+  <div id="kit-group-controls" class="view-controls kit-group-controls" role="group" aria-label="Kit and loose item groups" hidden><button type="button" id="expand-all-groups" class="button">Expand all groups</button><button type="button" id="collapse-all-groups" class="button">Collapse all groups</button></div>
   <div id="checklist-body" class="checklist-body"><section id="area-overview"><h3 id="area-overview-heading" tabindex="-1">Choose an area or compartment</h3><p class="muted">Progress counts checks for the current inspection window. Known problems remain open until resolved.</p><div id="area-cards" class="area-cards"></div></section>
   <section id="area-detail" hidden><button id="area-overview-button" class="button" type="button">All areas and compartments</button><h3 id="area-heading" tabindex="-1"></h3></section><p id="screen-notice" hidden></p><ol id="items" class="items"></ol></div></section>
   </main>
@@ -448,6 +449,19 @@ async function testInspectionNavigation(viewport) {
     }
     assert.equal(await page.getByRole("heading", { name: "Kit instance: Airway Kit (1)" }).count(), 1);
     assert.equal(await page.getByRole("heading", { name: "Kit instance: Airway Kit (2)" }).count(), 1);
+    const groupToggles = page.locator(".kit-group-toggle");
+    assert.equal(await groupToggles.count(), 3, `${viewport.name}: each physical kit and the loose items have a disclosure`);
+    const disclosureSizes = await page.evaluate(() => Array.from(document.querySelectorAll(".kit-group-toggle, #expand-all-groups, #collapse-all-groups"), (node) => node.getBoundingClientRect().height));
+    assert.ok(disclosureSizes.every((height) => height >= 48), `${viewport.name}: group controls are smaller than 48px ${JSON.stringify(disclosureSizes)}`);
+    await page.getByRole("button", { name: "Collapse all groups" }).click();
+    assert.deepEqual(await groupToggles.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-expanded"))), ["false", "false", "false"], `${viewport.name}: Collapse all closes each physical kit and loose-item group`);
+    assert.equal(await page.locator(".kit-group-item:visible").count(), 0, `${viewport.name}: collapsed groups hide their rows`);
+    assert.match((await groupToggles.nth(0).innerText()).replace(/\s+/g, " "), /\d+ checked · \d+ due/, `${viewport.name}: a collapsed group retains progress`);
+    const collapsedMetrics = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth, body: document.body.scrollWidth }));
+    assert.ok(collapsedMetrics.document <= viewport.width && collapsedMetrics.body <= viewport.width, `${viewport.name}: collapsed groups overflow horizontally ${JSON.stringify(collapsedMetrics)}`);
+    await page.getByRole("button", { name: "Expand all groups" }).click();
+    assert.deepEqual(await groupToggles.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-expanded"))), ["true", "true", "true"], `${viewport.name}: Expand all opens each physical kit and loose-item group`);
+    assert.equal(await page.locator(".kit-group-item:visible").count(), 4, `${viewport.name}: expanded groups reveal every checklist row`);
     const compartmentItems = await page.locator("#items > li.item").evaluateAll((items) => items.map((item) => item.dataset.itemKey));
     assert.equal(compartmentItems.length, 4, `${viewport.name}: compartment drill-down did not contain its four checklist rows`);
     assert.ok(compartmentItems.includes("item-mask|kit-one"), `${viewport.name}: first physical kit instance was not nested under the compartment`);
@@ -1644,3 +1658,4 @@ if (failures.length) {
 } else {
   console.log(`Cross-device browser smoke passed at ${viewports.map(({ width }) => width).join(", ")} CSS-pixel widths.`);
 }
+
