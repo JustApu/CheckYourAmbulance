@@ -85,7 +85,9 @@ class Migration(migrations.Migration):
                         ("observed_date__isnull", True),
                     ),
                     models.Q(
-                        models.Q(("asset_id__isnull", True), ("kit_presence", False)),
+                        ("asset_id__isnull", True),
+                        ("kit_presence", False),
+                        ("date_reading__isnull", False),
                         ("kit_requirement__isnull", True),
                         models.Q(("outcome", "UNABLE_TO_INSPECT"), _negated=True),
                         models.Q(

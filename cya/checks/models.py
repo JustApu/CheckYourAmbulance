@@ -282,6 +282,7 @@ class CheckRecord(Evidence):
             ),
             # A vehicle's check has a date or the reason for none, and neither when it could not
             # be inspected or counts kits (EXD-3). An asset's date is judged by its own trigger.
+            # The third part names NOT NULL: a comparison with NULL would let the row through.
             models.CheckConstraint(
                 condition=models.Q(asset_id__isnull=False, date_reading__isnull=True)
                 | models.Q(
@@ -289,7 +290,7 @@ class CheckRecord(Evidence):
                 )
                 | (
                     models.Q(asset_id__isnull=True, kit_presence=False)
-                    & models.Q(kit_requirement__isnull=True)
+                    & models.Q(kit_requirement__isnull=True, date_reading__isnull=False)
                     & ~models.Q(outcome="UNABLE_TO_INSPECT")
                     & (
                         models.Q(observed_date__isnull=False, date_reading="DATED")

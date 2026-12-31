@@ -1,12 +1,14 @@
 """Verification checks count toward scope and close or return a deficiency (issue 154 (https://github.com/JustApu/CheckYourAmbulance-archive/issues/154))."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier
 from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
 
 from django.db import DatabaseError, close_old_connections, transaction
+from django.utils import timezone
 
 from cya.checklists.models import Compartment, VehicleSystem
 from cya.checks.commands import (
@@ -21,6 +23,7 @@ from cya.core.models import CommandReceipt
 from cya.deficiencies.closure import close_administrator
 from cya.deficiencies.commands import record_correction, report_deficiency, start_work
 from cya.deficiencies.models import (
+    Deficiency,
     DeficiencyEvent,
     DeficiencyEvidence,
     DeficiencyProjection,
@@ -100,6 +103,31 @@ class VerificationBase(DeficiencyCase):
         self.assertEqual(caught.exception.code, code)
         self.assertEqual(before, (CheckRecord.objects.count(), CommandReceipt.objects.count()))
         return caught.exception
+
+
+class DatedItemTests(VerificationBase):
+    def test_one_problem_for_an_expired_item_until_a_new_date_is_verified(self):  # EXD-7
+        self.version_id = self.published_version(
+            [
+                self.spec(
+                    self.masks, 20, kind="QUANTITY", expected_quantity=6, expiration_tracked=True
+                )
+            ]
+        )
+        today = timezone.now().date()
+        old, new = ((today + timedelta(days=n)).isoformat() for n in (-10, 90))
+        self.failed(self.masks, quantity=2, expiration_date=old)
+        deficiency = Deficiency.objects.get()
+        self.record(item=self.masks, outcome=None, quantity=6, expiration_date=new)
+        self.assertEqual(self.status(str(deficiency.pk)), "OPEN", "a Pass does not close it")
+        self.work(str(deficiency.pk))
+        self.correct(str(deficiency.pk))
+        self.refused("EXPIRATION_DATE_REQUIRED", str(deficiency.pk), self.masks)
+        self.refused("INVALID_OUTCOME", str(deficiency.pk), self.masks, expiration_date=old)
+        self.verify(str(deficiency.pk), self.masks, expiration_date=new)
+        self.assertEqual(self.status(str(deficiency.pk)), "CLOSED_VERIFIED")
+        check = CheckRecord.objects.get(purpose="VERIFICATION")
+        self.assertEqual(check.observed_date.isoformat(), new)
 
 
 class ItemVerificationTests(VerificationBase):

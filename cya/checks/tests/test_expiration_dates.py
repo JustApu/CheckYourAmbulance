@@ -102,9 +102,7 @@ class RecordedDateTests(DatedCase):
         self.clock.set(self.at(hours=1, days=1))
         self.refused("INVALID_OUTCOME", expiration_date=DAY)
 
-    def test_the_same_operation_with_another_date_is_a_conflict(self):
-        from cya.core.audit_commands import OperationConflict
-
+    def test_the_same_operation_with_another_date_applies_nothing(self):
         context = self.context(self.crew)
         request = {
             "vehicle_id": str(self.vehicle.pk),
@@ -116,8 +114,9 @@ class RecordedDateTests(DatedCase):
         first = record_check(**request, expiration_date=SOON.isoformat(), **context)
         again = record_check(**request, expiration_date=SOON.isoformat(), **context)
         self.assertEqual(first.body["check_id"], again.body["check_id"])
-        with self.assertRaises(OperationConflict):
-            record_check(**request, expiration_date=LATER.isoformat(), **context)
+        other = record_check(**request, expiration_date=LATER.isoformat(), **context)
+        self.assertTrue(other.operation_reused)
+        self.assertEqual(CheckRecord.objects.get().observed_date, SOON)
 
     def test_the_database_refuses_a_reading_that_does_not_fit(self):
         row = self.record(expiration_date=SOON)
