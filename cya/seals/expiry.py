@@ -43,6 +43,9 @@ from cya.seals.readers import subjects_by_vehicle
 
 COUNTING = frozenset({"SEALED", "AUDIT_PENDING"})
 MAX_VEHICLES = 500
+# Physical stocks of dated items on those vehicles. Nothing else limits how many kits a vehicle
+# has, and every stock's date is needed to know which is soonest.
+MAX_STOCKS = 100_000
 
 
 def _entry(vehicle, expires_on, today, intervals, **extra):
@@ -73,6 +76,13 @@ def _of_seal(row, sealed_on):
     }
 
 
+def _within_bound(found):
+    """found, unless it is more than one pass may hold; a cut list would hide warnings."""
+    if len(found) > MAX_STOCKS:
+        raise ValueError("expiration warnings exceed their supported size")
+    return found
+
+
 def _tracked_keys(organization_id, vehicle_ids, at):
     """Every stock on these vehicles that some definition tracks: at least what is required."""
     later = VehicleItemRequirementVersion.objects.filter(
@@ -88,7 +98,7 @@ def _tracked_keys(organization_id, vehicle_ids, at):
             vehicle_id__in=vehicle_ids,
             effective_at__lte=at,
             expiration_tracked=True,
-        ).values_list("vehicle_id", "item_id", "requirement_id")
+        ).values_list("vehicle_id", "item_id", "requirement_id")[: MAX_STOCKS + 1]
     }
     listed = ChecklistItemDef.objects.filter(
         organization_id=organization_id, expiration_tracked=True
@@ -96,31 +106,40 @@ def _tracked_keys(organization_id, vehicle_ids, at):
     if not has_cutover(organization_id):
         for item_id in listed.filter(kit__isnull=True).values_list("item_id", flat=True).distinct():
             keys |= {DateKey(vehicle_id, str(item_id)) for vehicle_id in vehicle_ids}
-    of_definition = defaultdict(set)
-    for definition_id, item_id in (
-        KitDefinitionItem.objects.filter(organization_id=organization_id, expiration_tracked=True)
-        .values_list("version__definition_id", "item_id")
-        .distinct()
-    ):
-        of_definition[str(definition_id)].add(str(item_id))
+            _within_bound(keys)
+    _within_bound(keys)
     # A checklist from before kit definitions names a kit's items itself.
     in_any_kit = {
         str(item_id)
         for item_id in listed.filter(kit__isnull=False).values_list("item_id", flat=True).distinct()
     }
-    kits = dict(
-        KitInstance.objects.filter(
-            organization_id=organization_id, vehicle_id__in=vehicle_ids, active=True
-        ).values_list("pk", "vehicle_id")
+    kits = _within_bound(
+        dict(
+            KitInstance.objects.filter(
+                organization_id=organization_id, vehicle_id__in=vehicle_ids, active=True
+            ).values_list("pk", "vehicle_id")[: MAX_STOCKS + 1]
+        )
     )
     definitions = dict(
         KitInstanceDefinition.objects.filter(
             organization_id=organization_id, kit_id__in=list(kits)
         ).values_list("kit_id", "definition_id")
     )
+    of_definition = defaultdict(set)
+    for definition_id, item_id in (
+        KitDefinitionItem.objects.filter(
+            organization_id=organization_id,
+            version__definition_id__in=set(definitions.values()),
+            expiration_tracked=True,
+        )
+        .values_list("version__definition_id", "item_id")
+        .distinct()
+    ):
+        of_definition[str(definition_id)].add(str(item_id))
     for kit_id, vehicle_id in kits.items():
         for item_id in of_definition[str(definitions.get(kit_id))] | in_any_kit:
             keys.add(DateKey(str(vehicle_id), item_id, str(kit_id), None))
+        _within_bound(keys)
     return keys
 
 
@@ -183,9 +202,8 @@ def warnings(organization_id, *, at=None):
                 )
             )
     sealed = _sealed_keys(organization_id, counting)
-    dates = dates_in_use(
-        organization_id, _tracked_keys(organization_id, list(vehicles), at) | set(sealed), at=at
-    )
+    stocks = _within_bound(_tracked_keys(organization_id, list(vehicles), at) | set(sealed))
+    dates = dates_in_use(organization_id, stocks, at=at)
     horizon = today + timedelta(days=max(intervals, default=-1))
     near = {
         key: found

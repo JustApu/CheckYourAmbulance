@@ -2,9 +2,11 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from io import StringIO
 from threading import Barrier
 from unittest.mock import patch
 
+from django.core.management import call_command
 from django.db import DatabaseError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 
@@ -256,6 +258,32 @@ class ExpiryWarningTests(SealedKitCase):
     def test_an_item_whose_kit_left_the_vehicle_is_not_warned(self):
         self.deactivate(self.kit_id)
         self.assertEqual(self.current(days=11), [])
+
+    def test_more_stock_than_one_pass_may_hold_is_refused_and_never_cut(self):
+        # The checklist names the item for every kit, so the second kit is a second stock.
+        self.add_kit("Synthetic second kit")
+        self.assertEqual(len(self.current(days=11)), 1)
+        with patch("cya.seals.expiry.MAX_STOCKS", 2):
+            self.assertEqual(len(self.current(days=11)), 1)
+        for bound in (1, 0):
+            with (
+                self.subTest(bound=bound),
+                patch("cya.seals.expiry.MAX_STOCKS", bound),
+                self.assertRaisesMessage(ValueError, "exceed their supported size"),
+            ):
+                self.current(days=11)
+
+    def test_beyond_the_bound_home_and_the_notice_job_say_so(self):
+        output, errors = StringIO(), StringIO()
+        with patch("cya.seals.expiry.MAX_STOCKS", 0):
+            section = home._guarded(
+                "expiring", lambda: home.expiring(self.crew, self.at(hours=6, days=11))
+            )
+            call_command("notify_expiration_warnings", stdout=output, stderr=errors)
+        self.assertIsInstance(section, home.Unavailable)
+        self.assertIn(f"{self.org.pk}: expiration warnings unavailable", errors.getvalue())
+        self.assertNotIn(str(self.org.pk), output.getvalue())
+        self.assertFalse(NotificationOutbox.objects.filter(event_type=EVENT).exists())
 
     def test_an_item_is_not_warned_once_nothing_requires_it(self):
         self.published_version([self.spec(self.suction)])

@@ -213,6 +213,11 @@ so a warning never invalidates a seal or changes readiness (AEX-3).
 **Where it shows.** Home's *Expiring soon* section lists every warning, soonest first, with the
 user's own vehicle at the top. Every user may see every vehicle.
 
+**Bounds.** One read covers at most 500 active vehicles and 100,000 stocks of dated items (one
+item in one kit, or loose on one vehicle). Beyond that it is refused, never cut: Home says that
+expiration warnings are unavailable, and the job reports the agency on standard error, sends it
+nothing and goes on with the others.
+
 **The job.** `manage.py notify_expiration_warnings` runs hourly (`--limit`, default 50) and
 sends **one notice per seal, marked expiration and interval**. A seal crossing 30 days and later
 7 days gets two notices. A reseal is a new seal and starts again.
