@@ -66,6 +66,10 @@
     <button type="button" id="layout-compartments" class="button" aria-pressed="true">Compartments</button>
     <button type="button" id="layout-flat" class="button" aria-pressed="false">All items</button>
   </div>
+  {% if not paper %}<div id="kit-group-controls" class="view-controls kit-group-controls" role="group" aria-label="Kit and loose item groups" hidden>
+    <button type="button" id="expand-all-groups" class="button">Expand all groups</button>
+    <button type="button" id="collapse-all-groups" class="button">Collapse all groups</button>
+  </div>{% endif %}
   {% endif %}
   {# Issue #194: at 64rem and wider an open area shows the area list beside its items (split view). #}
   <div id="checklist-body" class="checklist-body">
@@ -134,3 +138,4 @@
 </dialog>
 {% endblock %}
 {% block scripts %}<script>{% include "shell/command_flow.js" %}</script><script>{% include "inspections/checklist.js" %}</script>{% if not verification and not paper %}<script>{% include "inspections/find_item.js" %}</script>{% endif %}{% endblock %}
+
