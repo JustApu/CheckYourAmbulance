@@ -696,7 +696,9 @@
         if (node.dataset && node.dataset.part === "date-hint") { node.textContent = observation.dateHint(date.value); }
       });
     });
-    box.appendChild(date); box.appendChild(hint);
+    var caption = el("label", "date-label", "Earliest expiration date");
+    caption.htmlFor = date.id;
+    box.appendChild(caption); box.appendChild(date); box.appendChild(hint);
     if (row.date_in_use && !paper) {
       var same = el("button", "button", "Still " + row.date_in_use.expires_on);
       same.type = "button"; same.dataset.action = "same-date";
