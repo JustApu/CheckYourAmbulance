@@ -8,7 +8,8 @@ from uuid import uuid4
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, transaction
-from django.test import TransactionTestCase
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TransactionTestCase, tag
 
 from cya.accounts.models import Organization
 from cya.authorization.persistence import digest
@@ -479,3 +480,49 @@ class SlotNameTests(PersistentSetup, TransactionTestCase):
                 with transaction.atomic():
                     ScheduleSlotName.objects.create(**{**values, **change})
         self.assertEqual(ScheduleSlotName.objects.count(), 1)
+
+
+@tag("migration_rollback")
+class SlotNameMigrationTests(PersistentSetup, TransactionTestCase):
+    """Undo of the slot-name table (issue #878): refused while it holds a name."""
+
+    def tearDown(self):
+        call_command("flush", verbosity=0, interactive=False, reset_sequences=True)
+        super().tearDown()
+
+    def migrate(self, name=None):
+        executor = MigrationExecutor(connection)
+        executor.migrate([("cya_schedules", name)] if name else executor.loader.graph.leaf_nodes())
+
+    def definition(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SHOW CREATE TABLE `schedule_slot_name`")
+            table = sorted(line.strip(" ,") for line in cursor.fetchone()[1].split("\n"))
+            cursor.execute("SHOW TRIGGERS LIKE 'schedule_slot_name'")
+            return table, sorted(row[0] for row in cursor.fetchall())
+
+    def test_the_undo_round_trips_until_a_slot_has_a_name(self):
+        latest = self.definition()
+        self.assertEqual(len(latest[1]), 3)
+        try:
+            self.migrate("0003_vehicle_officer_roles")
+            self.assertNotIn("schedule_slot_name", connection.introspection.table_names())
+        finally:
+            self.migrate()
+        self.assertEqual(self.definition(), latest)
+        ids = self.context()
+        ids.pop("target_id")
+        publish_rule(
+            slot="dawn",
+            rule=Rule("UTC", time(6), instant("2026-01-01")),
+            name="Dawn",
+            expected_revision=0,
+            effective_now=True,
+            **ids,
+        )
+        try:
+            with self.assertRaisesRegex(RuntimeError, "schedule_slot_name holds rows"):
+                self.migrate("0003_vehicle_officer_roles")
+        finally:
+            self.migrate()  # later migrations may have been undone before the refusal
+        self.assertEqual(ScheduleSlotName.objects.get().name, "Dawn")
