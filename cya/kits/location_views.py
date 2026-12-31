@@ -41,7 +41,6 @@ from cya.checklists.models import Compartment, KitInstance, Vehicle
 from cya.core.audit_commands import CommandDenied, OperationConflict
 from cya.core.models import CommandReceipt
 from cya.kits import admin_pages
-from cya.kits.positions import natural_position_sort_key
 from cya.kits.commands import ASSIGN_COMMAND, KitChanged, KitError, record_kit_assignment
 from cya.kits.models import (
     MAX_MOVEMENT_NOTE,
@@ -50,6 +49,7 @@ from cya.kits.models import (
     KitInstanceDefinition,
     KitMovement,
 )
+from cya.kits.positions import natural_position_sort_key
 from cya.kits.views import UNAVAILABLE, _context_ids
 
 logger = logging.getLogger(__name__)

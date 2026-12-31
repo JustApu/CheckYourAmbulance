@@ -57,7 +57,6 @@ from cya.checklists.validation import (
 )
 from cya.core.audit_commands import Plan, run_command
 from cya.kits import keys as key_rules
-from cya.kits.positions import natural_position_sort_key
 from cya.kits import vehicle_files
 from cya.kits.commands import _reconcile_after
 from cya.kits.kit_lists import kit_list_effective_at
@@ -72,6 +71,7 @@ from cya.kits.models import (
     VehicleKitRequirement,
     VehiclePositionKey,
 )
+from cya.kits.positions import natural_position_sort_key
 from cya.obligations.models import RequirementBinding
 from cya.schedules.models import ScheduleRule
 from cya.schedules.names import NO_SCHEDULE, slot_names, slot_resolver

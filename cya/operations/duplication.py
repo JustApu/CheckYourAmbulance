@@ -30,7 +30,6 @@ from cya.checklists.overlay import (
 )
 from cya.checklists.validation import validate_definitions
 from cya.kits import keys as key_rules
-from cya.kits.positions import natural_position_sort_key
 from cya.kits.kit_lists import kit_list_effective_at
 from cya.kits.models import (
     ChecklistKitPlacement,
@@ -38,6 +37,7 @@ from cya.kits.models import (
     VehicleKitRequirement,
 )
 from cya.kits.placements import placements_of, validate_placements
+from cya.kits.positions import natural_position_sort_key
 from cya.obligations.models import RequirementBinding
 from cya.operations.vehicles import (
     MAX_NAME,
