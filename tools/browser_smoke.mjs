@@ -451,8 +451,8 @@ async function testInspectionNavigation(viewport) {
       assert.equal(await page.getByRole("button", { name: /^Cab / }).getAttribute("aria-current"), "true", `${viewport.name}: the open area is not marked`);
       assert.match(await page.getByRole("button", { name: /^Cab / }).innerText(), /2 still due/);
     }
-    assert.equal(await page.getByRole("button", { name: /Kit instance: Airway Kit \\(1\\)/ }).count(), 1);
-    assert.equal(await page.getByRole("button", { name: /Kit instance: Airway Kit \\(2\\)/ }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: /Kit instance: Airway Kit \(1\)/ }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: /Kit instance: Airway Kit \(2\)/ }).count(), 1);
     const groupToggles = page.locator(".kit-group-toggle");
     assert.equal(await groupToggles.count(), 3, `${viewport.name}: each physical kit and the loose items have a disclosure`);
     const disclosureSizes = await page.evaluate(() => Array.from(document.querySelectorAll(".kit-group-toggle, #expand-all-groups, #collapse-all-groups"), (node) => node.getBoundingClientRect().height));
@@ -486,7 +486,7 @@ async function testInspectionNavigation(viewport) {
     assert.ok(savedPosition && savedPosition.anchorKey, `${viewport.name}: item position was not saved for resume`);
     await page.reload({ waitUntil: "load" });
     await page.getByRole("heading", { name: "Cab", exact: true }).waitFor();
-    assert.equal(await page.getByRole("button", { name: /Kit instance: Airway Kit \\(2\\)/ }).count(), 1, `${viewport.name}: the current EMT's compartment did not restore after reload`);
+    assert.equal(await page.getByRole("button", { name: /Kit instance: Airway Kit \(2\)/ }).count(), 1, `${viewport.name}: the current EMT's compartment did not restore after reload`);
     const radio = page.getByRole("heading", { name: "Radio", exact: true });
     const filteredChecklist = page.waitForResponse((response) => {
       const url = new URL(response.url());
