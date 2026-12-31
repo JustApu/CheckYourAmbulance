@@ -401,6 +401,7 @@ TEMPLATE_VEHICLE = {
                     "allowed_outcomes": list(DEFAULT_OUTCOMES),
                     "expiration_tracked": False,
                     "instructions": "",
+                    "measurement_rules": None,
                 },
                 {
                     "item": "Example spare fuse",  # Not placed: still checked (CHK-9)
@@ -412,6 +413,7 @@ TEMPLATE_VEHICLE = {
                     "allowed_outcomes": list(DEFAULT_OUTCOMES),
                     "expiration_tracked": False,
                     "instructions": "",
+                    "measurement_rules": None,
                 },
             ],
         }

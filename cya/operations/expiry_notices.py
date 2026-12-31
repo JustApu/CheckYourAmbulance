@@ -92,7 +92,8 @@ def _payload(entry):
     }
     if entry["what"] == "item":
         values |= {"item_id": entry["item_id"], "expired": entry["expired"]}
-    return values
+    # An item outside a kit has no seal or subject of its own, and an expired one no interval.
+    return {key: value for key, value in values.items() if value is not None}
 
 
 def _operation(organization_id, key):

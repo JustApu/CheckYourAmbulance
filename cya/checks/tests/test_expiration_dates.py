@@ -7,6 +7,7 @@ from django.db import DatabaseError, connection, transaction
 from cya.checks.commands import CheckError, correct_check, invalidate_chain, record_check
 from cya.checks.models import CheckRecord
 from cya.core.models import AuditEvent
+from cya.deficiencies.tests.support import DeficiencyCase
 from cya.inspections.workflows import _observed
 from cya.kits.tests.support import KitCase
 from cya.seals.dates_in_use import DateKey, dates_in_use
@@ -15,7 +16,7 @@ DAY = date(2026, 6, 1)  # KitCase's clock starts on this day (UTC station zone)
 SOON, LATER, OVER = DAY + timedelta(days=9), DAY + timedelta(days=300), DAY - timedelta(days=1)
 
 
-class DatedCase(KitCase):
+class DatedCase(DeficiencyCase, KitCase):
     def setUp(self):
         super().setUp()
         self.version_id = self.published_version(
@@ -185,16 +186,16 @@ class DateInUseTests(DatedCase):
 
     def test_unable_to_inspect_keeps_the_date_and_nothing_there_ends_it(self):
         self.record(item=self.masks, quantity=6, expiration_date=SOON)
-        self.record(item=self.masks, outcome="UNABLE_TO_INSPECT", explanation="Synthetic.")
+        self.failed(self.masks, outcome="UNABLE_TO_INSPECT", explanation="Synthetic.")
         self.assertEqual(self.in_use(self.masks), SOON)
-        self.record(item=self.masks, outcome="FAILED", quantity=0)
+        self.failed(self.masks, quantity=0)
         self.assertIsNone(self.in_use(self.masks))
         self.record(item=self.masks, quantity=6, expiration_date=LATER)
         self.assertEqual(self.in_use(self.masks), LATER)
 
     def test_an_unreadable_date_keeps_the_earlier_one(self):
         self.record(expiration_date=SOON)
-        self.record(outcome="FAILED", no_date_reason="UNREADABLE")
+        self.failed(no_date_reason="UNREADABLE")
         self.assertEqual(self.in_use(), SOON)
 
     def test_an_invalidated_check_gives_no_date(self):

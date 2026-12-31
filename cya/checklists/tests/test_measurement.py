@@ -8,7 +8,7 @@ from django.test import SimpleTestCase
 from cya.checklists import measurement
 from cya.checklists.models import ChecklistItemDef
 from cya.checklists.tests.support import ALL_OUTCOMES, ChecklistCase
-from cya.checklists.validation import ChecklistError
+from cya.checklists.validation import ChecklistValidationError
 
 
 def bound(value, inclusive=True):
@@ -130,7 +130,7 @@ class StoredRuleTests(ChecklistCase):
             {"kind": "MEASUREMENT", "unit": "psi", "measurement_rules": {"step": "0"}},
             {"kind": "PRESENCE_CONDITION", "measurement_rules": GAUGE},
         ):
-            with self.assertRaises(ChecklistError):
+            with self.assertRaises(ChecklistValidationError):
                 self.draft([self.spec(self.suction, **fields)])
         self.assertFalse(ChecklistItemDef.objects.exists())
 

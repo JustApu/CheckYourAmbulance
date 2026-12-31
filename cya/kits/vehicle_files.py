@@ -454,6 +454,7 @@ TEMPLATE_VEHICLE = {
             "allowed_outcomes": list(DEFAULT_OUTCOMES),
             "expiration_tracked": False,
             "instructions": "",
+            "measurement_rules": None,
         },
         {
             "item": "Example warning lights",
@@ -465,6 +466,7 @@ TEMPLATE_VEHICLE = {
             "allowed_outcomes": list(DEFAULT_OUTCOMES),
             "expiration_tracked": False,
             "instructions": "Switch on and walk around the vehicle.",
+            "measurement_rules": None,
         },
     ],
     "kits": [

@@ -365,6 +365,7 @@ TEMPLATE_KITS = [
                 "allowed_outcomes": ["PASSED", "FAILED"],
                 "expiration_tracked": True,
                 "instructions": "Count unopened packages; note the earliest expiration.",
+                "measurement_rules": None,
             },
             {
                 "item": "Example suction catheter",
@@ -374,6 +375,7 @@ TEMPLATE_KITS = [
                 "allowed_outcomes": list(DEFAULT_OUTCOMES),
                 "expiration_tracked": False,
                 "instructions": "",
+                "measurement_rules": None,
             },
         ],
     }

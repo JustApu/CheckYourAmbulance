@@ -127,7 +127,9 @@ class MalformedFileTests(SimpleTestCase):
         bad = lines[1].replace(",vehicle,", ",lorry,", 1)
         self.assertTrue(self.errors("\r\n".join([lines[0], bad]).encode(), "csv"))
         kit_row = next(line for line in lines if line.startswith("vehicle,kit,"))
-        count = "\r\n".join([*lines, kit_row.rsplit(",", 1)[0] + ",two"]).encode()
+        cells = kit_row.split(",")
+        cells[vehicle_files.CSV_COLUMNS.index("count")] = "two"
+        count = "\r\n".join([*lines, ",".join(cells)]).encode()
         self.assertTrue(any("count" in e for e in self.errors(count, "csv")))
 
     def test_bounds_and_encoding(self):

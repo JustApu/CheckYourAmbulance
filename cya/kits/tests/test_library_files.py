@@ -41,7 +41,8 @@ class ParseTests(SimpleTestCase):
         )
 
     def test_every_format_round_trips(self):
-        kits = files.parse(json_file([KIT]), "json")
+        contents = [{**entry, "measurement_rules": None} for entry in KIT["contents"]]
+        kits = files.parse(json_file([{**KIT, "contents": contents}]), "json")
         for fmt in files.FORMATS:
             with self.subTest(fmt=fmt):
                 self.assertEqual(files.parse(files.render(kits, fmt), fmt), kits)
@@ -69,7 +70,7 @@ class ParseTests(SimpleTestCase):
         self.assertNotIn("measurement_rules", older["contents"][0])
 
     def test_csv_groups_rows_by_kit_trims_names_and_keeps_order(self):
-        header = ",".join(files.CSV_COLUMNS)
+        header = ",".join(files.OLD_CSV_COLUMNS)
         text = "\r\n".join(
             [
                 header,
@@ -103,7 +104,7 @@ class ParseTests(SimpleTestCase):
                 self.assertEqual(files.parse(files.template(fmt), fmt), files.TEMPLATE_KITS)
 
     def test_malformed_files_report_every_problem_with_its_location(self):
-        header = ",".join(files.CSV_COLUMNS)
+        header = ",".join(files.OLD_CSV_COLUMNS)
         cases = {
             ("json", b""): "empty",
             ("json", b"\xff\xfe"): "not UTF-8",

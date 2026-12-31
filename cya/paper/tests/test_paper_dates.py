@@ -37,9 +37,8 @@ class PaperDateTests(PaperCheckCase):
         self.assertEqual(self.in_use().expires_on, date(2026, 12, 31))
 
     def test_the_performers_read_the_date(self):
-        self.paper(
-            self.batch(performers=[self.supervisor, self.crew]), expiration_date="2026-07-31"
-        )
+        batch = self.batch(actor=self.supervisor, performers=[self.supervisor, self.crew])
+        self.paper(batch, actor=self.supervisor, expiration_date="2026-07-31")
         self.assertEqual(
             set(self.in_use().reader_ids), {str(self.supervisor.pk), str(self.crew.pk)}
         )

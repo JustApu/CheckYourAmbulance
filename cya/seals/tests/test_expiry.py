@@ -22,9 +22,10 @@ from cya.core.expiry_warnings import (
 from cya.core.models import AuditEvent, ExpiryWarningSetting
 from cya.kits.sealable import designate_kit_sealable
 from cya.kits.tests.support import KitCase
+from cya.notifications import rules
 from cya.notifications.models import NotificationOutbox
 from cya.obligations.projections import get_vehicle_obligations_as_of
-from cya.operations.expiry_notices import EVENT, notify_expiration_warnings
+from cya.operations.expiry_notices import EVENT, _payload, notify_expiration_warnings
 from cya.routing.modules import INVENTORY, module_is_subscribed
 from cya.seals.expiry import warnings
 from cya.seals.readers import subjects
@@ -263,6 +264,30 @@ class ExpiryWarningTests(SealedKitCase):
         payload = NotificationOutbox.objects.filter(event_type=EVENT).first().payload
         self.assertEqual((payload["expired"], payload["item_id"]), (True, str(self.kit_item.pk)))
         self.assertNotIn(self.kit_item.label, str(payload))
+        self.assertNotIn("interval_days", payload)
+
+    def test_the_notice_of_a_loose_item_leaves_out_what_it_does_not_have(self):
+        entry = {
+            "what": "item",
+            "vehicle_id": "v",
+            "seal_id": None,
+            "subject_kind": "place",
+            "subject_id": None,
+            "expires_on": date(2026, 6, 10),
+            "interval": None,
+            "item_id": "i",
+            "expired": True,
+        }
+        self.assertEqual(
+            rules.payload(_payload(entry)),
+            {
+                "vehicle_id": "v",
+                "subject_kind": "place",
+                "expires_on": "2026-06-10",
+                "item_id": "i",
+                "expired": True,
+            },
+        )
 
     def test_a_warning_changes_no_seal_obligation_or_readiness(self):
         # AEX-3, EXW-5, AC-54 (3).
