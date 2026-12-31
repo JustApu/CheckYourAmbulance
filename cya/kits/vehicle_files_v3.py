@@ -3,7 +3,7 @@
 Pure functions, no database access, in the style of cya.kits.vehicle_files_v2, whose helpers
 they reuse. Schema version 3 adds the vehicle's item requirements as records of their own:
   requirements: [{"id", "item", "compartment", "system", "kind", "quantity", "unit",
-                  "outcomes", "expiration_tracked", "instructions"}], in file order,
+                  "outcomes", "expiration_tracked", "instructions", "measurement_rules"}], in file order,
 and a checklist's items name them: items: [{"requirement": id}], in display order. An id is
 local to the file (IMP-6). Compartment and system both None mean Not placed (CHK-9). A file
 holds at most one requirement per item and place (SPEC 18.1 item 8), so two checklists that
@@ -22,6 +22,7 @@ import csv
 import io
 import json
 
+from cya.checklists import measurement_text
 from cya.kits import vehicle_files_v2 as v2
 from cya.kits.library_files import FileErrors, _Collector, _neutralize
 from cya.kits.vehicle_files import (
@@ -178,7 +179,9 @@ def _record_of(row, where, found):
     stray = sorted(
         c
         for c in CSV_COLUMNS
-        if c not in ("file_type", "record") and c not in RECORD_COLUMNS[record] and row[c].strip()
+        if c not in ("file_type", "record")
+        and c not in RECORD_COLUMNS[record]
+        and row.get(c, "").strip()
     )
     if stray:
         found.add(where, f"a {record} row leaves {stray} empty")
@@ -332,6 +335,7 @@ def render(vehicle, fmt):
             outcomes="|".join(entry["allowed_outcomes"]),
             expiration_tracked="yes" if entry.get("expiration_tracked") else "no",
             instructions=entry["instructions"],
+            **measurement_text.to_text(entry.get("measurement_rules")),
         )
     for checklist in vehicle["checklists"]:
         local = checklist["id"]

@@ -25,6 +25,8 @@ def row(**over):
         "kind": "PRESENCE_CONDITION",
         "expected_quantity": None,
         "unit": None,
+        "expiration_tracked": False,
+        "measurement_rules": None,
         "kit_id": None,
         "kit_label": None,
         "compartment_id": None,
@@ -74,6 +76,24 @@ class OutageSheetTests(SimpleTestCase):
         self.assertEqual((quantity.expected, quantity.value_unit), ("6 masks", "masks"))
         self.assertEqual((measurement.outcomes, measurement.value_unit), (("Pass", "Fail"), "psi"))
         self.assertEqual((reading.outcomes, reading.value_unit, reading.expected), ((), "", ""))
+
+    def test_limits_choices_and_a_blank_for_the_date_are_printed(self):  # DEP-11, EXD-1
+        rules = {
+            "lowest": {"value": "0.5", "inclusive": False},
+            "choices": [{"label": "1/2", "value": "0.5"}, {"label": "Full", "value": "1"}],
+        }
+        fuel, dated, reading = (
+            printable.outage_sheet([r])[0][0].rows[0]
+            for r in (
+                row(kind="MEASUREMENT", unit="tanks", measurement_rules=rules),
+                row(expiration_tracked=True),
+                row(kind="VEHICLE_READING", allowed_outcomes=(), expiration_tracked=True),
+            )
+        )
+        self.assertEqual(fuel.limits, "More than 0.5 tanks. Choices: 1/2 (0.5), Full (1)")
+        self.assertEqual(
+            (fuel.expiration, dated.expiration, reading.expiration), (False, True, False)
+        )
 
     def test_css_strings_cannot_break_out_of_the_style_element(self):
         quoted = printable.css_string('A "b" </style><script>x; \\ é')

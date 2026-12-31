@@ -42,6 +42,7 @@ FIELDS = (
     "unit",
     "allowed_outcomes",
     "expiration_tracked",
+    "measurement_rules",
     "instructions",
 )
 

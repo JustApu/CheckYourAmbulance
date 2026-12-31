@@ -32,6 +32,10 @@ const checklistScript = readFileSync(
   path.join(root, "cya/inspections/templates/inspections/checklist.js"),
   "utf8",
 );
+const observationScript = readFileSync(
+  path.join(root, "cya/inspections/templates/inspections/observation.js"),
+  "utf8",
+);
 const navIcon = '<svg class="app-nav-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg>';
 const themeBootstrap = readFileSync(
   path.join(root, "cya/shell/templates/shell/theme_bootstrap.js"),
@@ -97,7 +101,7 @@ function inspectionMarkup(userId, sessionId, timeZone = "America/New_York") {
   <dialog id="conflict-dialog" class="focus-managed-dialog" role="dialog" tabindex="-1" hidden><p id="conflict-text"></p><button id="conflict-cancel" type="button">Cancel</button><button id="conflict-proceed" type="button">Proceed</button></dialog>
   <dialog id="outcome-dialog" class="focus-managed-dialog" role="dialog" tabindex="-1" hidden><h2 id="outcome-title"></h2><form id="outcome-form"><textarea name="outcome_explanation"></textarea><select id="outcome-existing"></select><p id="outcome-matches"></p><p id="outcome-error"></p><fieldset id="outcome-create-fields"></fieldset><button id="outcome-cancel" type="button">Cancel</button></form></dialog>
   <script id="cya-config" type="application/json">${JSON.stringify(config)}</script>
-  <script>${shellScript}</script><script>${commandFlowScript}</script><script>${timezoneScript}</script><script>${dialogScript}</script><script>window.WebSocket = class { constructor() { setTimeout(() => { if (this.onopen) this.onopen(); }, 0); } close() {} };</script><script>${checklistScript}</script></body></html>`;
+  <script>${shellScript}</script><script>${commandFlowScript}</script><script>${timezoneScript}</script><script>${dialogScript}</script><script>window.WebSocket = class { constructor() { setTimeout(() => { if (this.onopen) this.onopen(); }, 0); } close() {} };</script><script>${observationScript}</script><script>${checklistScript}</script></body></html>`;
 }
 async function testChecklistTimezoneFallback(viewport) {
   const page = await browser.newPage({ viewport, timezoneId: "Pacific/Auckland" });

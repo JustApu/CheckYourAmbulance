@@ -9,7 +9,8 @@ The normal form is one dict:
   compartments / systems: [{"key", "label"}], in file order,
   items: [{"item" (label), "compartment" or "system" (position key), "kind",
            "expected_quantity", "unit", "allowed_outcomes", "expiration_tracked",
-           "instructions"}], in file order,
+           "instructions", "measurement_rules"}], in file order; a file from before
+          measurement limits has no "measurement_rules" (IMP-8),
   kits:  [{"kit" (kit definition key), "compartment" (position key), "count"}], in file order.
 
 CSV has one row per record, the record type in the "record" column (vehicle, compartment,
@@ -21,6 +22,7 @@ import csv
 import io
 import json
 
+from cya.checklists import measurement_text
 from cya.kits.library_files import (
     DEFAULT_OUTCOMES,
     FORMATS,
@@ -28,6 +30,8 @@ from cya.kits.library_files import (
     _Collector,
     _csv_bool,
     _csv_int,
+    _csv_rules,
+    _json_rules,
     _neutralize,
     _text,
     _unneutralize,
@@ -59,6 +63,7 @@ CSV_COLUMNS = (
     "instructions",
     "kit",
     "count",
+    *measurement_text.FIELDS,
 )
 VEHICLE_FIELDS = frozenset(
     {
@@ -85,6 +90,7 @@ ITEM_FIELDS = frozenset(
         "outcomes",
         "expiration_tracked",
         "instructions",
+        "measurement_rules",
     }
 )
 KIT_FIELDS = frozenset({"kit", "compartment", "count"})
@@ -151,6 +157,7 @@ def _json_item(raw, where, found):
         "allowed_outcomes": raw.get("outcomes", list(DEFAULT_OUTCOMES)),
         "expiration_tracked": raw.get("expiration_tracked", False),
         "instructions": raw.get("instructions", ""),
+        **_json_rules(raw),
     }
 
 
@@ -205,7 +212,8 @@ def _csv_rows(text, columns=CSV_COLUMNS):
         header = next(reader, None)
         if header is None:
             raise FileErrors(["file: the file has no header row"])
-        if len(set(header)) != len(header) or set(header) != set(columns):
+        older = set(columns) - set(measurement_text.FIELDS)  # before measurement limits (IMP-8)
+        if len(set(header)) != len(header) or set(header) not in (set(columns), older):
             missing = sorted(set(columns) - set(header))
             extra = sorted(set(header) - set(columns))
             raise FileErrors(
@@ -246,6 +254,7 @@ RECORD_COLUMNS = {
         "outcomes",
         "expiration_tracked",
         "instructions",
+        *measurement_text.FIELDS,
     },
     "kit": {"kit", "compartment", "count"},
 }
@@ -271,7 +280,7 @@ def _parse_csv(text):
             for c in CSV_COLUMNS
             if c not in ("file_type", "record")
             and c not in RECORD_COLUMNS[record]
-            and row[c].strip()
+            and row.get(c, "").strip()
         )
         if stray:
             found.add(where, f"a {record} row leaves {stray} empty")
@@ -311,6 +320,7 @@ def _parse_csv(text):
                         row["expiration_tracked"], f"{where}, expiration_tracked", found
                     ),
                     "instructions": row["instructions"],
+                    **_csv_rules(row, where, found),
                 }
             )
         else:
@@ -347,6 +357,7 @@ def _json_document(vehicle):
             "outcomes": entry["allowed_outcomes"],
             "expiration_tracked": entry.get("expiration_tracked", False),
             "instructions": entry["instructions"],
+            "measurement_rules": entry.get("measurement_rules"),
         }
 
     return {
@@ -413,6 +424,7 @@ def render(vehicle, fmt):
             outcomes="|".join(entry["allowed_outcomes"]),
             expiration_tracked="yes" if entry.get("expiration_tracked") else "no",
             instructions=entry["instructions"],
+            **measurement_text.to_text(entry.get("measurement_rules")),
         )
     for kit in vehicle["kits"]:
         row("kit", kit=kit["kit"], compartment=kit["compartment"], count=kit["count"])
@@ -442,6 +454,7 @@ TEMPLATE_VEHICLE = {
             "allowed_outcomes": list(DEFAULT_OUTCOMES),
             "expiration_tracked": False,
             "instructions": "",
+            "measurement_rules": None,
         },
         {
             "item": "Example warning lights",
@@ -453,6 +466,7 @@ TEMPLATE_VEHICLE = {
             "allowed_outcomes": list(DEFAULT_OUTCOMES),
             "expiration_tracked": False,
             "instructions": "Switch on and walk around the vehicle.",
+            "measurement_rules": None,
         },
     ],
     "kits": [

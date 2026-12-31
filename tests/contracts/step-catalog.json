@@ -2293,6 +2293,100 @@
         "RPT-12"
       ]
     },
+    "AC-78": {
+      "setup": [
+        "ambulance_with_tracked_loose_item",
+        "two_kits_of_one_definition_with_tracked_content",
+        "agency_without_inventory_with_30_day_warning"
+      ],
+      "actions": [
+        "record_count_with_boundary_dates",
+        "record_month_and_year_label",
+        "record_unreadable_date_zero_count_and_missing_date",
+        "check_one_of_two_kits",
+        "confirm_date_on_file",
+        "fail_count_and_date_then_pass_then_verify",
+        "correct_and_invalidate_dated_checks",
+        "enter_dated_check_from_paper",
+        "pass_warning_boundary_and_expiration",
+        "reseal_after_ordinary_check"
+      ],
+      "assert": [
+        "one_check_holds_count_and_date",
+        "usable_on_date_failed_after",
+        "month_means_last_day",
+        "unreadable_fails_without_date",
+        "zero_count_needs_no_date",
+        "passed_without_date_refused",
+        "kit_instances_independent",
+        "date_on_file_never_prefilled",
+        "one_deficiency_closed_by_verification",
+        "correction_judged_by_original_day",
+        "invalidation_restores_earlier_date",
+        "paper_judged_by_performance_day",
+        "expiration_is_warning_only",
+        "reseal_needs_fresh_dates",
+        "earlier_checks_unchanged"
+      ],
+      "requirements": [
+        "EXD-1",
+        "EXD-2",
+        "EXD-3",
+        "EXD-4",
+        "EXD-5",
+        "EXD-6",
+        "EXD-7",
+        "EXD-8",
+        "AEX-1",
+        "AEX-3",
+        "OQ-46",
+        "COR-2",
+        "VER-4",
+        "SEAL-6"
+      ]
+    },
+    "AC-79": {
+      "setup": [
+        "fuel_item_with_nine_choices",
+        "pressure_item_with_limits_and_step",
+        "measurement_without_limits_with_earlier_checks",
+        "asset_measurement_with_limits"
+      ],
+      "actions": [
+        "record_choices_around_exclusive_and_inclusive_limit",
+        "record_values_at_and_beyond_limits_and_off_step",
+        "state_outcomes_against_the_value",
+        "record_without_limits",
+        "publish_changed_limit",
+        "check_concurrently",
+        "export_import_and_import_older_file",
+        "print_checklist",
+        "check_asset_at_limit"
+      ],
+      "assert": [
+        "exclusive_limit_fails_equal_value",
+        "inclusive_limit_passes_equal_value",
+        "value_off_step_or_list_refused",
+        "passed_outside_limits_refused",
+        "failed_within_limits_accepted",
+        "manual_outcome_without_limits",
+        "earlier_checks_unchanged",
+        "concurrent_check_warned",
+        "round_trip_changes_nothing",
+        "older_file_keeps_limits",
+        "printed_limits_and_choices",
+        "asset_limits_inclusive"
+      ],
+      "requirements": [
+        "MSL-1",
+        "MSL-2",
+        "MSL-3",
+        "IMP-8",
+        "DEP-11",
+        "CON-3",
+        "EQC-3"
+      ]
+    },
     "AC-80": {
       "setup": [
         "vehicle_with_ordered_compartments_and_systems",

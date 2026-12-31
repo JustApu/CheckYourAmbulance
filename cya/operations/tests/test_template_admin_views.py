@@ -130,6 +130,34 @@ class TemplatePageTests(KitCase):
         last = self.post(self.url, stage="remove", item_id=str(splint.pk), base_revision="4")
         self.assertContains(last, "a version needs at least one item", status_code=400)
 
+    def test_limits_and_choices_are_saved_shown_again_and_checked(self):  # MSL-1, MSL-2
+        url = f"{self.url}items/new/"
+        fields = self.item_fields(
+            kind="MEASUREMENT",
+            expected_quantity="",
+            unit="tanks",
+            measure_lowest=">0.5",
+            measure_choices="1/2=0.5\r\n5/8=0.625",
+        )
+        fields["outcome-PASSED"] = "on"
+        both = self.post(url, new_item="Synthetic fuel", **{**fields, "measure_step": "0.5"})
+        self.assertContains(both, "not both", status_code=400)
+        self.assertContains(both, 'value="&gt;0.5"', status_code=400)
+        self.assertContains(both, 'id="measure-error"', status_code=400)
+        self.assertFalse(self.versions().exists())
+        self.assertEqual(self.post(url, new_item="Synthetic fuel", **fields).status_code, 302)
+        saved = ChecklistItemDef.objects.get(item__label="Synthetic fuel")
+        self.assertEqual(
+            saved.measurement_rules,
+            {
+                "lowest": {"value": "0.5", "inclusive": False},
+                "choices": [{"label": "1/2", "value": "0.5"}, {"label": "5/8", "value": "0.625"}],
+            },
+        )
+        shown = self.client_.get(f"{self.url}items/{saved.item_id}/")
+        self.assertContains(shown, 'value="&gt;0.5"')
+        self.assertContains(shown, "5/8=0.625")
+
     def test_a_stale_edit_is_refused_and_keeps_what_was_typed(self):
         self.post(f"{self.url}items/new/", new_item="Synthetic splint", **self.item_fields())
         stale = self.post(

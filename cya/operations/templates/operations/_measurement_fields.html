@@ -1,0 +1,17 @@
+{# Limits, step and choices of a measurement (SPEC MSL-1, MSL-2), shared by the three item forms. #}
+<fieldset{% if field_errors.measurement %} aria-describedby="measure-error"{% endif %}><legend>Limits and choices (Measurement only)</legend>
+  {% if field_errors.measurement %}<span id="measure-error" class="field-error">Error: {{ field_errors.measurement }}</span>{% endif %}
+  <p id="measure-help">Leave all of these empty if the crew decides Passed or Failed. With a lowest or highest value, a value outside the limits is Failed.</p>
+  <p><label for="measure-lowest">Lowest value that passes</label><br>
+  <input id="measure-lowest" name="measure_lowest" value="{{ form.measure_lowest|default:'' }}" maxlength="40" aria-describedby="measure-lowest-help"><br>
+  <span id="measure-lowest-help">A number, such as 500. Write &gt;500 if 500 itself fails.</span></p>
+  <p><label for="measure-highest">Highest value that passes</label><br>
+  <input id="measure-highest" name="measure_highest" value="{{ form.measure_highest|default:'' }}" maxlength="40" aria-describedby="measure-highest-help"><br>
+  <span id="measure-highest-help">A number, such as 2200. Write &lt;2200 if 2200 itself fails.</span></p>
+  <p><label for="measure-step">Step</label><br>
+  <input id="measure-step" name="measure_step" value="{{ form.measure_step|default:'' }}" maxlength="40" inputmode="decimal" aria-describedby="measure-step-help"><br>
+  <span id="measure-step-help">With a step of 50, only 0, 50, 100 and so on can be entered.</span></p>
+  <p><label for="measure-choices">Or a list of choices, one on each line</label><br>
+  <textarea id="measure-choices" name="measure_choices" rows="5" maxlength="4000" aria-describedby="measure-choices-help">{{ form.measure_choices|default:'' }}</textarea><br>
+  <span id="measure-choices-help">Write each as label=value, in the order to show them, such as 1/2=0.5. Use a step or choices, not both.</span></p>
+</fieldset>

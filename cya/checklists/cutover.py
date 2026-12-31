@@ -195,6 +195,7 @@ def _own_fields(plan, vehicle_id, requirement, rows, instant):
         "unit": requirement.unit,
         "allowed_outcomes": list(requirement.allowed_outcomes),
         "expiration_tracked": requirement.expiration_tracked,
+        "measurement_rules": requirement.measurement_rules,
         "compartment_id": str(compartment.pk) if compartment else None,
         "system_id": str(system.pk) if system else None,
         "kit_id": requirement.kit_id,

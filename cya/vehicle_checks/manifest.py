@@ -69,7 +69,11 @@ MANIFEST = {
                 "cya.tests.test_background_refresh",
                 "cya.tests.test_home",
             ),
-            "operations": ("cya.operations", "cya.tests.test_background_refresh"),
+            "operations": (
+                "cya.operations",
+                "cya.kits",  # its item form includes operations/_measurement_fields.html
+                "cya.tests.test_background_refresh",
+            ),
             "seals": (
                 "cya.seals",
                 "cya.inspections",
@@ -93,6 +97,9 @@ MANIFEST = {
             ),
             "cya/inspections/templates/inspections/vehicle.js": (
                 "cya/inspections/tests/vehicle_script_harness.js"
+            ),
+            "cya/inspections/templates/inspections/observation.js": (
+                "cya/inspections/tests/workflow_script_harness.js"
             ),
             "cya/inspections/templates/inspections/photos.js": (
                 "cya/inspections/tests/photos_script_harness.js"

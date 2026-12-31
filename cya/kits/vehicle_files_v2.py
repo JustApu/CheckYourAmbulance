@@ -23,12 +23,14 @@ import csv
 import io
 import json
 
+from cya.checklists import measurement_text
 from cya.kits.library_files import (
     DEFAULT_OUTCOMES,
     FileErrors,
     _Collector,
     _csv_bool,
     _csv_int,
+    _csv_rules,
     _neutralize,
 )
 from cya.kits.vehicle_files import (
@@ -64,6 +66,7 @@ CSV_COLUMNS = (
     "instructions",
     "kit",
     "count",
+    *measurement_text.FIELDS,
 )
 RECORD_COLUMNS = {
     "vehicle": {"vin", "display_name", "number"},
@@ -81,6 +84,7 @@ RECORD_COLUMNS = {
         "outcomes",
         "expiration_tracked",
         "instructions",
+        *measurement_text.FIELDS,
     },
     "inspects": {"checklist", "kit"},
     "assignment": {"checklist", "schedule"},
@@ -173,6 +177,7 @@ def _csv_item(row, where, found):
             row["expiration_tracked"], f"{where}, expiration_tracked", found
         ),
         "instructions": row["instructions"],
+        **_csv_rules(row, where, found),
     }
 
 
@@ -186,7 +191,9 @@ def _record_of(row, where, found):
     stray = sorted(
         c
         for c in CSV_COLUMNS
-        if c not in ("file_type", "record") and c not in RECORD_COLUMNS[record] and row[c].strip()
+        if c not in ("file_type", "record")
+        and c not in RECORD_COLUMNS[record]
+        and row.get(c, "").strip()
     )
     if stray:
         found.add(where, f"a {record} row leaves {stray} empty")
@@ -286,6 +293,7 @@ def _item_document(entry):
         "outcomes": entry["allowed_outcomes"],
         "expiration_tracked": entry.get("expiration_tracked", False),
         "instructions": entry["instructions"],
+        "measurement_rules": entry.get("measurement_rules"),
     }
 
 
@@ -359,6 +367,7 @@ def render(vehicle, fmt):
                 outcomes="|".join(entry["allowed_outcomes"]),
                 expiration_tracked="yes" if entry.get("expiration_tracked") else "no",
                 instructions=entry["instructions"],
+                **measurement_text.to_text(entry.get("measurement_rules")),
             )
     for kit in vehicle["kits"]:
         row("kit", kit=kit["kit"], compartment=kit["compartment"], count=kit["count"])
@@ -392,6 +401,7 @@ TEMPLATE_VEHICLE = {
                     "allowed_outcomes": list(DEFAULT_OUTCOMES),
                     "expiration_tracked": False,
                     "instructions": "",
+                    "measurement_rules": None,
                 },
                 {
                     "item": "Example spare fuse",  # Not placed: still checked (CHK-9)
@@ -403,6 +413,7 @@ TEMPLATE_VEHICLE = {
                     "allowed_outcomes": list(DEFAULT_OUTCOMES),
                     "expiration_tracked": False,
                     "instructions": "",
+                    "measurement_rules": None,
                 },
             ],
         }

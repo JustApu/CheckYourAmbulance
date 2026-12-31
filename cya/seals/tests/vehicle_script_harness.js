@@ -62,7 +62,9 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
         Array.isArray(subject) ? subject : [subject]})});
       return new Promise((resolve, reject) => { request.resolve = resolve; request.reject = reject; });
     }};
-  vm.createContext(context); vm.runInContext(fs.readFileSync(script, "utf8"), context);
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../inspections/templates/inspections/observation.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(script, "utf8"), context);
   return {elements, requests, sockets, window};
 }
 
@@ -139,6 +141,26 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
     assert.ok(find(form, n => /Enter every tracked expiration/.test(n.textContent)));
     expiration.value = "2026-12-31"; expiration.fire("change");
     assert.ok(find(form, n => /2026-12-31/.test(n.textContent)));
+  }
+  {
+    // Issue #880: a measurement with limits decides its own result; a value off its steps is refused.
+    const p = page({kind: "kit", id: "kit", label: "Sample", state: "OPEN", tip_id: null});
+    await tick(); await tick();
+    find(p.elements["seal-subjects"], n => n.textContent === "Inspect and reseal").fire("click");
+    p.requests[1].resolve({status: 200, json: async () => ({status: "COMMITTED", result: {start_operation_id: "start"}})});
+    await tick(); await tick();
+    p.requests[2].resolve({ok: true, json: async () => ({kit_lines: [], kit_presence: [], items: [{item_id: "item", kit_id: "kit",
+      label: "Cylinder", kit_label: "Sample", kind: "MEASUREMENT", expected_quantity: null, expiration_tracked: false, unit: "psi",
+      measurement_rules: {lowest: {value: "500", inclusive: true}, step: "50"}}]})});
+    await tick(); await tick();
+    const form = find(p.elements["seal-form"], n => n.tag === "form");
+    assert.ok(find(form, n => n.textContent === "At least 500 psi. Steps of 50 psi"));
+    const value = find(form, n => n.tag === "input" && n.type === "text");
+    value.value = "525"; form.fire("submit"); assert.equal(p.requests.length, 3, "off-step sends nothing");
+    value.value = "450"; form.fire("submit"); assert.equal(p.requests.length, 3, "outside the limits needs a problem report");
+    value.value = "500"; form.fire("submit");
+    const sent = JSON.parse(p.requests[3].options.body).observations[0];
+    assert.equal(sent.outcome, null, "the server decides"); assert.deepEqual(sent.measurement, {value: "500", unit: "psi"});
   }
   {
     const p = page([

@@ -6,6 +6,7 @@ from django.db.models import Count, Exists, Max, OuterRef, Q
 from django.urls import reverse
 
 from cya.authorization.policy import ResourceContext, permitted
+from cya.checklists.measurement import plain, rules_text, value_text
 from cya.checks.commands import MISTAKEN_NORMAL_ACTION
 from cya.checks.models import CheckEvent, CheckObligationLink, CheckRecord
 from cya.checks.state import CheckDecision, CheckSnapshot, effective_checks
@@ -134,7 +135,14 @@ def _chains(organization_id, vehicle_id, instant, *, root_ids=None):
             root_check_id__in=roots,
             recorded_at__lte=instant,
         )
-        .select_related("actor_user", "item", "item_def", "kit")
+        .select_related(
+            "actor_user",
+            "item",
+            "item_def",
+            "item_requirement_version",
+            "kit_definition_item",
+            "kit",
+        )
         .order_by("-recorded_at", "-id")
     )
     events = bounded(
@@ -229,6 +237,32 @@ def _determination_leaves(rows):
     return result
 
 
+NO_DATE_LABELS = {
+    "UNREADABLE": "Expiration date missing or not readable",
+    "NO_UNITS": "No unit there, so no expiration date",
+}
+
+
+def _observed(row, content):
+    """What a check recorded besides its result, and what a correction of it asks for.
+
+    content is what the check was judged by: its item requirement version, item definition or
+    kit content entry; None for a kit presence check, which is not corrected here.
+    """
+    rules = content.measurement_rules if content is not None else None
+    return {
+        "kind": content.kind if content is not None else None,
+        "unit": (content.unit if content is not None else None) or "",
+        "tracked": content is not None and content.expiration_tracked,
+        "limits": rules_text(rules, content.unit) if rules else "",
+        "choices": (rules or {}).get("choices", []),
+        "value": plain(row.measurement_value) if row.measurement_value is not None else "",
+        "value_text": value_text(rules, row.measurement_value, row.measurement_unit),
+        "expires_on": row.observed_date,
+        "no_date": NO_DATE_LABELS.get(row.date_reading, ""),
+    }
+
+
 def check_history(user, vehicle, roles, instant, *, root_ids=None, include_obligations=True):
     rows, states = _chains(user.organization_id, vehicle.pk, instant, root_ids=root_ids)
     if root_ids is not None:
@@ -260,15 +294,18 @@ def check_history(user, vehicle, roles, instant, *, root_ids=None, include_oblig
             else None
         )
         own = permitted("correct_check", str(user.pk), roles, context=context)
+        content = row.item_requirement_version or row.item_def or row.kit_definition_item
         correction_outcomes = [
             outcome
             for outcome in ("PASSED", "FAILED")
-            if outcome in row.item_def.allowed_outcomes
+            if content is not None
+            and outcome in content.allowed_outcomes
             and (outcome == "PASSED" or row.outcome == "UNABLE_TO_INSPECT")
         ]
         result.append(
             {
                 "record": row,
+                "observed": _observed(row, content),
                 "label": OUTCOME_LABELS[row.outcome],
                 "state": "Invalidated"
                 if state.invalidated

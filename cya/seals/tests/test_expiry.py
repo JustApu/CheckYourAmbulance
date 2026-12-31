@@ -2,11 +2,15 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from io import StringIO
 from threading import Barrier
+from unittest.mock import patch
 
+from django.core.management import call_command
 from django.db import DatabaseError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 
+from cya.accounts.fields import new_id
 from cya.accounts.models import Organization
 from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied
@@ -22,11 +26,17 @@ from cya.core.expiry_warnings import (
 from cya.core.models import AuditEvent, ExpiryWarningSetting
 from cya.kits.sealable import designate_kit_sealable
 from cya.kits.tests.support import KitCase
+from cya.notifications import rules
 from cya.notifications.models import NotificationOutbox
 from cya.obligations.projections import get_vehicle_obligations_as_of
-from cya.operations.expiry_notices import EVENT, notify_expiration_warnings
+from cya.operations.expiry_notices import (
+    EVENT,
+    RECEIPT_BATCH,
+    _payload,
+    notify_expiration_warnings,
+)
 from cya.routing.modules import INVENTORY, module_is_subscribed
-from cya.seals.expiry import warnings
+from cya.seals.expiry import _tracked_keys, warnings
 from cya.seals.readers import subjects
 from cya.seals.reseal import reseal
 from cya.shell import home
@@ -232,10 +242,189 @@ class ExpiryWarningTests(SealedKitCase):
         self.set(scope=VEHICLE_CHECKS, days=[5])
         self.assertEqual(self.current(), [])
 
-    def test_the_expiration_day_warns_and_the_day_after_does_not(self):
+    def test_from_the_day_after_only_the_item_is_shown_as_expired(self):
+        # AEX-3: the seal is SEAL-8's to handle then; the item stays until a later date is read.
         self.set(scope=DEFAULT, days=[7])
         self.assertEqual({e["days_left"] for e in self.current(days=10)}, {0})
-        self.assertEqual(self.current(days=11), [])  # expired: SEAL-8, not a warning
+        self.assertEqual({e["expired"] for e in self.current(days=10)}, {False})
+        (entry,) = self.current(days=11)
+        self.assertEqual((entry["what"], entry["expired"], entry["days_left"]), ("item", True, -1))
+        self.assertEqual((entry["kit_id"], entry["seal_id"]), (self.kit_id, None))
+        self.assertEqual(entry["subject"], "Synthetic kit")
+
+    def test_an_expired_item_is_shown_without_any_interval(self):
+        self.assertEqual(self.current(days=10), [])
+        self.assertEqual([e["expired"] for e in self.current(days=11)], [True])
+
+    def test_an_item_whose_kit_left_the_vehicle_is_not_warned(self):
+        self.deactivate(self.kit_id)
+        self.assertEqual(self.current(days=11), [])
+
+    def test_more_stock_than_one_pass_may_hold_is_refused_and_never_cut(self):
+        # The checklist names the item for every kit, so the second kit is a second stock.
+        self.add_kit("Synthetic second kit")
+        self.assertEqual(len(self.current(days=11)), 1)
+        with patch("cya.seals.expiry.MAX_STOCKS", 2):
+            self.assertEqual(len(self.current(days=11)), 1)
+        for bound in (1, 0):
+            with (
+                self.subTest(bound=bound),
+                patch("cya.seals.expiry.MAX_STOCKS", bound),
+                self.assertRaisesMessage(ValueError, "exceed their supported size"),
+            ):
+                self.current(days=11)
+
+    def test_every_read_that_builds_the_stocks_stops_at_the_bound(self):
+        with (
+            patch("cya.seals.expiry.MAX_STOCKS", 40),
+            patch("cya.seals.expiry.has_cutover", return_value=False),
+            patch("cya.seals.expiry.KitInstanceDefinition.objects.filter") as of_kits,
+            CaptureQueriesContext(connection) as queries,
+        ):
+            of_kits.return_value.values_list.return_value = [(self.kit_id, new_id())]
+            _tracked_keys(str(self.org.pk), [str(self.vehicle.pk)], self.at(hours=6))
+        limits = [
+            (table, query["sql"].rstrip().endswith("LIMIT 41"))
+            for query in queries
+            for table in (
+                "vehicle_item_requirement_version",
+                "checklist_item_def",
+                "kit_instance",
+                "kit_definition_item",
+            )
+            if f"FROM `{table}`" in query["sql"].split("WHERE")[0]
+        ]
+        # The checklists are read twice: for loose items and for items in kits.
+        self.assertEqual(
+            sorted(limits),
+            [
+                ("checklist_item_def", True),
+                ("checklist_item_def", True),
+                ("kit_definition_item", True),
+                ("kit_instance", True),
+                ("vehicle_item_requirement_version", True),
+            ],
+        )
+
+    def test_the_items_of_the_seals_are_read_to_twice_the_bound(self):
+        with (
+            patch("cya.seals.expiry.MAX_STOCKS", 40),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            self.current(days=1)
+        read = [
+            query["sql"]
+            for query in queries
+            if query["sql"].rstrip().endswith("LIMIT 81")
+            and "FROM `seal_inspection_item`" in query["sql"]
+        ]
+        self.assertEqual(len(read), 1)
+
+    def test_beyond_the_bound_home_and_the_notice_job_say_so(self):
+        output, errors = StringIO(), StringIO()
+        with patch("cya.seals.expiry.MAX_STOCKS", 0):
+            section = home._guarded(
+                "expiring", lambda: home.expiring(self.crew, self.at(hours=6, days=11))
+            )
+            call_command("notify_expiration_warnings", stdout=output, stderr=errors)
+        self.assertIsInstance(section, home.Unavailable)
+        self.assertIn(f"{self.org.pk}: expiration warnings unavailable", errors.getvalue())
+        self.assertNotIn(str(self.org.pk), output.getvalue())
+        self.assertFalse(NotificationOutbox.objects.filter(event_type=EVENT).exists())
+
+    def test_an_item_is_not_warned_once_nothing_requires_it(self):
+        self.published_version([self.spec(self.suction)])
+        self.assertEqual(self.current(days=11), [])
+
+    def test_one_notice_when_an_item_expires(self):
+        # AEX-4: the seal's notices covered the item while the seal counted.
+        report = notify_expiration_warnings(str(self.org.pk), now=self.at(hours=6, days=11))
+        self.assertEqual(report.notified, 1)
+        again = notify_expiration_warnings(str(self.org.pk), now=self.at(hours=6, days=12))
+        self.assertEqual((again.notified, again.already), (0, 1))
+        payload = NotificationOutbox.objects.filter(event_type=EVENT).first().payload
+        self.assertEqual((payload["expired"], payload["item_id"]), (True, str(self.kit_item.pk)))
+        self.assertNotIn(self.kit_item.label, str(payload))
+        self.assertNotIn("interval_days", payload)
+
+    def test_the_notice_of_a_loose_item_leaves_out_what_it_does_not_have(self):
+        entry = {
+            "what": "item",
+            "vehicle_id": "v",
+            "seal_id": None,
+            "subject_kind": "place",
+            "subject_id": None,
+            "expires_on": date(2026, 6, 10),
+            "interval": None,
+            "item_id": "i",
+            "expired": True,
+        }
+        self.assertEqual(
+            rules.payload(_payload(entry)),
+            {
+                "vehicle_id": "v",
+                "subject_kind": "place",
+                "expires_on": "2026-06-10",
+                "item_id": "i",
+                "expired": True,
+            },
+        )
+
+    def loose_items(self, count, since):
+        return [
+            {
+                "what": "item",
+                "vehicle_id": str(self.vehicle.pk),
+                "seal_id": None,
+                "subject_kind": "place",
+                "subject_id": None,
+                "kit_id": None,
+                "item_requirement_id": None,
+                "expires_on": date(2026, 6, 10),
+                "interval": None,
+                "item_id": f"synthetic-{n}",
+                "expired": True,
+                "since": since,
+            }
+            for n in range(count)
+        ]
+
+    def test_receipts_are_read_in_batches_and_only_as_far_as_the_limit(self):
+        now = self.at(hours=6, days=11)
+        entries = self.loose_items(5, now)
+
+        def one_pass(limit):
+            with (
+                patch("cya.operations.expiry_notices.RECEIPT_BATCH", 2),
+                patch("cya.operations.expiry_notices.warnings", return_value=entries),
+                CaptureQueriesContext(connection) as queries,
+            ):
+                report = notify_expiration_warnings(str(self.org.pk), now=now, limit=limit)
+            lookups = [q for q in queries if "`operation_id` IN (" in q["sql"]]
+            return report.notified, report.already, len(lookups)
+
+        # One is sent; the other in its batch is not looked up again.
+        self.assertEqual(one_pass(1), (1, 0, 1))
+        self.assertEqual(one_pass(2), (2, 1, 2))
+        self.assertEqual(one_pass(50), (2, 3, 3))
+        self.assertEqual(one_pass(50), (0, 5, 3))
+
+    def test_no_receipt_lookup_names_more_than_one_batch(self):
+        now = self.at(hours=6, days=11)
+        entries = self.loose_items(2 * RECEIPT_BATCH + 1, now)
+        with (
+            patch("cya.operations.expiry_notices.warnings", return_value=entries),
+            patch("cya.operations.expiry_notices._notify_one") as sent,
+            CaptureQueriesContext(connection) as queries,
+        ):
+            sent.return_value.replayed = False
+            report = notify_expiration_warnings(str(self.org.pk), now=now, limit=500)
+        lookups = [q["sql"] for q in queries if "`operation_id` IN (" in q["sql"]]
+        named = [
+            sql.split("`operation_id` IN (")[1].split(")")[0].count(",") + 1 for sql in lookups
+        ]
+        self.assertEqual(named, [RECEIPT_BATCH, RECEIPT_BATCH, 1])
+        self.assertEqual((report.notified, sent.call_count), (len(entries), len(entries)))
 
     def test_a_warning_changes_no_seal_obligation_or_readiness(self):
         # AEX-3, EXW-5, AC-54 (3).

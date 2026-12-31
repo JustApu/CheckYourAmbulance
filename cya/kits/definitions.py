@@ -24,6 +24,7 @@ from django.db.models import Max
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
+from cya.checklists import measurement
 from cya.checklists.models import OUTCOMES, Item
 from cya.checklists.validation import MAX_INSTRUCTIONS, MAX_UNIT, is_count
 from cya.core.audit_commands import Plan, run_command
@@ -56,6 +57,7 @@ CONTENT_FIELDS = frozenset(
         "unit",
         "allowed_outcomes",
         "expiration_tracked",
+        "measurement_rules",
     }
 )
 CONTENT_REQUIRED = frozenset({"item_id", "display_order", "kind", "allowed_outcomes"})
@@ -200,7 +202,10 @@ def content_rules(entry, where):
     try:
         quantity, unit = _quantity_and_unit(entry)
         outcomes = _outcomes(entry)
-    except KitDefinitionError as error:
+        rules = measurement.clean(
+            entry.get("measurement_rules"), kind=entry["kind"], allowed_outcomes=outcomes
+        )
+    except (KitDefinitionError, measurement.MeasurementRuleError) as error:
         raise KitDefinitionError(f"{where} {error}") from None
     return {
         "kind": entry["kind"],
@@ -209,6 +214,7 @@ def content_rules(entry, where):
         "unit": unit,
         "allowed_outcomes": outcomes,
         "expiration_tracked": tracked,
+        "measurement_rules": rules,
     }
 
 
@@ -477,6 +483,7 @@ def duplicate_kit_definition(*, source_version_id, key, label, **context):
                 "unit": row.unit,
                 "allowed_outcomes": list(row.allowed_outcomes),
                 "expiration_tracked": row.expiration_tracked,
+                "measurement_rules": row.measurement_rules,
             }
             for row in KitDefinitionItem.objects.filter(version=source).order_by("display_order")
         ]

@@ -255,6 +255,7 @@ def inspection_scope(organization_id, vehicle_id, kind, subject_id, *, at=None):
                 "unit": item.unit,
                 "expiration_tracked": item.expiration_tracked,
                 "allowed_outcomes": list(item.allowed_outcomes),
+                "measurement_rules": item.measurement_rules,
             }
             for item in items
         ],

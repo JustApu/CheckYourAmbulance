@@ -15,7 +15,7 @@ revision and laminated. Standalone like the outage sheet, so it carries no perso
 <div class="screen-only print-tools">
   <a href="{% url 'inspection' %}">Back to inspection</a>
   <button type="button" class="print-button" id="print-sheet">Print</button>
-  <p>Print once per checklist revision and laminate. Reprint when a revision changes. Prints on US Letter paper.</p>
+  <p>Print once per checklist revision and laminate. Reprint when a revision changes. To write expiration dates during an outage, use one copy for each kit. Prints on US Letter paper.</p>
 </div>
 <main>
 <header class="sheet-header">
@@ -30,7 +30,7 @@ revision and laminated. Standalone like the outage sheet, so it carries no perso
 <section class="kit-type" aria-labelledby="kit-{{ forloop.parentloop.counter }}-{{ forloop.counter }}">
 <h3 id="kit-{{ forloop.parentloop.counter }}-{{ forloop.counter }}">{{ name }}{% if kit_version_id %} <span class="version-id">Kit version {{ kit_version_id }}</span>{% endif %}</h3>
 <ul>
-{% for row in rows %}<li>{{ row.label }}{% if row.expected %} ({{ row.expected }}){% endif %}{% if row.instructions %} <span class="kit-note">{{ row.instructions }}</span>{% endif %}</li>
+{% for row in rows %}<li>{{ row.label }}{% if row.expected %} ({{ row.expected }}){% endif %}{% if row.limits %} ({{ row.limits }}){% endif %}{% if row.expiration %} · Earliest exp. <span class="blank"></span>{% endif %}{% if row.instructions %} <span class="kit-note">{{ row.instructions }}</span>{% endif %}</li>
 {% endfor %}</ul>
 </section>
 {% endfor %}

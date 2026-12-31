@@ -32,6 +32,7 @@ obligation reader; ``suspension_lookup`` replaces that evidence when supplied.
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from django.utils import timezone
 
@@ -65,6 +66,7 @@ from cya.obligations.projections import (
 from cya.obligations.requirements import bound_template_ids
 from cya.obligations.state import NO_KIT, State
 from cya.operations.status import status_at
+from cya.seals.dates_in_use import DateKey, dates_in_use, reader_names
 
 NORMAL, PRIORITY = "NORMAL", "PRIORITY"
 # Most urgent first; the first state found for a row is the one shown.
@@ -136,6 +138,12 @@ class ChecklistRow:
     # A paper-entry read (SPEC 8.0.0 LATE-6): this row's effective check copied under the batch.
     paper_entry_check_id: str | None = None
     paper_entry_check_outcome: str | None = None
+    # Whether a check of the item records its expiration date (EXD-1), and the date in use with
+    # who read it and when (EXD-5, EXD-6): {expires_on, expired, read_at, read_by, source}.
+    expiration_tracked: bool = False
+    date_in_use: dict | None = None
+    # Limits, step and choices of a measurement (MSL-1, MSL-2; cya.checklists.measurement).
+    measurement_rules: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -902,6 +910,51 @@ def _placements(organization_id, vehicle_id, as_of, pin=None):
     return placed, labels
 
 
+def _date_key(vehicle_id, unit, requirement):
+    """The stock whose expiration date a row's check records, or None (EXD-1, EXD-6)."""
+    if not requirement.expiration_tracked or requirement.kind == "VEHICLE_READING":
+        return None
+    return DateKey(
+        str(vehicle_id),
+        str(requirement.item_id),
+        str(unit) if _is_kit(unit, requirement) else None,
+        str(requirement.item_requirement_id) if requirement.item_requirement_id else None,
+    )
+
+
+def tracked_stock(organization_id, vehicle_id, as_of):
+    """{DateKey: where it is} for what the vehicle's checklists require with a date (AEX-1)."""
+    placed, _labels = _placements(organization_id, str(vehicle_id), as_of)
+    found = {}
+    for _order, _display, _item_id, unit, kit_label, resolved, _version_id in placed:
+        key = _date_key(vehicle_id, unit, resolved.requirement)
+        if key is not None:
+            place = kit_label if key.kit_id else resolved.compartment_label
+            found.setdefault(key, place or resolved.system_label or "Not placed")
+    return found
+
+
+def _dates_in_use(organization_id, vehicle_id, placed, as_of):
+    """{DateKey: what a row shows about its date in use}, for the rows that track expiration."""
+    keys = {_date_key(vehicle_id, p[3], p[5].requirement) for p in placed} - {None}
+    if not keys:
+        return {}
+    found = dates_in_use(organization_id, keys, at=as_of)
+    names = reader_names(organization_id, found.values())
+    zone = Vehicle.objects.values_list("organization__station_zone", flat=True).get(pk=vehicle_id)
+    today = as_of.astimezone(ZoneInfo(zone)).date()
+    return {
+        key: {
+            "expires_on": date.expires_on,
+            "expired": date.expires_on < today,
+            "read_at": date.read_at,
+            "read_by": [names.get(user_id, "Former crew member") for user_id in date.reader_ids],
+            "source": date.source,
+        }
+        for key, date in found.items()
+    }
+
+
 def _rows(
     organization_id,
     vehicle_id,
@@ -943,6 +996,7 @@ def _rows(
     attention = attention_states(keys, checks, facts)
     newest = latest_checks(checks)
     dtos = _deficiency_dtos(organization_id, facts, as_of)
+    dates = _dates_in_use(organization_id, vehicle_id, placed, as_of)
     pinned = _pinned_presence_lines(placed, keys, obligations)
     copied = {}
     if pin is not None and pin.paper_batch_id is not None:
@@ -1004,6 +1058,9 @@ def _rows(
                 latest_check_at=(last.performed_at or last.recorded_at) if last else None,
                 paper_entry_check_id=copied[key][0] if key in copied else None,
                 paper_entry_check_outcome=copied[key][1] if key in copied else None,
+                expiration_tracked=requirement.expiration_tracked,
+                date_in_use=dates.get(_date_key(vehicle_id, kit_id, requirement)),
+                measurement_rules=requirement.measurement_rules,
             )
         )
     return rows

@@ -28,6 +28,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.db.models import Exists, Max, OuterRef
 from django.utils import timezone
@@ -40,7 +41,9 @@ from cya.authorization.persistence import DatabaseRoleBackend, digest
 from cya.authorization.policy import ResourceContext, Role, permitted
 from cya.checklists.models import ChecklistPublication, ChecklistVersion, KitInstance, Vehicle
 from cya.checklists.overlay import ResolutionError, _active_deviations, resolve_checklist
+from cya.checks import judging
 from cya.checks.conflicts import CheckConflict, conflicting_check, paper_conflicting_check
+from cya.checks.judging import CheckError
 from cya.checks.linking import (
     LinkScopeTooLarge,
     choose_links,
@@ -124,17 +127,6 @@ def _self_invalidation_forbidden(*, actor_id, author_id):
 def _correction_time_limit_elapsed(*, check, now):
     """OQ-32 policy point: corrections have no time limit unless the owner changes it."""
     return False
-
-
-class CheckError(ValueError):
-    """A rule was violated; the command rolls back and is audited as failed.
-
-    code is the stable wire code, status the HTTP status it maps to, path a safe schema path.
-    """
-
-    def __init__(self, code, message, *, status=422, path=None):
-        super().__init__(message)
-        self.code, self.status, self.path = code, status, path
 
 
 def _malformed(path, message):
@@ -245,6 +237,8 @@ def _shape(*, vehicle_id, item_id, checklist_version_id, outcome, purpose, **val
         "quantity": _quantity(values["quantity"]),
         "measurement": _measurement(values["measurement"]),
         "explanation": _explanation(values["explanation"]),
+        "expiration_date": judging.parse_date(values["expiration_date"], "expiration_date"),
+        "no_date_reason": judging.parse_no_date_reason(values["no_date_reason"]),
         "client_observed_at": _observed(values["client_observed_at"]),
         "kit_id": _optional_id(values["kit_id"], "kit_id"),
         "session_id": _optional_id(values["session_id"], "session_id"),
@@ -271,6 +265,11 @@ def _shape(*, vehicle_id, item_id, checklist_version_id, outcome, purpose, **val
     except DeficiencyError as error:
         raise CheckError(error.code, str(error), status=error.status, path=error.path) from None
     return shape
+
+
+def _day(actor, instant):
+    """The agency's calendar day of an instant (EXD-4)."""
+    return instant.astimezone(ZoneInfo(actor.user.organization.station_zone)).date()
 
 
 def _vehicle(organization_id, vehicle_id, *, lock=False):
@@ -608,81 +607,6 @@ def _paper_resolved_item(
         "the item is not part of the printed checklist version",
         path="item_id",
     )
-
-
-def _check_observation(item, shape):
-    """Quantity and measurement must match the item kind (SPEC 4.4, contracts Record a check)."""
-    requirement, outcome = item.requirement, shape["outcome"]
-    quantity, measurement = shape["quantity"], shape["measurement"]
-    observed = outcome != "UNABLE_TO_INSPECT"  # nothing can be observed when unable to inspect
-    if requirement.kind == "VEHICLE_READING":
-        raise CheckError(
-            "NOT_YET_SUPPORTED",
-            "vehicle readings are recorded as odometer entries, not checks",
-            path="item_id",
-        )
-    if requirement.kind == "QUANTITY":
-        if measurement is not None or (quantity is None) == observed:
-            raise CheckError(
-                "INVALID_OBSERVATION",
-                "a quantity item needs a quantity (and none when unable to inspect)",
-                path="quantity",
-            )
-        if outcome == "PASSED" and quantity != item.effective_quantity:
-            raise CheckError(
-                "INVALID_OBSERVATION",
-                f"a Passed quantity must equal the target of {item.effective_quantity}",
-                path="quantity",
-            )
-    elif requirement.kind == "MEASUREMENT":
-        if quantity is not None or (measurement is None) == observed:
-            raise CheckError(
-                "INVALID_OBSERVATION",
-                "a measurement item needs a measurement (and none when unable to inspect)",
-                path="measurement",
-            )
-        if measurement is not None and measurement[1] != requirement.unit:
-            raise CheckError(
-                "INVALID_OBSERVATION",
-                f"the measurement unit must be {requirement.unit}",
-                path="measurement",
-            )
-    elif quantity is not None or measurement is not None:
-        raise CheckError(
-            "INVALID_OBSERVATION",
-            "this item kind takes no quantity or measurement",
-            path="quantity",
-        )
-
-
-def _outcome(item, shape):
-    """The outcome to store: the one stated, or for a quantity item the one its count implies.
-
-    Derived against the exact target (SPEC 4.4, SEAL-6): a count equal to the target, including
-    an active stocking deviation's alternate quantity, is Passed; any other count is Failed.
-    The crew member may still state Failed for a matching count (condition, not count), but a
-    mismatch can never be stated as Passed (_check_observation), so the stated outcome can only
-    make the derived one worse.
-    """
-    if shape["outcome"] is not None:
-        return shape["outcome"]
-    if item.requirement.kind != "QUANTITY":
-        raise CheckError("INVALID_OUTCOME", "the outcome is required for this item", path="outcome")
-    if shape["quantity"] is None:
-        raise CheckError("INVALID_OBSERVATION", "a quantity item needs a quantity", path="quantity")
-    return "PASSED" if shape["quantity"] == item.effective_quantity else "FAILED"
-
-
-def _check_outcome(item, shape):
-    outcome = shape["outcome"]
-    if outcome not in item.requirement.allowed_outcomes:
-        raise CheckError(
-            "INVALID_OUTCOME", "the outcome is not allowed for this item", path="outcome"
-        )
-    if outcome == "UNABLE_TO_INSPECT" and shape["explanation"] is None:
-        raise CheckError(
-            "EXPLANATION_REQUIRED", "Unable to Inspect requires a reason", path="explanation"
-        )
 
 
 def _checked_reference(prospective, check_id, path):
@@ -1071,6 +995,8 @@ def record_check(
     kit_presence=False,
     inspection_start_operation_id=None,
     paper_entry_batch_id=None,
+    expiration_date=None,
+    no_date_reason=None,
     organization_id,
     actor_id,
     operation_id,
@@ -1084,6 +1010,9 @@ def record_check(
     instant, and stored with it as performed_at beside the server entry instant.
 
     kit_requirement_id names the kit list line a kit presence check counts (KDEF-12).
+
+    expiration_date (YYYY-MM-DD) is the earliest date read on an item that tracks expiration;
+    no_date_reason says why there is none (EXD-1 to EXD-3, cya.checks.judging).
 
     The actor is the authenticated user; nothing here accepts a client-supplied actor or roles.
     """
@@ -1106,6 +1035,8 @@ def record_check(
         acknowledges_check_id=acknowledges_check_id,
         verification_for_deficiency_id=verification_for_deficiency_id,
         deficiency=deficiency,
+        expiration_date=expiration_date,
+        no_date_reason=no_date_reason,
     )
     request = {
         "vehicle_id": vehicle_id,
@@ -1157,6 +1088,9 @@ def record_check(
     if kit_requirement_id is not None:
         # Only when given, so the digest of every existing kind of request is unchanged.
         request["kit_requirement_id"] = kit_requirement_id
+    for name, value in (("expiration_date", expiration_date), ("no_date_reason", no_date_reason)):
+        if value is not None:
+            request[name] = value
     if inspection_start_operation_id is not None:
         request["inspection_start_operation_id"] = inspection_start_operation_id
     shape["paper_entry_batch_id"] = _optional_id(paper_entry_batch_id, "paper_entry_batch_id")
@@ -1256,10 +1190,8 @@ def record_check(
                 paper,
             )
         )
-        shape["derived"] = shape["outcome"] is None
-        shape["outcome"] = _outcome(item, shape)
-        _check_outcome(item, shape)
-        _check_observation(item, shape)
+        # A paper check is judged by the day the work was performed (EXD-4).
+        judging.settle(item, shape, _day(actor, paper.performed_at if paper else now))
         # The rules above hold for every outcome; only then refuse what is not built yet.
         _unsupported(
             outcome=None
@@ -1419,6 +1351,13 @@ def record_check(
                     error.code, str(error), status=error.status, path=error.path
                 ) from None
             now = verification.now
+            if shape["outcome"] == "PASSED" and judging.date_fails(item, shape, _day(actor, now)):
+                # The wait for the deficiency's lock passed midnight: the date is now over.
+                raise CheckError(
+                    "INVALID_OUTCOME",
+                    "the item is Failed by its expiration date",
+                    path="outcome",
+                )
         deficiency_id = selection[1] if selection and selection[0] == "existing" else new_id()
         creation_event_id = new_id() if category is not None else None
         measured = shape["measurement"]
@@ -1447,6 +1386,8 @@ def record_check(
                 quantity=shape["quantity"],
                 measurement_value=measured[0] if measured else None,
                 measurement_unit=measured[1] if measured else None,
+                observed_date=shape["expiration_date"],
+                date_reading=judging.date_reading(shape),
                 explanation=shape["explanation"],
                 client_observed_at=shape["client_observed_at"],
                 purpose=shape["purpose"],
@@ -1566,6 +1507,8 @@ def record_check(
                 "deficiency_created": category is not None,
             },
         }
+        if item.requirement.expiration_tracked:
+            snapshot["values"] |= _date_values(shape)
         body = {
             "code": "CHECK_RECORDED",
             "check_id": check_id,
@@ -1687,12 +1630,24 @@ def _completion_effects(organization_id, root_id):
         ) from None
 
 
-def _verification_observation(quantity, measurement):
-    """The observation fields of a corrected verification row, as validated."""
+def _date_values(shape):
+    """The date as recorded, for the audit snapshot."""
+    found = shape["expiration_date"]
     return {
-        "quantity": quantity,
-        "measurement_value": measurement[0] if measurement is not None else None,
-        "measurement_unit": measurement[1] if measurement is not None else None,
+        "expiration_date": found.isoformat() if found else None,
+        "date_reading": judging.date_reading(shape),
+    }
+
+
+def _observation(shape):
+    """The observation fields of a correction row, as judged."""
+    measured = shape["measurement"]
+    return {
+        "quantity": shape["quantity"],
+        "measurement_value": measured[0] if measured is not None else None,
+        "measurement_unit": measured[1] if measured is not None else None,
+        "observed_date": shape["expiration_date"],
+        "date_reading": judging.date_reading(shape),
     }
 
 
@@ -1709,8 +1664,14 @@ def correct_check(
     quantity=None,
     measurement=None,
     explanation=None,
+    expiration_date=None,
+    no_date_reason=None,
 ):
-    """Append an author-only correction; the expected tip prevents concurrent forks."""
+    """Append an author-only correction; the expected tip prevents concurrent forks.
+
+    A value that is not given stays as the check it replaces recorded it. The item is judged by
+    the version it was checked against (MSL-3) and by the day of the original check (EXD-4).
+    """
     for value in (organization_id, actor_id):
         canonical_id(value)
     check_id = _id(check_id, "check_id")
@@ -1721,11 +1682,15 @@ def correct_check(
     quantity = _quantity(quantity)
     measurement = _measurement(measurement)
     explanation = _explanation(explanation)
+    given_date = judging.parse_date(expiration_date, "expiration_date")
+    no_date_reason = judging.parse_no_date_reason(no_date_reason)
 
     def build(actor):
         root = (
             CheckRecord.objects.filter(organization_id=organization_id, pk=check_id)
-            .select_related("item_def", "kit_definition_item", "kit_requirement")
+            .select_related(
+                "item_def", "item_requirement_version", "kit_definition_item", "kit_requirement"
+            )
             .first()
         )
         if root is None:
@@ -1854,15 +1819,18 @@ def correct_check(
             organization_id, root.vehicle_id, [root.item_id], root.qualifying_at
         )
         deviation = deviations.get(root.item_id)
-        # The content the original check was recorded against: an item definition, or a
-        # placed kit definition's content entry (issue #129). A correction never changes it.
-        content = root.item_def or root.kit_definition_item
+        # The content the original check was recorded against: the item requirement version of
+        # the row shown, its item definition, or a placed kit definition's content entry (issue
+        # #129). A correction never changes it.
+        content = root.item_requirement_version or root.item_def or root.kit_definition_item
         if content is None:  # a kit presence check counts its line, exactly (KDEF-12)
             content = SimpleNamespace(
                 kind="QUANTITY",
                 unit=None,
                 expected_quantity=1 if root.kit_presence else root.kit_requirement.required_count,
                 allowed_outcomes=("PASSED", "FAILED", "UNABLE_TO_INSPECT"),
+                expiration_tracked=False,
+                measurement_rules=None,
             )
             deviation = None
         item = SimpleNamespace(
@@ -1871,36 +1839,46 @@ def correct_check(
                 unit=content.unit,
                 expected_quantity=content.expected_quantity,
                 allowed_outcomes=tuple(content.allowed_outcomes),
+                expiration_tracked=content.expiration_tracked,
+                measurement_rules=content.measurement_rules,
             ),
             effective_quantity=(
                 deviation.alternate_quantity if deviation else content.expected_quantity
             ),
         )
+        # Unable to Inspect observes nothing, and its reason may be the one already given (UTI-1).
+        keeps = outcome != "UNABLE_TO_INSPECT"
         shape = {
             "outcome": outcome,
             "quantity": quantity,
             "measurement": measurement,
-            "explanation": explanation,
+            "explanation": explanation if explanation is not None else root.explanation,
+            "expiration_date": given_date,
+            "no_date_reason": no_date_reason,
         }
-        if outcome not in item.requirement.allowed_outcomes:
+        if keeps and quantity is None and measurement is None and no_date_reason != "NO_UNITS":
+            shape["quantity"] = tip.quantity
+            if tip.measurement_value is not None:
+                shape["measurement"] = (tip.measurement_value, tip.measurement_unit)
+        if keeps and given_date is None and no_date_reason is None and shape["quantity"] != 0:
+            # The date is kept, but never a statement that there is none: a Pass needs a date.
+            shape["expiration_date"] = tip.observed_date
+        judged = (
+            verification
+            or tip.outcome == "UNABLE_TO_INSPECT"
+            or quantity is not None
+            or measurement is not None
+            or given_date is not None
+            or no_date_reason is not None
+            or content.expiration_tracked
+            or content.measurement_rules is not None
+        )
+        if judged:
+            judging.settle(item, shape, _day(actor, root.qualifying_at))
+        elif outcome not in item.requirement.allowed_outcomes:
             raise CheckError(
                 "INVALID_OUTCOME", "the outcome is not allowed for this item", path="outcome"
             )
-        verified_quantity = verified_measurement = None
-        if verification:
-            # The stored row keeps the Pass's observation unless replaced; nothing is observed
-            # when unable to inspect, which also needs a reason (UTI-1).
-            if outcome == "UNABLE_TO_INSPECT":
-                shape["explanation"] = explanation if explanation is not None else root.explanation
-            elif quantity is None and measurement is None:
-                shape["quantity"] = root.quantity
-                if root.measurement_value is not None:
-                    shape["measurement"] = (root.measurement_value, root.measurement_unit)
-            _check_outcome(item, shape)
-            _check_observation(item, shape)
-            verified_quantity, verified_measurement = shape["quantity"], shape["measurement"]
-        elif tip.outcome == "UNABLE_TO_INSPECT" or quantity is not None or measurement is not None:
-            _check_observation(item, shape)
         # A Failed to Passed Correct-entry acts on the deficiencies the chain supports (COR-3,
         # COR-4), and a withdrawn verification Pass on the deficiency it verified (INV-4), under
         # their locks, which come after the item lock held above.
@@ -1959,19 +1937,7 @@ def correct_check(
                 kit_id=root.kit_id,
                 session=root.session,
                 outcome=outcome,
-                **(
-                    _verification_observation(verified_quantity, verified_measurement)
-                    if verification
-                    else {
-                        "quantity": quantity if quantity is not None else root.quantity,
-                        "measurement_value": (
-                            measurement[0] if measurement is not None else root.measurement_value
-                        ),
-                        "measurement_unit": (
-                            measurement[1] if measurement is not None else root.measurement_unit
-                        ),
-                    }
-                ),
+                **_observation(shape),
                 explanation=explanation if explanation is not None else root.explanation,
                 client_observed_at=root.client_observed_at,
                 purpose=root.purpose,
@@ -2065,7 +2031,8 @@ def correct_check(
                     "outcome": outcome,
                     "deficiency_event_ids": [e.event_id for e in effects],
                     "superseded_determination_ids": [str(e.prior.pk) for e in completions],
-                },
+                }
+                | (_date_values(shape) if content.expiration_tracked else {}),
             },
             recorded_at=now,
         )
@@ -2083,6 +2050,9 @@ def correct_check(
                 "measurement": ((str(measurement[0]), measurement[1]) if measurement else None),
                 "explanation": explanation,
             }
+            # Only when given, so the digest of every earlier request is unchanged.
+            | ({"expiration_date": expiration_date} if expiration_date is not None else {})
+            | ({"no_date_reason": no_date_reason} if no_date_reason is not None else {})
         ),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,

@@ -74,6 +74,7 @@ DEFINITION_FIELDS = (
     "unit",
     "allowed_outcomes",
     "expiration_tracked",
+    "measurement_rules",
     "compartment_id",
     "system_id",
     "kit_id",

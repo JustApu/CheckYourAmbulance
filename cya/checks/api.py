@@ -56,6 +56,8 @@ OPTIONAL = (
     "verification_for_deficiency_id",
     "deficiency",
     "paper_entry_batch_id",
+    "expiration_date",
+    "no_date_reason",
 )
 ALLOWED = frozenset(REQUIRED + OPTIONAL)
 
@@ -223,7 +225,13 @@ def corrections(request, check_id):
         except (UnicodeDecodeError, ValueError, RecursionError):
             raise Rejected(400, "MALFORMED_REQUEST") from None
         required = {"operation_id", "expected_tip_check_id", "outcome"}
-        optional = {"quantity", "measurement", "explanation"}
+        optional = {
+            "quantity",
+            "measurement",
+            "explanation",
+            "expiration_date",
+            "no_date_reason",
+        }
         if (
             not isinstance(body, dict)
             or not required <= set(body)
@@ -238,6 +246,8 @@ def corrections(request, check_id):
             quantity=body.get("quantity"),
             measurement=body.get("measurement"),
             explanation=body.get("explanation"),
+            expiration_date=body.get("expiration_date"),
+            no_date_reason=body.get("no_date_reason"),
             organization_id=str(user.organization_id),
             actor_id=str(user.pk),
             correlation_id=correlation_id,

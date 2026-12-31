@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 from django.utils.safestring import mark_safe
 
+from cya.checklists.measurement import rules_text
 from cya.checklists.models import (
     ChecklistItemDef,
     ChecklistTemplate,
@@ -43,6 +44,8 @@ class PrintRow:
     outcomes: tuple
     expected: str
     value_unit: str | None
+    limits: str = ""  # a measurement's limits, step or choices (DEP-11)
+    expiration: bool = False  # a blank for the expiration date (EXD-1)
 
 
 @dataclass
@@ -54,6 +57,7 @@ class ResealRow:
     outcomes: tuple
     value_unit: str | None  # a blank for a fresh count or value, with its unit; None for none
     expiration: bool  # a blank for a fresh expiration date (expiration-tracked items)
+    limits: str = ""
 
 
 @dataclass
@@ -111,6 +115,8 @@ def _print_row(row):
         outcomes=tuple(OUTCOME_LABELS.get(code, code) for code in row.allowed_outcomes),
         expected=_expected(row.kind, row.expected_quantity, row.unit),
         value_unit=_value_unit(row),
+        limits=rules_text(row.measurement_rules, row.unit),
+        expiration=row.expiration_tracked and row.kind != "VEHICLE_READING",
     )
 
 
@@ -277,6 +283,7 @@ def _reseal_section(organization_id, vehicle_id, as_of, heading, *, kit_id=None,
             ),
             value_unit=(item.unit or "") if item.kind in ("QUANTITY", "MEASUREMENT") else None,
             expiration=item.expiration_tracked,
+            limits=rules_text(item.measurement_rules, item.unit),
         )
 
     def ordered(items):
@@ -367,6 +374,8 @@ def _placed_kit_types(organization_id, version, as_of):
                 outcomes=(),
                 expected=_expected(content.kind, content.expected_quantity, content.unit),
                 value_unit=None,
+                limits=rules_text(content.measurement_rules, content.unit),
+                expiration=content.expiration_tracked,
             )
             for content in contents
         ]
@@ -402,6 +411,8 @@ def _kit_types(version):
                 outcomes=(),
                 expected=_expected(definition.kind, definition.expected_quantity, definition.unit),
                 value_unit=None,
+                limits=rules_text(definition.measurement_rules, definition.unit),
+                expiration=definition.expiration_tracked,
             )
         )
     return [(name, rows, None) for (name, _kit_id), rows in kits.items()]

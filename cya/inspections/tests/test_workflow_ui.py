@@ -88,6 +88,40 @@ class WorkflowUiTests(CrewUiCase):
         self.assertNotIn('data-kind="correction"', unauthorized.content.decode())
         self.assertEqual(self.history(check="not-a-uuid").status_code, 404)
 
+    def test_history_shows_dates_and_choices_and_a_correction_asks_for_them(self):
+        choices = [{"label": "1/2", "value": "0.5"}, {"label": "5/8", "value": "0.625"}]
+        self.version_id = self.published_version(
+            [
+                self.spec(self.suction, 10, expiration_tracked=True),
+                self.spec(
+                    self.masks,
+                    20,
+                    kind="MEASUREMENT",
+                    unit="tanks",
+                    measurement_rules={
+                        "lowest": {"value": "0.5", "inclusive": False},
+                        "choices": choices,
+                    },
+                ),
+            ]
+        )
+        dated = self.failed(self.suction, actor=self.user, expiration_date="2020-01-31")
+        fuel = self.failed(
+            self.masks, actor=self.user, measurement={"value": "0.5", "unit": "tanks"}
+        )
+        listing = self.history()
+        self.assertContains(listing, "2020-01-31")
+        self.assertContains(listing, "1/2 (0.5 tanks)")
+        form = self.history(check=dated.body["check_id"])
+        self.assertContains(form, 'name="expiration_date" type="date"')
+        form = self.history(check=fuel.body["check_id"])
+        self.assertContains(form, '<option value="0.5" selected>1/2</option>', html=True)
+        self.assertContains(form, "More than 0.5 tanks")
+        kept = self.correction(dated.body["check_id"])
+        self.assertEqual(kept.status_code, 422, "the expired date is kept, so it cannot pass")
+        fixed = self.correction(dated.body["check_id"], expiration_date="2199-03-31")
+        self.assertEqual(fixed.status_code, 201, fixed.content)
+
     def test_check_history_list_query_count_does_not_grow_per_chain(self):
         self.record(self.suction)
         with CaptureQueriesContext(connection) as few_queries:

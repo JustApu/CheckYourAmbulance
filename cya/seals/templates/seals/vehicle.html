@@ -31,4 +31,4 @@
 {% if paper %}<p><a class="button" href="{% url 'inspection-paper-entry' paper.batch_id %}">Back to the paper checklist</a></p>{% endif %}
 {{ config|json_script:"seal-config" }}
 {% endblock %}
-{% block scripts %}<script>{% include "seals/vehicle.js" %}</script>{% endblock %}
+{% block scripts %}<script>{% include "inspections/observation.js" %}</script><script>{% include "seals/vehicle.js" %}</script>{% endblock %}
