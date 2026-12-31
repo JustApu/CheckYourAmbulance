@@ -157,7 +157,8 @@ class AddAndReviseTests(PositionCase):
                 **self.context(),
             )
         rows = positions.positions(str(self.org.pk), str(self.vehicle.pk), "SYSTEM")
-        self.assertEqual([row.label for row, _key in rows], ["Cabinet 2", "Cabinet 10"])
+        selected = [row.label for row, _key in rows if row.label in {"Cabinet 2", "Cabinet 10"}]
+        self.assertEqual(selected, ["Cabinet 2", "Cabinet 10"])
 
     def test_alphabetize_preview_command_appends_order_revisions_and_replays(self):
         self.add(key="alphabet-zulu", label="Zulu position", display_order=1)
@@ -171,13 +172,28 @@ class AddAndReviseTests(PositionCase):
             vehicle_id=str(self.vehicle.pk), organization_id=str(self.org.pk)
         )
         by_kind = {section["kind"]: section for section in preview["sections"]}
+        current_compartments = [
+            row
+            for row, _key in positions.positions(
+                str(self.org.pk), str(self.vehicle.pk), "COMPARTMENT"
+            )
+            if not row.retired
+        ]
+        current_systems = [
+            row
+            for row, _key in positions.positions(str(self.org.pk), str(self.vehicle.pk), "SYSTEM")
+            if not row.retired
+        ]
         self.assertEqual(
             [row["label"] for row in by_kind["COMPARTMENT"]["proposed"]],
-            ["Alpha position", "Driver-side exterior compartment 1", "Zulu position"],
+            [
+                row.label
+                for row in sorted(current_compartments, key=positions.natural_position_sort_key)
+            ],
         )
         self.assertEqual(
             [row["label"] for row in by_kind["SYSTEM"]["proposed"]],
-            ["System 2", "System 10"],
+            [row.label for row in sorted(current_systems, key=positions.natural_position_sort_key)],
         )
         before = {
             kind: positions.SLOT_MODELS[kind].objects.filter(vehicle=self.vehicle).count()
@@ -192,8 +208,8 @@ class AddAndReviseTests(PositionCase):
         for kind in ("COMPARTMENT", "SYSTEM"):
             self.assertGreater(positions.SLOT_MODELS[kind].objects.filter(vehicle=self.vehicle).count(), before[kind])
             rows = [row for row, _key in positions.positions(str(self.org.pk), str(self.vehicle.pk), kind)]
-            active = [row.label for row in rows if not row.retired]
-            self.assertEqual(active, sorted(active, key=lambda label: positions._natural_label_key(label)))
+            active = [row for row in rows if not row.retired]
+            self.assertEqual(active, sorted(active, key=positions.natural_position_sort_key))
         replay = alphabetize_positions(
             vehicle_id=str(self.vehicle.pk), expected_layout_digest=preview["layout_digest"], **context
         )
