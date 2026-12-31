@@ -463,6 +463,7 @@
       if (absent && typed) { return {error: "Clear the value: nothing is there to measure."}; }
       if (!absent) {
         if (!observation.isNumber(typed)) { return {error: rules && rules.choices ? "Choose a value first." : missing}; }
+        if (rules && rules.choices && !observation.accepts(rules, typed)) { return {error: "Choose a value first."}; }
         if (!observation.accepts(rules, typed)) { return {error: "Use " + observation.rulesText({step: rules.step}, row.unit).toLowerCase() + "."}; }
         seen.value = typed;
         if (!observation.within(rules, typed)) { seen.fails = "The value is outside the limits: " + observation.limitsText(rules, row.unit).toLowerCase() + "."; }
