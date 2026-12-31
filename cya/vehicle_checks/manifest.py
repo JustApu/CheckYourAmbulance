@@ -69,7 +69,11 @@ MANIFEST = {
                 "cya.tests.test_background_refresh",
                 "cya.tests.test_home",
             ),
-            "operations": ("cya.operations", "cya.tests.test_background_refresh"),
+            "operations": (
+                "cya.operations",
+                "cya.kits",  # its item form includes operations/_measurement_fields.html
+                "cya.tests.test_background_refresh",
+            ),
             "seals": (
                 "cya.seals",
                 "cya.inspections",
