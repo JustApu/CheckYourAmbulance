@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from threading import Barrier
+from unittest.mock import patch
 
 from django.db import DatabaseError, connection, transaction
 from django.test.utils import CaptureQueriesContext
@@ -288,6 +289,42 @@ class ExpiryWarningTests(SealedKitCase):
                 "expired": True,
             },
         )
+
+    def test_receipts_are_read_in_batches_and_only_as_far_as_the_limit(self):
+        now = self.at(hours=6, days=11)
+        entries = [
+            {
+                "what": "item",
+                "vehicle_id": str(self.vehicle.pk),
+                "seal_id": None,
+                "subject_kind": "place",
+                "subject_id": None,
+                "kit_id": None,
+                "item_requirement_id": None,
+                "expires_on": date(2026, 6, 10),
+                "interval": None,
+                "item_id": f"synthetic-{n}",
+                "expired": True,
+                "since": now,
+            }
+            for n in range(5)
+        ]
+
+        def one_pass(limit):
+            with (
+                patch("cya.operations.expiry_notices.RECEIPT_BATCH", 2),
+                patch("cya.operations.expiry_notices.warnings", return_value=entries),
+                CaptureQueriesContext(connection) as queries,
+            ):
+                report = notify_expiration_warnings(str(self.org.pk), now=now, limit=limit)
+            lookups = [q for q in queries if "`operation_id` IN (" in q["sql"]]
+            return report.notified, report.already, len(lookups)
+
+        # One is sent; the other in its batch is not looked up again.
+        self.assertEqual(one_pass(1), (1, 0, 1))
+        self.assertEqual(one_pass(2), (2, 1, 2))
+        self.assertEqual(one_pass(50), (2, 3, 3))
+        self.assertEqual(one_pass(50), (0, 5, 3))
 
     def test_a_warning_changes_no_seal_obligation_or_readiness(self):
         # AEX-3, EXW-5, AC-54 (3).

@@ -53,6 +53,7 @@ SERVICE = "worker.expiration_warning"
 COMMAND = "EXPIRATION_WARNING_NOTICE"
 EVENT = "vehicle.expiration_warning"
 SOURCE = "vehicle_expiration_warning"
+RECEIPT_BATCH = 200
 
 
 @dataclass
@@ -159,6 +160,24 @@ def _entered_before(entry, not_before, zone):
     return max(begun, entry["since"]) < not_before
 
 
+def _with_done(organization_id, entries):
+    """Each entry with whether its notice was already sent.
+
+    The receipts are read RECEIPT_BATCH at a time and only as far as the caller goes, so a large
+    fleet never makes one query that names every warned item.
+    """
+    for start in range(0, len(entries), RECEIPT_BATCH):
+        batch = [(e, _operation(organization_id, _key(e))) for e in entries[start:][:RECEIPT_BATCH]]
+        done = {
+            str(op)
+            for op in CommandReceipt.objects.filter(
+                organization_id=organization_id, operation_id__in=[op for _, op in batch]
+            ).values_list("operation_id", flat=True)
+        }
+        for entry, operation in batch:
+            yield entry, operation in done
+
+
 def notify_expiration_warnings(organization_id, *, now=None, limit=50, not_before=None):
     """One pass: at most `limit` new notices, soonest expiration first; returns a report."""
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
@@ -172,17 +191,10 @@ def notify_expiration_warnings(organization_id, *, now=None, limit=50, not_befor
         for e in warnings(str(organization_id), at=now)
         if e["what"] == "seal" or e["seal_id"] is None
     ]
-    operations = {_key(e): _operation(organization_id, _key(e)) for e in entries}
-    done = {
-        str(op)
-        for op in CommandReceipt.objects.filter(
-            organization_id=organization_id, operation_id__in=list(operations.values())
-        ).values_list("operation_id", flat=True)
-    }
-    for entry in entries:
+    for entry, done in _with_done(organization_id, entries):
         if report.notified >= limit:
             break
-        if operations[_key(entry)] in done:
+        if done:
             report.already += 1
             continue
         if not_before is not None and _entered_before(entry, not_before, zone):
