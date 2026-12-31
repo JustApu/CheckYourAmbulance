@@ -30,6 +30,7 @@ from cya.checklists.overlay import (
 )
 from cya.checklists.validation import validate_definitions
 from cya.kits import keys as key_rules
+from cya.kits.positions import natural_position_sort_key
 from cya.kits.kit_lists import kit_list_effective_at
 from cya.kits.models import (
     ChecklistKitPlacement,
@@ -328,7 +329,7 @@ def _positions_now(vehicle, now):
     for kind, model in SLOT_MODELS:
         rows = _latest_rows(model, ("stable_slot_id",), vehicle=vehicle, effective_at__lte=now)
         for row in sorted(
-            rows, key=lambda r: (r.display_order is None, r.display_order or 0, r.label)
+            rows, key=lambda r: (r.display_order is None, r.display_order or 0, natural_position_sort_key(r))
         ):
             if not row.retired:
                 found.append((kind, row))
@@ -868,3 +869,4 @@ def duplicate_vehicle(*, source_vehicle_id, vin, display_name, number=None, base
     }
     # VIN uniqueness spans the organization: take its lock first.
     return _run(context, VEHICLE_COMMAND, request, build, lock_organization=True, action=ACTION)
+

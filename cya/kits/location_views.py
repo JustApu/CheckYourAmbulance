@@ -41,6 +41,7 @@ from cya.checklists.models import Compartment, KitInstance, Vehicle
 from cya.core.audit_commands import CommandDenied, OperationConflict
 from cya.core.models import CommandReceipt
 from cya.kits import admin_pages
+from cya.kits.positions import natural_position_sort_key
 from cya.kits.commands import ASSIGN_COMMAND, KitChanged, KitError, record_kit_assignment
 from cya.kits.models import (
     MAX_MOVEMENT_NOTE,
@@ -136,7 +137,7 @@ def _live_rows(org, vehicle_id):
     """One vehicle's unretired compartments, in display order (as positions() orders them)."""
     rows = [row for row in _latest(org, vehicle_id=vehicle_id).values() if not row.retired]
     return sorted(
-        rows, key=lambda r: (r.display_order is None, r.display_order or 0, r.label, str(r.pk))
+        rows, key=lambda r: (r.display_order is None, r.display_order or 0, natural_position_sort_key(r))
     )
 
 
@@ -632,3 +633,4 @@ def kit_locations(request):
         to_q=to_q,
         history=history,
     )
+

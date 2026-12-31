@@ -37,6 +37,35 @@
 {# F1c: what a key is for, and what "Not set" means. #}
 <p id="position-key-help">The <strong>key</strong> names a compartment or system in this vehicle's files, which export and import its setup{% if local_keys %}. It is this vehicle's own: the same key on another vehicle names an unrelated place{% endif %}. A key is set once and never changes. &ldquo;Not set&rdquo; matters only for vehicle files: the vehicle can't be exported until every compartment and system in use has a key. {% if can_set_keys and local_keys %}You can set a missing key below.{% elif local_keys %}An Administrator can set a missing key on this page.{% else %}An Administrator can set a missing key.{% endif %}</p>
 
+{% if alphabetizing %}
+<section aria-labelledby="alphabetize-heading">
+<h2 id="alphabetize-heading">Preview alphabetize positions</h2>
+<p>Nothing has changed. Review the current and proposed order for each kind. Not placed checklist items are separate and will not move.</p>
+{% for section in alphabetizing.sections %}
+<h3>{{ section.heading }}</h3>
+<div class="position-order-preview">
+<div><h4>Current order</h4><ol>{% for row in section.current %}<li>{{ row.label }}{% if row.display_order %} (order {{ row.display_order }}){% endif %}{% if row.retired %} — Retired{% endif %}</li>{% empty %}<li>None</li>{% endfor %}</ol></div>
+<div><h4>Proposed order</h4><ol>{% for row in section.proposed %}<li>{{ row.label }} (order {{ row.order }})</li>{% empty %}<li>None</li>{% endfor %}</ol></div>
+</div>
+{% if section.retired %}<p>Retired positions stay out of the alphabetized order: {% for row in section.retired %}{{ row.label }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+{% if section.future %}<p>Future-effective position revisions are scheduled and block confirmation for this vehicle. Resolve them, then make a new preview.</p><ul>{% for row in section.future %}<li>{{ row.label }} — effective {{ row.effective_at }}</li>{% endfor %}</ul>{% endif %}
+{% endfor %}
+{% if not alphabetizing.has_future %}
+<form method="post" action="{% url 'vehicle-positions' vehicle.pk %}">
+  {% csrf_token %}<input type="hidden" name="stage" value="alphabetize">
+  <input type="hidden" name="layout_digest" value="{{ alphabetizing.layout_digest }}">
+  <input type="hidden" name="operation_id" value="{{ alphabetize_operation_id }}">
+  <p><button type="submit" class="button">Confirm alphabetize</button> <a class="button" href="{% url 'vehicle-positions' vehicle.pk %}">Cancel</a></p>
+</form>
+{% else %}<p><a class="button" href="{% url 'vehicle-positions' vehicle.pk %}">Back to positions</a></p>{% endif %}
+</section>
+{% else %}
+<form method="post" action="{% url 'vehicle-positions' vehicle.pk %}">
+  {% csrf_token %}<input type="hidden" name="stage" value="alphabetize-preview">
+  <p><button type="submit" class="button">Preview alphabetize positions</button></p>
+</form>
+{% endif %}
+
 {% for section in sections %}
 <h2 id="heading-{{ section.kind|lower }}">{{ section.heading }}</h2>
 {% if section.rows %}
@@ -108,3 +137,4 @@
 </form>
 </div>
 {% endblock %}
+
