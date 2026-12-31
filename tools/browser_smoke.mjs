@@ -462,6 +462,12 @@ async function testInspectionNavigation(viewport) {
     await page.getByRole("button", { name: "Expand all groups" }).click();
     assert.deepEqual(await groupToggles.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-expanded"))), ["true", "true", "true"], `${viewport.name}: Expand all opens each physical kit and loose-item group`);
     assert.equal(await page.locator(".kit-group-item:visible").count(), 4, `${viewport.name}: expanded groups reveal every checklist row`);
+    const expandedMetrics = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth, body: document.body.scrollWidth }));
+    assert.ok(expandedMetrics.document <= viewport.width && expandedMetrics.body <= viewport.width, `${viewport.name}: expanded groups overflow horizontally ${JSON.stringify(expandedMetrics)}`);
+    await groupToggles.nth(1).click();
+    assert.deepEqual(await groupToggles.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-expanded"))), ["true", "false", "true"], `${viewport.name}: each physical kit can collapse independently`);
+    assert.equal(await page.locator(".kit-group-item:visible").count(), 3, `${viewport.name}: an independent collapse hides only that kit instance`);
+    await groupToggles.nth(1).click();
     const compartmentItems = await page.locator("#items > li.item").evaluateAll((items) => items.map((item) => item.dataset.itemKey));
     assert.equal(compartmentItems.length, 4, `${viewport.name}: compartment drill-down did not contain its four checklist rows`);
     assert.ok(compartmentItems.includes("item-mask|kit-one"), `${viewport.name}: first physical kit instance was not nested under the compartment`);
