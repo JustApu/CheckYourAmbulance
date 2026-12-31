@@ -1,7 +1,7 @@
 """The name people see for a schedule slot (SPEC §5.2, §4.7 IMP-6; issue #878).
 
 A slot's key (schedule_rule.slot) is internal: bindings, obligations, vehicle files and the
-operator commands refer to it, and it never changes. Its name is ordinary text that an
+operator commands refer to it, and it never changes. No page shows it. Its name is ordinary text that an
 Administrator chooses and can change at any time. Each change is an append-only
 schedule_slot_name row; the newest one is the name in force. A slot without a row (seeded, or
 created by the publish_schedule command) shows a readable form of its key until it is named.
@@ -18,8 +18,8 @@ from django.utils.text import slugify
 from cya.checklists.aliases import fold
 from cya.schedules.models import MAX_SLOT_NAME, ScheduleRule, ScheduleSlotName
 
-# What a file import says of a key it does not know (IMP-6): files name a slot by its key.
-NO_SCHEDULE = "no schedule slot has that key; each slot's page in Check schedules shows its key"
+# What a vehicle file import says of a slot it does not know (IMP-6).
+NO_SCHEDULE = "no schedule slot has that name"
 
 
 class NameRefused(ValueError):
@@ -74,15 +74,31 @@ def latest_name(organization_id, slot):
 
 def refuse_taken_name(organization_id, slot, name):
     """Refuse a name another slot of the organization shows. Call under the organization lock."""
-    others = (
+    others = list(
         ScheduleRule.objects.filter(organization_id=organization_id)
         .exclude(slot=slot)
         .values_list("slot", flat=True)
         .distinct()
     )
     taken = {fold(shown) for shown in slot_names(organization_id, others).values()}
-    if fold(name) in taken:
+    # Nor another slot's key, which a vehicle file could mean by the same text (slot_resolver).
+    if fold(name) in taken or name in others:
         raise NameRefused("Another schedule slot already has that name")
+
+
+def slot_resolver(organization_id):
+    """A function from what a vehicle file calls a slot to its key, or None (IMP-6).
+
+    A file written by a person uses the slot's name, compared as names are; an exported file
+    uses the key, so it still imports after a rename. A key is tried first.
+    """
+    slots = list(
+        ScheduleRule.objects.filter(organization_id=organization_id)
+        .values_list("slot", flat=True)
+        .distinct()
+    )
+    by_name = {fold(name): slot for slot, name in slot_names(organization_id, slots).items()}
+    return lambda text: text if text in slots else by_name.get(fold(text))
 
 
 def append_name(organization_id, slot, revision, name, receipt, actor):

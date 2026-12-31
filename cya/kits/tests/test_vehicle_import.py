@@ -207,6 +207,7 @@ class ImportTests(VehicleImportCase):
             str(self.org.pk), self.file(schedule="test-1800"), "json"
         ).errors
         self.assertTrue(any(e.startswith("schedule") for e in errors))
+        self.assertTrue(any("['Test 0600']" in e for e in errors), errors)
 
     def test_a_reconciliation_failure_after_commit_is_logged(self):
         from datetime import datetime

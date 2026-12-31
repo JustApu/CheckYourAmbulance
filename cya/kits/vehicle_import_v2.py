@@ -37,7 +37,7 @@ from cya.kits.library_import import ImportRefused
 from cya.kits.models import ChecklistKitPlacement, KitDefinition
 from cya.obligations.models import RequirementBinding
 from cya.schedules.models import ScheduleRule
-from cya.schedules.names import NO_SCHEDULE
+from cya.schedules.names import NO_SCHEDULE, slot_resolver
 
 MAX_CHECKLISTS = 100
 MAX_LABEL = 200
@@ -89,7 +89,7 @@ def legacy_to_v2(org, vehicle, errors):
     )
     schedule = vehicle.get("schedule")
     if schedule is not None and not isinstance(schedule, str):
-        errors.append("schedule: must be a schedule key")
+        errors.append("schedule: must be a schedule name")
         schedule = None
     checklist = {
         "id": template.key,
@@ -236,10 +236,13 @@ def _kit_definitions(ctx, keys, where):
 
 
 def _schedules(ctx, slots, where):
-    known = set(ScheduleRule.objects.filter(organization_id=ctx.org).values_list("slot", flat=True))
+    if not slots:
+        return []
+    resolve = slot_resolver(ctx.org)
     found = []
-    for index, slot in enumerate(slots):
-        if not isinstance(slot, str) or slot not in known:
+    for index, named in enumerate(slots):
+        slot = resolve(named) if isinstance(named, str) else None
+        if slot is None:
             ctx.errors.append(f"{where}.schedules[{index}]: {NO_SCHEDULE}")
         elif slot not in found:
             found.append(slot)

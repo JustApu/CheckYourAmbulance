@@ -9,7 +9,7 @@ edited or removed. The vehicles that have used the slot are then reconciled, so 
 inspections follow the new times; one whose window is already open stays as it was.
 
 People see and choose a slot's name; the key that identifies it is generated when the slot is
-created and shown only on the slot's own page, for vehicle files (cya.schedules.names, issue #878).
+created and is not shown (cya.schedules.names, issue #878).
 
 The form carries the revision it was drawn from and an operation id, so a page left open cannot
 overwrite a newer change and a resubmitted form replays rather than repeats; the replay retries the

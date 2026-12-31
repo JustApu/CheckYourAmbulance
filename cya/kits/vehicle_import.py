@@ -73,7 +73,7 @@ from cya.kits.models import (
 )
 from cya.obligations.models import RequirementBinding
 from cya.schedules.models import ScheduleRule
-from cya.schedules.names import NO_SCHEDULE
+from cya.schedules.names import NO_SCHEDULE, slot_names, slot_resolver
 from cya.shell.templatetags.station_time import station_time
 
 IMPORT_ACTION = "import_configuration"
@@ -604,26 +604,30 @@ def build_plan(organization_id, vehicle, source=""):
             bound = {slot for slot, b in latest.items() if b.action == "BIND"}
         schedule = vehicle.get("schedule")
         if schedule is not None and not isinstance(schedule, str):
-            errors.append("schedule: must be a schedule key")
+            errors.append("schedule: must be a schedule name")
             schedule = None
+        named = schedule
+        if schedule is not None:
+            schedule = slot_resolver(org)(schedule)
         if bound:
-            if schedule is not None and schedule not in bound:
+            if named is not None and schedule not in bound:
+                names = sorted(slot_names(org, bound).values())
                 errors.append(
-                    f"schedule: the vehicle is bound to {sorted(bound)} for this template; "
+                    f"schedule: the vehicle is bound to {names} for this template; "
                     "an import never changes a binding"
                 )
         else:
             slots_known = sorted(
                 set(ScheduleRule.objects.filter(organization_id=org).values_list("slot", flat=True))
             )
-            if schedule is None:
+            if named is None:
                 if len(slots_known) == 1:
                     plan.binding_slot = slots_known[0]
                 else:
                     errors.append(
                         "schedule: name the schedule to use (the organization has several)"
                     )
-            elif schedule not in slots_known:
+            elif schedule is None:
                 errors.append(f"schedule: {NO_SCHEDULE}")
             else:
                 plan.binding_slot = schedule
@@ -680,6 +684,9 @@ def build_plan(organization_id, vehicle, source=""):
             )
             if found
             else [],
+            # The slots the file's schedule names led to: a rename after the preview could lead
+            # the same name to another slot (issue #878).
+            "schedules": [plan.binding_slot, *(entry["assign"] for entry in plan.checklists)],
             # Only after the cutover: the vehicle's checklists and their versions.
             **(
                 {

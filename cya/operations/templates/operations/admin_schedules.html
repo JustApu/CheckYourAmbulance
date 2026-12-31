@@ -81,9 +81,5 @@
   <p><button type="submit" class="button primary">{% if changing %}Save change{% else %}Create slot{% endif %}</button>
   {% if changing %}<a class="button" href="{% url 'check-schedules' %}">Cancel</a>{% endif %}</p>
 </form>
-{% if changing %}
-<h3>In vehicle files</h3>
-<p>A vehicle file names this slot by its key, which does not change: <code>{{ changing }}</code></p>
-{% endif %}
 </div>
 {% endblock %}

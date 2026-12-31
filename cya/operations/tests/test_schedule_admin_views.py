@@ -249,9 +249,11 @@ class CheckSchedulePageTests(AttentionCase):
         page = self.client_.get(URL)
         self.assertContains(page, '<th scope="row">Été &amp; Day_1: Rig #7</th>')
         self.assertNotContains(page, f">{row.slot}<")
-        self.assertContains(
-            self.client_.get(URL, {"slot": row.slot}), f"<code>{row.slot}</code>", html=True
-        )
+        # On the slot's own page the key is only in the forms' hidden fields and the list's link.
+        page = self.client_.get(URL, {"slot": row.slot}).content.decode()
+        visible = re.sub(r"<[^>]*>", "", page)
+        self.assertIn("Change Été", visible)
+        self.assertNotIn(row.slot, visible)
 
     def test_a_name_without_latin_letters_still_makes_a_key(self):
         self.assertEqual(self.post(name="夜間点検").status_code, 302)
@@ -284,6 +286,7 @@ class CheckSchedulePageTests(AttentionCase):
         self.assertEqual(self.post().status_code, 302)
         cases = (
             ("rig CHECK, 07:00", {}, "Another schedule slot already has that name"),
+            (ScheduleSlotName.objects.get().slot, {}, "Another schedule slot"),
             ("Test 0600", {}, "already has that name"),
             (" ", {}, "Enter a name"),
             ("x" * 101, {}, "Enter a name"),

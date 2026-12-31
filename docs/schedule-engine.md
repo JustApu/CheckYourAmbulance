@@ -88,7 +88,9 @@ is in force.
 - A slot without a row, from the seed or `publish_schedule`, shows its key made readable:
   `first-due-0600` shows as "First due 0600". `publish_schedule` does not check that text
   against existing names.
-- The key is shown only on the slot's own page, for writing vehicle files by hand.
+- No page shows the key. A vehicle file may name a slot by its name; an export writes the key, so
+  the file still imports after a rename (`slot_resolver`). To keep that unambiguous, a name equal
+  to another slot's key is refused.
 
 The operator can transport an administrator's revision without editing code:
 
