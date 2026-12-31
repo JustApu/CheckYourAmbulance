@@ -165,6 +165,10 @@ def _with_done(organization_id, entries):
 
     The receipts are read RECEIPT_BATCH at a time and only as far as the caller goes, so a large
     fleet never makes one query that names every warned item.
+
+    The entries themselves stay in memory, because the soonest expiration comes first. They are
+    only what is expired or inside an interval, not every tracked item, at about 1.4 kB each:
+    some 14 MB for 10,000.
     """
     for start in range(0, len(entries), RECEIPT_BATCH):
         batch = [(e, _operation(organization_id, _key(e))) for e in entries[start:][:RECEIPT_BATCH]]

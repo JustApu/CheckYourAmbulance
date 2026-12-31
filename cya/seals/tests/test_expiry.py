@@ -26,7 +26,12 @@ from cya.kits.tests.support import KitCase
 from cya.notifications import rules
 from cya.notifications.models import NotificationOutbox
 from cya.obligations.projections import get_vehicle_obligations_as_of
-from cya.operations.expiry_notices import EVENT, _payload, notify_expiration_warnings
+from cya.operations.expiry_notices import (
+    EVENT,
+    RECEIPT_BATCH,
+    _payload,
+    notify_expiration_warnings,
+)
 from cya.routing.modules import INVENTORY, module_is_subscribed
 from cya.seals.expiry import warnings
 from cya.seals.readers import subjects
@@ -290,9 +295,8 @@ class ExpiryWarningTests(SealedKitCase):
             },
         )
 
-    def test_receipts_are_read_in_batches_and_only_as_far_as_the_limit(self):
-        now = self.at(hours=6, days=11)
-        entries = [
+    def loose_items(self, count, since):
+        return [
             {
                 "what": "item",
                 "vehicle_id": str(self.vehicle.pk),
@@ -305,10 +309,14 @@ class ExpiryWarningTests(SealedKitCase):
                 "interval": None,
                 "item_id": f"synthetic-{n}",
                 "expired": True,
-                "since": now,
+                "since": since,
             }
-            for n in range(5)
+            for n in range(count)
         ]
+
+    def test_receipts_are_read_in_batches_and_only_as_far_as_the_limit(self):
+        now = self.at(hours=6, days=11)
+        entries = self.loose_items(5, now)
 
         def one_pass(limit):
             with (
@@ -325,6 +333,23 @@ class ExpiryWarningTests(SealedKitCase):
         self.assertEqual(one_pass(2), (2, 1, 2))
         self.assertEqual(one_pass(50), (2, 3, 3))
         self.assertEqual(one_pass(50), (0, 5, 3))
+
+    def test_no_receipt_lookup_names_more_than_one_batch(self):
+        now = self.at(hours=6, days=11)
+        entries = self.loose_items(2 * RECEIPT_BATCH + 1, now)
+        with (
+            patch("cya.operations.expiry_notices.warnings", return_value=entries),
+            patch("cya.operations.expiry_notices._notify_one") as sent,
+            CaptureQueriesContext(connection) as queries,
+        ):
+            sent.return_value.replayed = False
+            report = notify_expiration_warnings(str(self.org.pk), now=now, limit=500)
+        lookups = [q["sql"] for q in queries if "`operation_id` IN (" in q["sql"]]
+        named = [
+            sql.split("`operation_id` IN (")[1].split(")")[0].count(",") + 1 for sql in lookups
+        ]
+        self.assertEqual(named, [RECEIPT_BATCH, RECEIPT_BATCH, 1])
+        self.assertEqual((report.notified, sent.call_count), (len(entries), len(entries)))
 
     def test_a_warning_changes_no_seal_obligation_or_readiness(self):
         # AEX-3, EXW-5, AC-54 (3).
