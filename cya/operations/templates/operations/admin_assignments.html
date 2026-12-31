@@ -99,7 +99,7 @@
 </form>
 {% if templates|length >= list_limit or slots|length >= list_limit %}<p>Only the first {{ list_limit }} checklists and slots are offered.</p>{% endif %}
 {% elif not templates %}<p>This vehicle has no active checklist. <a href="{% url 'checklist-templates' %}">Create one</a> first.</p>
-{% else %}<p>No schedule slot has been published. A slot must exist before a checklist can be assigned.</p>{% endif %}
+{% else %}<p>No schedule slot has been published. A slot must exist before a checklist can be assigned.{% if can_configure_schedules %} <a href="{% url 'check-schedules' %}">Create one in Check schedules</a>.{% endif %}</p>{% endif %}
 {% endif %}
 </div>
 {% endblock %}

@@ -1,0 +1,69 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{% url 'administration' %}">Administration</a> · Check schedules</p>
+{% if saved %}{% include "shell/save_state.html" with state="saved" %}<p role="status">{{ saved }}</p>{% endif %}
+{% if errors %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div></div>{% endif %}
+
+<div class="kit-library">
+<p>A schedule slot says when a vehicle check is due. Vehicles follow a slot through their checklist assignments. Times are {{ zone }}.</p>
+
+<h2 id="slots-heading">Schedule slots</h2>
+{% if rows %}
+<div class="table-scroll" role="region" aria-labelledby="slots-heading" tabindex="0">
+<table aria-labelledby="slots-heading" id="slots">
+  <thead><tr><th scope="col">Slot</th><th scope="col">Due</th><th scope="col">Window (minutes)</th><th scope="col">Vehicles (now or scheduled)</th><th scope="col">Change</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <th scope="row">{{ row.slot }}</th>
+      <td>{% if row.current %}{{ row.current.every }} at {{ row.current.wall_time|time:"H:i" }}{% else %}Not started{% endif %}
+        {% for later in row.later %}<br>From {{ later.effective_at|station_time }}: {{ later.every }} at {{ later.wall_time|time:"H:i" }}, window {{ later.early }} before and {{ later.grace }} after{% endfor %}</td>
+      <td>{% if row.current %}{{ row.current.early }} before, {{ row.current.grace }} after{% endif %}</td>
+      <td>{{ row.vehicles }}</td>
+      <td><a href="{% url 'check-schedules' %}?slot={{ row.slot|urlencode }}" aria-label="Change {{ row.slot }}">Change</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}<p>No schedule slot yet.</p>{% endif %}
+
+<h2 id="form-heading">{% if changing %}Change {{ changing }}{% else %}New schedule slot{% endif %}</h2>
+{% if changing %}<p>A change applies to inspections whose window has not opened when it takes effect. One that is already open stays as it was. A change already scheduled cannot be withdrawn; a later one can replace it.</p>{% endif %}
+<form method="post" action="{% url 'check-schedules' %}" class="admin-form" aria-labelledby="form-heading">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  <input type="hidden" name="expected_revision" value="{{ expected_revision }}">
+  {% if changing %}<input type="hidden" name="slot" value="{{ changing }}">
+  {% else %}
+  <p><label for="slot-name">Name (lowercase letters, digits and hyphens; it cannot be changed later)</label><br>
+  <input id="slot-name" name="slot" value="{{ form.slot }}" maxlength="100" pattern="[a-z0-9][a-z0-9\-]*" autocapitalize="none" required></p>
+  {% endif %}
+  <p><label for="slot-recurrence">How often</label><br>
+  <select id="slot-recurrence" name="recurrence" required>
+    {% for value, label in recurrences %}<option value="{{ value }}"{% if form.recurrence == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></p>
+  <p><label for="slot-time">Due at</label><br>
+  <input id="slot-time" name="wall_time" type="time" value="{{ form.wall_time }}" required></p>
+  <fieldset><legend>Every few days only</legend>
+    <label for="slot-days">Number of days</label>
+    <input id="slot-days" name="interval_days" type="number" min="1" max="{{ max_interval }}" value="{{ form.interval_days }}">
+    <label for="slot-anchor">Counting from</label>
+    <input id="slot-anchor" name="anchor_date" type="date" value="{{ form.anchor_date }}">
+  </fieldset>
+  <p><label for="slot-early">The check can be done this many minutes before it is due</label><br>
+  <input id="slot-early" name="early" type="number" min="0" max="{{ max_window }}" value="{{ form.early }}" required></p>
+  <p><label for="slot-grace">It becomes overdue this many minutes after it is due</label><br>
+  <input id="slot-grace" name="grace" type="number" min="0" max="{{ max_window }}" value="{{ form.grace }}" required></p>
+  <fieldset><legend>Takes effect</legend>
+    <label><input type="radio" name="when" value="now"{% if form.when != "at" %} checked{% endif %}> Now</label>
+    <label><input type="radio" name="when" value="at"{% if form.when == "at" %} checked{% endif %}> At</label>
+    <label for="slot-at">Date and time ({{ zone }})</label>
+    <input id="slot-at" type="datetime-local" name="at" value="{{ form.at }}">
+  </fieldset>
+  <p><button type="submit" class="button primary">{% if changing %}Save change{% else %}Create slot{% endif %}</button>
+  {% if changing %}<a class="button" href="{% url 'check-schedules' %}">Cancel</a>{% endif %}</p>
+</form>
+</div>
+{% endblock %}
