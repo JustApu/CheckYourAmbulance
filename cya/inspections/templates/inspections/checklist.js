@@ -734,10 +734,13 @@
     if (row.kit_label) { return "Kit: " + row.kit_label; }
     return "Vehicle-wide checks";
   }
-  function checklistRows() {
-    var result = rows.filter(function (row) {
+  function rowsForCurrentChecklist() {
+    return rows.filter(function (row) {
       return config.verification_for_deficiency_id || row.checklist_version_id === config.checklist_version_id;
     });
+  }
+  function checklistRows() {
+    var result = rowsForCurrentChecklist();
     if (onlyAttention && !config.verification_for_deficiency_id) {
       result = result.filter(function (row) {
         return !row.check_suspended && (row.item_attention === "ATTENTION" || row.needs_action);
@@ -910,9 +913,7 @@
     var buckets = kitBuckets(itemRows), labelCounts = Object.create(null), labelIndexes = Object.create(null), index = 0;
     // Number same-label physical kits from the complete configured-order list. Priority and
     // attention filtering can remove/reorder visible rows, but must never rename a kit.
-    var stableBuckets = kitBuckets(rows.filter(function (row) {
-      return config.verification_for_deficiency_id || row.checklist_version_id === config.checklist_version_id;
-    })).filter(function (bucket) { return !!bucket.kitId; }).sort(function (left, right) {
+    var stableBuckets = kitBuckets(rowsForCurrentChecklist()).filter(function (bucket) { return !!bucket.kitId; }).sort(function (left, right) {
       return left.kitId < right.kitId ? -1 : left.kitId > right.kitId ? 1 : 0;
     });
     var stableKitNumbers = Object.create(null);
@@ -1185,6 +1186,7 @@
         anchorTop = focusedItem.getBoundingClientRect().top;
       }
     }
+    var currentRows = rowsForCurrentChecklist();
     var allShown = checklistRows();
     applySavedNavigation();
     var selectedGroup = groupProgressRows.filter(function (group) { return group.key === selectedGroupKey; })[0];
@@ -1301,7 +1303,7 @@
     }
     list.hidden = overview;
     var message = "";
-    if (rows.length && !allShown.length) {
+    if (rows.length && !currentRows.length) {
       message = "This vehicle's checklist changed after the session started. Start a new session to use the current one.";
     } else if (!allShown.length) {
       message = config.verification_for_deficiency_id ? "No outstanding verification items available here. See the report for scope and status." : onlyAttention ? "Nothing needs attention right now." : "This vehicle's checklist has no items yet. Ask an administrator to add them.";

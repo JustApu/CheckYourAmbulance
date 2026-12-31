@@ -1518,6 +1518,27 @@ function generic(kind) {
       "an empty selected area has an explicit filter-specific state");
   }
   {
+    // A complete, current checklist whose rows are all nonactionable is a valid empty attention
+    // view, not a stale-version warning, in flat mode and compartment overview.
+    for (const layout of ["FLAT", "COMPARTMENTS"]) {
+      const run = checklist("OPEN", {needs_attention_only: true});
+      const satisfied = {...row, item_id: "satisfied", kit_id: null, kit_label: null,
+        item_attention: "CLEAR", needs_action: false, obligation_state: "SATISFIED"};
+      const group = {key: "compartment:cab", label: "Cab", total: 1, checked: 1, due: 0, due_soon: 0,
+        overdue: 0, not_due: 0, no_obligation: 0, exceptions: 0, open_deficiencies: 0};
+      run.context.testUI.setRows([satisfied]); run.context.testUI.setGroups([group]);
+      run.context.testUI.setLayout(layout);
+      assert.equal(run.get("screen-notice").textContent, "Nothing needs attention right now.",
+        "all current rows filtered out show the attention empty state in " + layout);
+      assert.equal(run.get("screen-notice").hidden, false, "the empty attention state remains visible in " + layout);
+      if (layout === "COMPARTMENTS") {
+        assert.equal(run.get("area-cards").children.length, 0, "nonactionable areas are hidden from compartment overview");
+      } else {
+        assert.equal(run.elements.items.hidden, false, "the flat checklist region remains available in " + layout);
+      }
+    }
+  }
+  {
     // Issue #881: view and filter controls apply from the complete configured-order rows while
     // every ordinary refresh returns that same complete set from the server.
     const run = checklist();
