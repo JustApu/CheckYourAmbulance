@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "AC-78",
+  "criterion": "AC-78",
+  "requirements": [
+    "EXD-1",
+    "EXD-2",
+    "EXD-3",
+    "EXD-4",
+    "EXD-5",
+    "EXD-6",
+    "EXD-7",
+    "EXD-8",
+    "AEX-1",
+    "AEX-3",
+    "OQ-46",
+    "COR-2",
+    "VER-4",
+    "SEAL-6"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a synthetic ambulance that tracks the expiration of 2 loose burn dressings",
+    "two airway kits of one definition on it, each with a glucose gel whose expiration is tracked",
+    "an agency without Inventory, with a warning interval of 30 days, and checks recorded before the amendment"
+  ],
+  "when": [
+    "a count of 2 is recorded with today's date and with yesterday's",
+    "a label that says June 2030 is recorded",
+    "an unreadable date, a count of 0, and Passed without a date are sent",
+    "the gel of one kit is checked",
+    "a second person confirms the date on file after reading the item again",
+    "a wrong count with an expired date is recorded, then an ordinary Pass, then a repair and a verification with a new date",
+    "the author corrects a check the day after its date, and an administrator invalidates another check",
+    "a check performed before the date is entered from paper after it",
+    "the date in use is 31 days ahead, then 30, and then passes with no new check",
+    "a kit is inspected and resealed after an ordinary check recorded its dates"
+  ],
+  "then": [
+    "each is one check; today's date is Passed and yesterday's is Failed",
+    "30 June 2030 is shown before saving and is recorded",
+    "the first is Failed without a date, the second is Failed without asking for one, and the third is refused with nothing saved",
+    "the other kit's gel keeps its own date, obligation and warning",
+    "the date was shown and not filled in, and a new check is attributed to that person",
+    "one deficiency opens, the ordinary Pass leaves it open, and the verification closes it",
+    "the correction is judged by the day of the original check, and the earlier date is in use again after the invalidation",
+    "it is judged by the day the work was performed",
+    "no warning, then a warning, then Expired; no deficiency opens and readiness and operational status do not change",
+    "every tracked date is asked for again, and checks from before the amendment are unchanged"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 23.2.0 (issue #880). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

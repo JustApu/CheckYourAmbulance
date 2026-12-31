@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "AC-79",
+  "criterion": "AC-79",
+  "requirements": [
+    "MSL-1",
+    "MSL-2",
+    "MSL-3",
+    "IMP-8",
+    "DEP-11",
+    "CON-3",
+    "EQC-3"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a synthetic fuel item in tanks with nine choices from Empty (0) to Full (1) and the limit more than 0.5",
+    "an oxygen pressure item of at least 500 and at most 2200 psi in steps of 50",
+    "a measurement item without limits that has earlier checks, and an asset's measurement with limits"
+  ],
+  "when": [
+    "1/2, 5/8 and 0.55 are recorded, and 1/2 again with the limit at least 0.5",
+    "500, 2200, 450, 2250 and 510 psi are recorded",
+    "a value outside the limits is sent as Passed and one within them as Failed",
+    "a measurement without limits is recorded",
+    "a new version changes a limit",
+    "two people check the item at the same time",
+    "an export is imported again, and then a file made before limits existed",
+    "the outage checklist is printed",
+    "an asset's measurement equal to its limit is recorded"
+  ],
+  "then": [
+    "1/2 is Failed, 5/8 is Passed and 0.55 is refused; with the inclusive limit 1/2 is Passed",
+    "500 and 2200 are Passed, 450 and 2250 are Failed, and 510 is refused",
+    "the first is refused and the second is recorded",
+    "the person states Passed or Failed as before",
+    "earlier checks keep their value, unit and outcome",
+    "the second person gets the existing warning before saving",
+    "the first changes nothing; the second keeps the limits and the preview says so",
+    "the limits, step or choices are printed with the item",
+    "it is not Failed"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for SPEC amendment 23.2.0 (issue #880). The scenario is not yet bound to application commands.",
+  "database": "commit"
+}

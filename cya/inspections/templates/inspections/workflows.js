@@ -235,6 +235,9 @@
         if (!/^-?[0-9]+(\.[0-9]+)?$/.test(measured)) { throw new Error("Enter the corrected measurement."); }
         body.measurement = {value: measured, unit: form.dataset.unit};
       }
+      ["expiration_date", "no_date_reason"].forEach(function (name) {
+        if (field(form, name) && value(form, name)) { body[name] = value(form, name); }
+      });
       if (value(form, "explanation")) { body.explanation = value(form, "explanation"); }
     }
     if (kind === "mistaken-normal") {

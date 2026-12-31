@@ -372,6 +372,7 @@ def _requirement_key(version):
         content.unit,
         _outcomes(content.allowed_outcomes),
         bool(content.expiration_tracked),
+        json.dumps(content.measurement_rules, sort_keys=True),
     )
     if version.item_def is None:
         return ("KIT", properties)

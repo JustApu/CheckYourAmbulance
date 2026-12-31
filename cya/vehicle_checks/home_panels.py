@@ -103,7 +103,7 @@ def problems(user):
 
 
 def expiring(user, now):
-    """Seals and items expiring soon (SPEC 18.0.0 AEX-4): the warnings, soonest first.
+    """Seals and items expiring soon, and expired items (AEX-3, AEX-4), soonest first.
 
     Every user may see every vehicle (see cya/shell/home.py), so everyone sees all of them.
     A warning only informs; it never changes a seal or readiness (AEX-3).
@@ -123,7 +123,11 @@ def expiring(user, now):
             "expires_on": entry["expires_on"].isoformat(),
             "days_left": entry["days_left"],
             "interval": entry["interval"],
-            "url": reverse("inspection-vehicle-seals", args=[entry["vehicle_id"]]),
+            "expired": entry["expired"],
+            "url": reverse(
+                "inspection-vehicle-seals" if entry["seal_id"] else "inspection-vehicle",
+                args=[entry["vehicle_id"]],
+            ),
         }
         for entry in found
     ]

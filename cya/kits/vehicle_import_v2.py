@@ -132,6 +132,7 @@ def _signature(fields, kind, slot):
         fields["unit"],
         tuple(fields["allowed_outcomes"]),
         fields["expiration_tracked"],
+        fields["measurement_rules"],
         fields["instructions"],
         kind,
         str(slot) if slot else None,
@@ -152,6 +153,7 @@ def _definition_signature(definition, slot_of):
             "unit": definition.unit,
             "allowed_outcomes": list(definition.allowed_outcomes),
             "expiration_tracked": definition.expiration_tracked,
+            "measurement_rules": definition.measurement_rules,
             "instructions": definition.instructions,
         },
         kind,
@@ -179,8 +181,30 @@ class _Context:
         self.by_label, self.errors = by_label, errors
 
 
-def _file_items(ctx, entries, where, check_item, new_items):
+def _current_item(ctx, existing, item_id, kind, key):
+    """The item as the vehicle requires it now: in that place, else in that checklist."""
+    from cya.checklists import item_requirements as rules
+
+    if ctx.found is None or item_id is None:
+        return None
+    slot = ctx.slots[kind].get(key) if kind else None
+    if (kind is None or slot is not None) and rules.has_cutover(ctx.org):
+        place = (kind, str(slot)) if kind else ("NOT_PLACED", None)
+        version = rules.in_force_here(str(ctx.found.pk), item_id, place, ctx.now)
+        if version is not None:
+            return version
+    version = current_version(existing, ctx.now) if existing else None
+    if version is None:
+        return None
+    return ChecklistItemDef.objects.filter(
+        checklist_version=version, item_id=item_id, kit__isnull=True
+    ).first()
+
+
+def _file_items(ctx, entries, where, check_item, new_items, existing, kept):
     """[(item label, item id or None, place kind or None, key or None, fields)] for one list."""
+    from cya.kits.vehicle_import import keep_rules
+
     found, seen = [], set()
     for index, entry in enumerate(entries):
         at = f"{where}.items[{index}]"
@@ -213,6 +237,9 @@ def _file_items(ctx, entries, where, check_item, new_items):
         item_id = str(active[0]) if active else None
         if item_id is None and label not in new_items:
             new_items.append(label)
+        if "measurement_rules" not in entry and fields["kind"] == "MEASUREMENT":
+            current = _current_item(ctx, existing, item_id, kind, key)
+            keep_rules(entry, fields, current, label, at, ctx.errors, kept)
         found.append((label, item_id, kind, key, fields))
     return found
 
@@ -271,8 +298,11 @@ def _changed(ctx, existing, items, definitions):
     return current != wanted or placed != {d.pk for d in definitions}
 
 
-def plan_checklists(ctx, checklists, check_item):
-    """(checklist plans, new item labels) for the file's checklists (IMP-7, after the cutover)."""
+def plan_checklists(ctx, checklists, check_item, kept):
+    """(checklist plans, new item labels) for the file's checklists (IMP-7, after the cutover).
+
+    kept collects a note for each item whose limits an older file does not mention (IMP-8).
+    """
     if len(checklists) > MAX_CHECKLISTS:
         ctx.errors.append(f"checklists: more than {MAX_CHECKLISTS} checklists")
         return [], []
@@ -305,7 +335,9 @@ def plan_checklists(ctx, checklists, check_item):
             # The bound a checklist draft has (cya.checklists.validation.MAX_ITEMS).
             ctx.errors.append(f"{where}.items: more than {MAX_ITEMS} items")
             continue
-        items = _file_items(ctx, entry.get("items") or [], where, check_item, new_items)
+        items = _file_items(
+            ctx, entry.get("items") or [], where, check_item, new_items, current, kept
+        )
         definitions = _kit_definitions(ctx, entry.get("kits") or [], where)
         slots = _schedules(ctx, entry.get("schedules") or [], where)
         if not items and current is None:
@@ -390,6 +422,7 @@ def _write_draft(org, checklist, entry, rows, created, at):
                     "unit",
                     "allowed_outcomes",
                     "expiration_tracked",
+                    "measurement_rules",
                     "compartment_id",
                     "system_id",
                     "kit_id",
@@ -461,6 +494,7 @@ def _item_entry(definition, labels, key_of_row):
         "unit": definition.unit,
         "allowed_outcomes": list(definition.allowed_outcomes),
         "expiration_tracked": definition.expiration_tracked,
+        "measurement_rules": definition.measurement_rules,
         "instructions": definition.instructions,
     }
 

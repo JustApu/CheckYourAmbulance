@@ -1,6 +1,6 @@
 """Resolve a seal's physical contents from server-side configuration and history."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from django.db.models import OuterRef, Subquery
@@ -40,6 +40,8 @@ class ScopeItem:
     # SPEC 6.0.0 CHK-11: the item requirement version of a loose item's row (None for kit
     # content and before the item-requirement cutover).
     item_requirement_version_id: str | None = None
+    # Limits, step and choices of a measurement (SPEC 4.4 MSL-1, MSL-2).
+    measurement_rules: dict | None = field(default=None, hash=False)
 
     @property
     def key(self):
@@ -104,6 +106,7 @@ def _add(found, item):
             previous.unit,
             previous.expiration_tracked,
             previous.allowed_outcomes,
+            previous.measurement_rules,
         )
         new_values = (
             item.kind,
@@ -111,6 +114,7 @@ def _add(found, item):
             item.unit,
             item.expiration_tracked,
             item.allowed_outcomes,
+            item.measurement_rules,
         )
         if prior_values != new_values:
             raise SealScopeError("multiple incompatible definitions cover one physical item")
@@ -210,6 +214,7 @@ def resolve_scope(organization_id, vehicle_id, instant, *, kit_id=None, slot_id=
                     row.unit,
                     row.expiration_tracked,
                     tuple(row.allowed_outcomes),
+                    measurement_rules=row.measurement_rules,
                 ),
             )
 
@@ -242,6 +247,7 @@ def resolve_scope(organization_id, vehicle_id, instant, *, kit_id=None, slot_id=
                         requirement.expiration_tracked,
                         requirement.allowed_outcomes,
                         getattr(requirement, "item_requirement_version_id", None),
+                        requirement.measurement_rules,
                     ),
                 )
         else:
@@ -262,6 +268,7 @@ def resolve_scope(organization_id, vehicle_id, instant, *, kit_id=None, slot_id=
                             requirement.unit,
                             requirement.expiration_tracked,
                             requirement.allowed_outcomes,
+                            measurement_rules=requirement.measurement_rules,
                         ),
                     )
     for selected_kit in set(selected) - set(definitions):

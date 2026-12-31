@@ -1,5 +1,6 @@
 (function () {
   "use strict";
+  var observation = window.CyaObservation;
   var config = JSON.parse(document.getElementById("seal-config").textContent);
   var csrf = document.querySelector("#seal-csrf [name=csrfmiddlewaretoken]").value;
   var list = document.getElementById("seal-subjects"), work = document.getElementById("seal-work");
@@ -352,15 +353,23 @@
         row.count.min = "0"; row.count.step = "1";
       }
       if (item.kind === "MEASUREMENT") {
-        row.measurement = field(group, "Measurement (" + item.unit + ")", "text", true);
+        var rules = item.measurement_rules || {};
+        row.measurement = rules.choices ?
+          select(group, "Measurement (" + item.unit + ")", [{value: "", label: "Choose a value"}].concat(rules.choices)) :
+          field(group, "Measurement (" + item.unit + ")", "text", true);
+        row.measurement.required = true;
+        row.limited = observation.hasLimits(item.measurement_rules);
+        var limits = observation.rulesText(item.measurement_rules, item.unit);
+        if (limits) { group.appendChild(element("p", limits)); }
       }
       if (item.expiration_tracked) {
         row.expiration = field(group, paper ? "Expiration date from the sheet" : "Fresh expiration date", "date", true);
       }
       row.outcome = select(group, "Result", item.kind === "QUANTITY" ?
-        [{value: "", label: "Use count"}, {value: "FAILED", label: "Failed for another reason"}] :
+        [{value: "", label: "Use count"}, {value: "FAILED", label: "Failed for another reason"}] : row.limited ?
+        [{value: "", label: "Use the measurement"}, {value: "FAILED", label: "Failed for another reason"}] :
         [{value: "", label: "Choose result"}, {value: "PASSED", label: "Passed"}, {value: "FAILED", label: "Failed"}]);
-      if (item.kind !== "QUANTITY") { row.outcome.required = true; }
+      if (item.kind !== "QUANTITY" && !row.limited) { row.outcome.required = true; }
       row.deficiency = deficiencyFields(group); fields.push(row); form.appendChild(group);
     });
     var expiry = element("p");
@@ -390,13 +399,22 @@
     form.appendChild(submit); formArea.appendChild(form);
     form.addEventListener("submit", function (event) {
       event.preventDefault(); if (!form.reportValidity()) { return; }
+      var unusable = fields.filter(function (row) {
+        if (row.group.hidden || !row.measurement) { return false; }
+        var typed = row.measurement.value.trim();
+        return !observation.isNumber(typed) || !observation.accepts(row.item.measurement_rules, typed);
+      });
+      if (unusable.length) {
+        fail("Enter each measurement as a number, on the item's steps.", unusable.map(function (row) { return row.measurement; })); return;
+      }
       var invalid = false, incomplete = [];
       var observations = fields.filter(function (row) { return !row.group.hidden; }).map(function (row) {
         var count = row.count ? Number(row.count.value) : null;
-        var failed = row.outcome.value === "FAILED" || (row.count && count !== row.item.expected_quantity);
+        var failed = row.outcome.value === "FAILED" || (row.count && count !== row.item.expected_quantity) ||
+          (row.limited && !observation.within(row.item.measurement_rules, row.measurement.value.trim()));
         var value = {item_id: row.item.item_id, kit_id: row.item.kit_id, outcome: row.outcome.value || null,
           count: count, expiration: row.expiration ? row.expiration.value : null,
-          measurement: row.measurement ? {value: row.measurement.value, unit: row.item.unit} : null};
+          measurement: row.measurement ? {value: row.measurement.value.trim(), unit: row.item.unit} : null};
         if (failed) {
           var d = row.deficiency;
           if (!d.category.value || !d.severity.value || !d.summary.value.trim() || !d.description.value.trim()) {

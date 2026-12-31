@@ -948,6 +948,7 @@ def publish_item_requirement_version(
     expected_quantity=None,
     unit=None,
     expiration_tracked=False,
+    measurement_rules=None,
     compartment_id=None,
     system_id=None,
     effective_at=None,
@@ -982,6 +983,9 @@ def publish_item_requirement_version(
         "system_id": system_id,
         "effective_at": requested.isoformat() if requested else None,
     }
+    if measurement_rules is not None:
+        # Only when given, so the digest of every earlier request is unchanged.
+        intent["measurement_rules"] = measurement_rules
 
     def build(actor):
         if not item_requirements.has_cutover(org):
@@ -1009,6 +1013,7 @@ def publish_item_requirement_version(
                     "unit": unit,
                     "allowed_outcomes": allowed_outcomes,
                     "expiration_tracked": expiration_tracked,
+                    "measurement_rules": measurement_rules,
                     "compartment_id": compartment_id,
                     "system_id": system_id,
                 }

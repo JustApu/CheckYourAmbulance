@@ -26,6 +26,7 @@
 <li class="panel" id="check-{{ check.record.root_check_id }}">
 <h2>{{ check.record.item.label }}{% if check.record.kit %} — {{ check.record.kit.label }}{% endif %}</h2>
 <p>{{ check.label }} · {{ check.record.actor_user.display_name }} · {{ check.record.recorded_at|station_time }} · {{ check.state }}</p>
+{% include "inspections/check_observed.html" with observed=check.observed quantity=check.record.quantity %}
 {% if check.paper %}{% include "inspections/paper_source.html" with paper=check.paper %}{% endif %}
 {% if check.record.explanation %}<p>{{ check.record.explanation }}</p>{% endif %}
 <a class="button" href="{{ check.detail_url }}">View the check and available actions</a>
@@ -43,6 +44,7 @@
 </h2>
 <p>
 <strong>{{ check.label }}</strong> · {{ check.state }} · {{ check.record.actor_user.display_name }} · {{ check.record.recorded_at|station_time }}</p>
+{% include "inspections/check_observed.html" with observed=check.observed quantity=check.record.quantity %}
 {% if check.paper %}{% include "inspections/paper_source.html" with paper=check.paper %}{% endif %}
 {% if check.record.predecessor_check_id %}<p>This corrects an earlier check. The original entry stays in check history.</p>{% endif %}
 {% if check.record.explanation %}
@@ -53,7 +55,7 @@
 <summary>Correct entry — fix my accidental entry</summary>
 <p>This is not repair or verification. An ended session must be reopened before correcting its checks.{% if check.record.session_id %} <a href="{% url 'inspection-session' check.record.session_id %}">View or reopen the original session</a>.{% endif %}
 </p>
-<form class="workflow-write" data-kind="correction" data-url="{{ check.correction_url }}" data-tip="{{ check.record.pk }}" data-unit="{{ check.record.item_def.unit|default:'' }}">
+<form class="workflow-write" data-kind="correction" data-url="{{ check.correction_url }}" data-tip="{{ check.record.pk }}" data-unit="{{ check.observed.unit }}">
 {% csrf_token %}
 <label>Correct outcome <select name="outcome">
 {% for outcome in check.correction_outcomes %}
@@ -61,13 +63,30 @@
 {% endfor %}
 </select>
 </label>
-{% if check.record.item_def.kind == 'QUANTITY' %}
+{% if check.observed.kind == 'QUANTITY' %}
 <label>Correct count <input name="quantity" type="number" min="0" max="999999" value="{{ check.record.quantity|default_if_none:'' }}" required>
 </label>
 {% endif %}
-{% if check.record.item_def.kind == 'MEASUREMENT' %}
-<label>Correct measurement ({{ check.record.item_def.unit }}) <input name="measurement" value="{{ check.record.measurement_value|default_if_none:'' }}" inputmode="decimal" required>
+{% if check.observed.kind == 'MEASUREMENT' %}
+{% if check.observed.choices %}
+<label>Correct value <select name="measurement" required><option value="">Choose a value</option>
+{% for choice in check.observed.choices %}<option value="{{ choice.value }}"{% if choice.value == check.observed.value %} selected{% endif %}>{{ choice.label }}</option>
+{% endfor %}</select>
 </label>
+{% else %}
+<label>Correct measurement ({{ check.observed.unit }}) <input name="measurement" value="{{ check.observed.value }}" inputmode="decimal" required>
+</label>
+{% endif %}
+{% if check.observed.limits %}<p>{{ check.observed.limits }}</p>{% endif %}
+{% endif %}
+{% if check.observed.tracked %}
+<label>Correct expiration date <input name="expiration_date" type="date"{% if not check.observed.expires_on and check.record.outcome != "UNABLE_TO_INSPECT" %} required{% endif %}>
+</label>
+{% if check.observed.expires_on %}<p>Leave the date empty to keep <time>{{ check.observed.expires_on.isoformat }}</time>.</p>{% endif %}
+{% if check.record.outcome == "UNABLE_TO_INSPECT" %}
+<label>If there is no date <select name="no_date_reason"><option value="">There is a date</option><option value="UNREADABLE">Missing or not readable</option><option value="NO_UNITS">No unit is there</option></select>
+</label>
+{% endif %}
 {% endif %}
 <label>Reason (optional) <textarea name="explanation" maxlength="4000">
 </textarea>

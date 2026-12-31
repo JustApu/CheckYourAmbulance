@@ -20,6 +20,7 @@ class SealScopeTests(SimpleTestCase):
                 kind="QUANTITY",
                 unit=None,
                 expiration_tracked=False,
+                measurement_rules=None,
                 allowed_outcomes=("PASSED", "FAILED"),
             )
             item = SimpleNamespace(
@@ -82,6 +83,7 @@ class SealScopeTests(SimpleTestCase):
             kind="PRESENCE_CONDITION",
             unit=None,
             expiration_tracked=False,
+            measurement_rules=None,
             allowed_outcomes=("PASSED", "FAILED"),
         )
         loose = SimpleNamespace(
@@ -96,6 +98,7 @@ class SealScopeTests(SimpleTestCase):
             expected_quantity=3,
             unit=None,
             expiration_tracked=True,
+            measurement_rules=None,
             allowed_outcomes=["PASSED", "FAILED"],
         )
         with (

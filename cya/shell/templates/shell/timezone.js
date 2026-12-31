@@ -163,6 +163,13 @@
     }).format(new Date(stamp));
   }
 
+  // The calendar day, YYYY-MM-DD, of an instant in the agency's zone (SPEC EXD-4).
+  function localDate(iso, zone) {
+    var problem = rulesInStep(zone) ? null : outOfStep("The browser's time zone rules are out of date.");
+    if (problem) { throw problem; }
+    return wallText(iso, zone).slice(0, 10);
+  }
+
   // True when the wall time at this instant also occurs at another instant: a fall-back
   // transition repeats a span as long as its offset change. The other occurrence lies that change
   // away, so each difference between the offsets here and two days either side is tried in both
@@ -218,5 +225,5 @@
     }
   }
 
-  root.CyaTimezones = {formatUtc: formatUtc, toUtc: toUtc, rulesInStep: rulesInStep};
+  root.CyaTimezones = {formatUtc: formatUtc, toUtc: toUtc, localDate: localDate, rulesInStep: rulesInStep};
 })(typeof window === "undefined" ? globalThis : window);

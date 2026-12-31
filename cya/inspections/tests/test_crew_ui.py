@@ -514,6 +514,23 @@ class ChecklistContractTests(CrewUiCase):
             if row["kind"] == "QUANTITY":
                 self.assertIsNotNone(row["expected_quantity"])
 
+    def test_a_tracked_item_carries_its_date_in_use_and_a_measurement_its_rules(self):  # EXD-5
+        rules = {"lowest": {"value": "500", "inclusive": True}, "step": "50"}
+        self.version_id = self.published_version(
+            [
+                self.spec(self.suction, 10, expiration_tracked=True),
+                self.spec(self.masks, 20, kind="MEASUREMENT", unit="psi", measurement_rules=rules),
+            ]
+        )
+        by_item = {r["item_id"]: r for r in self.rows()}
+        suction, gauge = by_item[str(self.suction.pk)], by_item[str(self.masks.pk)]
+        self.assertEqual((suction["expiration_tracked"], suction["date_in_use"]), (True, None))
+        self.assertEqual((gauge["expiration_tracked"], gauge["measurement_rules"]), (False, rules))
+        self.record(self.suction, actor=self.supervisor, expiration_date="2199-03-31")
+        found = next(r for r in self.rows() if r["item_id"] == str(self.suction.pk))["date_in_use"]
+        self.assertEqual((found["expires_on"], found["expired"]), ("2199-03-31", False))
+        self.assertEqual(found["read_by"], [self.supervisor.display_name])
+
     def test_the_newest_check_is_reported_even_when_it_is_a_pass(self):
         before = next(r for r in self.rows() if r["item_id"] == str(self.suction.pk))
         self.assertIsNone(before["latest_check_id"])

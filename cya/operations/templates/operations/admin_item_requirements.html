@@ -56,6 +56,7 @@
     <p>Passed is always allowed.</p>
     {% for code, label in optional_outcomes %}<label><input type="checkbox" name="outcome-{{ code }}"{% if code in edit.form.outcomes %} checked{% endif %}> {{ label }}</label><br>{% endfor %}
   </fieldset>
+  {% include "operations/_measurement_fields.html" with form=edit.form %}
   <p><label><input type="checkbox" name="expiration_tracked"{% if edit.form.expiration_tracked %} checked{% endif %}> Record an expiration date</label></p>
   <fieldset><legend>When it takes effect</legend>
     <p><label><input type="radio" name="when" value="now"{% if when != "at" %} checked{% endif %}> Now</label><br>

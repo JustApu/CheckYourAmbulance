@@ -247,6 +247,8 @@ class KitDefinitionItem(models.Model):
     unit = models.CharField(max_length=40, null=True)  # noqa: DJ001
     allowed_outcomes = models.JSONField()
     expiration_tracked = models.BooleanField(default=False)
+    # Limits, step and choices of a measurement (SPEC 4.4 MSL-1, MSL-2); null when it has none.
+    measurement_rules = models.JSONField(null=True)
 
     class Meta:
         db_table = "kit_definition_item"
@@ -269,6 +271,10 @@ class KitDefinitionItem(models.Model):
                     | (~models.Q(kind="MEASUREMENT") & models.Q(unit__isnull=True))
                 ),
                 name="kitdefitem_unit_by_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(measurement_rules__isnull=True) | models.Q(kind="MEASUREMENT"),
+                name="kitdefitem_measurement_rules_kind",
             ),
             models.CheckConstraint(
                 condition=models.Q(expiration_tracked__in=[True, False]),

@@ -102,6 +102,15 @@ class InitialOnlyTests(TestCase):
             "place_vehicle_id",
         ):
             live["check_record"].discard(column)
+        # Checks 0007, checklists 0005 and kits 0005 (#880) add why a check has no date, and the
+        # limits of a measurement.
+        live["check_record"].discard("date_reading")
+        for table in (
+            "checklist_item_def",
+            "vehicle_item_requirement_version",
+            "kit_definition_item",
+        ):
+            live[table].discard("measurement_rules")
         # Obligations 0004 (#838) adds the asset that an obligation is about.
         for column in (
             "asset_id",

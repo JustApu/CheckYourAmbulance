@@ -14,6 +14,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from cya.checklists import item_requirements as rules
+from cya.checklists import measurement, measurement_text
 from cya.checklists.commands import publish_item_requirement_version
 from cya.checklists.models import Item, VehicleItemRequirementVersion
 from cya.kits import admin_pages
@@ -53,7 +54,8 @@ def _summary(version):
         target = version.unit
     else:
         target = ""
-    return ", ".join(filter(None, [KIND_LABELS.get(version.kind, version.kind), target]))
+    limits = measurement.rules_text(version.measurement_rules, version.unit)
+    return ", ".join(filter(None, [KIND_LABELS.get(version.kind, version.kind), target, limits]))
 
 
 def _rows(vehicle, now):
@@ -111,6 +113,7 @@ def _spec(version):
         "instructions": version.instructions,
         "allowed_outcomes": list(version.allowed_outcomes),
         "expiration_tracked": version.expiration_tracked,
+        "measurement_rules": version.measurement_rules,
         "compartment_id": str(version.compartment_id) if version.compartment_id else None,
         "system_id": str(version.system_id) if version.system_id else None,
         "kit_id": None,
@@ -178,6 +181,7 @@ def _posted_form(post):
         "outcomes": {code for code, _l in OPTIONAL_OUTCOMES if post.get(f"outcome-{code}") == "on"}
         | {"PASSED"},
         "expiration_tracked": post.get("expiration_tracked") == "on",
+        **measurement_text.posted_values(post),
         "place": post.get("place", ""),
     }
 
@@ -228,6 +232,7 @@ def item_requirements(request, vehicle_id):
             expected_quantity=spec["expected_quantity"],
             unit=spec["unit"],
             expiration_tracked=spec["expiration_tracked"],
+            measurement_rules=spec["measurement_rules"],
             compartment_id=spec["compartment_id"],
             system_id=spec["system_id"],
             effective_at=effective_at,

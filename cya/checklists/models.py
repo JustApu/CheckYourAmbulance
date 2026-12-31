@@ -355,8 +355,10 @@ class ChecklistItemDef(models.Model):
     expected_quantity = models.PositiveIntegerField(null=True)
     unit = models.CharField(max_length=40, null=True)  # noqa: DJ001
     allowed_outcomes = models.JSONField()
-    # Published item definitions retain whether a seal inspection needs an expiration date.
+    # Whether a check and a seal inspection of the item need its expiration date (EXD-1).
     expiration_tracked = models.BooleanField(default=False)
+    # Limits, step and choices of a measurement (SPEC 4.4 MSL-1, MSL-2); null when it has none.
+    measurement_rules = models.JSONField(null=True)
     # Reserved: bulk pass is deferred from R1 (SPEC 7.6); the database holds it false.
     bulk_eligible = models.BooleanField(default=False)
 
@@ -416,6 +418,10 @@ class ChecklistItemDef(models.Model):
                     )
                 ),
                 name="itemdef_unit_by_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(measurement_rules__isnull=True) | models.Q(kind="MEASUREMENT"),
+                name="itemdef_measurement_rules_kind",
             ),
             models.CheckConstraint(
                 condition=models.Q(bulk_eligible=False), name="itemdef_bulk_reserved"
@@ -778,6 +784,8 @@ class VehicleItemRequirementVersion(CommandRecord):
     unit = models.CharField(max_length=40, null=True)  # noqa: DJ001
     allowed_outcomes = models.JSONField()
     expiration_tracked = models.BooleanField(default=False)
+    # Limits, step and choices of a measurement (SPEC 4.4 MSL-1, MSL-2); null when it has none.
+    measurement_rules = models.JSONField(null=True)
     bulk_eligible = models.BooleanField(default=False)
 
     class Meta:
@@ -834,6 +842,10 @@ class VehicleItemRequirementVersion(CommandRecord):
                     )
                 ),
                 name="itemreqver_unit_by_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(measurement_rules__isnull=True) | models.Q(kind="MEASUREMENT"),
+                name="itemreqver_measurement_rules_kind",
             ),
             models.CheckConstraint(
                 condition=models.Q(bulk_eligible=False), name="itemreqver_bulk_reserved"

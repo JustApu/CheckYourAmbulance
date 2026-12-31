@@ -64,7 +64,7 @@ Unknown fields are refused. The order of `contents` is the display order.
 
 The header row must hold exactly these columns, in any order:
 
-`file_type, kit_key, kit_label, item, kind, quantity, unit, outcomes, expiration_tracked, instructions`
+`file_type, kit_key, kit_label, item, kind, quantity, unit, outcomes, expiration_tracked, instructions, lowest, highest, step, choices`
 
 - There is one row per content entry, and rows with the same `kit_key` form one kit, in row order.
 - Every row's `file_type` is `kit-library`, which says the file's type (IMP-1).
@@ -72,6 +72,7 @@ The header row must hold exactly these columns, in any order:
 - `kit_key`, `kit_label` and `item` are trimmed, and blank lines are skipped.
 - `outcomes` separates values with `|`.
 - `expiration_tracked` is `yes` or `no`.
+- `lowest`, `highest`, `step` and `choices` hold a measurement's limits, step and choices ([issue #880](https://github.com/JustApu/CheckYourAmbulance/issues/880), SPEC MSL-1, MSL-2). A limit is a number that itself passes (`500`), or has `>` or `<` in front when that number itself fails (`>0.5`, `<2200`). Choices are `label=value`, separated with `|`, in the order to show. These four columns may all be left out: such a file says nothing about limits (IMP-8, below).
 - A cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is exported with a leading `'`, so a spreadsheet does not run it as a formula (RPT-2). A cell that already starts with `'` gets one more. On import, one leading `'` is removed when it comes before one of those characters or another `'`, so files round-trip exactly.
 
 ## Fields
@@ -86,7 +87,10 @@ The header row must hold exactly these columns, in any order:
 | `unit` | `MEASUREMENT` only | Unit, 1 to 40 characters. |
 | `outcomes` | no | Allowed outcomes, including `PASSED`, from `PASSED`, `FAILED` and `UNABLE_TO_INSPECT`. The default is all three. |
 | `expiration_tracked` | no | Whether the item's expiration is recorded. The default is no. |
+| `measurement_rules` / `lowest`, `highest`, `step`, `choices` | no; `MEASUREMENT` only | Limits, and a step or choices, not both. In JSON: `{"lowest": {"value": "0.5", "inclusive": false}, "highest": {"value": "1", "inclusive": true}, "choices": [{"label": "1/2", "value": "0.5"}, …]}` or `"step": "50"`; numbers are text. An item with limits must allow `FAILED`. |
 | `instructions` | no | Up to 4,000 characters. |
+
+An older file, without `measurement_rules` (JSON) or the four columns (CSV), is accepted and never removes limits: an item that has them keeps them, and the preview lists each such item. If the file also changes the item's unit, it is refused until it states them. `"measurement_rules": null`, or empty cells, says that the item has none (IMP-8).
 
 ## Export and templates
 

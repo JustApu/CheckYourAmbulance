@@ -46,6 +46,28 @@ class RoundTripTests(SimpleTestCase):
             vehicle_files.parse(csv_text.replace(",yes,", ",maybe,").encode(), "csv")
         self.assertTrue(any("expiration_tracked" in e for e in caught.exception.errors))
 
+    def test_measurement_limits_round_trip_and_a_missing_field_stays_unstated(self):  # IMP-8
+        vehicle = copy.deepcopy(vehicle_files.TEMPLATE_VEHICLE)
+        vehicle["items"][0].update(
+            kind="MEASUREMENT",
+            unit="psi",
+            expected_quantity=None,
+            allowed_outcomes=["PASSED", "FAILED"],
+            measurement_rules={
+                "lowest": {"value": "500", "inclusive": True},
+                "highest": {"value": "2200", "inclusive": False},
+                "step": "50",
+            },
+        )
+        for fmt in vehicle_files.FORMATS:
+            with self.subTest(fmt=fmt):
+                parsed = vehicle_files.parse(vehicle_files.render(vehicle, fmt), fmt)
+                self.assertEqual(parsed, vehicle)
+        document = json.loads(vehicle_files.render(vehicle, "json"))
+        del document["vehicle"]["items"][0]["measurement_rules"]
+        parsed = vehicle_files.parse(json.dumps(document).encode(), "json")
+        self.assertNotIn("measurement_rules", parsed["items"][0])
+
 
 class MalformedFileTests(SimpleTestCase):
     def errors(self, data, fmt):
@@ -105,7 +127,9 @@ class MalformedFileTests(SimpleTestCase):
         bad = lines[1].replace(",vehicle,", ",lorry,", 1)
         self.assertTrue(self.errors("\r\n".join([lines[0], bad]).encode(), "csv"))
         kit_row = next(line for line in lines if line.startswith("vehicle,kit,"))
-        count = "\r\n".join([*lines, kit_row.rsplit(",", 1)[0] + ",two"]).encode()
+        cells = kit_row.split(",")
+        cells[vehicle_files.CSV_COLUMNS.index("count")] = "two"
+        count = "\r\n".join([*lines, ",".join(cells)]).encode()
         self.assertTrue(any("count" in e for e in self.errors(count, "csv")))
 
     def test_bounds_and_encoding(self):

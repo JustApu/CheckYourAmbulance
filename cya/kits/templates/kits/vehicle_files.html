@@ -28,6 +28,10 @@
 <p>The import writes drafts only. These notes say what publishing them would do to the vehicle's item requirements, which every checklist that inspects an item in a place shares.</p>
 <ul id="import-requirements">{% for note in plan.requirement_notes %}<li>{{ note }}</li>{% endfor %}</ul>
 {% endif %}
+{% if plan.kept_rules %}
+<h3>Limits that stay</h3>
+<ul id="import-kept-rules">{% for note in plan.kept_rules %}<li>{{ note }}</li>{% endfor %}</ul>
+{% endif %}
 <form method="post" action="{% url 'vehicle-files' %}">
   {% csrf_token %}
   <input type="hidden" name="stage" value="confirm">

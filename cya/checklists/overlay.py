@@ -13,7 +13,7 @@ placements, item requirement map rows and requirement version rows) is read thro
 published_cache; what is in force at T is always selected from the database (issue #278).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from cya.checklists import published_cache
@@ -66,6 +66,8 @@ class Requirement:
     system_id: str | None
     kit_id: str | None
     expiration_tracked: bool = False
+    # Limits, step and choices of a measurement (cya.checklists.measurement); None without any.
+    measurement_rules: dict | None = field(default=None, hash=False)
     # SPEC 6.0.0 CHK-11: the vehicle item requirement a row outside a kit inspects, and its
     # version in force at the resolution instant, whose place and requirements replace the
     # row's own (CHK-5). None before the organization's item-requirement cutover.
@@ -181,6 +183,7 @@ def requirement_from_fields(fields, source, definition_id=""):
         system_id=fields["system_id"],
         kit_id=fields["kit_id"],
         expiration_tracked=fields.get("expiration_tracked", False),
+        measurement_rules=fields.get("measurement_rules"),
     )
 
 
@@ -198,6 +201,7 @@ def requirement_from_definition(definition, source):
             "system_id": definition.system_id,
             "kit_id": definition.kit_id,
             "expiration_tracked": definition.expiration_tracked,
+            "measurement_rules": definition.measurement_rules,
         },
         source,
         definition.pk,
@@ -340,6 +344,7 @@ class RequirementVersionContent:
     compartment_id: str | None
     system_id: str | None
     expiration_tracked: bool
+    measurement_rules: dict | None = field(default=None, hash=False)
 
 
 def _requirement_owners(definition_ids):
@@ -395,6 +400,7 @@ def _requirement_version_contents(version_ids):
             "compartment_id",
             "system_id",
             "expiration_tracked",
+            "measurement_rules",
         ):
             content = RequirementVersionContent(
                 version_id=str(row[0]),
@@ -407,6 +413,7 @@ def _requirement_version_contents(version_ids):
                 compartment_id=str(row[7]) if row[7] else None,
                 system_id=str(row[8]) if row[8] else None,
                 expiration_tracked=row[9],
+                measurement_rules=row[10],
             )
             found.append((content.version_id, content))
         published_cache.remember_for_resolution(published_cache.requirement_versions, found)
@@ -462,6 +469,7 @@ def _with_item_requirements(requirements, as_of, recorded_before=None):
                 compartment_id=version.compartment_id,
                 system_id=version.system_id,
                 expiration_tracked=version.expiration_tracked,
+                measurement_rules=version.measurement_rules,
                 item_requirement_id=version.requirement_id,
                 item_requirement_version_id=version.version_id,
             )

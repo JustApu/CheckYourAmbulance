@@ -145,6 +145,24 @@ class ImportTests(LibraryCase):
             KitDefinition.objects.get(key="other-kit").active, "omitted kits are not deactivated"
         )
 
+    def test_a_file_without_limits_keeps_them_and_says_so(self):  # IMP-8
+        def gauge(**over):
+            row = {"item": "Gauge", "kind": "MEASUREMENT", "unit": "psi", **over}
+            return library({"key": "jump-kit", "label": "Jump kit", "contents": [row]})
+
+        rules = {"lowest": {"value": "500", "inclusive": True}}
+        self.import_(gauge(measurement_rules=rules))
+        plan = self.preview(gauge(instructions="Read the dial."))
+        self.assertEqual(plan.errors, [])
+        self.assertEqual(len(plan.kept_rules), 1)
+        self.import_(gauge(instructions="Read the dial."))
+        latest = KitDefinitionItem.objects.get(version=self.versions("jump-kit").last())
+        self.assertEqual((latest.instructions, latest.measurement_rules), ("Read the dial.", rules))
+        self.assertTrue(self.preview(gauge(unit="bar")).errors, "a new unit needs new limits")
+        self.import_(gauge(measurement_rules=None))
+        latest = KitDefinitionItem.objects.get(version=self.versions("jump-kit").last())
+        self.assertIsNone(latest.measurement_rules, "a file that states none removes them")
+
     def test_existing_items_and_definitions_are_reused(self):
         masks = Item.objects.create(organization=self.org, label="Masks")
         definition_id = create_kit_definition(

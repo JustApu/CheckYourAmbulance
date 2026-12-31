@@ -58,6 +58,16 @@ def _paper_source(found):
     return {**found, "entered_at": _stamp(found["entered_at"])}
 
 
+def _date_in_use(found):
+    if found is None:
+        return None
+    return {
+        **found,
+        "expires_on": found["expires_on"].isoformat(),
+        "read_at": _stamp(found["read_at"]),
+    }
+
+
 def checklist_row(row, authors, paper=None):
     """The wire shape of one checklist row; shared by the checklist and workflow readers.
 
@@ -105,6 +115,9 @@ def checklist_row(row, authors, paper=None):
             if row.paper_entry_check_id
             else None
         ),
+        "expiration_tracked": row.expiration_tracked,
+        "date_in_use": _date_in_use(row.date_in_use),
+        "measurement_rules": row.measurement_rules,
     }
 
 

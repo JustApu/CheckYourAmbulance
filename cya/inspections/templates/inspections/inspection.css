@@ -37,7 +37,7 @@
 .notice[hidden], #session-message:empty { display: none; }
 .panel { background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); padding: 1rem; margin: 1rem 0; }
 .panel label, .panel select, .panel input, .panel textarea { display: block; margin-top: .5rem; font: inherit; }
-.panel input, .panel select, .panel textarea, .number-input { min-height: 48px; padding: .25rem .5rem; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: .5rem; max-width: 100%; }
+.panel input, .panel select, .panel textarea, .number-input, .date-input, .date-reason { min-height: 48px; padding: .25rem .5rem; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: .5rem; max-width: 100%; }
 .panel button { margin-top: .75rem; }
 .button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 700; }
 .link-button { background: none; border: 0; padding: 0; min-height: 48px; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
@@ -84,7 +84,11 @@
 .item-controls .outcome-recorded[data-recorded="PASSED"] { background: var(--ok-bg); color: var(--ok-fg); border-color: var(--ok-fg); }
 .item-controls .outcome-recorded[data-recorded="FAILED"] { background: var(--bad-bg); color: var(--bad-fg); border-color: var(--bad-fg); }
 .item-controls .outcome-recorded[data-recorded="UNABLE_TO_INSPECT"] { background: var(--wait-bg); color: var(--wait-fg); border-color: var(--wait-fg); }
-.number-input { width: 8rem; }
+.number-input, .date-input { width: 8rem; }
+.date-in-use { margin: .5rem 0 0; }
+.date-label { flex-basis: 100%; }
+.date-input, .date-reason, select.number-input { font: inherit; }
+select.number-input { width: auto; }
 .vehicle-readings { padding: .25rem .5rem; }
 .vehicle-readings h2 { margin: 0 0 .25rem; font-size: 1rem; }
 .vehicle-readings-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .75rem; }

@@ -30,6 +30,8 @@
 </table>
 </div>
 {% if plan.new_items %}<p>New items: {{ plan.new_items|join:", " }}</p>{% endif %}
+{% if plan.kept_rules %}<h3>Limits that stay</h3>
+<ul id="import-kept-rules">{% for note in plan.kept_rules %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
 <form method="post" action="{% url 'kit-library' %}">
   {% csrf_token %}
   <input type="hidden" name="stage" value="confirm">
