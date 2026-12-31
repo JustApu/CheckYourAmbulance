@@ -212,6 +212,23 @@ class ImportExistingVehicleTests(VehicleFileV2Case):
             import_vehicle_file(data=data, fmt="json", base_token=plan.base_token, **self.context())
         self.assertFalse(RequirementBinding.objects.filter(template=self.second).exists())
 
+    def test_a_name_that_moved_between_two_assigned_slots_is_refused_too(self):
+        self.publish_schedule("test-1800")
+        document = json.loads(self.export())
+        document["vehicle"]["checklists"][0]["schedules"] = ["test-0600", "test-1800"]
+        self.apply(json.dumps(document).encode())
+        self.rename("test-0600", "Morning check")
+        document = json.loads(self.export())
+        document["vehicle"]["checklists"][0]["schedules"] = ["Morning check"]
+        data = json.dumps(document).encode()
+        plan = self.preview(data)
+        self.assertEqual((plan.errors, plan.checklists[0]["assign"]), ([], []))
+        self.assertEqual(self.preview(data).base_token, plan.base_token)
+        self.rename("test-0600", "Old check", expected=1)
+        self.rename("test-1800", "Morning check")
+        with self.assertRaises(ImportRefused):
+            import_vehicle_file(data=data, fmt="json", base_token=plan.base_token, **self.context())
+
     def test_unknown_references_are_refused_without_writes(self):
         document = json.loads(self.export())
         daily = document["vehicle"]["checklists"][0]

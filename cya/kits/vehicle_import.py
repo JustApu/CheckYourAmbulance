@@ -593,6 +593,7 @@ def build_plan(organization_id, vehicle, source=""):
     plan.kit_lines_in_force = current_lines
 
     # Schedule binding (IMP-5, IMP-7).
+    named_slot = None  # the slot the file's schedule name led to
     if template is not None:
         bound = set()
         if found is not None:
@@ -608,7 +609,7 @@ def build_plan(organization_id, vehicle, source=""):
             schedule = None
         named = schedule
         if schedule is not None:
-            schedule = slot_resolver(org)(schedule)
+            schedule = named_slot = slot_resolver(org)(schedule)
         if bound:
             if named is not None and schedule not in bound:
                 names = sorted(slot_names(org, bound).values())
@@ -684,9 +685,13 @@ def build_plan(organization_id, vehicle, source=""):
             )
             if found
             else [],
-            # The slots the file's schedule names led to: a rename after the preview could lead
-            # the same name to another slot (issue #878).
-            "schedules": [plan.binding_slot, *(entry["assign"] for entry in plan.checklists)],
+            # Every slot the file's schedule names led to, assigned already or not: a rename after
+            # the preview could lead the same name to another slot (issue #878).
+            "schedules": [
+                named_slot,
+                plan.binding_slot,
+                *(entry["schedules"] for entry in plan.checklists),
+            ],
             # Only after the cutover: the vehicle's checklists and their versions.
             **(
                 {

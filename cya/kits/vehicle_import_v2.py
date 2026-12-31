@@ -318,6 +318,7 @@ def plan_checklists(ctx, checklists, check_item):
                 "items": items,
                 "definitions": definitions,
                 "changed": _changed(ctx, current, items, definitions),
+                "schedules": slots,
                 "assign": sorted(set(slots) - _bound_slots(ctx.org, ctx.found, current)),
             }
         )
