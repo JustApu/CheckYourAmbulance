@@ -81,6 +81,8 @@ Authoritative mappings: `contracts/step-catalog.json` (`cases[*].requirements`);
 | AC-75 | [AC-75.json](scenarios/AC-75.json) | EQC-7, EQC-8, EQC-9, PRN-1, SCH-1, SCH-6, SCH-7, TIME-3, TIME-5, MRL-6 | Bound and run (`"database": "commit"`): `cya/maintenance/tests/equipment_scenarios/schedules.py`, bound in `cya/maintenance/scenario_steps.py` ([issue #845](https://github.com/JustApu/CheckYourAmbulance/issues/845)) |
 | AC-76 | [AC-76.json](scenarios/AC-76.json) | EQC-11, EQC-12, EQC-13, EQC-15, EQC-18, PRN-5, PRN-6, OPS-2, OPS-7, INV-3, VER-4, MWK-7, MDUE-6 | Bound and run (`"database": "commit"`): `cya/maintenance/tests/equipment_scenarios/problems.py`, bound in `cya/maintenance/scenario_steps.py` ([issue #845](https://github.com/JustApu/CheckYourAmbulance/issues/845)) |
 | AC-77 | [AC-77.json](scenarios/AC-77.json) | EQC-1, EQC-7, EQC-10, EQC-14, EQC-16, EQC-17, MAZ-1, MAZ-2, MAZ-3, MAZ-6, MNT-9, MNT-11, TEN-7, REC-4, CON-3, COR-1, EQA-5, EQA-6, RPT-12 | Bound and run (`"database": "commit"`): `cya/maintenance/tests/equipment_scenarios/agencies.py`, bound in `cya/maintenance/scenario_steps.py` ([issue #845](https://github.com/JustApu/CheckYourAmbulance/issues/845)) |
+| AC-78 | [AC-78.json](scenarios/AC-78.json) | EXD-1, EXD-2, EXD-3, EXD-4, EXD-5, EXD-6, EXD-7, EXD-8, AEX-1, AEX-3, OQ-46, COR-2, VER-4, SEAL-6 | Symbolic; unimplemented (amendment 23.2.0, [issue #880](https://github.com/JustApu/CheckYourAmbulance/issues/880)) |
+| AC-79 | [AC-79.json](scenarios/AC-79.json) | MSL-1, MSL-2, MSL-3, IMP-8, DEP-11, CON-3, EQC-3 | Symbolic; unimplemented (amendment 23.2.0, [issue #880](https://github.com/JustApu/CheckYourAmbulance/issues/880)) |
 
 ## Supplemental coverage
 
