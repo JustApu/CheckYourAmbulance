@@ -7,9 +7,9 @@ events as of an instant, so the same call at the same instant gives the same ans
 events (SPEC 19.3). Nothing here writes, and the stored view preference is not applied: the
 caller passes the view and filter (the HTTP layer defaults them from the user's preference).
 
-Views. Normal is the checklist's own order (template order, then display order). Priority puts
-items with Attention first, then items that need action (Overdue, Due, Current), then the rest,
-each group in Normal order.
+Views. Normal area groups follow the vehicle's effective compartment and system positions; items
+inside each group keep checklist order, and the flat list keeps checklist order. Priority puts
+items with Attention first, then items that need action (Overdue, Due, Current), then the rest.
 
 Each row shows its most urgent obligation in the window. An obligation still unsatisfied after
 its late-completion limit L (G plus the w_late pinned when it was created; SPEC SCH-2, issue
@@ -32,14 +32,23 @@ obligation reader; ``suspension_lookup`` replaces that evidence when supplied.
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+from django.db.models import CharField, Value
 from django.utils import timezone
 
 from cya.attention.facts import deficiency_facts, latest_effective_checks
 from cya.attention.state import Attention, applies, attention_states, latest_checks
 from cya.authorization.backend import canonical_id
-from cya.checklists.models import ChecklistTemplate, Compartment, Item, KitInstance, Vehicle
+from cya.checklists.models import (
+    ChecklistTemplate,
+    Compartment,
+    Item,
+    KitInstance,
+    Vehicle,
+    VehicleSystem,
+)
 from cya.checklists.overlay import (
     NoEffectiveVersionError,
     ResolutionError,
@@ -50,6 +59,7 @@ from cya.deficiencies.models import Deficiency, DeficiencyEvent
 from cya.kits.history import active_kits, slot_of_reference_kit
 from cya.kits.models import ChecklistKitPlacement, KitDefinition
 from cya.kits.placements import placed_items
+from cya.kits.positions import natural_position_sort_key
 from cya.kits.presence import (
     INSTANCE_PRESENCE_SOURCE,
     PRESENCE_SOURCE,
@@ -1082,7 +1092,61 @@ def _not_placed(requirement, resolved):
     )
 
 
-def _group_progress(rows):
+def _effective_position_order(organization_id, vehicle_id, at):
+    """Position rank by kind, using the latest revision effective at `at` in one query."""
+    compartments = (
+        Compartment.objects.filter(
+            organization_id=organization_id, vehicle_id=vehicle_id, effective_at__lte=at
+        )
+        .annotate(position_kind=Value("COMPARTMENT", output_field=CharField()))
+        .values_list(
+            "position_kind", "id", "stable_slot_id", "revision", "label", "display_order"
+        )
+    )
+    systems = (
+        VehicleSystem.objects.filter(
+            organization_id=organization_id, vehicle_id=vehicle_id, effective_at__lte=at
+        )
+        .annotate(position_kind=Value("SYSTEM", output_field=CharField()))
+        .values_list(
+            "position_kind", "id", "stable_slot_id", "revision", "label", "display_order"
+        )
+    )
+    latest = {}
+    for kind, row_id, stable_slot_id, revision, label, display_order in compartments.union(
+        systems, all=True
+    ):
+        key = (kind, str(stable_slot_id))
+        previous = latest.get(key)
+        if previous is None or revision > previous[0]:
+            latest[key] = (revision, str(row_id), label, display_order)
+
+    ranked = {}
+    for kind in ("COMPARTMENT", "SYSTEM"):
+        positions = [
+            (
+                display_order is None,
+                display_order or 0,
+                natural_position_sort_key(
+                    SimpleNamespace(label=label, stable_slot_id=stable_slot_id)
+                ),
+                row_id,
+            )
+            for (position_kind, stable_slot_id), (
+                _revision,
+                row_id,
+                label,
+                display_order,
+            ) in latest.items()
+            if position_kind == kind
+        ]
+        for index, (_unset, _order, _natural, row_id) in enumerate(sorted(positions)):
+            ranked[(kind, row_id)] = index
+    return ranked
+
+
+def _group_progress(rows, position_order=None):
+    """Count rows, leaving item order intact while putting area groups in vehicle position order."""
     groups, by_key = [], {}
     for row in rows:
         if row.not_placed:
@@ -1129,6 +1193,30 @@ def _group_progress(rows):
         elif state in (State.SUSPENDED, State.EXEMPT, State.WAIVED):
             group["exceptions"] += 1
         group["deficiency_ids"].update(d["id"] for d in row.deficiencies if d.get("id"))
+    if position_order is not None:
+        original_order = {group["key"]: index for index, group in enumerate(groups)}
+
+        def order(group):
+            key = group["key"]
+            if key.startswith("compartment:"):
+                return (
+                    0,
+                    position_order.get(("COMPARTMENT", key.partition(":")[2]), 2**31),
+                    original_order[key],
+                )
+            if key.startswith("system:"):
+                return (
+                    1,
+                    position_order.get(("SYSTEM", key.partition(":")[2]), 2**31),
+                    original_order[key],
+                )
+            if key.startswith("kit:"):
+                return (2, original_order[key])
+            if key == "vehicle":
+                return (3, original_order[key])
+            return (4, original_order[key])
+
+        groups.sort(key=order)
     return tuple(
         {
             **{key: value for key, value in group.items() if key != "deficiency_ids"},
@@ -1218,7 +1306,14 @@ def vehicle_checklist(
         pin=pin,
         item_ids=item_ids,
     )
-    group_progress = None if item_ids is not None else _group_progress(rows)
+    position_order = None
+    if item_ids is None:
+        position_order = _effective_position_order(
+            organization_id, str(vehicle_id), pin.opened_at if pin is not None else instant
+        )
+    group_progress = (
+        None if item_ids is not None else _group_progress(rows, position_order=position_order)
+    )
     if needs_attention_only:
         rows = [
             row

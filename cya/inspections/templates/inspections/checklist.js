@@ -1068,17 +1068,23 @@
   }
   function orderedGroups() {
     if (view !== "PRIORITY") { return groupProgressRows; }
-    var firstPriorityRow = Object.create(null), active = [], rest = [];
-    checklistRows().forEach(function (row, index) {
+    // Promote Attention groups, then actionable groups; keep effective position order within rank.
+    var priorityRank = Object.create(null), groupOrder = Object.create(null), active = [], rest = [];
+    checklistRows().forEach(function (row) {
       var groupKey = groupKeyForRow(row);
-      if (!Object.prototype.hasOwnProperty.call(firstPriorityRow, groupKey) &&
-          (row.item_attention === "ATTENTION" || row.needs_action)) { firstPriorityRow[groupKey] = index; }
+      var rank = row.item_attention === "ATTENTION" ? 0 : row.needs_action ? 1 : null;
+      if (rank !== null && (!Object.prototype.hasOwnProperty.call(priorityRank, groupKey) || rank < priorityRank[groupKey])) {
+        priorityRank[groupKey] = rank;
+      }
     });
     groupProgressRows.forEach(function (group) {
-      if (Object.prototype.hasOwnProperty.call(firstPriorityRow, group.key)) { active.push(group); }
+      groupOrder[group.key] = active.length + rest.length;
+      if (Object.prototype.hasOwnProperty.call(priorityRank, group.key)) { active.push(group); }
       else { rest.push(group); }
     });
-    active.sort(function (left, right) { return firstPriorityRow[left.key] - firstPriorityRow[right.key]; });
+    active.sort(function (left, right) {
+      return priorityRank[left.key] - priorityRank[right.key] || groupOrder[left.key] - groupOrder[right.key];
+    });
     return active.concat(rest);
   }
   function displayGroups() {
@@ -1698,7 +1704,7 @@
   function py(value) { return value === null || value === undefined ? "None" : String(value); }
   var STATE_COUNT = {SATISFIED: "checked", DUE: "due", CURRENT: "due_soon", OVERDUE: "overdue",
     UPCOMING: "not_due", SUSPENDED: "exceptions", EXEMPT: "exceptions", WAIVED: "exceptions"};
-  function groupsOf(list) {
+  function groupsOf(list, preferredOrder) {
     var groups = [], byKey = {}, ids = {};
     list.forEach(function (row) {
       var k, label;
@@ -1721,6 +1727,18 @@
         if (d.id && !ids[k][d.id]) { ids[k][d.id] = true; group.open_deficiencies += 1; }
       });
     });
+    if (preferredOrder && preferredOrder.length) {
+      var preferredIndex = Object.create(null), fallbackIndex = Object.create(null);
+      preferredOrder.forEach(function (group, index) { preferredIndex[group.key] = index; });
+      groups.forEach(function (group, index) { fallbackIndex[group.key] = index; });
+      groups.sort(function (left, right) {
+        var leftKnown = Object.prototype.hasOwnProperty.call(preferredIndex, left.key);
+        var rightKnown = Object.prototype.hasOwnProperty.call(preferredIndex, right.key);
+        var leftIndex = leftKnown ? preferredIndex[left.key] : preferredOrder.length + fallbackIndex[left.key];
+        var rightIndex = rightKnown ? preferredIndex[right.key] : preferredOrder.length + fallbackIndex[right.key];
+        return leftIndex - rightIndex;
+      });
+    }
     return groups;
   }
   // Replace the named items' rows in place. False when the answer is not the same set of rows
@@ -1735,7 +1753,10 @@
     }
     var next = 0;
     rows = rows.map(function (r) { return named[r.item_id] ? fresh[next++] : r; });
-    groupProgressRows = groupsOf(rows);
+    // Partial item reads keep the position order supplied by the last whole read. Session
+    // positions are pinned, so check updates can recount groups without rebuilding their order
+    // from checklist-item order.
+    groupProgressRows = groupsOf(rows, groupProgressRows);
     return true;
   }
   function currentListView() {

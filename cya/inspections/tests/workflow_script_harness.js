@@ -1762,7 +1762,7 @@ function generic(kind) {
       }
       return out.map(({ids, ...g}) => ({...g, open_deficiencies: ids.size}));
     };
-    const scenario = async (extra = {}) => {
+    const scenario = async (extra = {}, initialGroups) => {
       const run = checklist("OPEN", extra), clock = [];
       run.context.setTimeout = (fn, ms) => { clock.push({fn, ms: ms || 0, live: true}); return clock.length; };
       run.context.clearTimeout = id => { if (clock[id - 1]) clock[id - 1].live = false; };
@@ -1778,7 +1778,7 @@ function generic(kind) {
         await tick(); await tick();
       };
       run.context.testUI.reload();
-      await answer(reads()[0], base);
+      await answer(reads()[0], base, initialGroups);
       const push = message => run.sockets[0].onmessage({data: JSON.stringify(message)});
       return {run, reads, fire, itemsOf, answer, push, groups: () => JSON.parse(JSON.stringify(run.context.testUI.groups()))};
     };
@@ -1797,6 +1797,29 @@ function generic(kind) {
       assert.equal(t.run.elements.items.children.length > 0, true);
       await t.fire();
       assert.equal(t.reads().length, 2, "a patched item needs no further read");
+    }
+    {
+      const byPosition = serverGroups(base).reverse();
+      const t = await scenario({}, byPosition);
+      assert.deepEqual(t.groups().map(group => group.key), byPosition.map(group => group.key));
+      t.push({type: "vehicle.update", event_id: "e1", kind: "check.recorded", item_id: "a"});
+      await t.fire(250);
+      await t.answer(t.reads()[1], [make("a", "c1", "SATISFIED")], null);
+      assert.deepEqual(
+        t.groups().map(group => group.key),
+        byPosition.map(group => group.key),
+        "a partial item read recounts group progress without replacing server position order"
+      );
+    }
+    {
+      const byPosition = serverGroups(base).reverse();
+      const t = await scenario({view: "PRIORITY"}, byPosition);
+      t.run.context.testUI.setLayout("COMPARTMENTS");
+      assert.deepEqual(
+        t.run.get("area-cards").children.map(card => findClass(card, "area-card-title").textContent),
+        byPosition.map(group => group.label),
+        "Priority keeps position order within the same attention rank"
+      );
     }
     {
       const t = await scenario();
