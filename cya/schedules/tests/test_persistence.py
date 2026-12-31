@@ -8,8 +8,7 @@ from uuid import uuid4
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
-from django.test import TransactionTestCase, tag
+from django.test import TransactionTestCase
 
 from cya.accounts.models import Organization
 from cya.authorization.persistence import digest
@@ -26,7 +25,7 @@ from cya.schedules.commands import (
 )
 from cya.schedules.engine import Rule, due_instants
 from cya.schedules.models import ScheduleRule, ScheduleSlotName
-from cya.schedules.names import NameRefused, generated_key, slot_names
+from cya.schedules.names import NameRefused, generated_key, slot_names, slot_resolver
 from cya.schedules.tests.test_engine import instant
 from tools.command_identity import worker_operation_id
 
@@ -423,6 +422,36 @@ class SlotNameTests(PersistentSetup, TransactionTestCase):
             slot_names(self.org.pk, ["first-due-0600"]), {"first-due-0600": "First due 0600"}
         )
 
+    def test_keys_that_differ_only_in_hyphens_show_and_resolve_apart(self):
+        keys = ["rig-check", "rig--check", "rig-check-", "rig---check"]
+        for key in keys:
+            publish_rule(slot=key, rule=self.rule, **self.fresh())
+        names = slot_names(self.org.pk, keys)
+        self.assertEqual(
+            list(names.values()), ["Rig check", "Rig--check", "Rig check-", "Rig---check"]
+        )
+        resolve = slot_resolver(self.org.pk)
+        for key, name in names.items():
+            with self.subTest(key=key):
+                self.assertEqual((resolve(name), resolve(name.upper()), resolve(key)), (key,) * 3)
+
+    def test_no_new_slot_takes_what_another_slot_is_called(self):
+        publish_rule(slot="custom", rule=self.rule, **self.fresh())
+        self.rename("Rig check", slot="custom")
+        with self.assertRaises(NameRefused):  # it would show "Rig check"
+            publish_rule(slot="rig-check", rule=self.rule, **self.fresh())
+        self.rename("Rig-Check", slot="custom", expected=1)
+        with self.assertRaises(NameRefused):  # its key would be the other slot's name
+            publish_rule(slot="rig-check", rule=self.rule, **self.fresh())
+        self.rename("First due 0600", slot="custom", expected=2)
+        with self.assertRaises(NameRefused):
+            seed_default_schedules(self.org.pk, instant("2026-01-01"))
+        self.assertEqual(ScheduleRule.objects.count(), 1)
+        self.rename("Dawn", slot="custom", expected=3)
+        publish_rule(slot="rig-check", rule=self.rule, **self.fresh())
+        with self.assertRaises(NameRefused):  # the other slot's key, in capitals
+            self.rename("RIG-CHECK", slot="custom", expected=4)
+
     def test_a_name_belongs_only_to_a_new_slot(self):
         with self.assertRaises(ValueError):
             publish_rule(slot="custom", rule=self.rule, name="Custom", **self.fresh())
@@ -480,49 +509,3 @@ class SlotNameTests(PersistentSetup, TransactionTestCase):
                 with transaction.atomic():
                     ScheduleSlotName.objects.create(**{**values, **change})
         self.assertEqual(ScheduleSlotName.objects.count(), 1)
-
-
-@tag("migration_rollback")
-class SlotNameMigrationTests(PersistentSetup, TransactionTestCase):
-    """Undo of the slot-name table (issue #878): refused while it holds a name."""
-
-    def tearDown(self):
-        call_command("flush", verbosity=0, interactive=False, reset_sequences=True)
-        super().tearDown()
-
-    def migrate(self, name=None):
-        executor = MigrationExecutor(connection)
-        executor.migrate([("cya_schedules", name)] if name else executor.loader.graph.leaf_nodes())
-
-    def definition(self):
-        with connection.cursor() as cursor:
-            cursor.execute("SHOW CREATE TABLE `schedule_slot_name`")
-            table = sorted(line.strip(" ,") for line in cursor.fetchone()[1].split("\n"))
-            cursor.execute("SHOW TRIGGERS LIKE 'schedule_slot_name'")
-            return table, sorted(row[0] for row in cursor.fetchall())
-
-    def test_the_undo_round_trips_until_a_slot_has_a_name(self):
-        latest = self.definition()
-        self.assertEqual(len(latest[1]), 3)
-        try:
-            self.migrate("0003_vehicle_officer_roles")
-            self.assertNotIn("schedule_slot_name", connection.introspection.table_names())
-        finally:
-            self.migrate()
-        self.assertEqual(self.definition(), latest)
-        ids = self.context()
-        ids.pop("target_id")
-        publish_rule(
-            slot="dawn",
-            rule=Rule("UTC", time(6), instant("2026-01-01")),
-            name="Dawn",
-            expected_revision=0,
-            effective_now=True,
-            **ids,
-        )
-        try:
-            with self.assertRaisesRegex(RuntimeError, "schedule_slot_name holds rows"):
-                self.migrate("0003_vehicle_officer_roles")
-        finally:
-            self.migrate()  # later migrations may have been undone before the refusal
-        self.assertEqual(ScheduleSlotName.objects.get().name, "Dawn")

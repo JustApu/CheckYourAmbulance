@@ -156,7 +156,7 @@ def publish_rule(
             _refuse_stale_or_unchanged(prior, new, expected_revision)
         if prior and new.effective_at <= prior.effective_at:
             raise ScheduleRefused("A revision must take effect after the previous revision")
-        if name is not None:
+        if prior is None:
             refuse_taken_name(organization_id, slot, name)
 
         def apply(receipt, current):
@@ -285,6 +285,8 @@ def seed_default_schedules(organization_id, effective_at):
             organization=org, slot__in=[s[0] for s in DEFAULT_SCHEDULES]
         ).exists():
             raise ValueError("Initial slots already exist; use administrator revisions")
+        for slot, _recurrence, _wall in DEFAULT_SCHEDULES:
+            refuse_taken_name(organization_id, slot)
         rules = [
             (slot, Rule(org.station_zone, wall, effective_at, recurrence))
             for slot, recurrence, wall in DEFAULT_SCHEDULES

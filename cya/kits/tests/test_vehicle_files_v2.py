@@ -187,6 +187,17 @@ class ImportExistingVehicleTests(VehicleFileV2Case):
             "test-0600",
         )
 
+    def test_the_names_of_keys_that_differ_only_in_hyphens_lead_to_their_own_slots(self):
+        self.publish_schedule("rig-check")
+        self.publish_schedule("rig--check")
+        document = json.loads(self.export())
+        for name, slot in (("Rig check", "rig-check"), ("Rig--check", "rig--check")):
+            with self.subTest(name=name):
+                document["vehicle"]["checklists"][1]["schedules"] = [name]
+                plan = self.preview(json.dumps(document).encode())
+                self.assertEqual(plan.errors, [])
+                self.assertEqual(plan.checklists[1]["assign"], [slot])
+
     def test_a_name_that_moved_to_another_slot_after_the_preview_is_refused(self):
         self.publish_schedule("test-1800")
         self.rename("test-0600", "Morning check")

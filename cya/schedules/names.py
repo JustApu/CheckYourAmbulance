@@ -1,8 +1,8 @@
 """The name people see for a schedule slot (SPEC §5.2, §4.7 IMP-6; issue #878).
 
 A slot's key (schedule_rule.slot) is internal: bindings, obligations, vehicle files and the
-operator commands refer to it, and it never changes. No page shows it. Its name is ordinary text that an
-Administrator chooses and can change at any time. Each change is an append-only
+operator commands refer to it, and it never changes. No page shows it. Its name is ordinary
+text that an Administrator chooses and can change at any time. Each change is an append-only
 schedule_slot_name row; the newest one is the name in force. A slot without a row (seeded, or
 created by the publish_schedule command) shows a readable form of its key until it is named.
 
@@ -10,6 +10,7 @@ A name is 1 to 100 characters, and no two slots of an agency show the same one, 
 accents and spacing. The commands hold the organization row lock, which serializes that rule.
 """
 
+import re
 import unicodedata
 from uuid import UUID
 
@@ -37,8 +38,12 @@ def clean_name(raw):
 
 
 def readable_key(slot):
-    """What a slot without a name shows: "first-due-0600" reads "First due 0600"."""
-    words = " ".join(slot.replace("-", " ").split())
+    """What a slot without a name shows: "first-due-0600" reads "First due 0600".
+
+    Only a hyphen between two letters or digits becomes a space. Repeated and final hyphens stay,
+    so two keys never read the same.
+    """
+    words = re.sub(r"(?<=[a-z0-9])-(?=[a-z0-9])", " ", slot)
     return words[:1].upper() + words[1:]
 
 
@@ -72,8 +77,12 @@ def latest_name(organization_id, slot):
     )
 
 
-def refuse_taken_name(organization_id, slot, name):
-    """Refuse a name another slot of the organization shows. Call under the organization lock."""
+def refuse_taken_name(organization_id, slot, name=None):
+    """Refuse a name, or a new slot's key, that already means another slot of the organization.
+
+    Without a name, the slot shows its readable key. No name may equal another slot's key either,
+    since a vehicle file may use both (slot_resolver). Call under the organization lock.
+    """
     others = list(
         ScheduleRule.objects.filter(organization_id=organization_id)
         .exclude(slot=slot)
@@ -81,8 +90,7 @@ def refuse_taken_name(organization_id, slot, name):
         .distinct()
     )
     taken = {fold(shown) for shown in slot_names(organization_id, others).values()}
-    # Nor another slot's key, which a vehicle file could mean by the same text (slot_resolver).
-    if fold(name) in taken or name in others:
+    if not taken.union(others).isdisjoint({slot, fold(name or readable_key(slot))}):
         raise NameRefused("Another schedule slot already has that name")
 
 

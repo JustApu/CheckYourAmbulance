@@ -86,11 +86,13 @@ is in force.
 - A name has 1 to 100 characters. One that another slot shows is refused, ignoring case, accents
   and spacing; the organization row lock serializes that check.
 - A slot without a row, from the seed or `publish_schedule`, shows its key made readable:
-  `first-due-0600` shows as "First due 0600". `publish_schedule` does not check that text
-  against existing names.
+  `first-due-0600` shows as "First due 0600". Repeated and final hyphens stay (`rig--check` shows
+  as "Rig--check"), so two keys never read the same.
+- `publish_schedule` and the seed refuse a new slot whose readable key or key is what another slot
+  is called.
 - No page shows the key. A vehicle file may name a slot by its name; an export writes the key, so
   the file still imports after a rename (`slot_resolver`). To keep that unambiguous, a name equal
-  to another slot's key is refused.
+  to another slot's key is refused, ignoring case.
 
 The operator can transport an administrator's revision without editing code:
 
