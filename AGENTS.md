@@ -69,7 +69,7 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/docs/inventory-reports.md](docs/inventory-reports.md) | `4629bfacbbd86ee31fd5428e31a7259f77adcc85` | Non-normative |
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
 | [/CONTRIBUTING.md](CONTRIBUTING.md) | `c7c3328619661d53ae0db131c9a610bcc5811a31` | Non-normative |
-| [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `a08956d422652142b3bde52fdbb6e7df978875c4` | Non-normative |
+| [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `09774af6e18d125cc345082ced14a78c188a0a4a` | Non-normative |
 | [/docs/routing-concurrency.md](docs/routing-concurrency.md) | `3df247a2c58db972c974980ba78a3bb719494abf` | Non-normative |
 | [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `aab433319d240f0b1e606834f9173d37d9267ee8` | Non-normative |
 | [/docs/production-release-plan.md](docs/production-release-plan.md) | `ad9ef60a8989523733a6f3c69057729fc2b6cc5a` | Non-normative |
@@ -157,3 +157,4 @@ Shared temporary storage is part of the confidentiality boundary.
 ## When reviewing
 
 Report findings in the order given under "Code review" in the linked engineering standards. Label each as **Bug/risk** (must fix) or **Suggestion** (optional). Don't block on style that the project's configured formatter and linter already settle.
+
