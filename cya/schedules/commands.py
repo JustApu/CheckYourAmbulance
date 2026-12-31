@@ -18,6 +18,14 @@ from cya.core.audit_commands import Actor, CommandDenied, Plan, run_command
 from cya.core.models import CommandReceipt
 from cya.schedules.engine import Rule
 from cya.schedules.models import ScheduleRule
+from cya.schedules.names import (
+    NameRefused,
+    append_name,
+    clean_name,
+    latest_name,
+    readable_key,
+    refuse_taken_name,
+)
 from tools.command_identity import worker_operation_id
 
 # SPEC §5.2 demonstration schedule values; editable configuration, never recurrence-engine behavior.
@@ -61,13 +69,15 @@ class ScheduleRefused(ValueError):
     """The revision cannot be appended to the slot as it stands; the message says why."""
 
 
-def _request(slot, rule, effective_now, expected_revision):
+def _request(slot, rule, effective_now, expected_revision, name=None):
     """What identifies one request. The operator command's digest is unchanged."""
     request = {"slot": slot, **_values(rule)}
     if effective_now:
         request["effective_at"] = "now"
     if expected_revision is not None:
         request["expected_revision"] = expected_revision
+    if name is not None:
+        request["name"] = name
     return request
 
 
@@ -82,6 +92,20 @@ def _refuse_stale_or_unchanged(prior, new, expected_revision):
         raise ScheduleRefused("The schedule already has those values")
 
 
+def _administrator(organization_id, actor_id):
+    """(the organization, the Actor) under the organization and user locks, or CommandDenied."""
+    with locked_identities(organization_id, [actor_id]) as (organization, users):
+        user = users[actor_id]
+        roles = load_state(DatabaseRoleBackend(), user).grants
+        actor = Actor(
+            user=user,
+            roles=tuple(sorted((Role.CREW if r == Role.EMT else r).value for r in roles)),
+        )
+        if not organization.active or not user.active or Role.ADMINISTRATOR not in roles:
+            raise CommandDenied(actor)
+        return organization, actor
+
+
 def publish_rule(
     *,
     organization_id,
@@ -93,6 +117,7 @@ def publish_rule(
     request_attempt_id,
     effective_now=False,
     expected_revision=None,
+    name=None,
 ):
     """Append a revision under current admin authorization, retaining all history.
 
@@ -100,24 +125,21 @@ def publish_rule(
     rule.effective_at is ignored and a resubmitted request replays. expected_revision, when
     given, is the slot's latest revision the caller saw (0: the slot must be new); a revision
     that changes nothing, or takes effect in the past, is then refused too.
+    name, for a new slot only, is the name people see for it (cya.schedules.names).
     """
     _slot(slot)
+    if name is not None:
+        if expected_revision != 0:
+            raise ValueError("a name is given only with a new slot; use rename_slot")
+        name = clean_name(name)
     if not isinstance(rule, Rule):
         raise ValueError("rule must be a validated Rule")
 
     def authorize(org):
-        with locked_identities(organization_id, [actor_id]) as (current_org, users):
-            user = users[actor_id]
-            roles = load_state(DatabaseRoleBackend(), user).grants
-            actor = Actor(
-                user=user,
-                roles=tuple(sorted((Role.CREW if r == Role.EMT else r).value for r in roles)),
-            )
-            if not current_org.active or not user.active or Role.ADMINISTRATOR not in roles:
-                raise CommandDenied(actor)
-            if rule.zone != current_org.station_zone:
-                raise ValueError("Schedule zone must match station zone")
-            return actor
+        current_org, actor = _administrator(organization_id, actor_id)
+        if rule.zone != current_org.station_zone:
+            raise ValueError("Schedule zone must match station zone")
+        return actor
 
     def prepare(actor):
         prior = (
@@ -134,11 +156,18 @@ def publish_rule(
             _refuse_stale_or_unchanged(prior, new, expected_revision)
         if prior and new.effective_at <= prior.effective_at:
             raise ScheduleRefused("A revision must take effect after the previous revision")
+        if prior is None:
+            refuse_taken_name(organization_id, slot, name)
+
+        def apply(receipt, current):
+            _append(organization_id, slot, revision, new, receipt, current)
+            if name is not None:
+                append_name(organization_id, slot, 1, name, receipt, current)
+
+        named = {} if name is None else {"name": name}
         return Plan(
             response_body={"slot": slot, "revision": revision},
-            apply=lambda receipt, current: _append(
-                organization_id, slot, revision, new, receipt, current
-            ),
+            apply=apply,
             prior_snapshot={
                 "schema_version": 1,
                 "values": {"slot": slot, "revision": prior.revision, **_values(prior.as_rule())},
@@ -147,7 +176,7 @@ def publish_rule(
             else None,
             new_snapshot={
                 "schema_version": 1,
-                "values": {"slot": slot, "revision": revision, **_values(new)},
+                "values": {"slot": slot, "revision": revision, **_values(new), **named},
             },
         )
 
@@ -155,10 +184,67 @@ def publish_rule(
         organization_id=organization_id,
         operation_id=operation_id,
         command_type="SCHEDULE_PUBLISH",
-        request_digest=digest(_request(slot, rule, effective_now, expected_revision)),
+        request_digest=digest(_request(slot, rule, effective_now, expected_revision, name)),
         correlation_id=correlation_id,
         request_attempt_id=request_attempt_id,
         authorize=authorize,
+        prepare=prepare,
+    )
+
+
+def rename_slot(
+    *,
+    organization_id,
+    actor_id,
+    slot,
+    name,
+    expected_revision,
+    operation_id,
+    correlation_id,
+    request_attempt_id,
+):
+    """An Administrator gives a slot another name, at once (issue #878).
+
+    Only the name changes: the slot's key, revisions, bindings and obligations stay as they are.
+    expected_revision is the slot's latest name revision the caller saw (0: it had none).
+    """
+    _slot(slot)
+    name = clean_name(name)
+
+    def prepare(actor):
+        if not ScheduleRule.objects.filter(organization_id=organization_id, slot=slot).exists():
+            raise NameRefused("That schedule slot does not exist")
+        prior = latest_name(organization_id, slot)
+        revision = prior.revision if prior else 0
+        if revision != expected_revision:
+            raise NameRefused(
+                "The name changed since this page was opened; review it and try again"
+            )
+        shown = prior.name if prior else readable_key(slot)
+        if name == shown:
+            raise NameRefused("The schedule slot already has that name")
+        refuse_taken_name(organization_id, slot, name)
+        values = {"slot": slot, "name_revision": revision + 1, "name": name}
+        return Plan(
+            response_body=values,
+            apply=lambda receipt, current: append_name(
+                organization_id, slot, revision + 1, name, receipt, current
+            ),
+            prior_snapshot={
+                "schema_version": 1,
+                "values": {"slot": slot, "name_revision": revision, "name": shown},
+            },
+            new_snapshot={"schema_version": 1, "values": values},
+        )
+
+    return run_command(
+        organization_id=organization_id,
+        operation_id=operation_id,
+        command_type="SCHEDULE_RENAME",
+        request_digest=digest({"slot": slot, "name": name, "expected_revision": expected_revision}),
+        correlation_id=correlation_id,
+        request_attempt_id=request_attempt_id,
+        authorize=lambda org: _administrator(organization_id, actor_id)[1],
         prepare=prepare,
     )
 
@@ -199,6 +285,8 @@ def seed_default_schedules(organization_id, effective_at):
             organization=org, slot__in=[s[0] for s in DEFAULT_SCHEDULES]
         ).exists():
             raise ValueError("Initial slots already exist; use administrator revisions")
+        for slot, _recurrence, _wall in DEFAULT_SCHEDULES:
+            refuse_taken_name(organization_id, slot)
         rules = [
             (slot, Rule(org.station_zone, wall, effective_at, recurrence))
             for slot, recurrence, wall in DEFAULT_SCHEDULES

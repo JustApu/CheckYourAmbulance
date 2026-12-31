@@ -169,6 +169,7 @@ No deletion frees an identity for a different person (AUTH-2).
 | `vehicle_override_version` | V | vehicle_id ref, template_version_id ref, revision, publication ref? |
 | `vehicle_override_item` | V | override_version_id ref, item_id ref, action (`ADD`, `REMOVE`, `REPLACE`), definition_id? ref; unique override_version/item; `REMOVE` iff definition is null, while `ADD`/`REPLACE` require one; frozen with its published override version |
 | `schedule_rule` | V | revision, zone, closed recurrence type and typed parameters, early_seconds, grace_seconds, effective_at; nonnegative windows |
+| `schedule_slot_name` | A | [issue #878](https://github.com/JustApu/CheckYourAmbulance/issues/878): slot (the key of `schedule_rule` rows of the organization; must exist), revision (consecutive from 1 per slot; unique per organization, slot and revision), name (1 to 100 characters), command ref (`SCHEDULE_PUBLISH` for a new slot, `SCHEDULE_RENAME`), recorded_at, actor and roles; the newest row is the name in force, and a slot without one shows a readable form of its key; no two slots of an organization show the same name, ignoring case and accents (kept by the commands under the organization row lock) |
 | `conditional_rule` | V | revision, type (`CARRY_OVER_FROM_PRIOR_SHIFT`, `SEAL_SUBSTITUTION`), typed inputs, effective_at |
 | `na_rule` | V | revision, administrator-defined applicability parameters, effective_at; closed validated conditions |
 | `shared_satisfaction_rule` | V | revision, approver, effective_at; membership rows explicitly name source and additional requirement versions |
@@ -995,6 +996,7 @@ references a command receipt with an authorized `command_type`:
 | `item_alias` | `cya_item_alias_bi` | `'ITEM_ALIAS_CHANGE'` |
 | `notification_requeue` | `cya_notification_requeue_bi` | `'NOTIFICATION_REQUEUE'` |
 | `schedule_rule` | `cya_schedule_rule_bi` | `'SCHEDULE_PUBLISH'`, `'SCHEDULE_SEED'`; also `'SCHEDULE_ZONE_CHANGE'` from the service identity `operator.zone_change` with no actor (schedules 0004, SPEC TIME-5, issue #481: an agency's zone change appends each slot's next revision in the new zone) |
+| `schedule_slot_name` | `cya_schedule_slot_name_bi` | `'SCHEDULE_PUBLISH'`, `'SCHEDULE_RENAME'` |
 | `requirement_binding` | `cya_requirement_binding_bi` | `'REQUIREMENT_BIND'`, `'VEHICLE_IMPORT'`, `'VEHICLE_DUPLICATE'`, `'CHECKLIST_CUTOVER'` (migrated assignments) |
 | `checklist_cutover`, `legacy_checklist_map`, `legacy_version_map`, `legacy_item_def_map`, `legacy_position_map` | `cya_<table>_bi` | `'CHECKLIST_CUTOVER'` |
 | `vehicle_item_requirement`, `vehicle_item_requirement_version`, `item_requirement_map` | `cya_<table>_bi` | `'CHECKLIST_PUBLISH'`, `'ITEM_REQUIREMENT_CUTOVER'`; the version table also `'ITEM_REQUIREMENT_PUBLISH'` (0015); the requirement and version tables also `'VEHICLE_DUPLICATE'` (0016, issue #256 C4: a duplicated vehicle's copied requirements) |

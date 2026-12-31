@@ -83,7 +83,7 @@ class VehicleFilesHttpTests(VehicleImportCase):
         self.assertEqual(preview.status_code, 200)
         self.assertContains(preview, "Vehicle: created")
         self.assertContains(preview, "3 added, 0 renamed")
-        self.assertContains(preview, "Schedule: assigned test-0600")
+        self.assertContains(preview, "Schedule: assigned Test 0600")
         self.assertEqual((Vehicle.objects.count(), AuditEvent.objects.count()), before)
         fields = self.confirm_fields(preview)
         self.assertEqual(base64.b64decode(fields["data"]), self.file())

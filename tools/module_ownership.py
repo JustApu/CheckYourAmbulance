@@ -158,6 +158,8 @@ CONTRACT_TESTS = (
     "cya.maintenance.tests.test_asset_problem_migration",
     "cya.maintenance.tests.test_check_alert_migration",
     "cya.maintenance.tests.test_check_schedule_zone_migration",
+    # The undo of the schedule slot names (issue #878).
+    "cya.tests.test_slot_name_migration",
     # The schema the reset migrations build and the record move onto them (issue #720).
     "cya.tests.test_later_reset",
     "cya.tests.test_module_installation_contract",

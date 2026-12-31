@@ -62,13 +62,37 @@ occur. No automatic retry of an uncertain write is added.
 
 **Administration → Check schedules** (`/administration/check-schedules/`,
 [issue #874](https://github.com/JustApu/CheckYourAmbulance/issues/874)) is the Administrator's
-page for this. It creates a slot or appends a revision to one, effective now or at a later
+page for this. It creates a slot, renames one ([Slot names](#slot-names)) or appends a revision to one, effective now or at a later
 station time, and never in the past; windows are entered in whole minutes, up to seven days.
-It passes `publish_rule` the revision the form was drawn from, so an outdated form, a reused
-slot name or an unchanged revision is refused, and `effective_now`, so a resubmitted "now"
+It passes `publish_rule` the revision the form was drawn from, so an outdated form
+or an unchanged revision is refused, and `effective_now`, so a resubmitted "now"
 form replays. After a change, and again when that form is resubmitted, it reconciles the vehicles that have used the slot; an inspection
 whose window is already open keeps its times. A revision already scheduled cannot be
 withdrawn, and a slot cannot be removed. Everyone but an Administrator is refused and audited.
+
+### Slot names
+
+`schedule_rule.slot` is a slot's **key**: bindings, obligations, vehicle files and the operator
+commands use it, CHK-10 orders by it, and it never changes. People see the slot's **name**
+instead ([issue #878](https://github.com/JustApu/CheckYourAmbulance/issues/878)), which
+`cya/schedules/names.py` reads from the append-only `schedule_slot_name` table; the newest row
+is in force.
+
+- Creating a slot on the page asks for a name and generates the key from it and the form's
+  operation id, as kit definitions do. The name's first row is written by the same
+  `SCHEDULE_PUBLISH` command as the first revision.
+- `rename_slot` (`SCHEDULE_RENAME`, Administrators) adds a row and touches nothing else. The key,
+  and so the CHK-10 order, keeps the start of the name the slot was created with.
+- A name has 1 to 100 characters. One that another slot shows is refused, ignoring case, accents
+  and spacing; the organization row lock serializes that check.
+- A slot without a row, from the seed or `publish_schedule`, shows its key made readable:
+  `first-due-0600` shows as "First due 0600". Repeated and final hyphens stay (`rig--check` shows
+  as "Rig--check"), so two keys never read the same.
+- `publish_schedule` and the seed refuse a new slot whose readable key or key is what another slot
+  is called.
+- No page shows the key. A vehicle file may name a slot by its name; an export writes the key, so
+  the file still imports after a rename (`slot_resolver`). To keep that unambiguous, a name equal
+  to another slot's key is refused, ignoring case.
 
 The operator can transport an administrator's revision without editing code:
 

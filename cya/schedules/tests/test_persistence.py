@@ -20,10 +20,12 @@ from cya.schedules.commands import (
     DEFAULT_SCHEDULES,
     _append,
     publish_rule,
+    rename_slot,
     seed_default_schedules,
 )
 from cya.schedules.engine import Rule, due_instants
-from cya.schedules.models import ScheduleRule
+from cya.schedules.models import ScheduleRule, ScheduleSlotName
+from cya.schedules.names import NameRefused, generated_key, slot_names, slot_resolver
 from cya.schedules.tests.test_engine import instant
 from tools.command_identity import worker_operation_id
 
@@ -392,3 +394,118 @@ class ScheduleConcurrencyTests(PersistentSetup, TransactionTestCase):
             results = list(executor.map(lambda _: submit(), range(2)))
         self.assertCountEqual(results, ["committed", "rejected"])
         self.assertEqual(ScheduleRule.objects.count(), 1)
+
+
+class SlotNameTests(PersistentSetup, TransactionTestCase):
+    """Names of schedule slots at the command and database level (issue #878)."""
+
+    def tearDown(self):
+        call_command("flush", verbosity=0, interactive=False, reset_sequences=True)
+        super().tearDown()
+
+    def setUp(self):
+        super().setUp()
+        self.ids = self.context()
+        self.ids.pop("target_id")
+        self.rule = Rule("UTC", time(6), instant("2026-01-01"))
+
+    def fresh(self, **values):
+        return {**self.ids, "operation_id": str(uuid4()), **values}
+
+    def rename(self, name, slot="first-due-0600", expected=0, **values):
+        return rename_slot(slot=slot, name=name, expected_revision=expected, **self.fresh(**values))
+
+    def test_a_slot_without_a_name_shows_a_readable_key(self):
+        publish_rule(slot="first-due-0600", rule=self.rule, **self.fresh())
+        self.assertFalse(ScheduleSlotName.objects.exists())
+        self.assertEqual(
+            slot_names(self.org.pk, ["first-due-0600"]), {"first-due-0600": "First due 0600"}
+        )
+
+    def test_keys_that_differ_only_in_hyphens_show_and_resolve_apart(self):
+        keys = ["rig-check", "rig--check", "rig-check-", "rig---check"]
+        for key in keys:
+            publish_rule(slot=key, rule=self.rule, **self.fresh())
+        names = slot_names(self.org.pk, keys)
+        self.assertEqual(
+            list(names.values()), ["Rig check", "Rig--check", "Rig check-", "Rig---check"]
+        )
+        resolve = slot_resolver(self.org.pk)
+        for key, name in names.items():
+            with self.subTest(key=key):
+                self.assertEqual((resolve(name), resolve(name.upper()), resolve(key)), (key,) * 3)
+
+    def test_no_new_slot_takes_what_another_slot_is_called(self):
+        publish_rule(slot="custom", rule=self.rule, **self.fresh())
+        self.rename("Rig check", slot="custom")
+        with self.assertRaises(NameRefused):  # it would show "Rig check"
+            publish_rule(slot="rig-check", rule=self.rule, **self.fresh())
+        self.rename("Rig-Check", slot="custom", expected=1)
+        with self.assertRaises(NameRefused):  # its key would be the other slot's name
+            publish_rule(slot="rig-check", rule=self.rule, **self.fresh())
+        self.rename("First due 0600", slot="custom", expected=2)
+        with self.assertRaises(NameRefused):
+            seed_default_schedules(self.org.pk, instant("2026-01-01"))
+        self.assertEqual(ScheduleRule.objects.count(), 1)
+        self.rename("Dawn", slot="custom", expected=3)
+        publish_rule(slot="rig-check", rule=self.rule, **self.fresh())
+        with self.assertRaises(NameRefused):  # the other slot's key, in capitals
+            self.rename("RIG-CHECK", slot="custom", expected=4)
+
+    def test_a_name_belongs_only_to_a_new_slot(self):
+        with self.assertRaises(ValueError):
+            publish_rule(slot="custom", rule=self.rule, name="Custom", **self.fresh())
+        self.assertFalse(ScheduleRule.objects.exists())
+
+    def test_an_unknown_slot_and_a_demoted_administrator_are_refused(self):
+        with self.assertRaises(NameRefused):
+            self.rename("Dawn", slot="nope")
+        publish_rule(slot="first-due-0600", rule=self.rule, **self.fresh())
+        with (
+            patch("cya.schedules.commands.load_state", return_value=SimpleNamespace(grants=())),
+            self.assertRaises(CommandDenied),
+        ):
+            self.rename("Dawn")
+        self.assertFalse(ScheduleSlotName.objects.exists())
+
+    def test_generated_keys_are_valid_and_stable(self):
+        operation = "0b0f7c2e-5a51-4a0b-9d5c-0f8f5e1c2d3a"
+        for name in ("Dawn", "_-_", "夜", "x" * 100, "A" * 74 + " b", "1 / 2"):
+            with self.subTest(name=name):
+                key = generated_key(name, operation)
+                self.assertRegex(key, r"^[a-z0-9][a-z0-9-]{0,99}$")
+                self.assertEqual(key, generated_key(name, operation))
+
+    def test_the_database_keeps_names_append_only_ordered_and_tied_to_a_slot(self):
+        publish_rule(slot="first-due-0600", rule=self.rule, **self.fresh())
+        self.rename("Dawn")
+        row = ScheduleSlotName.objects.get()
+        for sql in (
+            "UPDATE schedule_slot_name SET name='x' WHERE id=%s",
+            "DELETE FROM schedule_slot_name WHERE id=%s",
+        ):
+            with self.subTest(sql=sql), self.assertRaises(DatabaseError), transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(sql, [row.pk])
+        values = {
+            "organization_id": row.organization_id,
+            "slot": row.slot,
+            "revision": 2,
+            "name": "Dusk",
+            "command_id": row.command_id,
+            "actor_user_id": row.actor_user_id,
+            "actor_roles_at_time": row.actor_roles_at_time,
+            "recorded_at": row.recorded_at,
+        }
+        other = ScheduleRule.objects.get().command_id  # a receipt recorded at another instant
+        for change in (
+            {"revision": 3},
+            {"slot": "nope", "revision": 1},
+            {"command_id": other},
+            {"name": " "},
+            {"actor_roles_at_time": ["OWNER"]},
+        ):
+            with self.subTest(change=change), self.assertRaises(DatabaseError):
+                with transaction.atomic():
+                    ScheduleSlotName.objects.create(**{**values, **change})
+        self.assertEqual(ScheduleSlotName.objects.count(), 1)

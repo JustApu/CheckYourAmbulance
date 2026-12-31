@@ -169,6 +169,7 @@ MANIFEST = {
         "cya.tests.test_load_prepare",
         "cya.tests.test_ordered_ids",
         "cya.tests.test_rehearsal_history",
+        "cya.tests.test_slot_name_migration",
         "cya.tests.test_scenarios",
         "cya.tests.test_shell",
         "cya.tests.test_signin_rate_limit",

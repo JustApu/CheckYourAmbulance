@@ -323,6 +323,7 @@ class AuditIntegrityTests(TestCase):
             "session_resume_limit",  # issue #256: administrator-set inspection resume limit
             "expiry_warning_setting",  # issue #609: expiration warning intervals (SPEC EXW-4)
             "item_alias",  # issue #203: an item's alternate names (SPEC 15.4.0 LOC-3)
+            "schedule_slot_name",  # issue #878: the names given to schedule slots
             "checklist_cutover",  # issue #220: SPEC 5.0.0 move to vehicle-owned checklists
             "legacy_checklist_map",  # issue #220: SPEC 5.0.0 migration (18.2)
             "legacy_version_map",  # issue #220: SPEC 5.0.0 migration (18.2)
@@ -476,6 +477,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "session_resume_limit",
                         "expiry_warning_setting",
                         "item_alias",
+                        "schedule_slot_name",
                         "checklist_cutover",
                         "legacy_checklist_map",
                         "legacy_version_map",
@@ -634,6 +636,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "session_resume_limit",
                     "expiry_warning_setting",
                     "item_alias",
+                    "schedule_slot_name",
                     "checklist_cutover",
                     "legacy_checklist_map",
                     "legacy_version_map",

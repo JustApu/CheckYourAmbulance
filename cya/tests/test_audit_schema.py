@@ -112,6 +112,7 @@ class PhysicalAuditManifestTests(TestCase):
                     "session_resume_limit",
                     "expiry_warning_setting",
                     "item_alias",
+                    "schedule_slot_name",
                     "seal_event",
                     "seal_substitution",
                     "seal_substitution_obligation",

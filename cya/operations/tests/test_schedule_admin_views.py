@@ -14,7 +14,7 @@ from django.test import override_settings
 from cya.attention.tests.support import AttentionCase
 from cya.core.models import AuditEvent
 from cya.obligations.models import ObligationSelection
-from cya.schedules.models import ScheduleRule
+from cya.schedules.models import ScheduleRule, ScheduleSlotName
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 URL = "/administration/check-schedules/"
@@ -35,7 +35,7 @@ class CheckSchedulePageTests(AttentionCase):
             "csrfmiddlewaretoken": token.group(1),
             "operation_id": str(uuid.uuid4()),
             "expected_revision": "0",
-            "slot": "rig-0700",
+            "name": "Rig check, 07:00",
             "recurrence": "DAILY",
             "wall_time": "07:00",
             "early": "60",
@@ -47,6 +47,31 @@ class CheckSchedulePageTests(AttentionCase):
     def revisions(self, slot):
         return list(ScheduleRule.objects.filter(slot=slot).order_by("revision"))
 
+    def created(self, name="Rig check, 07:00"):
+        """The revisions of the slot last given that name."""
+        row = ScheduleSlotName.objects.get(name=name)
+        return self.revisions(row.slot)
+
+    def rename(self, name, client=None, **fields):
+        client = client or self.client_
+        client.get("/")
+        values = {
+            "csrfmiddlewaretoken": client.cookies["csrftoken"].value,
+            "stage": "rename",
+            "operation_id": str(uuid.uuid4()),
+            "expected_name_revision": "0",
+            "slot": "test-0600",
+            "name": name,
+        }
+        return client.post(URL, {**values, **fields})
+
+    def names(self, slot="test-0600"):
+        return list(
+            ScheduleSlotName.objects.filter(slot=slot)
+            .order_by("revision")
+            .values_list("name", flat=True)
+        )
+
     def selected_due_hours(self):
         """{(day, hour)} of the vehicle's due instants whose obligations are still selected."""
         latest = {}
@@ -57,7 +82,7 @@ class CheckSchedulePageTests(AttentionCase):
     def test_an_administrator_creates_a_slot_effective_now(self):
         response = self.post()
         self.assertRedirects(response, URL + "?saved=1", fetch_redirect_response=False)
-        (rule,) = self.revisions("rig-0700")
+        (rule,) = self.created()
         self.assertLess(rule.effective_at, self.at(minutes=1))  # the server clock, not the form
         self.assertEqual((rule.early_seconds, rule.grace_seconds), (3600, 5400))
         self.assertEqual(rule.zone, self.org.station_zone)
@@ -74,7 +99,7 @@ class CheckSchedulePageTests(AttentionCase):
             at="2026-06-02T00:00",
         )
         self.assertEqual(response.status_code, 302)
-        (rule,) = self.revisions("rig-0700")
+        (rule,) = self.created()
         self.assertEqual(rule.effective_at, self.at(days=1))
         self.assertEqual(rule.interval_days, 3)
         self.assertContains(self.client_.get(URL), "Not started")
@@ -103,7 +128,7 @@ class CheckSchedulePageTests(AttentionCase):
         self.assertEqual(self.post(operation_id=operation_id).status_code, 302)
         self.clock.set(self.at(minutes=5))
         self.assertEqual(self.post(operation_id=operation_id).status_code, 302)
-        self.assertEqual(len(self.revisions("rig-0700")), 1)
+        self.assertEqual(len(self.created()), 1)
         other = self.post(operation_id=operation_id, wall_time="09:00")
         self.assertContains(other, "already used", status_code=409)
 
@@ -112,7 +137,7 @@ class CheckSchedulePageTests(AttentionCase):
         self.assertEqual(self.post(**fields).status_code, 302)
         self.clock.set(self.at(hours=2))
         self.assertEqual(self.post(**fields).status_code, 302)
-        self.assertEqual(len(self.revisions("rig-0700")), 1)
+        self.assertEqual(len(self.created()), 1)
 
     def test_a_saved_change_is_reported_when_inspections_cannot_be_updated(self):
         with mock.patch(
@@ -146,7 +171,7 @@ class CheckSchedulePageTests(AttentionCase):
 
     def counted(self):
         page = self.client_.get(URL).content.decode()
-        row = page.split('<th scope="row">test-0600</th>')[1].split("</tr>")[0]
+        row = page.split('<th scope="row">Test 0600</th>')[1].split("</tr>")[0]
         return int(re.findall(r"<td>(\d+)</td>", row)[0])
 
     def test_a_scheduled_unbinding_still_counts_until_it_takes_effect(self):
@@ -163,7 +188,10 @@ class CheckSchedulePageTests(AttentionCase):
 
     def test_refusals_change_nothing(self):
         cases = (
-            ({"slot": "test-0600"}, "already used"),
+            ({"name": "TEST  0600"}, "already has that name"),
+            ({"name": ""}, "Enter a name"),
+            ({"name": "x" * 101}, "Enter a name"),
+            ({"name": "a\u202eb"}, "cannot be shown"),
             ({"slot": "test-0600", "expected_revision": "5"}, "changed since"),
             (
                 {
@@ -176,7 +204,7 @@ class CheckSchedulePageTests(AttentionCase):
             ),
             ({"when": "at", "at": "2026-05-01T00:00"}, "in the past"),
             ({"when": "at", "at": "soon"}, "date and time"),
-            ({"slot": "Not Valid"}, "lowercase letters"),
+            ({"slot": "Not Valid", "expected_revision": "1"}, "not valid"),
             ({"recurrence": "HOURLY"}, "how often"),
             ({"wall_time": "25:00"}, "time the check is due"),
             ({"early": "-1"}, "early window"),
@@ -209,4 +237,94 @@ class CheckSchedulePageTests(AttentionCase):
 
     def test_change_of_an_unknown_slot_is_not_found(self):
         self.assertEqual(self.client_.get(URL + "?slot=nope").status_code, 404)
-        self.assertContains(self.client_.get(URL + "?slot=test-0600"), "Change test-0600")
+        self.assertContains(self.client_.get(URL + "?slot=test-0600"), "Change Test 0600")
+        self.assertEqual(self.rename("Night check", slot="nope").status_code, 404)
+
+    def test_a_new_slot_takes_an_ordinary_name_and_hides_its_key(self):
+        self.assertEqual(self.post(name="  Été  & Day_1: Rig #7 ").status_code, 302)
+        row = ScheduleSlotName.objects.get()
+        self.assertEqual((row.name, row.revision), ("Été & Day_1: Rig #7", 1))
+        self.assertRegex(row.slot, r"^ete-day-1-rig-7-[0-9a-f]{24}$")
+        self.assertEqual(row.command_id, self.revisions(row.slot)[0].command_id)
+        page = self.client_.get(URL)
+        self.assertContains(page, '<th scope="row">Été &amp; Day_1: Rig #7</th>')
+        self.assertNotContains(page, f">{row.slot}<")
+        # On the slot's own page the key is only in the forms' hidden fields and the list's link.
+        page = self.client_.get(URL, {"slot": row.slot}).content.decode()
+        visible = re.sub(r"<[^>]*>", "", page)
+        self.assertIn("Change Été", visible)
+        self.assertNotIn(row.slot, visible)
+
+    def test_a_name_without_latin_letters_still_makes_a_key(self):
+        self.assertEqual(self.post(name="夜間点検").status_code, 302)
+        self.assertRegex(ScheduleSlotName.objects.get().slot, r"^slot-[0-9a-f]{24}$")
+
+    def test_a_name_can_be_changed_again_and_changes_nothing_else(self):
+        rules = list(ScheduleRule.objects.values())
+        due = self.selected_due_hours()
+        self.assertContains(self.client_.get(URL), '<th scope="row">Test 0600</th>')
+        response = self.rename("Morning check")
+        self.assertRedirects(response, URL + "?saved=renamed", fetch_redirect_response=False)
+        self.assertContains(self.client_.get(URL), '<th scope="row">Morning check</th>')
+        self.assertEqual(self.rename("morning CHECK", expected_name_revision="1").status_code, 302)
+        self.assertEqual(self.names(), ["Morning check", "morning CHECK"])
+        self.assertEqual(list(ScheduleRule.objects.values()), rules)
+        self.assertEqual(self.selected_due_hours(), due)
+        event = AuditEvent.objects.get(command=ScheduleSlotName.objects.get(revision=2).command)
+        self.assertEqual(event.prior_snapshot["values"]["name"], "Morning check")
+        self.assertEqual(event.new_snapshot["values"]["name"], "morning CHECK")
+
+    def test_a_resubmitted_rename_writes_one_name(self):
+        operation_id = str(uuid.uuid4())
+        for _attempt in range(2):
+            self.assertEqual(self.rename("Dawn", operation_id=operation_id).status_code, 302)
+        self.assertEqual(self.names(), ["Dawn"])
+        other = self.rename("Dusk", operation_id=operation_id)
+        self.assertContains(other, "already used", status_code=409)
+
+    def test_refused_names_change_nothing(self):
+        self.assertEqual(self.post().status_code, 302)
+        cases = (
+            ("rig CHECK, 07:00", {}, "Another schedule slot already has that name"),
+            (ScheduleSlotName.objects.get().slot, {}, "Another schedule slot"),
+            ("Test 0600", {}, "already has that name"),
+            (" ", {}, "Enter a name"),
+            ("x" * 101, {}, "Enter a name"),
+            ("Dawn\x07", {}, "cannot be shown"),
+            ("Dawn", {"expected_name_revision": "3"}, "changed since"),
+            ("Dawn", {"expected_name_revision": "x"}, "not valid"),
+            ("Dawn", {"operation_id": "x"}, "not valid"),
+        )
+        for name, fields, message in cases:
+            with self.subTest(name=name, fields=fields):
+                response = self.rename(name, **fields)
+                self.assertContains(response, message, status_code=400)
+        self.assertEqual(self.names(), [])
+
+    def test_a_refused_name_is_shown_again_with_the_revision_it_came_from(self):
+        self.assertEqual(self.rename("Dawn").status_code, 302)
+        page = self.rename("Dusk")
+        self.assertContains(page, 'name="name" value="Dusk"', status_code=400)
+        self.assertContains(page, 'name="expected_name_revision" value="0"', status_code=400)
+        self.assertContains(page, "Change Dawn", status_code=400)
+
+    def test_a_name_another_slot_gave_up_can_be_used(self):
+        self.assertEqual(self.post().status_code, 302)
+        slot = ScheduleSlotName.objects.get().slot
+        response = self.rename("Evening", slot=slot, expected_name_revision="1")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.rename("Rig check, 07:00").status_code, 302)
+
+    def test_only_an_administrator_renames(self):
+        for sub in ("crew", "officer", "supervisor"):
+            client, _user = self.harness.sign_in(sub)
+            with self.subTest(role=sub):
+                self.assertEqual(self.rename("Dawn", client=client).status_code, 403)
+        self.assertEqual(self.names(), [])
+
+    def test_assignments_show_the_name_and_send_the_key(self):
+        self.assertEqual(self.rename("Morning <check>").status_code, 302)
+        page = self.client_.get(f"/administration/vehicles/{self.vehicle.pk}/bindings/")
+        self.assertContains(page, "<td>Morning &lt;check&gt;</td>")
+        self.assertContains(page, '<option value="test-0600">Morning &lt;check&gt; (daily')
+        self.assertNotContains(page, ">test-0600")
