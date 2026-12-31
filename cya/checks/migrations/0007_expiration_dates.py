@@ -113,12 +113,13 @@ class Migration(migrations.Migration):
                 name="check_vehicle_item_date",
             ),
         ),
-        # Not kit first: MariaDB would then drop the index of the foreign key on kit, and the undo
-        # would make another in its place, so the schema would not come back the same.
+        # date_reading comes first because no foreign key starts with it. An index that starts with
+        # kit, or with organization and kit, takes the place of a foreign key's own index: MariaDB
+        # drops that one, and then the undo is refused or leaves another schema.
         migrations.AddIndex(
             model_name="checkrecord",
             index=models.Index(
-                fields=["organization", "kit", "item", "date_reading", "recorded_at"],
+                fields=["date_reading", "kit", "item", "recorded_at"],
                 name="check_kit_item_date",
             ),
         ),
