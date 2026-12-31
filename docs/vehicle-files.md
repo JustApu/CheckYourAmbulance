@@ -54,9 +54,9 @@ Files name records by stable keys, never by database ids (IMP-6):
 | Compartment or vehicle-system position | position key, the same on every vehicle's row of that position | a lowercase letter or digit first, then `a-z 0-9 . _ -`, at most 100 characters |
 | Checklist template | template key | as a position key |
 | Kit definition | its definition key | as a position key |
-| Schedule | its existing schedule slot name | — |
+| Schedule | the name of an existing schedule slot | as shown in Administration → Check schedules, ignoring case, accents and spacing |
 
-Every key is set once and never changed. A remount is a new vehicle with the new VIN: export the old vehicle's file, replace the VIN, and import it. Then move the physical kits and deactivate the old vehicle, which keeps its history.
+Every key is set once and never changed. A schedule slot's name can change, so an exported file holds the slot's internal key instead, and an import accepts either. A remount is a new vehicle with the new VIN: export the old vehicle's file, replace the VIN, and import it. Then move the physical kits and deactivate the old vehicle, which keeps its history.
 
 An import sets the VIN of the vehicle it creates and the keys of positions it creates. Records made before SPEC 2.1.0 have no key until an Administrator sets it once (`set_configuration_keys`, PERM-45). The commands are in `cya/kits/keys.py`. After the cutover an Administrator sets a missing compartment or system key on the vehicle's Compartments and systems page (issue #238 F1c); other keys have no screen yet. A vehicle without a VIN cannot be exported, and a position without a key cannot be named in a file.
 
@@ -128,7 +128,7 @@ The header row must hold exactly these columns, in any order:
 | `display_name` | yes | Display name. |
 | `number` | no | Unit number. |
 | `template` | yes | Checklist template key. The template must have a published version in force. |
-| `schedule` | no | Schedule slot name. Required when the vehicle is not yet bound and the organization has several schedules. |
+| `schedule` | no | Name of the schedule slot, as shown in Administration → Check schedules. An exported file holds the slot's internal key instead; either is accepted. Required when the vehicle is not yet bound and the organization has several schedules. |
 | compartment and system `key`, `label` | yes | Position key and the vehicle's label for it. |
 | `item` | yes | Item label, matched as in [kit-library files](kit-library-files.md#items). An item appears once per file. |
 | `compartment` or `system` | exactly one | Position key of the item's place. It must be on the vehicle or in the file. |

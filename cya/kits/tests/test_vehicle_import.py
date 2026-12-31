@@ -30,7 +30,9 @@ from cya.kits.models import (
 )
 from cya.kits.tests.support import KitCase
 from cya.kits.vehicle_import import import_vehicle_file, preview_vehicle_file, vehicle_file
+from cya.obligations.commands import bind_requirement
 from cya.obligations.models import RequirementBinding
+from cya.schedules.commands import rename_slot
 
 VIN = "1FDXE4FS8KDC00009"  # synthetic
 
@@ -207,6 +209,35 @@ class ImportTests(VehicleImportCase):
             str(self.org.pk), self.file(schedule="test-1800"), "json"
         ).errors
         self.assertTrue(any(e.startswith("schedule") for e in errors))
+        self.assertTrue(any("['Test 0600']" in e for e in errors), errors)
+
+    def test_a_name_that_moved_between_two_bound_slots_makes_the_preview_stale(self):
+        self.import_(self.file())
+        self.publish_schedule("test-1800")
+        bound = RequirementBinding.objects.get()
+        bind_requirement(
+            vehicle_id=str(bound.vehicle_id),
+            template_id=str(bound.template_id),
+            slot="test-1800",
+            **self.context(),
+        )
+        self.assertEqual(
+            set(RequirementBinding.objects.values_list("slot", "action")),
+            {("test-0600", "BIND"), ("test-1800", "BIND")},
+        )
+
+        def rename(slot, name, expected=0):
+            rename_slot(slot=slot, name=name, expected_revision=expected, **self.context())
+
+        rename("test-0600", "Morning check")
+        data = self.file(schedule="Morning check")
+        plan = preview_vehicle_file(str(self.org.pk), data, "json")
+        self.assertEqual((plan.errors, plan.binding_slot), ([], None))
+        rename("test-0600", "Old check", expected=1)
+        rename("test-1800", "Morning check")
+        self.assertEqual(preview_vehicle_file(str(self.org.pk), data, "json").errors, [])
+        with self.assertRaises(ImportRefused):
+            import_vehicle_file(data=data, fmt="json", base_token=plan.base_token, **self.context())
 
     def test_a_reconciliation_failure_after_commit_is_logged(self):
         from datetime import datetime

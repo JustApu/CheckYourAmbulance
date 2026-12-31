@@ -35,6 +35,7 @@ from cya.kits.vehicle_import import (
     preview_vehicle_file,
 )
 from cya.kits.views import UNAVAILABLE, _can, _context_ids, _download
+from cya.schedules.names import slot_names
 from cya.shell import navigation
 from cya.shell.views import deny_section
 
@@ -51,6 +52,10 @@ def _page(request, user, roles, *, status=200, plan=None, carried=None, errors=N
         .order_by("display_name", "id")
         .values("id", "display_name", "number", "key")[:LIST_LIMIT]
     )
+    summary = plan.summary() if plan and not plan.errors else None
+    if summary and summary["binding_slot"]:  # shown by its name; the file and receipt keep the key
+        slot = summary["binding_slot"]
+        summary["binding_slot"] = slot_names(user.organization_id, [slot])[slot]
     context = {
         "title": "Vehicle files",
         "vehicles": vehicles,
@@ -58,7 +63,7 @@ def _page(request, user, roles, *, status=200, plan=None, carried=None, errors=N
         "can_import": _can(user, roles, IMPORT_ACTION),
         "formats": vehicle_files.FORMATS,
         "plan": plan,
-        "summary": plan.summary() if plan and not plan.errors else None,
+        "summary": summary,
         "carried": carried,
         "errors": errors or [],
         "imported": request.GET.get("imported") == "1",

@@ -12,7 +12,7 @@
 
 {% if preview %}
 <section aria-labelledby="unbind-heading">
-<h2 id="unbind-heading">Unbind {{ preview.template.label }} ({{ preview.slot }})</h2>
+<h2 id="unbind-heading">Unbind {{ preview.template.label }} ({{ preview.slot_name }})</h2>
 <p>Unbinding takes effect when you confirm. It does not complete any inspection. Checks, problems and audit history are kept.</p>
 <h3 id="superseded-heading">No longer owed ({{ preview.result.superseded_count }})</h3>
 {% if preview.result.superseded %}
@@ -57,14 +57,14 @@
   {% for row in rows %}
     <tr>
       <td>{{ row.template.label }}</td>
-      <td>{{ row.slot }}</td>
+      <td>{{ row.slot_name }}</td>
       <td>{{ row.state }} {{ row.effective_at|station_time }}</td>
       <td>{% if row.can_unbind and not preview %}<form method="post" action="{% url 'vehicle-bindings' vehicle.pk %}">
         {% csrf_token %}
         <input type="hidden" name="stage" value="unbind-preview">
         <input type="hidden" name="template_id" value="{{ row.template.pk }}">
         <input type="hidden" name="slot" value="{{ row.slot }}">
-        <button type="submit" class="button" aria-label="Unbind {{ row.template.label }} ({{ row.slot }})…">Unbind…</button>
+        <button type="submit" class="button" aria-label="Unbind {{ row.template.label }} ({{ row.slot_name }})…">Unbind…</button>
       </form>{% endif %}</td>
     </tr>
   {% endfor %}
@@ -86,7 +86,7 @@
   </select></p>
   <p><label for="bind-slot">Schedule slot</label><br>
   <select id="bind-slot" name="slot" required>
-    {% for s in slots %}<option value="{{ s.slot }}"{% if form.slot == s.slot %} selected{% endif %}>{{ s.slot }} ({{ s.recurrence|lower }}{% if s.interval_days %} every {{ s.interval_days }} days{% endif %}, {{ s.wall_time|time:"H:i" }})</option>{% endfor %}
+    {% for s in slots %}<option value="{{ s.slot }}"{% if form.slot == s.slot %} selected{% endif %}>{{ s.name }} ({{ s.recurrence|lower }}{% if s.interval_days %} every {{ s.interval_days }} days{% endif %}, {{ s.wall_time|time:"H:i" }})</option>{% endfor %}
   </select></p>
   <fieldset><legend>Takes effect</legend>
     <label><input type="radio" name="when" value="now"{% if form.when != "at" %} checked{% endif %}> Now</label>

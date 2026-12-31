@@ -21,6 +21,7 @@ from cya.kits.library_import import ImportRefused
 from cya.kits.tests.test_vehicle_import import VehicleImportCase
 from cya.kits.vehicle_import import import_vehicle_file, preview_vehicle_file, vehicle_file
 from cya.obligations.models import RequirementBinding
+from cya.schedules.commands import rename_slot
 
 SOURCE_VIN = "1FDXE4FS8KDC00011"  # synthetic
 COPY_VIN = "1FDXE4FS8KDC00012"  # synthetic
@@ -170,6 +171,69 @@ class ImportExistingVehicleTests(VehicleFileV2Case):
             RequirementBinding.objects.filter(template=self.first).order_by("-revision").first()
         )
         self.assertEqual(latest.action, "BIND")
+
+    def rename(self, slot, name, expected=0):
+        rename_slot(slot=slot, name=name, expected_revision=expected, **self.context())
+
+    def test_a_file_may_use_a_slots_name_and_an_export_survives_a_rename(self):
+        self.rename("test-0600", "Morning check")
+        document = json.loads(self.export())
+        self.assertEqual(document["vehicle"]["checklists"][0]["schedules"], ["test-0600"])
+        document["vehicle"]["checklists"][1]["schedules"] = ["morning  CHECK", "test-0600"]
+        body = self.apply(json.dumps(document).encode())
+        self.assertEqual(body["assignments_added"], 1)
+        self.assertEqual(
+            RequirementBinding.objects.get(template=self.second).slot,
+            "test-0600",
+        )
+
+    def test_the_names_of_keys_that_differ_only_in_hyphens_lead_to_their_own_slots(self):
+        self.publish_schedule("rig-check")
+        self.publish_schedule("rig--check")
+        document = json.loads(self.export())
+        for name, slot in (("Rig check", "rig-check"), ("Rig--check", "rig--check")):
+            with self.subTest(name=name):
+                document["vehicle"]["checklists"][1]["schedules"] = [name]
+                plan = self.preview(json.dumps(document).encode())
+                self.assertEqual(plan.errors, [])
+                self.assertEqual(plan.checklists[1]["assign"], [slot])
+
+    def test_a_name_that_moved_to_another_slot_after_the_preview_is_refused(self):
+        self.publish_schedule("test-1800")
+        self.rename("test-0600", "Morning check")
+        document = json.loads(self.export())
+        document["vehicle"]["checklists"][1]["schedules"] = ["Morning check"]
+        data = json.dumps(document).encode()
+        plan = self.preview(data)
+        self.assertEqual(plan.errors, [])
+        self.rename("test-0600", "Old check", expected=1)
+        self.rename("test-1800", "Morning check")
+        with self.assertRaises(ImportRefused):
+            import_vehicle_file(data=data, fmt="json", base_token=plan.base_token, **self.context())
+        self.assertFalse(RequirementBinding.objects.filter(template=self.second).exists())
+
+    def test_a_name_that_moved_between_two_assigned_slots_is_refused_too(self):
+        self.publish_schedule("test-1800")
+        document = json.loads(self.export())
+        document["vehicle"]["checklists"][0]["schedules"] = ["test-0600", "test-1800"]
+        self.apply(json.dumps(document).encode())
+        self.assertEqual(
+            set(
+                RequirementBinding.objects.filter(template=self.first).values_list("slot", "action")
+            ),
+            {("test-0600", "BIND"), ("test-1800", "BIND")},
+        )
+        self.rename("test-0600", "Morning check")
+        document = json.loads(self.export())
+        document["vehicle"]["checklists"][0]["schedules"] = ["Morning check"]
+        data = json.dumps(document).encode()
+        plan = self.preview(data)
+        self.assertEqual((plan.errors, plan.checklists[0]["assign"]), ([], []))
+        self.assertEqual(self.preview(data).base_token, plan.base_token)
+        self.rename("test-0600", "Old check", expected=1)
+        self.rename("test-1800", "Morning check")
+        with self.assertRaises(ImportRefused):
+            import_vehicle_file(data=data, fmt="json", base_token=plan.base_token, **self.context())
 
     def test_unknown_references_are_refused_without_writes(self):
         document = json.loads(self.export())
