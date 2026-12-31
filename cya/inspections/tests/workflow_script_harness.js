@@ -1537,6 +1537,12 @@ function generic(kind) {
         assert.equal(run.elements.items.hidden, false, "the flat checklist region remains available in " + layout);
       }
     }
+    const stale = checklist("OPEN", {needs_attention_only: true});
+    stale.context.testUI.setRows([{...row, checklist_version_id: "previous-version", item_attention: "CLEAR", needs_action: false}]);
+    stale.context.testUI.render();
+    assert.equal(stale.get("screen-notice").textContent,
+      "This vehicle's checklist changed after the session started. Start a new session to use the current one.",
+      "a filter that hides all rows from an older version still reports the stale checklist");
   }
   {
     // Issue #881: view and filter controls apply from the complete configured-order rows while
