@@ -55,7 +55,7 @@
     } else { return null; }
     year = Number(year); month = Number(month);
     if (year < 1900 || year > 2199 || month < 1 || month > 12) { return null; }
-    var last = new Date(Date.UTC(year, month, 0)).getUTCDate(), monthOnly = !day;
+    var last = new Date(year, month, 0, 12).getDate(), monthOnly = !day;
     day = monthOnly ? last : Number(day);
     if (day < 1 || day > last) { return null; }
     return {date: year + "-" + two(month) + "-" + two(day), monthOnly: monthOnly};
