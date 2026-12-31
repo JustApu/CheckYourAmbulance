@@ -8,8 +8,8 @@ from django.test import override_settings
 from cya.checklists.models import Compartment
 from cya.core.models import AuditEvent
 from cya.kits import positions
-from cya.kits.positions import add_position
 from cya.kits.models import PositionKey, VehiclePositionKey
+from cya.kits.positions import add_position
 from cya.kits.tests.support import KitCase
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
@@ -146,11 +146,17 @@ class PositionPagesTests(KitCase):
 
     def test_alphabetize_preview_is_read_only_and_shows_current_and_proposed_orders(self):
         add_position(
-            vehicle_id=str(self.vehicle.pk), kind="COMPARTMENT", label="Interior 10", key="interior-ten",
+            vehicle_id=str(self.vehicle.pk),
+            kind="COMPARTMENT",
+            label="Interior 10",
+            key="interior-ten",
             **self.context(),
         )
         add_position(
-            vehicle_id=str(self.vehicle.pk), kind="COMPARTMENT", label="Interior 2", key="interior-two",
+            vehicle_id=str(self.vehicle.pk),
+            kind="COMPARTMENT",
+            label="Interior 2",
+            key="interior-two",
             **self.context(),
         )
         before = Compartment.objects.filter(vehicle=self.vehicle).count()
@@ -167,15 +173,25 @@ class PositionPagesTests(KitCase):
 
     def test_alphabetize_confirmation_is_audited_and_stale_preview_is_refused(self):
         add_position(
-            vehicle_id=str(self.vehicle.pk), kind="COMPARTMENT", label="Zulu", key="alphabet-zulu",
-            display_order=1, **self.context(),
+            vehicle_id=str(self.vehicle.pk),
+            kind="COMPARTMENT",
+            label="Zulu",
+            key="alphabet-zulu",
+            display_order=1,
+            **self.context(),
         )
         add_position(
-            vehicle_id=str(self.vehicle.pk), kind="COMPARTMENT", label="Alpha", key="alphabet-alpha",
-            display_order=2, **self.context(),
+            vehicle_id=str(self.vehicle.pk),
+            kind="COMPARTMENT",
+            label="Alpha",
+            key="alphabet-alpha",
+            display_order=2,
+            **self.context(),
         )
         preview = self.post(stage="alphabetize-preview")
-        digest = re.search(r'name="layout_digest" value="([0-9a-f]{64})"', preview.content.decode()).group(1)
+        digest = re.search(
+            r'name="layout_digest" value="([0-9a-f]{64})"', preview.content.decode()
+        ).group(1)
         before = Compartment.objects.filter(vehicle=self.vehicle).count()
         operation = str(uuid.uuid4())
         saved = self.post(stage="alphabetize", layout_digest=digest, operation_id=operation)
@@ -185,13 +201,23 @@ class PositionPagesTests(KitCase):
         audit = AuditEvent.objects.filter(action="POSITION_ALPHABETIZE", outcome="SUCCEEDED")
         self.assertTrue(audit.exists())
         self.assertContains(self.client_.get(saved["Location"]), "Positions alphabetized")
-        current = [row for row, _key in positions.positions(str(self.org.pk), str(self.vehicle.pk), "COMPARTMENT")]
+        current = [
+            row
+            for row, _key in positions.positions(
+                str(self.org.pk), str(self.vehicle.pk), "COMPARTMENT"
+            )
+        ]
         self.assertEqual([row.display_order for row in current if not row.retired], [1, 2, 3])
 
         stale = self.post(stage="alphabetize-preview")
-        stale_digest = re.search(r'name="layout_digest" value="([0-9a-f]{64})"', stale.content.decode()).group(1)
+        stale_digest = re.search(
+            r'name="layout_digest" value="([0-9a-f]{64})"', stale.content.decode()
+        ).group(1)
         add_position(
-            vehicle_id=str(self.vehicle.pk), kind="COMPARTMENT", label="Concurrent", key="concurrent",
+            vehicle_id=str(self.vehicle.pk),
+            kind="COMPARTMENT",
+            label="Concurrent",
+            key="concurrent",
             **self.context(),
         )
         count = Compartment.objects.filter(vehicle=self.vehicle).count()

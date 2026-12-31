@@ -140,9 +140,16 @@ class AddAndReviseTests(PositionCase):
         for index, label in enumerate(labels):
             body = self.add(key=f"natural-{index}", label=label).body
             slots.setdefault(label, []).append(body["stable_slot_id"])
-        rows = [row for row, _key in positions.positions(str(self.org.pk), str(self.vehicle.pk), "COMPARTMENT")]
+        rows = [
+            row
+            for row, _key in positions.positions(
+                str(self.org.pk), str(self.vehicle.pk), "COMPARTMENT"
+            )
+        ]
         selected = [row.label for row in rows if row.label in labels]
-        self.assertEqual(selected, ["Cab 2", "Interior 02", "Interior 2", "interior 2", "Interior 10"])
+        self.assertEqual(
+            selected, ["Cab 2", "Interior 02", "Interior 2", "interior 2", "Interior 10"]
+        )
         duplicate_rows = [row for row in rows if row.label == "Interior 2"]
         self.assertEqual(
             [str(row.stable_slot_id) for row in duplicate_rows],
@@ -153,7 +160,10 @@ class AddAndReviseTests(PositionCase):
     def test_system_positions_use_the_same_natural_rule_independently(self):
         for key, label in (("system-ten", "Cabinet 10"), ("system-two", "Cabinet 2")):
             add_position(
-                vehicle_id=str(self.vehicle.pk), kind="SYSTEM", label=label, key=key,
+                vehicle_id=str(self.vehicle.pk),
+                kind="SYSTEM",
+                label=label,
+                key=key,
                 **self.context(),
             )
         rows = positions.positions(str(self.org.pk), str(self.vehicle.pk), "SYSTEM")
@@ -165,7 +175,10 @@ class AddAndReviseTests(PositionCase):
         self.add(key="alphabet-alpha", label="Alpha position", display_order=2)
         for key, label in (("system-ten", "System 10"), ("system-two", "System 2")):
             add_position(
-                vehicle_id=str(self.vehicle.pk), kind="SYSTEM", label=label, key=key,
+                vehicle_id=str(self.vehicle.pk),
+                kind="SYSTEM",
+                label=label,
+                key=key,
                 **self.context(),
             )
         preview = positions.alphabetize_preview(
@@ -201,23 +214,35 @@ class AddAndReviseTests(PositionCase):
         }
         context = self.context()
         result = alphabetize_positions(
-            vehicle_id=str(self.vehicle.pk), expected_layout_digest=preview["layout_digest"], **context
+            vehicle_id=str(self.vehicle.pk),
+            expected_layout_digest=preview["layout_digest"],
+            **context,
         )
         self.assertEqual(result.body["code"], "POSITION_ALPHABETIZE")
         self.assertGreater(len(result.body["changes"]), 0)
         for kind in ("COMPARTMENT", "SYSTEM"):
-            self.assertGreater(positions.SLOT_MODELS[kind].objects.filter(vehicle=self.vehicle).count(), before[kind])
-            rows = [row for row, _key in positions.positions(str(self.org.pk), str(self.vehicle.pk), kind)]
+            self.assertGreater(
+                positions.SLOT_MODELS[kind].objects.filter(vehicle=self.vehicle).count(),
+                before[kind],
+            )
+            rows = [
+                row
+                for row, _key in positions.positions(str(self.org.pk), str(self.vehicle.pk), kind)
+            ]
             active = [row for row in rows if not row.retired]
             self.assertEqual(active, sorted(active, key=positions.natural_position_sort_key))
         replay = alphabetize_positions(
-            vehicle_id=str(self.vehicle.pk), expected_layout_digest=preview["layout_digest"], **context
+            vehicle_id=str(self.vehicle.pk),
+            expected_layout_digest=preview["layout_digest"],
+            **context,
         )
         self.assertTrue(replay.replayed)
         for kind in ("COMPARTMENT", "SYSTEM"):
-            self.assertEqual(positions.SLOT_MODELS[kind].objects.filter(vehicle=self.vehicle).count(), before[kind] + sum(
-                1 for change in result.body["changes"] if change["kind"] == kind
-            ))
+            self.assertEqual(
+                positions.SLOT_MODELS[kind].objects.filter(vehicle=self.vehicle).count(),
+                before[kind]
+                + sum(1 for change in result.body["changes"] if change["kind"] == kind),
+            )
 
     def test_alphabetize_refuses_a_stale_preview_and_future_scheduled_revision(self):
         preview = positions.alphabetize_preview(
@@ -227,7 +252,8 @@ class AddAndReviseTests(PositionCase):
         before = Compartment.objects.filter(vehicle=self.vehicle).count()
         with self.assertRaises(StaleAlphabetizePreview):
             alphabetize_positions(
-                vehicle_id=str(self.vehicle.pk), expected_layout_digest=preview["layout_digest"],
+                vehicle_id=str(self.vehicle.pk),
+                expected_layout_digest=preview["layout_digest"],
                 **self.context(),
             )
         self.assertEqual(Compartment.objects.filter(vehicle=self.vehicle).count(), before)
@@ -251,7 +277,8 @@ class AddAndReviseTests(PositionCase):
         before = Compartment.objects.filter(vehicle=self.vehicle).count()
         with self.assertRaisesRegex(PositionError, "future-effective"):
             alphabetize_positions(
-                vehicle_id=str(self.vehicle.pk), expected_layout_digest=scheduled["layout_digest"],
+                vehicle_id=str(self.vehicle.pk),
+                expected_layout_digest=scheduled["layout_digest"],
                 **self.context(),
             )
         self.assertEqual(Compartment.objects.filter(vehicle=self.vehicle).count(), before)

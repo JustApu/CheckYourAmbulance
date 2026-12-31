@@ -123,9 +123,7 @@ class PreviewTests(VehicleImportCase):
         vehicle = Vehicle.objects.get(key=VIN)
         compartments = [
             row
-            for row, _key in positions.positions(
-                str(self.org.pk), str(vehicle.pk), "COMPARTMENT"
-            )
+            for row, _key in positions.positions(str(self.org.pk), str(vehicle.pk), "COMPARTMENT")
         ]
         self.assertEqual([row.label for row in compartments], ["Interior 10", "Interior 2"])
         self.assertEqual([row.display_order for row in compartments], [1, 2])

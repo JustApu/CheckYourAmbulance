@@ -137,7 +137,8 @@ def _live_rows(org, vehicle_id):
     """One vehicle's unretired compartments, in display order (as positions() orders them)."""
     rows = [row for row in _latest(org, vehicle_id=vehicle_id).values() if not row.retired]
     return sorted(
-        rows, key=lambda r: (r.display_order is None, r.display_order or 0, natural_position_sort_key(r))
+        rows,
+        key=lambda r: (r.display_order is None, r.display_order or 0, natural_position_sort_key(r)),
     )
 
 

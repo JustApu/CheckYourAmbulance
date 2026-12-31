@@ -612,9 +612,11 @@ def _alphabetize_state(organization_id, vehicle_id, at):
     for kind, heading in (("COMPARTMENT", "Compartments"), ("SYSTEM", "Systems")):
         current = [row for row, _key in positions(organization_id, vehicle_id, kind, at)]
         future = list(
-            SLOT_MODELS[kind].objects.filter(
+            SLOT_MODELS[kind]
+            .objects.filter(
                 organization_id=organization_id, vehicle_id=vehicle_id, effective_at__gt=at
-            ).order_by("stable_slot_id", "effective_at", "revision")
+            )
+            .order_by("stable_slot_id", "effective_at", "revision")
         )
         has_future = has_future or bool(future)
 

@@ -803,11 +803,7 @@ def _apply(org, plan, receipt, current, vehicle_id, kit_ids):
             **({"sealable": p["row"].sealable} if model is Compartment and p["row"] else {}),
             # and its display order (CFG-2); a retired position never reaches here.
             display_order=(
-                p["row"].display_order
-                if p["row"]
-                else p["file_order"]
-                if new_vehicle
-                else None
+                p["row"].display_order if p["row"] else p["file_order"] if new_vehicle else None
             ),
         )
         if p["action"] == "NEW_POSITION" and plan.per_vehicle:
