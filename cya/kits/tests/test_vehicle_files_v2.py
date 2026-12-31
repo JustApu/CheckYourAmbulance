@@ -217,6 +217,12 @@ class ImportExistingVehicleTests(VehicleFileV2Case):
         document = json.loads(self.export())
         document["vehicle"]["checklists"][0]["schedules"] = ["test-0600", "test-1800"]
         self.apply(json.dumps(document).encode())
+        self.assertEqual(
+            set(
+                RequirementBinding.objects.filter(template=self.first).values_list("slot", "action")
+            ),
+            {("test-0600", "BIND"), ("test-1800", "BIND")},
+        )
         self.rename("test-0600", "Morning check")
         document = json.loads(self.export())
         document["vehicle"]["checklists"][0]["schedules"] = ["Morning check"]
