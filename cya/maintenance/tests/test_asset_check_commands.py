@@ -38,7 +38,6 @@ from cya.maintenance.tests.test_asset_problem_commands import AssetProblemComman
 from cya.maintenance.tests.test_asset_problem_database import MODULES
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.agency_case import other_agency
-from cya.testing.equipment_checks import open_equipment_checks
 
 HOUR = timedelta(hours=1)
 
@@ -303,7 +302,7 @@ class AssetSessionCommandTests(AssetCheckCommandCase):
             (last.event_type, last.effective_at), ("DEADLINE_INCOMPLETE", opened + 6 * HOUR)
         )
 
-    def test_the_job_follows_the_module_and_the_gate(self):
+    def test_the_job_follows_the_module(self):
         self.open()
         later = timezone.now() + 7 * HOUR
 
@@ -313,8 +312,6 @@ class AssetSessionCommandTests(AssetCheckCommandCase):
             return out.getvalue()
 
         with at(later):
-            with open_equipment_checks(False):
-                self.assertIn("closed=0", run())
             with test_agency_modules({VEHICLE_CHECKS}):
                 self.assertIn("closed=0", run())
             with test_agency_modules({EQUIPMENT_MAINTENANCE}):
@@ -344,7 +341,7 @@ class AssetCheckAccessTests(AssetCheckCommandCase):
             self.passes()
         self.assertFalse(CheckRecord.all_subjects.exists())
 
-    def test_nothing_happens_while_checks_are_closed_or_the_module_is_off(self):
+    def test_nothing_happens_while_the_module_is_off(self):
         check_id = self.passes()["check_id"]
         session_id = self.open()["session_id"]
         calls = (
@@ -355,13 +352,9 @@ class AssetCheckAccessTests(AssetCheckCommandCase):
             lambda: self.correct_check(check_id, explanation="Synthetic"),
             lambda: self.invalidate(check_id),
         )
-        for off in (
-            lambda: open_equipment_checks(False),
-            lambda: test_agency_modules({VEHICLE_CHECKS}),
-        ):
-            for call in calls:
-                with off(), self.assertRaises(CommandDenied):
-                    call()
+        for call in calls:
+            with test_agency_modules({VEHICLE_CHECKS}), self.assertRaises(CommandDenied):
+                call()
         self.assertEqual(CheckRecord.all_subjects.count(), 1)
 
     def test_another_agencys_records_are_unknown(self):

@@ -333,8 +333,7 @@ The pages are under `/equipment-maintenance/problems/` (`cya/equipment_maintenan
 the list with the filters of the vehicles' list, the report form, and one page per problem on which
 each step is a form with its own operation id and the event it was read at. A refused form keeps what
 was typed and its ids. The photo panel uses the photo API through the module's own routes
-(`problems/<id>/photos…`). Nothing of this exists while equipment checks are closed (SPEC §2.1d): the
-pages answer 404 and their links are not shown.
+(`problems/<id>/photos…`).
 
 ## Links and suggestions
 

@@ -35,7 +35,9 @@ from cya.obligations.commands import BIND_ACTION, BindingError, PreviewChanged, 
 from cya.obligations.models import RequirementBinding
 from cya.obligations.projections import ProjectionBoundExceeded
 from cya.obligations.unbinding import PreviewTooLarge, unbind_preview
+from cya.operations.schedule_admin_views import ACTION as SCHEDULE_ACTION
 from cya.schedules.models import ScheduleRule
+from cya.shell import navigation
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +155,7 @@ def _slots(organization_id):
 
 
 def _page(request, user, vehicle, *, status=200, errors=None, form=None, preview=None):
+    roles = navigation.roles_for(user)
     now = timezone.now()
     org = str(user.organization_id)
     # SPEC 5.0.0 CFG-7, CFG-8: after the cutover a binding is the assignment of one of the
@@ -168,6 +171,7 @@ def _page(request, user, vehicle, *, status=200, errors=None, form=None, preview
         "rows": _rows(org, str(vehicle.pk), now, per_vehicle),
         "templates": _templates(org, str(vehicle.pk) if per_vehicle else None),
         "slots": _slots(org),
+        "can_configure_schedules": admin_pages.can(user, roles, SCHEDULE_ACTION),
         "list_limit": admin_pages.LIST_LIMIT,
         "bind_operation_id": admin_pages.new_operation_id(),
         "form": form or {},

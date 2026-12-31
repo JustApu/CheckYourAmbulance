@@ -1,7 +1,6 @@
 """Setup pages for starting checklists from a template or a copy (SPEC §11.12 EQC-6, EQC-16)."""
 
 import uuid
-from decimal import Decimal
 
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import render
@@ -26,6 +25,7 @@ from cya.equipment_maintenance.checklist_pages import (
     refused_text,
     sees_module,
 )
+from cya.equipment_maintenance.item_words import limit_words
 from cya.equipment_maintenance.models import (
     FIRST_DATES,
     MAX_ITEM_NAME,
@@ -40,7 +40,6 @@ from cya.equipment_maintenance.schedule_values import (
 )
 from cya.equipment_maintenance.schedule_words import schedule_text
 from cya.maintenance import assets
-from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
@@ -148,22 +147,14 @@ def _render(request, name, access, context, *, failed=None, current="checklist-t
     return render(request, f"equipment_maintenance/{name}.html", context, status=status)
 
 
-def _number(value):
-    return format(Decimal(value).normalize(), "f")
-
-
 def item_words(item):
     """{name, what is recorded, instructions} of an item as a draft or a template keeps it."""
     kind = item["kind"]
     if kind == "count":
         what = f"Count, {item['expected_count']} {item['count_unit']} expected"
     elif kind == "measurement":
-        low, high = item["measurement_min"], item["measurement_max"]
-        what = f"Measurement in {item['measurement_unit']}"
-        if low is not None:
-            what += f", at least {_number(low)}"
-        if high is not None:
-            what += f"{', ' if low is None else ' and '}at most {_number(high)}"
+        limits = limit_words(item["measurement_min"], item["measurement_max"])
+        what = f"Measurement in {item['measurement_unit']}{limits and f', {limits}'}"
     else:
         what = {"condition": "Passed or Failed", "expiration_date": "Expiration date"}[kind]
     return {"name": item["name"], "what": what, "instructions": item["instructions"]}
@@ -183,7 +174,6 @@ def _whole(value):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD"])
 def template_list(request):
     found, response = _user(request)
@@ -320,7 +310,6 @@ def _save(request, prior):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD", "POST"])
 def template_new(request):
     found, response = _user(request)
@@ -350,7 +339,6 @@ def _to_template(template, result):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD", "POST"])
 def template(request, template_id):
     """One template: change it, take it out of use and back, and its history."""
@@ -440,7 +428,6 @@ def _first_date(request, template):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD", "POST"])
 def template_apply(request, template_id):
     """Choose assets, see what each will get, then start all of their checklists, or none."""
@@ -566,7 +553,6 @@ def _copy_page(request, access, asset_id, record, *, failed=None):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD", "POST"])
 def checklist_copy(request, asset_id):
     """Choose an asset, see its checklist, and start this asset's draft from it."""

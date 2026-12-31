@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from cya.maintenance.access import role_ids, user_groups
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
 
 # See: view or check equipment. Check, Manage: that group. Author: check equipment, for one's own
@@ -99,9 +98,7 @@ class CheckAccess:
 
 
 def check_access(user):
-    """The person's access now: nothing while equipment checks are closed, while the agency does
-    not have Equipment maintenance, or for someone who is not active."""
-    if not equipment_checks_open():
-        return CheckAccess(str(user.pk), frozenset(), False)
+    """The person's access now: nothing while the agency does not have Equipment maintenance, or
+    for someone who is not active."""
     groups = user_groups(user, EQUIPMENT_MAINTENANCE)
     return CheckAccess(str(user.pk), groups, bool(groups) and "ADMINISTRATOR" in role_ids(user))

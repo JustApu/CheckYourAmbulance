@@ -44,3 +44,9 @@ correction and verification (including a concurrent closing race), reopenings, c
 operational status, notifications through the stub sender and the readiness dashboard, with exact
 historical reconstruction. See the [M4 verification guide](../docs/resolution-integration.md).
 The individual symbolic AC files retain their existing status.
+
+AC-74 to AC-77 and `EX-equipment-checks-end-to-end` are bound with `"database": "commit"` ([issue #845](https://github.com/JustApu/CheckYourAmbulance/issues/845)).
+Each is a class in `cya/maintenance/tests/equipment_scenarios/*.py` with one method for each step:
+the actions keep what they saw, and the asserts check it. They use the audited commands, the signed-in
+pages and the jobs' own functions; only the clock, and for AC-77(6) the time without the module, are
+set by the test. `cya/maintenance/scenario_steps.py` binds the steps.

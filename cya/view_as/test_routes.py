@@ -496,12 +496,9 @@ class ReadableRouteViewAsTests(ScopeCase):
             VEHICLE_CHECKS,
             test_agency_modules,
         )
-        from cya.testing.equipment_checks import open_equipment_checks
 
         modules = {VEHICLE_CHECKS, INVENTORY, PURCHASING, *STARTING_GRANTS}
         self.enterContext(test_agency_modules(modules))
-        # Pages behind the closed gate of issue #832 are registered as readable too.
-        self.enterContext(open_equipment_checks())
         from cya.authorization.inventory_bootstrap import (
             ensure_inventory_access_bootstrap,
         )

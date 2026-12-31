@@ -110,7 +110,7 @@ MAX_TABS = 5
 def maintenance_tabs(user):
     """The maintenance modules the user may open; none when that cannot be read.
 
-    Someone who may only check equipment is led to its problems (MAZ-6, issue #836).
+    Someone who may only check equipment is led to the list of what to check (EQC-16, MAZ-6).
     """
     from cya.maintenance.access import user_groups
 
@@ -121,7 +121,7 @@ def maintenance_tabs(user):
             if "view" in groups:
                 tabs.append(tab)
             elif "check_equipment" in groups:
-                tabs.append(replace(tab, url_name="equipment-maintenance-problems"))
+                tabs.append(replace(tab, url_name="equipment-assets"))
         return tabs
     except Exception as exc:
         logger.error("maintenance navigation unavailable (%s)", type(exc).__name__)

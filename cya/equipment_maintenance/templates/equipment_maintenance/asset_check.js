@@ -97,10 +97,13 @@
   }
 
   function formKey(form) {
-    return ["action", "session_id", "item_id", "check_id"].map(function (name) {
+    function value(name) {
       var field = form.querySelector('[name="' + name + '"]');
       return field ? field.value : "";
-    }).join("|");
+    }
+    var key = ["action", "session_id", "item_id", "check_id"].map(value).join("|");
+    var verified = value("verification_for_deficiency_id");
+    return verified ? key + "|" + verified : key;
   }
 
   function draftFields(form) {
@@ -224,6 +227,12 @@
     return node;
   }
 
+  function focusErrorMessage(node) {
+    node.setAttribute("role", "alert");
+    node.setAttribute("tabindex", "-1");
+    node.focus();
+  }
+
   function payloadFor(form, submitter) {
     var data = submitter ? new FormData(form, submitter) : new FormData(form);
     var payload = {};
@@ -247,7 +256,7 @@
   function showRetry(form, entry) {
     var line = messageNode(form);
     line.textContent = "The server did not answer. This may or may not have been recorded. Retry sends the same request.";
-    line.setAttribute("role", "alert");
+    focusErrorMessage(line);
     var retry = document.createElement("button");
     retry.type = "button";
     retry.className = "button";
@@ -307,7 +316,7 @@
         var when = newest.station_recorded_at || "a later time";
         line.textContent = actor + " recorded " + (outcomeWords[newest.outcome] || "a check") +
           " at " + when + ". Nothing was saved from this attempt. Review the earlier result, then submit again if you still want to record yours.";
-        line.setAttribute("role", "alert");
+        focusErrorMessage(line);
         form.__cyaSaveEntry = null;
         form.dataset.reviewRequired = "true";
         if (authReloadOwed || refreshOwed) {
@@ -344,7 +353,7 @@
       };
       line.textContent = (refusal.message || refusalWords[refusal.code] ||
         "The change was not accepted. Review the values and try again.") + " Your entries are still here.";
-      line.setAttribute("role", "alert");
+      focusErrorMessage(line);
       form.__cyaSaveEntry = null;
       form.dataset.reviewRequired = "true";
       if (authReloadOwed || refreshOwed) {
@@ -377,8 +386,14 @@
   if (focusId) {
     sessionStorage.removeItem("cya-equipment-check-focus");
     var item = document.getElementById(focusId);
-    var target = item && item.querySelector("h2");
-    if (target) { target.tabIndex = -1; target.focus({preventScroll: true}); }
+    var settled = document.getElementById("verified-problem");
+    // The check that settles a problem changes the whole page, so its news comes first.
+    var target = settled && settled.hasAttribute("data-settled") ? settled : item && item.querySelector("h2");
+    if (target) {
+      target.tabIndex = -1;
+      target.focus({preventScroll: true});
+      target.scrollIntoView({block: "center"});
+    }
   }
 
   restoreDrafts();

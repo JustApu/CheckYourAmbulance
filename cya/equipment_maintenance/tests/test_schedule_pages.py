@@ -18,7 +18,6 @@ from cya.equipment_maintenance.schedule_words import duration_text, repetition_t
 from cya.equipment_maintenance.tests.test_schedules import KINDS, ScheduleCase
 from cya.maintenance import assets
 from cya.maintenance.check_schedule import DAY, HOUR
-from cya.testing.equipment_checks import open_equipment_checks
 
 MONTHLY = {
     "repeat": "months",
@@ -101,16 +100,6 @@ class SchedulePageTests(ScheduleCase):
             **values,
         }
         return self.confirmed(pages.end_schedule, user, "end/", data)
-
-    def test_closed_the_page_does_not_exist(self):
-        with open_equipment_checks(False):
-            for view, method in (
-                (pages.schedule, "get"),
-                (pages.set_schedule, "post"),
-                (pages.end_schedule, "post"),
-            ):
-                with self.subTest(view.__name__), self.assertRaises(Http404):
-                    self.request(view, method=method)
 
     def test_an_unknown_asset_is_not_found(self):
         for asset_id in (str(uuid4()), "monitor"):
@@ -367,8 +356,6 @@ class SchedulePageTests(ScheduleCase):
         self.assertContains(self.request(asset_pages.asset_detail, self.crew), link)
         shown = self.page(self.crew)
         self.assertContains(shown, "Back to Cardiac monitor 3")
-        with open_equipment_checks(False):
-            self.assertNotContains(self.request(asset_pages.asset_detail, self.crew), link)
 
     def test_with_only_check_equipment_it_offers_the_check_only_asset_page(self):
         """Check-only access shows the asset and check entry without maintenance details (MAZ-1)."""
@@ -379,15 +366,18 @@ class SchedulePageTests(ScheduleCase):
         self.assertNotContains(asset_page, "Maintenance of this asset")
         shown = self.page(self.crew)
         self.assertContains(shown, "Cardiac monitor 3")
-        # Problems are the one part of the module this person may open (issue #836).
         links = re.findall(r'href="(/equipment-maintenance/[^"]*)"', shown.content.decode())
-        self.assertEqual(set(links), {"/equipment-maintenance/problems/"})
-        with open_equipment_checks(False), self.assertRaises(Http404):
-            self.page(self.crew)
+        # The pages of the module that this person may open (EQC-16, issues #836 and #844).
+        self.assertEqual(
+            set(links),
+            {
+                "/equipment-maintenance/assets/",
+                "/equipment-maintenance/problems/",
+                "/equipment-maintenance/check-reports/",
+            },
+        )
 
-    def test_the_asset_and_its_checklist_link_to_it_only_while_open(self):
+    def test_the_asset_and_its_checklist_link_to_it(self):
         link = f"/equipment-maintenance/assets/{self.asset_id}/checklist/schedule/"
         self.assertContains(self.request(checklist_pages.checklist_settings), link)
         self.assertContains(self.request(asset_pages.asset_detail), link)
-        with open_equipment_checks(False):
-            self.assertNotContains(self.request(asset_pages.asset_detail), link)

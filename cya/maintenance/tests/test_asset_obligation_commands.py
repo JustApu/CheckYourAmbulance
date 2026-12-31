@@ -38,7 +38,7 @@ from cya.obligations.models import Obligation, ObligationSelection
 from cya.routing import schema
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, VEHICLE_CHECKS, test_agency_modules
 from cya.testing.agency_case import other_agency
-from cya.testing.equipment_checks import confirm, open_equipment_checks
+from cya.testing.equipment_checks import confirm
 
 ZONE, CHICAGO = "UTC", "America/Chicago"
 
@@ -252,8 +252,8 @@ class ReconcileTests(AssetOwedCase):
             self.passes()
         self.assertIn((3, 7, 0), self.effective())
 
-    def test_nothing_is_created_while_equipment_checks_are_closed(self):
-        with patch("cya.maintenance.check_gate._OPEN", False):
+    def test_nothing_is_created_without_the_module(self):
+        with test_agency_modules({VEHICLE_CHECKS}):
             asset_obligations.keep_up_to_date(str(self.org.pk), self.asset_id)
             call_command(
                 "generate_obligations", "--organization", str(self.org.pk), stdout=StringIO()
@@ -848,15 +848,11 @@ class CompletionTests(DueCase):
             1,
         )
 
-    def test_nothing_while_closed_or_without_the_module(self):
+    def test_nothing_without_the_module(self):
         determination_id = self.complete()["determination_id"]
-        for off in (
-            lambda: open_equipment_checks(False),
-            lambda: test_agency_modules({VEHICLE_CHECKS}),
-        ):
-            for call in (self.complete, lambda: self.take_back(determination_id, 0, 8)):
-                with off(), self.assertRaises(CommandDenied):
-                    call()
+        for call in (self.complete, lambda: self.take_back(determination_id, 0, 8)):
+            with test_agency_modules({VEHICLE_CHECKS}), self.assertRaises(CommandDenied):
+                call()
 
     def test_another_agencys_records_are_unknown(self):
         other, stranger = other_agency()

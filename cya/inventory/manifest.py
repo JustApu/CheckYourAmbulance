@@ -49,6 +49,7 @@ MANIFEST = {
     "integration_tests": (
         "cya.authorization.test_custom_role_module",
         "cya.authorization.test_custom_roles",
+        "cya.maintenance.tests.equipment_scenarios",
         "cya.routing.test_module_console",
         "cya.tests.test_shell",
     ),

@@ -47,15 +47,21 @@ def maintenance_attention(user, now, tabs):
     hooks = registered_hooks("HOME_PANELS")
     result = []
     for tab in tabs:
-        reader_name = f"{tab.key}_attention"
-        if reader_name in hooks:
+        # What is due by the maintenance rules, and what is due a check, are each read alone.
+        for kind, key, title in (
+            ("attention", tab.key, tab.title),
+            ("checks", f"{tab.key}_checks", f"{tab.title} checks"),
+        ):
+            reader_name = f"{tab.key}_{kind}"
+            if reader_name not in hooks:
+                continue
             section = _guarded(
-                f"{tab.title} attention",
+                f"{title} attention" if kind == "attention" else title,
                 lambda reader_name=reader_name: panel(reader_name)(user, now),
             )
             if isinstance(section, Unavailable):
-                section.key = tab.key
-                section.title = tab.title
+                section.key = key
+                section.title = title
             result.append(section)
     return result
 

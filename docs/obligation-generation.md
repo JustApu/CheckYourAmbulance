@@ -278,9 +278,9 @@ from `cya/equipment_maintenance/owed.py`.
   opened while the agency had the module is created afterwards, also when it was due before the last
   return. The lookback does not count the time without the module. A check
   never counts for a due time inside a break, also while no run has retired it.
-- `generate_obligations` does this only for an agency that has Equipment maintenance and only while
-  equipment checks are open (issue #845). `--vehicle` leaves assets out. For an asset, the printed
-  line starts with the id of the asset and the time of the run.
+- `generate_obligations` does this only for an agency that has Equipment maintenance. `--vehicle`
+  leaves assets out. For an asset, the printed line starts with the id of the asset and the time of
+  the run.
 
 ## Reading
 

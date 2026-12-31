@@ -16,8 +16,10 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
+from cya.authorization.backend import AuthorizationUnavailable
 from cya.authorization.policy import ResourceContext, permitted
 from cya.checklists.models import Vehicle
+from cya.deficiencies.subjects import assets_on_vehicle
 from cya.inspections.views import MAX_VEHICLES, STATUS_LABELS, _authorized, _vehicle, reverse_socket
 from cya.operations import service
 from cya.operations.commands import ACTION
@@ -151,6 +153,15 @@ def _panel_context(user, vehicle):
     }
 
 
+def _equipment(user, vehicle_id):
+    """The assets on the vehicle (EQC-10). When they cannot be read, the page still opens."""
+    try:
+        return assets_on_vehicle(user, str(vehicle_id), timezone.now())
+    except (AuthorizationUnavailable, DatabaseError, ValueError) as error:
+        logger.error("equipment on a vehicle unavailable (%s)", type(error).__name__)
+        return {"unavailable": True}
+
+
 @_guarded
 def vehicle(request, user, vehicle_id):
     found = _vehicle(user, vehicle_id)
@@ -162,6 +173,7 @@ def vehicle(request, user, vehicle_id):
     context.update(
         crew_saved=crew_saved,
         crew_error=crew_error,
+        equipment=_equipment(user, found.pk),
         title=found.display_name,
         config={
             "vehicle_id": str(found.pk),

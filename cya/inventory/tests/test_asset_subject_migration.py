@@ -22,6 +22,7 @@ from cya.routing.modules import (
     test_agency_modules,
 )
 from cya.testing.agency_case import AgencyCase, InventoryAuditCleanup
+from cya.testing.equipment_checks import before_equipment_checks
 from cya.testing.installed import requires_full_install
 from cya.vehicle_checks.testing import Vehicle
 
@@ -50,8 +51,9 @@ class AssetSubjectMigrationTests(InventoryAuditCleanup, AgencyCase):
         modules = {VEHICLE_CHECKS, INVENTORY, VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE}
         self.enterContext(test_agency_modules(modules))
         self.enterContext(test_agency_modules(modules, agency_id=str(self.org.pk)))
-        for module in (VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE):
-            bootstrap_maintenance_access(str(self.org.pk), module)
+        with before_equipment_checks():  # their groups refuse the undo of a later migration
+            for module in (VEHICLE_MAINTENANCE, EQUIPMENT_MAINTENANCE):
+                bootstrap_maintenance_access(str(self.org.pk), module)
         self.vehicle = Vehicle.objects.create(organization=self.org, display_name="Synthetic 1")
 
     def definitions(self):

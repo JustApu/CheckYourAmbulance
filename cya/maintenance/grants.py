@@ -7,7 +7,12 @@ from cya.authorization.models import CustomRole
 from cya.authorization.persistence import DatabaseRoleBackend, current_custom_role_ids, digest
 from cya.authorization.policy import Role
 from cya.core.audit_commands import Actor, CommandDenied, CommandRefused, Plan, run_command
-from cya.maintenance.access import leaves_no_full_holder, module_groups, with_included
+from cya.maintenance.access import (
+    leaves_no_full_holder,
+    module_groups,
+    role_filter,
+    with_included,
+)
 from cya.maintenance.models import GRANT_MODULES, GRANT_ROLES, MaintenanceGrant
 
 ACTION = "manage_users_roles"
@@ -35,14 +40,10 @@ def _authorizer(organization_id, actor_id):
     return authorize
 
 
-def _role_filter(role_id):
-    return {"built_in_role": role_id} if role_id in GRANT_ROLES else {"custom_role_id": role_id}
-
-
 def _latest(organization_id, module, role_id):
     """{group: the role's newest revision}."""
     rows = MaintenanceGrant.objects.filter(
-        organization_id=organization_id, module=module, **_role_filter(role_id)
+        organization_id=organization_id, module=module, **role_filter(role_id)
     ).order_by("revision")
     known = module_groups(module)
     return {row.group: row for row in rows if row.group in known}
@@ -114,7 +115,7 @@ def set_role_groups(
                     organization_id=organization_id,
                     module=module,
                     group=group,
-                    **_role_filter(role_id),
+                    **role_filter(role_id),
                     effect="ALLOW" if group in wanted else "NONE",
                     revision=prior.revision + 1 if prior else 1,
                     prior_grant=prior,

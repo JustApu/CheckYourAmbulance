@@ -34,6 +34,8 @@
 </form>
 {% endif %}
 {% include "operations/crew.html" %}
+{% if equipment.unavailable %}<p class="notice" role="status">The equipment on this vehicle is unavailable right now.</p>
+{% elif equipment %}{% include equipment.template %}{% endif %}
 {% endblock %}
 {% block scripts %}{{ config|json_script:"status-config" }}<script>
 {% include "operations/status.js" %}

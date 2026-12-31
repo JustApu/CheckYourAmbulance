@@ -38,7 +38,6 @@ from cya.routing.names import database_name
 from cya.routing.tests import RoutingAuditCleanup
 from cya.shell import navigation
 from cya.testing.agency import TEST_AGENCY_ID, TEST_SELECTION
-from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.installed import requires_full_install, requires_module
 from cya.view_as.context import ViewAsContext
 from cya.view_as.middleware import ViewAsMiddleware
@@ -351,26 +350,20 @@ class SharedRecordMarkTests(SimpleTestCase):
         modules.SUPPLIER_DIRECTORY: {"inventory", "vehicle_maintenance", "equipment_maintenance"},
         modules.ASSET_RECORDS: {"inventory", "equipment_maintenance"},
         modules.MAINTENANCE: {"vehicle_maintenance", "equipment_maintenance"},
-        modules.CHECK_SETTINGS: {"vehicle_checks"},
+        modules.CHECK_SETTINGS: {"vehicle_checks", "equipment_maintenance"},
     }
 
     def test_every_combination_of_modules(self):
         self.assertEqual(set(self.EXPECTED), set(modules.SHARED))
-        for gate_open in (False, True):
-            with mock.patch("cya.routing.modules._equipment_checks_open", return_value=gate_open):
-                for size in range(len(MODULE_KEYS) + 1):
-                    for chosen in combinations(MODULE_KEYS, size):
-                        for mark, users in self.EXPECTED.items():
-                            with self.subTest(modules=chosen, mark=mark, gate_open=gate_open):
-                                available = bool(users & set(chosen))
-                                if mark == modules.CHECK_SETTINGS:
-                                    available = modules.VEHICLE_CHECKS in chosen or (
-                                        modules.EQUIPMENT_MAINTENANCE in chosen and gate_open
-                                    )
-                                self.assertEqual(modules.has_module(set(chosen), mark), available)
-                                with modules.test_agency_modules(chosen):
-                                    self.assertEqual(modules.module_is_subscribed(mark), available)
-                                    self.assertEqual(modules.available(mark), available)
+        for size in range(len(MODULE_KEYS) + 1):
+            for chosen in combinations(MODULE_KEYS, size):
+                for mark, users in self.EXPECTED.items():
+                    with self.subTest(modules=chosen, mark=mark):
+                        available = bool(users & set(chosen))
+                        self.assertEqual(modules.has_module(set(chosen), mark), available)
+                        with modules.test_agency_modules(chosen):
+                            self.assertEqual(modules.module_is_subscribed(mark), available)
+                            self.assertEqual(modules.available(mark), available)
 
     def test_a_shared_mark_is_not_a_subscribable_module(self):
         for mark in modules.SHARED:
@@ -404,6 +397,8 @@ class SharedRecordMarkTests(SimpleTestCase):
                 "add_to_inventory",
                 "set_status",
                 "status_histories",
+                "recorded_places",
+                "places_at",
                 "status_page",
                 "status_until",
             },
@@ -645,11 +640,8 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
         self.assertIn("skipped, it does not have check-settings", out)
         run, _out = self.run_job("notify_overdue", have=(modules.VEHICLE_CHECKS,))
         run.assert_called_once()
-        # Equipment maintenance has overdue problems of its own once equipment checks are open (#836).
+        # Equipment maintenance has overdue problems of its own (issue #836).
         run, _out = self.run_job("notify_overdue", have=(modules.EQUIPMENT_MAINTENANCE,))
-        run.assert_not_called()
-        with open_equipment_checks():
-            run, _out = self.run_job("notify_overdue", have=(modules.EQUIPMENT_MAINTENANCE,))
         run.assert_called_once()
 
         # So do its sessions, which the same job ends (issue #837).
@@ -658,9 +650,6 @@ class RefusalAtEveryLayerTests(SimpleTestCase):
             self.assertEqual(run.call_count, called)
         equipment = (modules.EQUIPMENT_MAINTENANCE,)
         run, _out = self.run_job("close_inactive_sessions", have=equipment)
-        run.assert_not_called()
-        with open_equipment_checks():
-            run, _out = self.run_job("close_inactive_sessions", have=equipment)
         run.assert_called_once()
 
         # The one maintenance worker runs if either subject module is subscribed.

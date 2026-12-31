@@ -36,7 +36,6 @@ from cya.equipment_maintenance.models import (
 from cya.equipment_maintenance.schedule_values import as_row, schedule_from_json
 from cya.equipment_maintenance.schedule_words import schedule_text
 from cya.maintenance import assets
-from cya.maintenance.check_gate import equipment_checks_page
 from cya.maintenance.check_policy import check_access
 from cya.maintenance.rule_pages import module_nav
 from cya.routing.modules import EQUIPMENT_MAINTENANCE
@@ -224,7 +223,7 @@ def _page(
     zone = user.organization.station_zone
     latest_local = latest.effective_at.astimezone(ZoneInfo(zone)) if latest else None
     source_version_id = (
-        str(draft.source_version_id)
+        str(draft.source_version_id or "")
         if draft
         else (str(latest.id) if latest and active_checklist_id else "")
     )
@@ -556,7 +555,6 @@ def _prepare(request, asset_id):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["GET", "HEAD"])
 def checklist_settings(request, asset_id):
     asset_id, response = _prepare(request, asset_id)
@@ -566,7 +564,6 @@ def checklist_settings(request, asset_id):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["POST"])
 def save_draft(request, asset_id):
     asset_id, response = _prepare(request, asset_id)
@@ -643,7 +640,6 @@ def _effective_at(request):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["POST"])
 def publish_draft(request, asset_id):
     asset_id, response = _prepare(request, asset_id)
@@ -711,7 +707,6 @@ def publish_draft(request, asset_id):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["POST"])
 def discard_draft(request, asset_id):
     asset_id, response = _prepare(request, asset_id)
@@ -755,7 +750,6 @@ def discard_draft(request, asset_id):
 
 
 @never_cache
-@equipment_checks_page
 @require_http_methods(["POST"])
 def end_active_checklist(request, asset_id):
     asset_id, response = _prepare(request, asset_id)

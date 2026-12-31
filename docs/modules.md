@@ -109,9 +109,8 @@ use it; an agency has the mark while it has at least one of them:
 
 `CHECK_SETTINGS` keeps one set of categories, severities, acknowledgement and age limits, and
 session resume limit for agencies with either module. It marks the existing settings pages, their
-API routes and their commands. Vehicle checks keeps access as today. An Equipment-only agency gets
-the same settings while the Equipment checks release gate is open, which issue #845 does after the
-last part is delivered. The mark checks that gate centrally so pages, actions and commands agree.
+API routes and their commands. An agency with only Equipment maintenance has the same settings for
+its equipment checks (SPEC EQC-17).
 
 `cya/maintenance/` is core's: both maintenance modules use the same grants, rules and work records
 (MNT-9). `cya/vehicle_maintenance/` and `cya/equipment_maintenance/` hold only what each registers.

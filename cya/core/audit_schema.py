@@ -155,6 +155,11 @@ COMMAND_RECEIPT_GUARD_EXEMPTIONS = {
         "cya_maintenance_contract_alert_event_bi binds organization, command type, service "
         "identity and recorded instant"
     ),
+    "equipment_check_alert_event": (
+        "written only by the maintenance due-alert job, which has no user actor; "
+        "cya_equipment_check_alert_event_bi binds organization, command type, service "
+        "identity and recorded instant"
+    ),
 }
 
 

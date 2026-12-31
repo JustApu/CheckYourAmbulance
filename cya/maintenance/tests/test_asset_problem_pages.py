@@ -24,7 +24,9 @@ from cya.deficiencies.models import (
     DeficiencyPhoto,
     DeficiencyProjection,
 )
-from cya.maintenance import problems, work
+from cya.equipment_maintenance import checklist_commands
+from cya.equipment_maintenance.models import EquipmentChecklistOpen
+from cya.maintenance import assets, problems, work
 from cya.maintenance.subjects import ASSET_SCOPE
 from cya.maintenance.tests.test_asset_problem_commands import (
     CHECK,
@@ -38,7 +40,6 @@ from cya.routing.modules import (
     test_agency_modules,
 )
 from cya.routing.tests import RoutingAuditCleanup
-from cya.testing.equipment_checks import open_equipment_checks
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 HIDDEN = r'type="hidden" name="([^"]+)" value="([^"]*)"'
@@ -309,6 +310,148 @@ class StepPageTests(ProblemPageCase):
         self.assertIn(related, (other, vehicle))
 
 
+class VerificationPageTests(ProblemPageCase):
+    """The repair is verified through what the pages themselves offer (VER-4, EQC-11, #870)."""
+
+    def repaired(self):
+        problem_id = self.report(item_id=self.power)
+        self.saved(problem_id, "assign", assignee_id=str(self.crew.pk))
+        self.saved(problem_id, "start-work")
+        self.saved(problem_id, "repair", self.crew)
+        self.saved(problem_id, "expand", items=[self.leads], explanation="Same connector")
+        return problem_id
+
+    def check_page(self, problem_id, actor=None):
+        page = self.as_(actor or self.crew).get(url("", problem_id))
+        (address,) = re.findall(r'href="([^"]+verifies=[^"]+)"', page.content.decode())
+        return address, self.as_(actor or self.crew).get(address)
+
+    def checks(self, page):
+        return {form["item_id"]: form for form in self.forms(page) if form["action"] == "record"}
+
+    def send(self, address, form, outcome, **values):
+        """As the page's script sends the form: JSON, with the token in a header."""
+        body = {**form, "outcome": outcome, **values}
+        token = {"X-CSRFToken": body.pop("csrfmiddlewaretoken")}
+        return self.as_(self.crew).post(
+            address, json.dumps(body), "application/json", headers=token
+        )
+
+    def save(self, address, form, outcome, **values):
+        answer = self.send(address, form, outcome, **values)
+        self.assertEqual(answer.status_code, 200, answer.content)
+        return answer.json()["result"]
+
+    def test_a_check_that_passes_for_each_item_closes_the_problem(self):
+        problem_id = self.repaired()
+        address, page = self.check_page(problem_id)
+        self.assertContains(page, "2 items still need a check that passes")
+        self.assertNotContains(page, "Unable to inspect</option>")
+        self.assertNotContains(page, 'name="existing_deficiency_id"')
+        self.assertNotContains(page, "Start or join check")
+        forms = self.checks(page)
+        self.assertEqual(set(forms), {self.power, self.leads})
+
+        self.save(address, forms[self.power], "PASSED")
+        self.assertEqual(self.status(problem_id), "PENDING_VERIFICATION")
+        address, page = self.check_page(problem_id)
+        self.assertContains(page, "1 item still needs a check that passes")
+        self.assertEqual(set(self.checks(page)), {self.leads})
+
+        # The same form without scripts.
+        answer = self.as_(self.crew).post(
+            address, {**self.checks(page)[self.leads], "outcome": "PASSED"}
+        )
+        self.assertRedirects(answer, f"{address}&saved=1")
+        self.assertEqual(self.status(problem_id), "CLOSED_VERIFIED")
+        page = self.as_(self.crew).get(answer.url)
+        self.assertContains(page, 'tabindex="-1" data-settled>')
+        self.assertContains(page, "does not wait for verification")
+        self.assertContains(page, "Start or join check")
+        page = self.as_(self.crew).get(url("", problem_id))
+        self.assertNotContains(page, "verifies=")
+
+    def test_a_failed_verification_returns_this_problem_to_work(self):
+        problem_id = self.repaired()
+        address, page = self.check_page(problem_id)
+        self.save(address, self.checks(page)[self.power], "FAILED", explanation="Still dead")
+        self.assertEqual(self.status(problem_id), "IN_PROGRESS")
+        self.assertEqual(Deficiency.all_subjects.count(), 1)
+        self.assertContains(self.as_(self.crew).get(address), "Its status is In Progress")
+        # A form of before is refused in words, and records nothing.
+        answer = self.send(address, self.checks(page)[self.leads], "PASSED")
+        self.assertEqual(answer.status_code, 409)
+        self.assertEqual(answer.json()["code"], "VERIFICATION_NOT_PENDING")
+        self.assertIn("no longer waits", answer.json()["message"])
+
+    def test_an_ordinary_pass_does_not_verify(self):
+        problem_id = self.repaired()
+        address = reverse("equipment-asset-check", args=[self.monitor[0]])
+        (start,) = self.forms(self.as_(self.crew).get(address))
+        session = self.as_(self.crew).post(address, start).url
+        page = self.as_(self.crew).get(session)
+        self.assertNotContains(page, 'name="verification_for_deficiency_id"')
+        self.save(session, self.checks(page)[self.power], "PASSED")
+        self.assertContains(self.check_page(problem_id)[1], "2 items still need")
+
+    def test_an_item_that_cannot_be_checked_is_explained(self):
+        """Its scope stays, so only an Administrator can close the problem (EQC-11)."""
+        only_an_administrator = "only an Administrator can close this problem"
+        problem_id = self.repaired()
+        page = self.as_(self.crew).get(url("", problem_id))
+        self.assertNotContains(page, only_an_administrator)
+        self.new_version(self.leads)
+        address, checks = self.check_page(problem_id)
+        self.assertEqual(set(self.checks(checks)), {self.leads})
+        self.save(address, self.checks(checks)[self.leads], "PASSED")
+        page = self.as_(self.crew).get(url("", problem_id))
+        self.assertContains(page, "cannot be checked now</li>", count=1)
+        self.assertContains(page, only_an_administrator)
+        self.assertNotContains(page, "verifies=")
+
+    def test_the_explanation_holds_without_a_checklist_and_for_a_retired_asset(self):
+        def end():
+            checklist = EquipmentChecklistOpen.objects.get(asset_id=self.monitor[0])
+            checklist_commands.end_checklist(
+                asset_id=self.monitor[0],
+                checklist_id=str(checklist.checklist_id),
+                reason="Synthetic",
+                user=self.admin,
+                **self.context(self.admin),
+            )
+
+        def retire():
+            assets.retire_equipment_asset(
+                asset_id=self.monitor[0],
+                revision=1,
+                reason="Synthetic",
+                **self.context(self.admin),
+            )
+
+        problem_id = self.repaired()
+        for change in (end, retire):
+            with self.subTest(change=change.__name__):
+                change()
+                page = self.as_(self.crew).get(url("", problem_id))
+                self.assertContains(page, "cannot be checked now</li>", count=2)
+                self.assertContains(page, "its asset is in use and the item is on the checklist")
+                self.assertNotContains(page, "verifies=")
+
+    def test_who_is_offered_the_check_and_of_which_problem(self):
+        problem_id = self.repaired()
+        self.groups("CREW", "view")
+        page = self.as_(self.crew).get(url("", problem_id))
+        self.assertContains(page, "Outstanding", count=2)
+        self.assertNotContains(page, "verifies=")
+        address = reverse("equipment-asset-check", args=[self.monitor[0]])
+        page = self.as_(self.crew).get(f"{address}?verifies={problem_id}")
+        self.assertEqual(self.checks(page), {})
+        for other in ("x", str(uuid4()), self.on_a_vehicle()):
+            with self.subTest(other=other):
+                answer = self.as_(self.supervisor).get(f"{address}?verifies={other}")
+                self.assertEqual(answer.status_code, 404)
+
+
 class PageRightsTests(ProblemPageCase):
     def test_a_person_is_offered_the_steps_that_the_commands_allow_them(self):
         problem_id = self.report(item_id=self.power)
@@ -336,14 +479,15 @@ class PageRightsTests(ProblemPageCase):
             self.assertEqual(answer.status_code, 403)
         self.assertEqual(self.last(problem_id), before)
 
-    def test_check_equipment_alone_leads_to_the_problems_and_nothing_else(self):
+    def test_check_equipment_alone_leads_to_the_list_and_the_problems_and_nothing_else(self):
         problem_id = self.report()
         client = self.as_(self.crew)
         home = client.get(url("s"))
         self.assertContains(home, url("", problem_id))
-        self.assertNotContains(home, reverse("equipment-assets"))
-        self.assertContains(client.get("/"), url("s"))
-        self.assertEqual(client.get(reverse("equipment-assets")).status_code, 403)
+        self.assertNotContains(home, reverse("equipment-maintenance-vendors"))
+        self.assertContains(client.get("/"), reverse("equipment-assets"))
+        self.assertContains(client.get(reverse("equipment-assets")), url("s"))
+        self.assertEqual(client.get(reverse("equipment-maintenance")).status_code, 403)
         managed = self.as_(self.supervisor).get(url("s"))
         self.assertContains(managed, reverse("equipment-assets"))
 
@@ -356,7 +500,7 @@ class PageRightsTests(ProblemPageCase):
             with self.subTest(page=page):
                 self.assertEqual(client.get(page).status_code, 403)
         self.assertEqual(client.post(url("-new"), {}).status_code, 403)
-        self.assertNotContains(client.get("/"), url("s"))
+        self.assertNotContains(client.get("/"), reverse("equipment-assets"))
 
     def test_the_pages_exist_only_while_equipment_checks_are_open(self):
         problem_id = self.report()
@@ -373,15 +517,6 @@ class PageRightsTests(ProblemPageCase):
         client = self.as_(self.admin)
         asset_page = reverse("equipment-asset", args=[self.monitor[0]])
         self.assertContains(client.get(asset_page), "Report a problem")
-        with open_equipment_checks(False):
-            for page in pages:
-                with self.subTest(page=page):
-                    self.assertEqual(client.get(page).status_code, 404)
-                    token = client.cookies["csrftoken"].value
-                    posted = client.post(page, {"csrfmiddlewaretoken": token})
-                    self.assertEqual(posted.status_code, 404)
-            self.assertNotContains(client.get(asset_page), "Open problems")
-            self.assertNotContains(client.get(asset_page), url("s"))
         self.modules(VEHICLE_CHECKS, VEHICLE_MAINTENANCE)
         for page in pages:
             with self.subTest(page=page, without="module"):
@@ -546,11 +681,3 @@ class AssetWorkLinkTests(ProblemPageCase):
         other = self.report(asset_id=self.pump[0])
         self.refused_link("PROBLEM_NOT_FOUND", other)
         self.refused_link("PROBLEM_NOT_FOUND", str(uuid4()))
-        with open_equipment_checks(False):
-            self.refused_link("PROBLEM_NOT_FOUND", self.problem_id)
-
-    def test_links_are_hidden_while_equipment_checks_are_closed(self):
-        self.link(self.problem_id)
-        with open_equipment_checks(False):
-            page = self.as_(self.admin).get(self.page)
-            self.assertNotContains(page, self.problem_id)

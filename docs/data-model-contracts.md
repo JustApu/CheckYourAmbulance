@@ -78,7 +78,7 @@ actor, roles and `recorded_at`.
 | `custom_role` | M | name (unique per organization), active; id and organization are immutable; soft retirement preserves history |
 | `custom_role_event` | A | custom_role_id ref, command_id ref, actor_user_id ref, actor built-in and custom role snapshots, sequence, event_type (`CREATED`, `RENAMED`, `RETIRED`), name, active, recorded_at; update/delete refused |
 | `custom_role_assignment` | A | custom_role_id ref, user_id ref, command_id ref, actor_user_id ref, actor built-in and custom role snapshots, sequence (per user and role), action (`GRANT`, `REVOKE`), prior_grant_id? ref, recorded_at; revocation is a new row, never a filled-in revoked_at |
-| `maintenance_grant` | A | module (`vehicle_maintenance`, `equipment_maintenance`), group (`view`, `record_work`, `manage_rules`, `costs`, `contracts`, and `manage_equipment`, `check_equipment` and `manage_checks` for Equipment maintenance only; the last two are given to no one until equipment checks open, SPEC §2.1d), exactly one built-in role or custom_role_id ref, effect (`ALLOW`, `NONE` tombstone; there is no deny), revision (consecutive per role, module and group), prior_grant_id? ref, command_id ref, actor_user_id? ref, actor roles and custom role IDs at time, recorded_at; every revision is append-only |
+| `maintenance_grant` | A | module (`vehicle_maintenance`, `equipment_maintenance`), group (`view`, `record_work`, `manage_rules`, `costs`, `contracts`, and `manage_equipment`, `check_equipment` and `manage_checks` for Equipment maintenance only), exactly one built-in role or custom_role_id ref, effect (`ALLOW`, `NONE` tombstone; there is no deny), revision (consecutive per role, module and group), prior_grant_id? ref, command_id ref, actor_user_id? ref, actor roles and custom role IDs at time, recorded_at; every revision is append-only |
 | `maintenance_template` | A | template_key (the template's identity), module (kept by every revision; Equipment maintenance has time intervals only), name, instructions, time_amount? with time_unit (`days`, `weeks`, `months`, `years`) and time_margin_days?, distance_amount? with distance_unit (`mi`, `km`) and distance_margin?, hours_amount? and hours_margin? (at least one interval; a margin is shorter than its interval; null means the agency margin), fixed_calendar, active, reason?, revision (consecutive per template_key), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; every revision is append-only (MRL-1) |
 | `maintenance_rule` | A | exactly one of vehicle_id ref and asset_id ref (a `property_asset`; both keys are in `cya_module_links`; [issue #812](https://github.com/JustApu/CheckYourAmbulance/issues/812)), command_id ref, actor_user_id ref, recorded_at; the identity only, never changed |
 | `maintenance_rule_version` | A | rule_id ref, event (`CREATED`, `CHANGED`, `ENDED`, `RESTARTED`; an ended rule can only be restarted), source_template_id? ref (history only), name, instructions, time_amount? with time_unit (`days`, `weeks`, `months`, `years`) and time_margin_days?, distance_amount? with distance_unit (`mi`, `km`) and distance_margin?, hours_amount? and hours_margin? (at least one interval; a margin is shorter than its interval; null means the agency margin), fixed_calendar, active, reason?, starting point: start_on, start_odometer? with start_odometer_unit, start_hours?; revision (consecutive per rule), command_id ref, actor_user_id ref, actor roles and custom role IDs at time, recorded_at; due state is derived and never stored (MDUE-1). An asset's rule has no distance, engine hours or starting reading (MRL-2), and a rule names a template of its own module only |
@@ -288,6 +288,21 @@ A change of the agency's zone (issue #839, SPEC TIME-5) writes the only revision
 service identity `operator.zone_change`, and only as a `SET` with the values of the revision before
 it in the agency's current zone. Its `effective_at` is the change's instant, which may be before
 `recorded_at`.
+
+#### Emails about equipment checks (issue #843, SPEC MAL-1, MAL-3, EQC-16)
+
+`equipment_check_alert_event` holds each thing that the daily email tells once, also when nobody
+gets an email. It names the asset and its checklist, and either `due_at`, the due time of a check
+that became overdue, or `item_id`, `observed_date` and `days`: an expiration date with the warning
+interval that it reached, 0 once it passed. A CHECK allows only one of the two kinds, and a unique
+key for each keeps it to one row. The outcome is `SENT`, or `BASELINE` for what happened while the
+module was off. `equipment_check_alert` has one row for each person and event with its held email.
+
+Both are append-only. Composite keys with `organization_id` tie an event to its command, checklist,
+asset and item, and an alert to its event, person and email. The insert triggers accept an event
+only from the receipt of `EQUIPMENT_CHECK_ALERT_DAILY` of `worker.maintenance_alerts`, with no
+user, and an alert only with the held email of the same command, person and event. The migration
+cannot be reversed while there is an event.
 
 #### Equipment check templates and copies (issue #835, SPEC §11.12 EQC-6)
 

@@ -101,8 +101,9 @@ history are in `cya/odometer/`: `maintenance.py` plans what a maintenance comman
   replaces it in the same step.
 - Work that names a rule with a distance or engine hours, and has no such reading, is posted only
   after a warning. That part is Unknown until a correction adds the reading (MWK-5).
-- A vehicle's problems exist only with Ambulance checks, and an asset's only while equipment checks
-  are open. Without them nothing can be linked, and earlier links are not shown. A link changes neither the problem nor the work (MWK-7).
+- A vehicle's problems exist only with Ambulance checks, and an asset's with Equipment maintenance.
+  Without the module nothing can be linked, and earlier links are not shown. A link changes neither
+  the problem nor the work (MWK-7).
 
 ## Costs and vendors
 
@@ -237,20 +238,23 @@ sent separately. The digest names the vehicle or asset, rule and state, includes
 and contains no cost. Work or usage readings entered with past effective dates do not start an email
 transition.
 
-## Equipment checks: groups, gate and policy
+## Equipment checks: groups and policy
 
-[Issue #832](https://github.com/JustApu/CheckYourAmbulance/issues/832) prepares the checklists,
-checks and problems of assets (SPEC 22.0.0 §11.12). Agencies see nothing of it yet.
+[Issue #832](https://github.com/JustApu/CheckYourAmbulance/issues/832) added the permission groups for
+the checklists, checks and problems of assets (SPEC 22.0.0 §11.12), and
+[issue #845](https://github.com/JustApu/CheckYourAmbulance/issues/845) opened them to every agency with
+Equipment maintenance. With the module off, each page answers 404, each command is refused and each
+job leaves assets out.
+What an agency's people do with them is in the [guide to equipment checks](equipment-checks.md).
 
-- **Gate.** `check_gate.py` holds one switch, closed until issue #845. While it is closed the groups
-  *check equipment* and *manage checks* do not exist: nobody has them, the permissions page does not
-  offer them, a new subscriber is not given them, and they do not count for "someone keeps every
-  permission" (MAZ-3). The settings that both kinds of check share (EQC-17) also stay closed for an
-  agency with only Equipment maintenance. A page of equipment checks uses `equipment_checks_page` and answers 404. A job,
-  list or email asks `equipment_checks_open`. Tests open it with
-  `cya.testing.equipment_checks.open_equipment_checks`.
 - **Groups.** *Manage checks* includes *check equipment*. Neither brings view, as every other group
   does (`access.with_included`).
+- **Agencies that already have the module (issue #845).** `bootstrap.grant_check_groups` gives them the
+  two groups once: to the roles of the MAZ-2 table, and to any other active role that holds every
+  other group then. A role and group that already have a history are left alone. It has its own fixed
+  operation id, because a repeat of the first subscription's command gives nothing. The release that
+  opens equipment checks runs it with `grant_equipment_check_groups`, and a new subscription runs it
+  too, for an agency that comes back.
 - **Policy.** `check_policy.py` says who may do what with an asset's checks and problems (MAZ-6), by
   the names of the SPEC §3.3 rows. A command or page asks `check_access(user).may(action)`, with
   `author_id` where it matters who made the check or photo. No other code decides this.
@@ -268,8 +272,6 @@ item's kind creates a new identity. A later checklist after ending starts with f
 The setup page is separate from the day-to-day equipment-checking page. It names the four supported
 item kinds and contains no vehicle readings, seals, kits, compartments or *Not Applicable* option.
 It repeats VEH-1 so a user can choose the right module for an ambulance, truck, boat or trailer.
-Until the global issue-#845 gate opens, its routes and posted forms answer 404. A direct asset URL
-is sufficient for browser tests before the later list and attention entry points exist.
 
 `cya.equipment_maintenance.models` owns the checklist, open pointer, end record, stable item
 identity, mutable draft and immutable versions. A publication row seals each version after its item
@@ -362,6 +364,40 @@ states remain distinct. The page does not offer vehicle readings, seals, kits, p
 Not Applicable. `cya/equipment_maintenance/check_pages.py` owns the page adapter; check and obligation
 facts remain behind the Vehicle checks facade.
 
+## State of the checks: list, Home, vehicle page and email
+
+Issues [#842](https://github.com/JustApu/CheckYourAmbulance/issues/842) and
+[#843](https://github.com/JustApu/CheckYourAmbulance/issues/843) show and tell what needs someone
+(SPEC §11.12 EQC-10, EQC-15, EQC-16; MAL-1 to MAL-4). Nothing of it is stored except which emails
+were made.
+
+| File in `cya/equipment_maintenance/` | What it holds |
+|---|---|
+| `asset_states.py` | `asset_states`: the state of each of many assets at a moment. The number of queries does not grow with the assets. The other three read it, so they agree. |
+| `asset_list.py` | The list of assets with filters by state, place and category. |
+| `asset_attention.py` | The section on Home and the equipment on a vehicle's page. |
+| `check_alerts.py` | The daily emails. |
+
+- **State.** There is one entry for each asset and due time with the number of items left. An asset
+  also says when it was last fully checked (the date of the item checked longest ago), when it is
+  next due, and whether it has no checklist or no schedule. Dates use the warning days of Equipment
+  maintenance (*Administration → Expiration warnings*).
+- **Who sees it.** The list is for *view* or *check equipment*. The section on Home is for *check
+  equipment* only. The vehicle's page lists the assets that are recorded on it for those who may
+  see both. They are no part of the vehicle's inspection, problems or readiness.
+- **When it cannot be worked out,** the list, Home and the vehicle's page still open and say so.
+- **Emails.** `notify_maintenance_due_alerts` also checks these, once a day. An event is an asset
+  and the due time that became overdue, or an asset, an item, its date and the warning interval (0
+  once it passed). Everyone with *manage checks* at that moment is told once.
+- **Missed checks are told too.** An overdue check becomes *Missed* when the window of the next due
+  time opens (EQC-9), for a daily check often before the job runs and before the email goes out.
+  The job therefore also looks for all that became overdue since its last run, however long ago
+  that was. The first run tells only of what is overdue then.
+- **Not told:** what happened while the module was off, an asset that is retired or permanently
+  issued, the checks of one that is out of service, and what a change of the set-up ended.
+- **Before sending,** the digest asks again: the person still has *manage checks*, and the check was
+  not done and the date not replaced. The line then gives the number of items left at that moment.
+
 ## Checklist templates and copies
 
 [Issue #835](https://github.com/JustApu/CheckYourAmbulance/issues/835) starts checklists from a
@@ -392,6 +428,45 @@ the rule templates of `equipment-maintenance/setup/templates/`, which make maint
   accept the receipts of these commands. They cannot be reversed while a template exists or a draft
   holds a schedule.
 
+## Reports of equipment checks
+
+[Issue #844](https://github.com/JustApu/CheckYourAmbulance/issues/844) lists and exports what was
+checked on assets, what was due, and their problems (SPEC RPT-12, MRP-1, EQC-16).
+
+- **A page of its own.** *Check reports* at `equipment-maintenance/check-reports/` needs *check
+  equipment* or *view*, so someone who only checks can open it. The reports below need *view* and
+  stay as they are.
+- **Four reports.** *Checks* has a row for each saved result, with its correction or invalidation
+  named beside it. *Due, late and missed* has a row for each item and due time. *Checks by person*
+  counts checks and items for each person and asset, without a quota (RPT-4). *Problems* has a row
+  for each problem.
+- **States are never put together (RPT-7).** Done on time, done late, missed, overdue, suspended,
+  each cause of being exempt, and *Not done, checks paused* for what was left when the asset went
+  out of service each have their own words, and so have the results. There is no compliance figure.
+  An exempt due time is listed once it has passed, because the asset may be back before that.
+- **As of a moment (REG-4, REG-6).** Only what was recorded by then counts. What was corrected or
+  invalidated later is shown as it was, and the page and the first line of a file say so. For
+  *Checks*, later corrections can be included. Nothing is owed for any time that the agency did not
+  have the module (EQC-17).
+- **The place at the time.** A check keeps the place where it was made. For a due time without a
+  check, and for a problem, it is the last place recorded by that moment. Today's rights decide who
+  may see its name, as in the asset's place history, so a filter by place finds no hidden one.
+- **Where it is read.** `check_reports.py` adds names and filters to three reads of the shared
+  records: `cya/checks/asset_history.py`, `cya/obligations/asset_history.py` and
+  `cya/deficiencies/asset_history.py`. `states_of` in `cya/obligations/asset_due.py` works out the
+  states of many assets with as many queries as for one. No report, figure or readiness of vehicles
+  reads any of it (RPT-5, RPT-5a).
+- **Size.** *Due, late and missed* starts 31 days back when no first day is chosen, and says so.
+  All reads of a report together take at most 20,000 stored records from one budget
+  (`cya/core/row_budget.py`): checks, due times or problems, what was recorded and decided about
+  them, and the changes that tell where an asset was. Of these changes it reads the last one before
+  the first moment of the report and those after it, so a long history before the chosen days
+  doesn't count. The changes of status have the limit of the state calculation, 10,000. More than
+  that, or more than 5,000 rows, is refused with a request to narrow the filters; nothing is cut off
+  silently.
+- **An export asked again.** The same request answers with the file of the first time, as of that
+  moment. When a name in it has changed since, it is refused with a request to run the report again.
+
 ## Pages
 
 Both modules use the same views and templates. A route passes its module to the view, which works in
@@ -407,6 +482,7 @@ of one module never leads to a record of the other.
 | Add, change, end or restart a rule | manage rules |
 | Templates and warnings; apply a template | manage rules |
 | Filtered reports and their CSV/Excel exports | view; costs are included only with costs |
+| Check reports of equipment and their CSV/Excel exports | check equipment or view |
 
 Daily work and setup are separate entries of the module's navigation, and setup is shown only to
 those who may use it (MDUE-7). The filter by place names a place as the asset pages do, so a

@@ -21,6 +21,21 @@
 {% endfor %}
 {% for attention in home.maintenance_attention %}
 {% if attention.unavailable %}<p class="notice" role="status">{{ attention.title }} due information is unavailable right now.</p>
+{% elif attention.due_rows or attention.date_rows %}
+<section class="home-section panel" aria-labelledby="home-{{ attention.key }}">
+  <h2 id="home-{{ attention.key }}">{{ attention.title }} need attention</h2>
+  <ul class="home-list">
+  {% for row in attention.due_rows %}
+    <li><a href="{{ row.url }}">{{ row.asset }}</a> <span class="muted">{% if row.due.overdue %}Overdue{% else %}Due{% endif %} · {{ row.due.left }} item{{ row.due.left|pluralize }} left · due {{ row.due.due_at|station_time }}</span></li>
+  {% endfor %}
+  {% for row in attention.date_rows %}
+    <li><a href="{{ row.url }}">{{ row.asset }}</a> <span class="muted">{{ row.date.name }} · {% if row.date.expired %}Expired{% else %}Expiring{% endif %} · <time>{{ row.date.on.isoformat }}</time></span></li>
+  {% endfor %}
+  </ul>
+  {% if attention.due_total > attention.due_rows|length %}<p class="muted">The first {{ attention.due_rows|length }} of {{ attention.due_total }} due checks are shown.</p>{% endif %}
+  {% if attention.date_total > attention.date_rows|length %}<p class="muted">The first {{ attention.date_rows|length }} of {{ attention.date_total }} dates are shown.</p>{% endif %}
+  <p><a href="{% url 'equipment-assets' %}">See all equipment</a></p>
+</section>
 {% elif attention.rows or attention.contract_rows %}
 <section class="home-section panel" aria-labelledby="home-{{ attention.key }}-attention">
   <h2 id="home-{{ attention.key }}-attention">{{ attention.title }} needs attention</h2>

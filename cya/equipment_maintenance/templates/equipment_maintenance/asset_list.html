@@ -1,21 +1,28 @@
 {% extends "shell/base.html" %}
+{% load station_time %}
 {% block main_class %} class="main-wide"{% endblock %}
 {% block content %}
-<p>Equipment identity and current place are shared with Inventory when an asset is added there.</p>
+<p>Each asset has one record and one current place{% if with_inventory %}, shared with Inventory when it is added there{% endif %}.</p>
 {% if saved %}{% include "shell/save_state.html" with state="saved" %}{% endif %}
 {% if can_manage_equipment %}<p><a class="button primary" href="{% url 'equipment-asset-new' %}">Add equipment asset</a></p>{% endif %}
-{% if rows %}
+{% if checks_unavailable %}<p class="notice" role="status">The state of the checks is unavailable right now.</p>{% endif %}
+{% if show_checks and any_asset %}<form method="get" action="{% url 'equipment-assets' %}" class="admin-form stock-filters" role="search" aria-label="Filter the assets">
+{% for name, label, empty, chosen, options in filters %}<p><label for="filter-{{ name }}">{{ label }}</label><select id="filter-{{ name }}" name="{{ name }}"><option value="">{{ empty }}</option>{% for value, text in options %}<option value="{{ value }}"{% if value == chosen %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></p>
+{% endfor %}<p class="stock-filter-actions"><button type="submit" class="button">Show</button>{% if filtered %} <a href="{% url 'equipment-assets' %}">Show all</a>{% endif %}</p>
+</form>
+<p role="status">{% if total %}Assets {{ first }} to {{ last }} of {{ total }}{% if filtered %} that match{% endif %}.{% else %}No asset matches these filters.{% endif %}</p>
+{% endif %}{% if rows %}
 <div class="table-scroll" tabindex="0" role="region" aria-label="Equipment assets"><table aria-label="Equipment assets">
-<thead><tr><th scope="col">Asset ID</th><th scope="col">Name</th><th scope="col">Serial number</th><th scope="col">Place</th><th scope="col">Status</th>{% if has_custody %}<th scope="col">Inventory custody</th>{% endif %}</tr></thead>
+<thead><tr><th scope="col">Asset ID</th><th scope="col">Name</th>{% if show_checks %}<th scope="col">Checks</th><th scope="col">Next due</th><th scope="col">Last fully checked</th><th scope="col">Category</th>{% endif %}<th scope="col">Serial number</th><th scope="col">Place</th><th scope="col">Status</th>{% if has_custody %}<th scope="col">Inventory custody</th>{% endif %}</tr></thead>
 <tbody>
 {% for row in rows %}<tr>
 <th scope="row"><a href="{% url 'equipment-asset' row.record.id %}">{{ row.record.asset_tag }}</a></th>
-<td>{{ row.record.name }}</td><td>{{ row.record.serial_number|default:"Not recorded" }}</td><td>{{ row.record.place_label }}</td>
+<td>{{ row.record.name }}</td>{% if show_checks %}<td>{% include "equipment_maintenance/_asset_states.html" with checks=row.checks active=row.record.active only %}</td><td>{{ row.checks.next_due_at|station_time|default:"—" }}</td><td>{% if row.checks.last_checked_at %}{{ row.checks.last_checked_at|station_time }}{% elif row.checks.has_checklist %}Not yet{% else %}—{% endif %}</td><td>{{ row.record.category|default:"Not recorded" }}</td>{% endif %}<td>{{ row.record.serial_number|default:"Not recorded" }}</td><td>{{ row.record.place_label }}</td>
 <td>{{ row.status_label }}</td>
 {% if has_custody %}<td>{% if row.custody %}{{ row.custody.custodian|default:"No custodian" }}{% if row.custody.responsible %}. Responsible {{ row.custody.responsible }}{% endif %}{% else %}—{% endif %}</td>{% endif %}
 </tr>{% endfor %}
 </tbody></table></div>
-{% if next_offset is not None %}<p><a href="?offset={{ next_offset }}">Show more assets</a></p>{% endif %}
-{% if offset > 0 %}<p><a href="?offset={{ previous_offset }}">Show previous assets</a></p>{% endif %}
-{% else %}<p>No equipment assets have been added.</p>{% endif %}
+{% if next_offset is not None %}<p><a href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}offset={{ next_offset }}">Show more assets</a></p>{% endif %}
+{% if offset > 0 %}<p><a href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}offset={{ previous_offset }}">Show previous assets</a></p>{% endif %}
+{% elif not any_asset %}<p>No equipment assets have been added.</p>{% endif %}
 {% endblock %}

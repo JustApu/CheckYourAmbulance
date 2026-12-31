@@ -8,6 +8,7 @@ from django.test import SimpleTestCase
 
 from cya.core.audit_commands import CommandDenied
 from cya.inspections import commands, search_views, views, workflow_views
+from cya.routing.modules import VEHICLE_CHECKS, test_agency_modules
 
 
 def undecorated(view):
@@ -32,11 +33,12 @@ class VehicleSubjectFilterTests(SimpleTestCase):
 
     @patch("cya.inspections.models.SessionProjection.all_subjects")
     def test_inactive_session_job_only_selects_vehicle_sessions(self, projections):
-        """While equipment checks are closed (SPEC §2.1d); test_asset_check_commands has the rest."""
+        """Without Equipment maintenance; test_asset_check_commands has the rest."""
         rows = projections.filter.return_value.order_by.return_value.values_list.return_value
         rows.__getitem__.return_value = []
 
-        due = commands.due_sessions(now=datetime(2026, 6, 10, tzinfo=UTC))
+        with test_agency_modules({VEHICLE_CHECKS}):
+            due = commands.due_sessions(now=datetime(2026, 6, 10, tzinfo=UTC))
 
         self.assertEqual(due, [])
         projections.filter.assert_called_once_with(

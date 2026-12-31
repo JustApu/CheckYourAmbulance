@@ -37,7 +37,6 @@ from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.check_schedule import DAY, HOUR
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, INVENTORY, test_agency_modules
 from cya.testing.agency_case import other_agency
-from cya.testing.equipment_checks import open_equipment_checks
 
 ITEMS = [
     {"name": "Vacuum", "kind": "measurement", "unit": "mmHg", "minimum": "300", "maximum": ""},
@@ -621,10 +620,8 @@ class RightsTests(TemplateCase):
         denied = AuditEvent.objects.filter(organization=self.org, outcome="DENIED")
         self.assertEqual(denied.count(), 4)
 
-    def test_closed_or_without_the_module_every_command_is_refused(self):
+    def test_without_the_module_every_command_is_refused(self):
         commands = self.commands(self.admin)
-        with open_equipment_checks(False):
-            self.assertAllDenied(commands)
         with (
             test_agency_modules({INVENTORY}, agency_id=str(self.org.pk)),
             test_agency_modules({INVENTORY}),

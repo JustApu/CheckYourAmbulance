@@ -25,7 +25,6 @@ from cya.maintenance.bootstrap import bootstrap_maintenance_access
 from cya.maintenance.check_schedule import DAY
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, test_agency_modules
 from cya.testing.agency_case import other_agency
-from cya.testing.equipment_checks import open_equipment_checks
 
 SETUP = "/equipment-maintenance/setup/checklist-templates/"
 BLANK = {
@@ -528,14 +527,6 @@ class AccessTests(PageCase):
             (pages.checklist_copy, self.pumps(1)[0]),
         )
 
-    def test_closed_the_pages_do_not_exist(self):
-        views = self.views()
-        with open_equipment_checks(False):
-            for view, *args in views:
-                for method in ("get", "post"):
-                    with self.subTest(view.__name__, method=method), self.assertRaises(Http404):
-                        self.request(view, *args, method=method)
-
     def test_only_manage_checks_opens_them(self):
         posted = [view for view in self.views() if view[0] is not pages.template_list]
         for view, *args in self.views():
@@ -584,15 +575,21 @@ class AccessTests(PageCase):
         views = self.views()
         self.without_view()
         allowed = re.compile(
-            r"/equipment-maintenance/(problems/$|setup/checklist-templates/|assets/[^/]+/checklist/)"
+            r"/equipment-maintenance/((assets|problems|check-reports)/$|setup/checklist-templates/"
+            r"|assets/[^/]+/checklist/)"
         )
         for view, *args in (*views, (checklist_pages.checklist_settings, self.pumps(1)[0])):
             with self.subTest(view.__name__):
                 page = self.request(view, *args, user=self.crew)
                 self.assertEqual(page.status_code, 200)
                 links = re.findall(r'href="(/equipment-maintenance/[^"]*)"', page.content.decode())
-                # Their menu: these two entries, and none of the module's other pages (MAZ-6).
-                for entry in (SETUP, "/equipment-maintenance/problems/"):
+                # Their menu: these entries, and none of the module's other pages (MAZ-6, EQC-16).
+                for entry in (
+                    SETUP,
+                    "/equipment-maintenance/assets/",
+                    "/equipment-maintenance/problems/",
+                    "/equipment-maintenance/check-reports/",
+                ):
                     self.assertIn(entry, links)
                 self.assertEqual([link for link in links if not allowed.match(link)], [])
 

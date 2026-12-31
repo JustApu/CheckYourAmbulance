@@ -495,12 +495,12 @@ class ResumeLimitSettingTests(DeadlineCase):
 
 
 class ResumeLimitPageTests(CrewUiCase):
-    def test_session_settings_page_is_hidden_for_equipment_only_until_gate_opens(self):
+    def test_session_settings_page_is_there_with_either_module_that_has_checks(self):
+        url = reverse("inspection-session-settings")
         with test_agency_modules({EQUIPMENT_MAINTENANCE}):
-            self.assertEqual(
-                self.client.get(reverse("inspection-session-settings")).status_code,
-                404,
-            )
+            self.assertEqual(self.client.get(url).status_code, 403)  # a crew member
+        with test_agency_modules(set()):
+            self.assertEqual(self.client.get(url).status_code, 404)
 
     def test_only_administrators_set_the_limit(self):
         url = reverse("inspection-session-settings")

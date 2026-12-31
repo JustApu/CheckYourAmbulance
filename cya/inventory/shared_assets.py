@@ -5,6 +5,8 @@ condition or home-location data to a caller in another module.
 """
 
 import re
+from bisect import bisect_right
+from collections import defaultdict
 from datetime import datetime
 from typing import NamedTuple
 
@@ -16,7 +18,13 @@ from cya.authorization.backend import canonical_id
 from cya.core.audit_commands import CommandDenied, CommandRefused
 from cya.inventory import property as property_assets
 from cya.inventory.item_labels import ItemChoice, safe_choice_options
-from cya.inventory.models import CatalogItem, CatalogVariant, PropertyAsset, PropertyAssetEvent
+from cya.inventory.models import (
+    CatalogItem,
+    CatalogVariant,
+    PropertyAsset,
+    PropertyAssetEvent,
+    StorageLocation,
+)
 from cya.routing.modules import (
     ASSET_RECORDS,
     EQUIPMENT_MAINTENANCE,
@@ -58,6 +66,7 @@ class AssetSubject(NamedTuple):
     asset_tag: str
     name: str
     active: bool
+    status: str
 
     @property
     def display_name(self):
@@ -165,7 +174,7 @@ def asset_subjects(organization_id, asset_ids=None, *, active_only=False, lock=F
     else:
         rows = rows.order_by("asset_tag", "pk")
     return [
-        AssetSubject(str(pk), tag, name, status not in property_assets.CLOSED_STATUSES)
+        AssetSubject(str(pk), tag, name, status not in property_assets.CLOSED_STATUSES, status)
         for pk, tag, name, status in rows.values_list("pk", "asset_tag", "name", "status")
     ]
 
@@ -442,6 +451,100 @@ def asset_place_history(user, asset_id):
     return list(reversed(history))
 
 
+def recorded_places(user, places):
+    """{key: the name of a place that an asset had}, for a report (EQC-10, RPT-12).
+
+    ``places`` is {key: (asset id, place kind, location id, vehicle id, place name)}, as a record of
+    that time has them. Who may see it is decided by today's rights, as in ``asset_place_history``.
+    """
+    organization_id = str(user.organization_id)
+    if not places or not _available(organization_id):
+        return dict.fromkeys(places, PLACE_HIDDEN)
+    found = {
+        str(row.pk): row
+        for row in PropertyAsset.objects.filter(
+            organization_id=organization_id, pk__in={str(place[0]) for place in places.values()}
+        ).only("item_id", "home_location_id")
+    }
+    location_ids = {str(place[2]) for place in places.values() if place[2]}
+    locations = {
+        str(pk): name
+        for pk, name in StorageLocation.objects.filter(
+            organization_id=organization_id, pk__in=location_ids
+        ).values_list("pk", "name")
+    }
+    vehicle_ids = {str(place[3]) for place in places.values() if place[3]}
+    records = _vehicle_records(organization_id, vehicle_ids) if vehicle_ids else None
+    vehicles = {str(row.pk): row.display_name for row in records or ()}
+    inventory_enabled = has_module(agency_modules(organization_id), INVENTORY)
+    access = property_assets.Access(user) if inventory_enabled else None
+
+    def name(asset_id, kind, location_id, vehicle_id, place_name):
+        asset = found.get(str(asset_id))
+        if asset is None:
+            return PLACE_HIDDEN
+        if not _place_visible(
+            access, asset, kind, location_id, inventory_enabled=inventory_enabled
+        ):
+            return PLACE_HIDDEN if _in_inventory(asset) else STORAGE_HIDDEN
+        if kind == "STORAGE":
+            return locations.get(str(location_id), STORAGE_HIDDEN)
+        if kind == "VEHICLE":
+            return vehicles.get(str(vehicle_id), "(vehicle not shown)")
+        return (place_name if kind == "NAMED" else None) or "Not recorded"
+
+    return {key: name(*place) for key, place in places.items()}
+
+
+def places_at(user, moments, budget):
+    """{key: the name of the asset's place then}; ``moments`` is {key: (asset id, instant)}.
+
+    The place is the last one recorded by that instant. Of each asset's history only the last change
+    by the first of these moments is read, and what came after that up to the last one. These are
+    taken from ``budget``, a ``cya.core.row_budget.RowBudget``.
+    """
+    if not moments:
+        return {}
+    organization_id = str(user.organization_id)
+    asset_ids = {str(asset_id) for asset_id, _at in moments.values()}
+    first = min(at for _asset_id, at in moments.values())
+    last = max(at for _asset_id, at in moments.values())
+    before = (
+        PropertyAssetEvent.objects.filter(
+            organization_id=organization_id, asset_id=OuterRef("pk"), recorded_at__lte=first
+        )
+        .order_by("-sequence")
+        .values("pk")[:1]
+    )
+    starts = (
+        PropertyAsset.objects.filter(organization_id=organization_id, pk__in=asset_ids)
+        .annotate(start=Subquery(before))
+        .values_list("start", flat=True)
+    )
+    rows = budget.take(
+        PropertyAssetEvent.objects.filter(
+            Q(pk__in=[pk for pk in starts if pk is not None])
+            | Q(recorded_at__gt=first, recorded_at__lte=last),
+            organization_id=organization_id,
+            asset_id__in=asset_ids,
+        )
+        .order_by("sequence")
+        .values_list(
+            "asset_id", "recorded_at", "place_kind", "location_id", "place_vehicle_id", "place_name"
+        )
+    )
+    of = defaultdict(list)
+    for asset_id, *event in rows:
+        of[str(asset_id)].append(event)
+    places = {}
+    for key, (asset_id, at) in moments.items():
+        known = of[str(asset_id)]
+        count = bisect_right(known, at, key=lambda event: event[0])
+        place = known[count - 1][1:] if count else ("UNKNOWN", None, None, None)
+        places[key] = (asset_id, *place)
+    return recorded_places(user, places)
+
+
 def asset_check_place_labels(user, asset_id, checks):
     """Display check-time places under the same per-place policy as place history."""
     rows = list(checks)
@@ -459,8 +562,6 @@ def asset_check_place_labels(user, asset_id, checks):
     location_ids = {row.get("place_location_id") for row in rows if row.get("place_location_id")}
     vehicle_records = _vehicle_records(organization_id, vehicle_ids) if vehicle_ids else []
     vehicle_names = {str(row.pk): row.display_name for row in (vehicle_records or [])}
-    from cya.inventory.models import StorageLocation
-
     storage_names = {
         str(row.pk): row.name
         for row in StorageLocation.objects.filter(
@@ -498,7 +599,6 @@ def inventory_add_options(user):
     if not has_module(agency_modules(organization_id), INVENTORY):
         return {"enabled": False, "items": [], "variants": [], "homes": [], "conditions": []}
     from cya.inventory.conditions import active_conditions
-    from cya.inventory.models import StorageLocation
 
     access = property_assets.Access(user)
     homes = [
@@ -559,8 +659,6 @@ def equipment_place_options(user):
     storage = []
     placed = PropertyAsset.objects.filter(organization_id=organization_id)
     if has_module(agency_modules(organization_id), INVENTORY):
-        from cya.inventory.models import StorageLocation
-
         access = property_assets.Access(user)
         visible_location_ids = access.locations("property")
         storage = [
@@ -831,7 +929,6 @@ def move_equipment_asset(
             if place_kind == "STORAGE":
                 if not has_module(agency_modules(organization_id), INVENTORY):
                     raise CommandRefused("STORAGE_PLACE_REQUIRES_INVENTORY")
-                from cya.inventory.models import StorageLocation
 
                 location = (
                     StorageLocation.objects.filter(

@@ -71,11 +71,11 @@ class StartingGrantTests(GrantCase):
                 "CREW": set(),
             },
             EQUIPMENT_MAINTENANCE: {
-                "ADMINISTRATOR": every | {"manage_equipment"},
-                "VEHICLE_OFFICER": set(),
-                "SUPERVISOR": {"view"},
-                "SUPPLY_OFFICER": set(),
-                "CREW": set(),
+                "ADMINISTRATOR": every | {"manage_equipment", "check_equipment", "manage_checks"},
+                "VEHICLE_OFFICER": {"check_equipment"},
+                "SUPERVISOR": {"view", "check_equipment", "manage_checks"},
+                "SUPPLY_OFFICER": {"check_equipment"},
+                "CREW": {"check_equipment"},
             },
         }
         for module, roles in table.items():
@@ -83,7 +83,10 @@ class StartingGrantTests(GrantCase):
                 with self.subTest(module=module, role=role):
                     self.assertEqual(self.groups_of(module, role), groups)
         self.assertEqual(user_groups(self.admin, VEHICLE_MAINTENANCE), every)
-        self.assertEqual(user_groups(self.supervisor, EQUIPMENT_MAINTENANCE), {"view"})
+        self.assertEqual(
+            user_groups(self.supervisor, EQUIPMENT_MAINTENANCE),
+            {"view", "check_equipment", "manage_checks"},
+        )
         self.assertEqual(user_groups(self.crew, VEHICLE_MAINTENANCE), frozenset())
 
     def test_a_replay_writes_nothing_and_undoes_no_change(self):
@@ -102,7 +105,10 @@ class GrantCommandTests(GrantCase):
             custom_role_id=role, user_id=str(self.crew.pk), assigned=True, **self.context()
         )
         self.set_groups(EQUIPMENT_MAINTENANCE, role, "record_work")
-        self.assertEqual(user_groups(self.crew, EQUIPMENT_MAINTENANCE), {"view", "record_work"})
+        self.assertEqual(
+            user_groups(self.crew, EQUIPMENT_MAINTENANCE),
+            {"view", "record_work", "check_equipment"},  # the last from the role Crew
+        )
         self.assertEqual(user_groups(self.crew, VEHICLE_MAINTENANCE), frozenset())
         self.set_groups(EQUIPMENT_MAINTENANCE, role)
         self.assertFalse(has_group(self.crew, EQUIPMENT_MAINTENANCE, "view"))

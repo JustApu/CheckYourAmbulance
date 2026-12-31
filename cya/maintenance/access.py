@@ -2,11 +2,11 @@
 
 from cya.accounts.models import User
 from cya.authorization.persistence import current_custom_role_ids, current_role_codes
-from cya.maintenance.check_gate import equipment_checks_open
 from cya.maintenance.models import (
     EQUIPMENT_GROUPS,
     GRANT_GROUPS,
     GRANT_MODULES,
+    GRANT_ROLES,
     MaintenanceGrant,
 )
 from cya.routing.modules import EQUIPMENT_MAINTENANCE, module_is_subscribed
@@ -16,16 +16,10 @@ CHECK_GROUPS = frozenset({"check_equipment", "manage_checks"})
 
 
 def module_groups(module):
-    """The permission groups that a module has now.
-
-    Some exist in Equipment maintenance only, and the two for equipment checks do not exist
-    until equipment checks are open (§2.1d): no one has them, and no one can be given them.
-    """
+    """The permission groups that a module has. Some exist in Equipment maintenance only."""
     if module not in GRANT_MODULES:
         raise ValueError("not a maintenance module")
     hidden = set() if module == EQUIPMENT_MAINTENANCE else set(EQUIPMENT_GROUPS)
-    if not equipment_checks_open():
-        hidden |= CHECK_GROUPS
     return tuple(group for group in GRANT_GROUPS if group not in hidden)
 
 
@@ -37,6 +31,11 @@ def with_included(groups):
     if held - CHECK_GROUPS:
         held.add("view")
     return frozenset(held)
+
+
+def role_filter(role_id):
+    """The column of a grant that names this role, built-in or custom."""
+    return {"built_in_role": role_id} if role_id in GRANT_ROLES else {"custom_role_id": role_id}
 
 
 def role_ids(user):

@@ -156,6 +156,7 @@ CONTRACT_TESTS = (
     "cya.maintenance.tests.test_asset_check_migration",
     "cya.maintenance.tests.test_asset_obligation_migration",
     "cya.maintenance.tests.test_asset_problem_migration",
+    "cya.maintenance.tests.test_check_alert_migration",
     "cya.maintenance.tests.test_check_schedule_zone_migration",
     # The schema the reset migrations build and the record move onto them (issue #720).
     "cya.tests.test_later_reset",

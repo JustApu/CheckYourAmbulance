@@ -1,4 +1,4 @@
-"""Daily alert job for rules and contracts (SPEC MAL-1 to MAL-4)."""
+"""Daily alert job for rules, contracts and equipment checks (SPEC MAL-1 to MAL-4)."""
 
 from django.core.management.base import BaseCommand, CommandError
 
@@ -12,10 +12,11 @@ from cya.routing.modules import (
     current_resumed_at,
     module_is_subscribed,
 )
+from cya.routing.registries import registered_hooks
 
 
 class Command(BaseCommand):
-    help = "Record new Vehicle and Equipment maintenance due states and contract expiries and enqueue daily emails."
+    help = "Record new Vehicle and Equipment maintenance due states, contract expiries and equipment checks and enqueue daily emails."
 
     def handle(self, *args, **options):
         errors = 0
@@ -30,6 +31,9 @@ class Command(BaseCommand):
                 resumed_at = current_resumed_at(module)
                 report = notify_due_alerts(str(organization.pk), scope, resumed_at=resumed_at)
                 notify_contract_alerts(str(organization.pk), scope, report, resumed_at=resumed_at)
+                notify_checks = registered_hooks("ASSET_PROBLEMS").get("daily_alerts")
+                if scope == ASSET_SCOPE and notify_checks is not None:
+                    notify_checks(str(organization.pk), report, resumed_at=resumed_at)
                 totals["transitions"] += report.transitions
                 totals["notifications"] += report.notifications
                 totals["baselined"] += report.baselined

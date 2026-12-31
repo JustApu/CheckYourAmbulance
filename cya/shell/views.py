@@ -119,6 +119,12 @@ ADMINISTRATION_LINKS = (
         "configure_deficiency_categories_severities",
     ),
     (
+        "check-schedules",
+        "Check schedules",
+        "set when vehicle checks are due, and how early and late they may be done.",
+        "configure_schedules_thresholds_notifications",
+    ),
+    (
         "vehicle-files",
         "Vehicle files",
         "export and import one vehicle's VIN, compartments, items and kit list.",
@@ -186,6 +192,7 @@ ADMINISTRATION_GROUPS = (
             "vehicle-admin-list",
             "position-vehicles",
             "checklist-templates",
+            "check-schedules",
             "item-alternate-names",
             "vehicle-files",
         ),

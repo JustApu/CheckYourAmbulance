@@ -60,13 +60,23 @@ CLI transports treat it as a conflict. Failed business effects roll back; the
 existing audit infrastructure records failure independently. No network effects
 occur. No automatic retry of an uncertain write is added.
 
+**Administration → Check schedules** (`/administration/check-schedules/`,
+[issue #874](https://github.com/JustApu/CheckYourAmbulance/issues/874)) is the Administrator's
+page for this. It creates a slot or appends a revision to one, effective now or at a later
+station time, and never in the past; windows are entered in whole minutes, up to seven days.
+It passes `publish_rule` the revision the form was drawn from, so an outdated form, a reused
+slot name or an unchanged revision is refused, and `effective_now`, so a resubmitted "now"
+form replays. After a change, and again when that form is resubmitted, it reconciles the vehicles that have used the slot; an inspection
+whose window is already open keeps its times. A revision already scheduled cannot be
+withdrawn, and a slot cannot be removed. Everyone but an Administrator is refused and audited.
+
 The operator can transport an administrator's revision without editing code:
 
 ```sh
 python manage.py publish_schedule --organization <organization-uuid> --actor <administrator-uuid> --slot first-due-0600 --zone UTC --wall-time 06:30 --recurrence DAILY --early-seconds 1800 --grace-seconds 3600 --effective-at 2027-01-01T00:00:00Z --operation-id <new-v4-uuid>
 ```
 
-This is a privileged operator CLI, not an HTTP endpoint or a sign-in mechanism.
+The CLI is a privileged operator transport, not a sign-in mechanism.
 The actor must already be an active organization administrator. There is no
 `--dry-run` for publication; use `Rule`/the pure engine to inspect calculations.
 Reusing the operation UUID resolves replay after an uncertain outcome. A new
