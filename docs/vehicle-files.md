@@ -150,4 +150,3 @@ The header row must hold exactly these columns, in any order:
 - `cya/kits/keys.py`: the key commands.
 - `cya/kits/vehicle_views.py` and `cya/kits/templates/kits/vehicle_files.html`: the page.
 - Tests in `cya/kits/tests/`: `test_keys.py`, `test_vehicle_files.py`, `test_vehicle_import.py` and `test_vehicle_http.py`.
-

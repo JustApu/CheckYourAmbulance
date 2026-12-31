@@ -217,4 +217,3 @@ Each part is one PR, except part 5, which is three (owner decision 2026-11-15, t
 7. Kit definition screens (`cya/kits/definition_admin_views.py`, `manage_kit_definitions`): list and create, edit the draft one content item at a time (with new items by name and the stale-edit check, as in 6a), publish now or later after a preview, duplicate any version, a paged history, and deactivate or reactivate after a preview of where the definition is used (templates placing it and active physical kit instances; bounded, and refused if it changed since the preview, CFG-6). The kit library page keeps import and export and links to these screens.
 
 The issue's acceptance criteria for responsive and accessible pages (UX issue #111), and its role, duplication, versioning, history and concurrency tests, apply to each part that adds the behaviour.
-

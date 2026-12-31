@@ -1495,7 +1495,7 @@ function generic(kind) {
     assert.equal(findClass(run.get("area-cards").children[1], "area-card-title").textContent, "Cab 2",
       "non-attention compartments retain configured order after priority compartments");
     run.context.testUI.reload();
-    assert.match(run.requests.at(-1).url, /view=PRIORITY/, "compartment mode requests the selected Priority order");
+    assert.match(run.requests.at(-1).url, /view=NORMAL&needs_attention_only=false/, "display preferences are applied client-side while the server returns the complete configured-order list");
   }
   {
     // Issue #881: Needs attention only removes nonactionable area cards while retaining whole-
@@ -1518,9 +1518,8 @@ function generic(kind) {
       "an empty selected area has an explicit filter-specific state");
   }
   {
-    // Issue #881: view and filter controls apply from the displayed facts immediately, then
-    // request an authoritative refresh. Turning off a filter from an already-filtered response
-    // hides the incomplete subset until the full checklist arrives.
+    // Issue #881: view and filter controls apply from the complete configured-order rows while
+    // every ordinary refresh returns that same complete set from the server.
     const run = checklist();
     const normal = {...row, item_id: "normal", kit_id: null, kit_label: null, item_attention: "CLEAR", needs_action: false};
     const priority = {...row, item_id: "priority", kit_id: null, kit_label: null, item_attention: "ATTENTION", needs_action: true};
@@ -1536,9 +1535,32 @@ function generic(kind) {
 
     const filtered = checklist("OPEN", {needs_attention_only: true});
     filtered.context.testUI.setRows([priority]); filtered.context.testUI.render();
+    filtered.context.testUI.reload();
     filtered.get("only-attention").checked = false; filtered.get("only-attention").fire("change");
-    assert.equal(filtered.elements.items.hidden, true, "the filtered subset is not presented as the full list");
-    assert.equal(filtered.get("screen-notice").textContent, "Loading the full checklist…");
+    assert.equal(filtered.elements.items.hidden, false, "turning the filter off preserves the visible rows while refreshing");
+    assert.equal(filtered.elements.items.children[0].dataset.itemKey, "priority|", "the current rows and any retry action remain reachable while a refresh is pending");
+  }
+  {
+    // Same-label physical kits retain their configured kit_id order number when filtering hides
+    // the first kit or Priority changes which kit appears first.
+    const run = checklist();
+    const firstKit = {...row, item_id: "same-label-first", kit_id: "kit-a", kit_label: "Medical kit",
+      compartment_id: "cab", item_attention: "CLEAR", needs_action: false};
+    const secondKit = {...row, item_id: "same-label-second", kit_id: "kit-b", kit_label: "Medical kit",
+      compartment_id: "cab", item_attention: "ATTENTION", needs_action: true};
+    const group = {key: "compartment:cab", label: "Cab", total: 2, checked: 0, due: 1, due_soon: 0,
+      overdue: 0, not_due: 0, no_obligation: 0, exceptions: 0, open_deficiencies: 0};
+    run.context.testUI.setRows([firstKit, secondKit]); run.context.testUI.setGroups([group]);
+    run.context.testUI.setLayout("COMPARTMENTS"); run.context.testUI.selectGroup(group.key, group);
+    run.get("only-attention").checked = true; run.get("only-attention").fire("change");
+    let titles = run.elements.items.children.filter(node => node.dataset.groupHeaderKey).map(node => findClass(node, "kit-group-title").textContent);
+    assert.deepEqual(titles, ["Kit instance: Medical kit (2)"], "the second kit keeps its number when the first is filtered out");
+    run.get("only-attention").checked = false; run.get("only-attention").fire("change");
+    titles = run.elements.items.children.filter(node => node.dataset.groupHeaderKey).map(node => findClass(node, "kit-group-title").textContent);
+    assert.deepEqual(titles, ["Kit instance: Medical kit (1)", "Kit instance: Medical kit (2)"], "restoring all rows preserves the same physical kit numbers");
+    run.get("view-priority").fire("click");
+    titles = run.elements.items.children.filter(node => node.dataset.groupHeaderKey).map(node => findClass(node, "kit-group-title").textContent);
+    assert.deepEqual(titles, ["Kit instance: Medical kit (2)", "Kit instance: Medical kit (1)"], "Priority reorders kits without renaming them");
   }
   {
     // Issue #881: exercise the full layout × order × filter matrix with actionable, ordinary,
@@ -1782,9 +1804,10 @@ function generic(kind) {
     }
     {
       const t = await scenario({needs_attention_only: true});
+      assert.match(t.reads()[0].url, /view=NORMAL&needs_attention_only=false/, "a saved attention preference still loads complete configured-order rows");
       t.push({type: "vehicle.update", event_id: "e1", kind: "check.recorded", item_id: "a"});
       await t.fire(250);
-      assert.equal(t.itemsOf(t.reads()[1]), null, "a filtered list does not hold every counted row, so it reads the whole list");
+      assert.deepEqual(t.itemsOf(t.reads()[1]), ["a"], "client-side filtering keeps the complete row set available for a partial item read");
     }
     {
       const t = await scenario();
@@ -1861,7 +1884,8 @@ function generic(kind) {
       t.rows("e1", make("a", "c1", "SATISFIED"), "2026-06-01T00:00:20Z");
       t.push({type: "vehicle.update", event_id: "e1", kind: "check.recorded", item_id: "a"});
       await t.fire(250);
-      assert.equal(t.reads().length, before + 1, "a filtered list does not apply pushed rows");
+      assert.equal(t.reads().length, before, "a client-filtered list applies pushed rows without a redundant read");
+      assert.deepEqual(t.groups(), serverGroups([make("a", "c1", "SATISFIED"), ...base.slice(1)]), "pushed rows update complete group progress under a client-side filter");
     }
     {
       const t = await rowsScenario();
@@ -2138,4 +2162,3 @@ function generic(kind) {
   }
   console.log("Offline workflow script regressions passed: paper history invalidation forms (issue #9 B6b), paper entry mode (issue #9 B6), checklist item reads (issue #278 B), checklist pushed rows (SPEC 8.3.0), checklist live hints (own saves read once), checklist scroll/focus preservation, Retry conflict focus and stale-alert clearing (issue #112), checklist bar progress and Next unchecked item, loading placeholders, split view, issue #881 independent kit groups and persistence, all layout/order/filter combinations, compartment Priority ordering, attention-only filtering and empty-area state, outcomes, kit scope, explicit match choice, reasons, exact retries, full conflict payloads, hidden rows, labels, permissions, single-flight forms and supervisor forms.");
 })().catch(error => { console.error(error); process.exitCode = 1; });
-

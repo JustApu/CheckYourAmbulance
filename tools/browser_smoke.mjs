@@ -1664,4 +1664,3 @@ if (failures.length) {
 } else {
   console.log(`Cross-device browser smoke passed at ${viewports.map(({ width }) => width).join(", ")} CSS-pixel widths.`);
 }
-

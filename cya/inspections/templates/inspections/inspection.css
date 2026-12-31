@@ -274,4 +274,3 @@ html:has(#checklist-bar:not([hidden])) { scroll-padding-bottom: 8rem; }
 .find-item-choose { display: block; width: 100%; min-height: 48px; padding: .5rem; text-align: left; font: inherit; color: inherit; background: transparent; border: 2px solid transparent; border-radius: .5rem; cursor: pointer; overflow-wrap: anywhere; }
 .find-item-choose:hover { border-color: var(--line); }
 .find-item-choose:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-

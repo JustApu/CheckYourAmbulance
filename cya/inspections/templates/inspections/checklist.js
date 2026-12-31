@@ -20,7 +20,6 @@
   var collapsedGroups = Object.create(null);
   var ITEM_MISSING_MESSAGE = "This item is no longer on the checklist. Refresh and try again.";
   var view = config.view, onlyAttention = config.needs_attention_only;
-  var responseOnlyAttention = !!config.needs_attention_only;
   var pendingNavigation = readNavigation();
   if (pendingNavigation) {
     pendingNavigation.collapsedGroupKeys.forEach(function (key) { collapsedGroups[key] = true; });
@@ -739,7 +738,7 @@
     var result = rows.filter(function (row) {
       return config.verification_for_deficiency_id || row.checklist_version_id === config.checklist_version_id;
     });
-    if (onlyAttention && !responseOnlyAttention) {
+    if (onlyAttention && !config.verification_for_deficiency_id) {
       result = result.filter(function (row) {
         return !row.check_suspended && (row.item_attention === "ATTENTION" || row.needs_action);
       });
@@ -863,7 +862,7 @@
     itemRows.forEach(function (row) {
       if (!row.kit_id) {
         if (!loose) {
-          loose = {key: "loose:" + (selectedGroupKey || "vehicle"), label: "Loose compartment items", rows: []};
+          loose = {key: "loose:" + (selectedGroupKey || "vehicle"), label: "Loose items", rows: []};
           buckets.push(loose);
         }
         loose.rows.push(row); return;
@@ -909,13 +908,24 @@
   }
   function appendItemRows(target, itemRows) {
     var buckets = kitBuckets(itemRows), labelCounts = Object.create(null), labelIndexes = Object.create(null), index = 0;
-    buckets.forEach(function (bucket) { if (bucket.kitId) { labelCounts[bucket.label] = (labelCounts[bucket.label] || 0) + 1; } });
+    // Number same-label physical kits from the complete configured-order list. Priority and
+    // attention filtering can remove/reorder visible rows, but must never rename a kit.
+    var stableBuckets = kitBuckets(rows.filter(function (row) {
+      return config.verification_for_deficiency_id || row.checklist_version_id === config.checklist_version_id;
+    })).filter(function (bucket) { return !!bucket.kitId; }).sort(function (left, right) {
+      return left.kitId < right.kitId ? -1 : left.kitId > right.kitId ? 1 : 0;
+    });
+    var stableKitNumbers = Object.create(null);
+    stableBuckets.forEach(function (bucket) {
+      labelCounts[bucket.label] = (labelCounts[bucket.label] || 0) + 1;
+      labelIndexes[bucket.label] = (labelIndexes[bucket.label] || 0) + 1;
+      stableKitNumbers[bucket.kitId] = labelIndexes[bucket.label];
+    });
     buckets.forEach(function (bucket) {
       var label;
       if (bucket.kitId) {
-        labelIndexes[bucket.label] = (labelIndexes[bucket.label] || 0) + 1;
         label = "Kit instance: " + bucket.label;
-        if (labelCounts[bucket.label] > 1) { label += " (" + labelIndexes[bucket.label] + ")"; }
+        if (labelCounts[bucket.label] > 1) { label += " (" + stableKitNumbers[bucket.kitId] + ")"; }
       } else { label = bucket.label; }
       var heading = el("li", "kit-heading kit-group-heading");
       var toggle = el("button", "kit-group-toggle", "");
@@ -1175,7 +1185,6 @@
         anchorTop = focusedItem.getBoundingClientRect().top;
       }
     }
-    var filterReadPending = !onlyAttention && responseOnlyAttention;
     var allShown = checklistRows();
     applySavedNavigation();
     var selectedGroup = groupProgressRows.filter(function (group) { return group.key === selectedGroupKey; })[0];
@@ -1196,7 +1205,7 @@
     }
     var shown = allShown;
     if (detail) { shown = shown.filter(function (row) { return groupKeyForRow(row) === selectedGroupKey; }); }
-    if ($("kit-group-controls")) { $("kit-group-controls").hidden = !detail || paper || !shown.length || filterReadPending; }
+    if ($("kit-group-controls")) { $("kit-group-controls").hidden = !detail || paper || !shown.length; }
     // Build rows off-screen. Keep the focused row and its action controls attached while refreshing
     // its label and status; replacing that subtree makes NVDA announce generic document context.
     var replacement = document.createElement("ol"), replacementNodes, preservedRow = null, focusTransferred = false;
@@ -1290,11 +1299,9 @@
       sessionMessage.textContent = "";
       focusMessageKey = null;
     }
-    list.hidden = overview || filterReadPending;
+    list.hidden = overview;
     var message = "";
-    if (filterReadPending) {
-      message = "Loading the full checklist…";
-    } else if (rows.length && !allShown.length) {
+    if (rows.length && !allShown.length) {
       message = "This vehicle's checklist changed after the session started. Start a new session to use the current one.";
     } else if (!allShown.length) {
       message = config.verification_for_deficiency_id ? "No outstanding verification items available here. See the report for scope and status." : onlyAttention ? "Nothing needs attention right now." : "This vehicle's checklist has no items yet. Ask an administrator to add them.";
@@ -1302,9 +1309,6 @@
       message = onlyAttention ? detail ? "Nothing in this area needs attention." : "Nothing needs attention right now." : "No checklist items are available in this area.";
     }
     notice.textContent = message; notice.hidden = !message;
-    if (filterReadPending && $("area-overview")) {
-      $("area-overview").hidden = true; $("area-detail").hidden = true;
-    }
     if (!modalOpen) {
       if (focusTransferred && focusIntent) {
         if (entries[focusIntent.key] && entries[focusIntent.key].status !== "pending") { focusIntent = null; }
@@ -1620,13 +1624,13 @@
     if (loading) { reloadAgain = true; return; }
     loading = true;
     hintWaiting = false;   // this read starts after every hint received so far, so it covers them
-    var listView = currentListView();
-    var requestOnlyAttention = onlyAttention;
-    // Issue #278 B: only the named items' rows when nothing else asked for the whole list, and
-    // only where this page holds every row the server counts (Normal order, no filter).
+    // Outside verification the client keeps the complete configured-order list and applies the
+    // selected order/filter locally. This keeps partial item reads valid in every display mode.
+    var listView = config.verification_for_deficiency_id ? currentListView() : "NORMAL";
+    var requestOnlyAttention = !!config.verification_for_deficiency_id && onlyAttention;
     var itemIds = Object.keys(pendingItems);
     var partial = !needFull && itemIds.length > 0 && itemIds.length <= MAX_ITEM_READ && loadedOnce &&
-      listView === "NORMAL" && !onlyAttention && !config.verification_for_deficiency_id;
+      !config.verification_for_deficiency_id;
     needFull = false; pendingItems = {};
     var q = "?view=" + encodeURIComponent(listView) + "&needs_attention_only=" + (requestOnlyAttention ? "true" : "false");
     if (partial) { q += "&item_ids=" + itemIds.map(encodeURIComponent).join(","); }
@@ -1660,7 +1664,7 @@
       }
       if (!Array.isArray(a.body.group_progress)) { throw new Error("checklist groups"); }
       rows = a.body.items; groupProgressRows = a.body.group_progress;
-      responseOnlyAttention = requestOnlyAttention; setStatus(a.body.vehicle_status);
+      setStatus(a.body.vehicle_status);
       listReadAt = readAt; rowReadAt = {}; reapplyPushed(readAt);
       if (config.verification_for_deficiency_id) {
         // An acknowledgement may be lost after the row was satisfied or removed. Keep its
@@ -1705,15 +1709,14 @@
   var HINT_WAIT_MS = 2000, hintTimer = null;
   // SPEC 8.3.0 §17.3 (issue #278): after a check commits, the server pushes that item's rows,
   // read for this session, before the hint. They replace the re-read only where this page would
-  // make a one-row read (Normal order, no filter, rows loaded), and only when they were read
+  // make a one-row read (complete configured-order rows, rows loaded), and only when they were read
   // later than the rows shown; the hint they cover then needs no read. Pushed rows are kept
   // briefly so a read that started before them, and answers after, cannot show older rows.
   var OWN_ROWS_WAIT_MS = 1000, listReadAt = 0, rowReadAt = {}, pushedRows = {}, covered = {}, coveredOrder = [];
   var ownWaits = {};
   function shownAt(itemId) { return rowReadAt[itemId] || listReadAt; }
   function rowsApply() {
-    return loadedOnce && config.session_id && !config.verification_for_deficiency_id &&
-      currentListView() === "NORMAL" && !onlyAttention;
+    return loadedOnce && config.session_id && !config.verification_for_deficiency_id;
   }
   function cover(eventId) {
     covered[eventId] = true; coveredOrder.push(eventId);
@@ -1960,4 +1963,3 @@
   connect();
   document.addEventListener("visibilitychange", function () { if (!document.hidden) { scheduleReload(0); } });
 })();
-

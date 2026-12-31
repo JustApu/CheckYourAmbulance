@@ -157,4 +157,3 @@ Shared temporary storage is part of the confidentiality boundary.
 ## When reviewing
 
 Report findings in the order given under "Code review" in the linked engineering standards. Label each as **Bug/risk** (must fix) or **Suggestion** (optional). Don't block on style that the project's configured formatter and linter already settle.
-
