@@ -36,12 +36,12 @@ def storage_locations(user):
 
 
 def _vehicles(user, ids):
-    # Every built-in role sees the vehicles of Ambulance checks (§3.3); in a maintenance module,
-    # whoever has one of its permissions does (MAZ-4).
+    # Every built-in role sees the vehicles of Vehicle checks (§3.3). In a maintenance module, view
+    # shows them; the groups for checking equipment do not bring view (MAZ-1).
     if not module_is_subscribed(VEHICLE_RECORDS) or not (
         (module_is_subscribed(VEHICLE_CHECKS) and current_role_codes(user))
-        or maintenance_access.user_groups(user, VEHICLE_MAINTENANCE)
-        or maintenance_access.user_groups(user, EQUIPMENT_MAINTENANCE)
+        or "view" in maintenance_access.user_groups(user, VEHICLE_MAINTENANCE)
+        or "view" in maintenance_access.user_groups(user, EQUIPMENT_MAINTENANCE)
     ):
         return {}
     rows = vehicles(str(user.organization_id), ids, active_only=True)
@@ -55,7 +55,7 @@ def _assets(user, ids):
         # Inventory shows an asset to those with property at its home location (IAZ-5).
         ids = list(custody_contexts(user, ids))
     return {
-        asset_id: f"{asset.name} ({asset.asset_tag})" if asset.name else asset.asset_tag
+        asset_id: f"{asset.asset_tag} — {asset.name}" if asset.name else asset.asset_tag
         for asset_id, asset in asset_contexts(user, ids).items()
         if asset.active
     }

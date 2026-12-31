@@ -16,7 +16,9 @@ from cya.authorization.inventory_bootstrap import bootstrap_inventory_access
 from cya.inventory.facade import set_inventory_grant
 from cya.inventory.testing import create_location, retire_location
 from cya.maintenance import assets
+from cya.maintenance.access import current_grants
 from cya.maintenance.bootstrap import bootstrap_maintenance_access
+from cya.maintenance.grants import set_role_groups
 from cya.purchasing import allocations, lists, references
 from cya.purchasing.allocations import Allocation, Part
 from cya.purchasing.tests.support import PurchasingCase
@@ -177,18 +179,39 @@ class RecordTests(PurchasingCase):
             )
 
     def test_a_record_can_be_chosen_only_where_the_user_may_see_it(self):
-        both = ("Medic 1", "Synthetic monitor (A-7)")
+        both = ("Medic 1", "A-7 — Synthetic monitor")
         for user, modules, expected in (
             (self.admin, (), (None, None)),
             (self.admin, (INVENTORY,), (None, None)),  # not in Inventory, and no property grant
             (self.admin, (EQUIPMENT_MAINTENANCE,), both),
             (self.admin, (VEHICLE_MAINTENANCE,), ("Medic 1", None)),
             (self.supervisor, (EQUIPMENT_MAINTENANCE,), both),
-            (self.crew, (EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE), (None, None)),
+            (self.crew, (EQUIPMENT_MAINTENANCE, VEHICLE_MAINTENANCE), (None, both[1])),
             (self.crew, (VEHICLE_CHECKS,), ("Medic 1", None)),
         ):
             with self.subTest(user=user.email, modules=modules):
                 self.assertEqual(self.named(user, *modules), expected)
+
+    def test_the_groups_for_checking_equipment_show_assets_and_no_vehicles(self):
+        """MAZ-1: neither brings view, which is what shows the agency's vehicles."""
+        monitor = "A-7 — Synthetic monitor"
+        for groups, expected in (
+            ((), (None, None)),
+            (("check_equipment",), (None, monitor)),
+            (("manage_checks",), (None, monitor)),
+            (("view",), ("Medic 1", monitor)),
+        ):
+            with self.subTest(groups=groups):
+                grants = current_grants(self.organization_id, EQUIPMENT_MAINTENANCE)
+                with self.having(EQUIPMENT_MAINTENANCE):
+                    set_role_groups(
+                        module=EQUIPMENT_MAINTENANCE,
+                        role_id="CREW",
+                        expected_groups={group for group in grants if "CREW" in grants[group]},
+                        groups=groups,
+                        **self.context(),
+                    )
+                self.assertEqual(self.named(self.crew, EQUIPMENT_MAINTENANCE), expected)
 
     def test_an_inactive_vehicle_or_a_retired_asset_stays_only_where_it_was(self):
         """PAL-3."""

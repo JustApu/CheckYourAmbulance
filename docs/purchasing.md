@@ -73,5 +73,7 @@ with its parts; a change writes a new one.
 - **Names stay.** A part keeps every name as it was when it was written (PAL-3). A retired value
   cannot be chosen, but it stays on a later revision of a record that already named it (`kept`).
 - **Other modules.** A vehicle, an asset or a storage location is chosen from the records of a
-  module the agency has, among those the user may see there. Without the module, it is written as
-  text. Keys to those records are in `cya_module_links`.
+  module the agency has, among those the user may see there. In Equipment maintenance the groups for
+  checking equipment show its assets, and vehicles need **view** (MAZ-1). An asset has its ID before
+  its name, as in that module. Without the module, it is written as text. Keys to those records are
+  in `cya_module_links`.
