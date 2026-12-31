@@ -852,4 +852,3 @@ def template_slot_rows(organization_id, template_id, now):
         ),
         "SYSTEM": set(defs.exclude(system_id=None).values_list("system_id", flat=True)),
     }
-

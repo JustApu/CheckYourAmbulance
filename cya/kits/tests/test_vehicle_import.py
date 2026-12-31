@@ -637,4 +637,3 @@ class ReviewFindingTests(VehicleImportCase):
             ).count(),
             4,
         )
-

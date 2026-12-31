@@ -253,4 +253,3 @@ def vehicle_positions(request, vehicle_id):
     if stage in ("add", "revise", "retire", "set-key", "alphabetize"):
         return _command(request, user, vehicle, stage)
     return _page(request, user, vehicle, status=400, errors=["the request was not valid"])
-

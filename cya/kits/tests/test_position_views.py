@@ -336,4 +336,3 @@ class PositionPagesTests(KitCase):
         self.assertTrue(self.rows()[-1][3], "retired")
         page = self.client_.get(self.url)
         self.assertNotContains(page, f'aria-label="Retire {self.cabinet.label}"')
-

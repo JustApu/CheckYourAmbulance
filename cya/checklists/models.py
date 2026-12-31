@@ -909,4 +909,3 @@ class ItemRequirementMap(CommandRecord):
 
     def __str__(self):
         return f"ItemRequirementMap {self.pk}"
-

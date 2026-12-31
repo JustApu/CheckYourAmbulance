@@ -1327,4 +1327,3 @@ def audited_vehicle_export(*, vehicle_id, fmt, template_id=None, **context):
         prepare=build,
     )
     return result, produced.get("data")
-

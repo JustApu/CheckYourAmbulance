@@ -581,4 +581,3 @@ class ScheduledUnbindTests(PositionCase):
             self.publish(
                 self.draft([self.spec(self.suction, 10, compartment_id=str(self.cabinet_b.pk))])
             )
-

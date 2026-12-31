@@ -634,4 +634,3 @@ def kit_locations(request):
         to_q=to_q,
         history=history,
     )
-

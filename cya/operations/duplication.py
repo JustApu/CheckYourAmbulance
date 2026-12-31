@@ -874,4 +874,3 @@ def duplicate_vehicle(*, source_vehicle_id, vin, display_name, number=None, base
     }
     # VIN uniqueness spans the organization: take its lock first.
     return _run(context, VEHICLE_COMMAND, request, build, lock_organization=True, action=ACTION)
-

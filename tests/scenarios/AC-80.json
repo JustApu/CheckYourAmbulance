@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "AC-80",
+  "criterion": "AC-80",
+  "requirements": [
+    "AUD-1",
+    "CFG-2",
+    "IMP-2",
+    "IMP-3",
+    "IMP-7",
+    "REC-4"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a vehicle with explicitly ordered and unordered compartments and systems, mixed-case labels, numeric runs, duplicate labels and retired positions",
+    "Not placed checklist items, position history and a future-effective position revision",
+    "Crew, Supply Officer, Supervisor and Administrator users"
+  ],
+  "when": [
+    "the current layout is read and an alphabetize preview is made",
+    "the layout changes after the preview and its stale confirmation is attempted",
+    "a fresh preview is confirmed and the command is replayed",
+    "a new vehicle is imported with an explicit position array order",
+    "each role attempts to preview and confirm alphabetizing"
+  ],
+  "then": [
+    "explicit positions remain first in configured order and unset positions use deterministic natural order, independently for compartments and systems",
+    "Not placed remains separate, while retired and future-effective state is identified without changing either",
+    "stale confirmation writes nothing; confirmation appends effective-dated revisions for active positions only in preview order, without changing history or item placement",
+    "replay appends no revision, and import preserves explicit array order without running alphabetize",
+    "Crew and Supply Officer are refused, while Supervisor and Administrator may preview and confirm"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for owner-approved SPEC amendment 23.3.0 (issue #881). Direct coverage is in cya/kits/tests/test_positions.py and cya/kits/tests/test_position_views.py; the symbolic scenario is not yet bound to application commands.",
+  "database": "commit"
+}
