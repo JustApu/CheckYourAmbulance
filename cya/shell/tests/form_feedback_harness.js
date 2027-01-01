@@ -161,11 +161,15 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
 }
 {
   const page = fixture({retrySafe: true, operationId: true});
+  const submitButton = new Element("button"); submitButton.ownerDocument = page.root.document;
+  page.form.appendChild(submitButton); page.root.document.activeElement = submitButton;
   page.form.requestSubmit = undefined;
-  page.submit(); [...page.timers.values()][0]();
+  page.submit(); page.root.document.activeElement = page.root.document.body; [...page.timers.values()][0]();
   assert.equal(page.form.__cyaFormFeedback.retry.hidden, true,
     "a browser without requestSubmit does not offer replay");
   assert.equal(page.form.__cyaFormFeedback.reload.hidden, false,
     "a browser without requestSubmit offers reload recovery");
+  assert.equal(page.root.document.activeElement, page.form.__cyaFormFeedback.reload,
+    "when replay is unavailable, timeout restores lost focus to Reload");
 }
 console.log("form_feedback.js native pending, duplicate, timeout, retry, reset and exception checks passed");
