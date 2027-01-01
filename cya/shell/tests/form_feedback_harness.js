@@ -38,6 +38,8 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   const root = {listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; },
     setTimeout(fn) { const id = ++nextTimer; timers.set(id, fn); return id; },
     clearTimeout(id) { timers.delete(id); }};
+  root.reloadCount = 0;
+  root.location = {reload() { root.reloadCount++; }};
   const document = {forms: [], createElement(tagName) { return new Element(tagName); },
     querySelectorAll(selector) { assert.equal(selector, 'form'); return this.forms; }};
   const shell = {setSaveState(node, state, text) {
@@ -80,6 +82,7 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   const timer = [...page.timers.values()][0]; timer();
   assert.equal(page.form.__cyaFormFeedback.phase, "unconfirmed");
   assert.equal(page.form.__cyaFormFeedback.retry.hidden, false);
+  assert.equal(page.form.__cyaFormFeedback.reload.hidden, false);
   page.form.__cyaFormFeedback.retry.click();
   assert.equal(page.form.requestCount, 1, "retry re-enters native submit through requestSubmit");
   assert.equal(page.form.__cyaFormFeedback.phase, "pending");
@@ -100,6 +103,9 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   const page = fixture({retrySafe: false});
   page.submit(); [...page.timers.values()][0]();
   assert.equal(page.form.__cyaFormFeedback.retry.hidden, true, "unsafe replay is not offered");
+  assert.equal(page.form.__cyaFormFeedback.reload.hidden, false, "reload offers safe recovery with a fresh operation id");
+  page.form.__cyaFormFeedback.reload.click();
+  assert.equal(page.root.reloadCount, 1);
   const missingId = fixture({retrySafe: true, operationId: false});
   missingId.submit(); [...missingId.timers.values()][0]();
   assert.equal(missingId.form.__cyaFormFeedback.retry.hidden, true,

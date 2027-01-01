@@ -58,8 +58,14 @@
     retry.textContent = "Retry same request";
     retry.hidden = true;
     status.parentNode.insertBefore(retry, status.nextSibling);
+    var reload = root.document.createElement("button");
+    reload.type = "button";
+    reload.className = "button";
+    reload.textContent = "Reload page";
+    reload.hidden = true;
+    status.parentNode.insertBefore(reload, retry.nextSibling);
 
-    var state = {form: form, status: status, retry: retry, phase: "idle", timeout: null,
+    var state = {form: form, status: status, retry: retry, reload: reload, phase: "idle", timeout: null,
       submitter: null, label: ""};
     form.__cyaFormFeedback = state;
     states.push(state);
@@ -84,6 +90,7 @@
         root.cyaShell.setSaveState(status, "unconfirmed", "This browser cannot safely replay the request. Check the page before continuing.");
       }
     });
+    reload.addEventListener("click", function () { root.location.reload(); });
     return state;
   }
 
@@ -94,6 +101,7 @@
     state.form.inert = true;
     state.form.setAttribute("aria-busy", "true");
     state.retry.hidden = true;
+    state.reload.hidden = true;
     state.status.hidden = false;
     root.cyaShell.setSaveState(state.status, "pending", state.label);
     clearTimeout(state.timeout);
@@ -113,10 +121,12 @@
       root.cyaShell.setSaveState(state.status, "unconfirmed",
         reason + " The request may have been recorded. Retry this unchanged request to safely check or replay it.");
       state.retry.hidden = false;
+      state.reload.hidden = false;
     } else {
       root.cyaShell.setSaveState(state.status, "unconfirmed",
         reason + " The request may have been recorded. Check the current state before trying another action.");
       state.retry.hidden = true;
+      state.reload.hidden = false;
     }
   }
 
@@ -145,6 +155,7 @@
       state.form.removeAttribute("aria-busy");
       state.status.hidden = true;
       state.retry.hidden = true;
+      state.reload.hidden = true;
       root.cyaShell.setSaveState(state.status, "pending", "");
     });
   }
