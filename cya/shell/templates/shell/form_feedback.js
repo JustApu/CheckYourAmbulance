@@ -24,12 +24,12 @@
     var label = text(submitter) || form.getAttribute("aria-label") || "request";
     var match = label.match(/^([A-Za-z]+)(.*)$/);
     var verbs = {
-      add: "Adding", approve: "Approving", archive: "Archiving", assign: "Assigning",
+      add: "Adding", apply: "Applying", approve: "Approving", archive: "Archiving", assign: "Assigning",
       cancel: "Cancelling", change: "Changing", close: "Closing", confirm: "Confirming",
       copy: "Copying", create: "Creating", decide: "Recording", delete: "Removing",
       disable: "Disabling", enable: "Enabling", end: "Ending", export: "Exporting",
       finalize: "Finalizing", import: "Importing", issue: "Issuing", mark: "Marking",
-      move: "Moving", publish: "Publishing", record: "Recording", remove: "Removing",
+      move: "Moving", preview: "Previewing", publish: "Publishing", record: "Recording", remove: "Removing",
       reopen: "Reopening", request: "Requesting", restore: "Restoring", retire: "Retiring",
       save: "Saving", set: "Saving", sign: "Signing", start: "Starting",
       submit: "Submitting", transfer: "Transferring", update: "Updating", withdraw: "Withdrawing"

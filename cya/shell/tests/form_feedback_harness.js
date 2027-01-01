@@ -145,6 +145,19 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   assert.equal(get.form.__cyaFormFeedback.phase, "idle", "GET forms are ignored");
 }
 {
+  const preview = fixture();
+  const previewButton = new Element("button"); previewButton.textContent = "Preview publication";
+  preview.submit({submitter: previewButton});
+  assert.equal(preview.form.__cyaFormFeedback.status.querySelector(".save-state-text").textContent,
+    "Previewing publication…", "preview forms receive action-specific pending text");
+
+  const apply = fixture();
+  const applyButton = new Element("button"); applyButton.textContent = "Apply all rows";
+  apply.submit({submitter: applyButton});
+  assert.equal(apply.form.__cyaFormFeedback.status.querySelector(".save-state-text").textContent,
+    "Applying all rows…", "import confirmation receives action-specific pending text");
+}
+{
   const page = fixture();
   const submitButton = new Element("button"); submitButton.ownerDocument = page.root.document;
   page.form.appendChild(submitButton); page.root.document.activeElement = submitButton;
