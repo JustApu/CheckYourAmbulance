@@ -2386,6 +2386,44 @@
         "CON-3",
         "EQC-3"
       ]
+    },
+    "AC-80": {
+      "setup": [
+        "vehicle_with_ordered_compartments_and_systems",
+        "positions_with_mixed_case_numeric_duplicate_and_retired_labels",
+        "not_placed_items_and_position_history",
+        "future_effective_position_revision",
+        "users_by_vehicle_position_permission"
+      ],
+      "actions": [
+        "read_current_positions_and_preview_alphabetize",
+        "change_layout_after_preview_and_confirm_stale_preview",
+        "preview_and_confirm_fresh_order",
+        "repeat_confirmed_command",
+        "import_new_vehicle_with_position_array_order",
+        "attempt_preview_and_confirmation_by_each_role"
+      ],
+      "assert": [
+        "explicit_order_precedes_natural_unset_order",
+        "natural_order_is_deterministic_and_locale_independent",
+        "compartments_and_systems_sorted_independently",
+        "not_placed_remains_separate",
+        "retired_and_future_positions_are_shown_and_unchanged",
+        "stale_confirmation_writes_nothing",
+        "confirmation_appends_effective_dated_active_position_revisions",
+        "history_and_item_placement_are_unchanged",
+        "replay_appends_nothing",
+        "import_preserves_explicit_array_order_without_alphabetizing",
+        "only_supervisor_and_administrator_can_preview_and_confirm"
+      ],
+      "requirements": [
+        "AUD-1",
+        "CFG-2",
+        "IMP-2",
+        "IMP-3",
+        "IMP-7",
+        "REC-4"
+      ]
     }
   }
 }

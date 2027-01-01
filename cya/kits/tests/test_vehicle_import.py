@@ -13,7 +13,7 @@ from cya.checklists.models import (
     VehicleSystem,
 )
 from cya.core.audit_commands import CommandDenied
-from cya.kits import vehicle_files
+from cya.kits import positions, vehicle_files
 from cya.kits.definitions import (
     create_kit_definition,
     publish_kit_definition_version,
@@ -112,6 +112,28 @@ class VehicleImportCase(KitCase):
 
 
 class PreviewTests(VehicleImportCase):
+    def test_new_vehicle_import_preserves_position_array_order_as_explicit_order(self):
+        data = self.file(
+            compartments=[
+                {"key": "drawer", "label": "Interior 10"},
+                {"key": "cabinet", "label": "Interior 2"},
+            ]
+        )
+        self.import_(data)
+        vehicle = Vehicle.objects.get(key=VIN)
+        compartments = [
+            row
+            for row, _key in positions.positions(str(self.org.pk), str(vehicle.pk), "COMPARTMENT")
+        ]
+        self.assertEqual([row.label for row in compartments], ["Interior 10", "Interior 2"])
+        self.assertEqual([row.display_order for row in compartments], [1, 2])
+        exported = vehicle_file(str(self.org.pk), str(vehicle.pk))
+        self.assertEqual(
+            [row["label"] for row in exported["compartments"]],
+            ["Interior 10", "Interior 2"],
+            "an exported import keeps its explicit position-array order",
+        )
+
     def test_a_preview_writes_nothing_and_summarizes_the_plan(self):
         counts = (Vehicle.objects.count(), Compartment.objects.count(), Item.objects.count())
         plan = preview_vehicle_file(str(self.org.pk), self.file(), "json")

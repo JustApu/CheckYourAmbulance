@@ -19,9 +19,13 @@
   var dateDrafts = {};    // item key -> {text, reason}: the expiration date, or why there is none
   var observation = window.CyaObservation;
   var rows = [], groupProgressRows = [], focusIntent = null, focusMessageKey = null;
+  var collapsedGroups = Object.create(null);
   var ITEM_MISSING_MESSAGE = "This item is no longer on the checklist. Refresh and try again.";
   var view = config.view, onlyAttention = config.needs_attention_only;
   var pendingNavigation = readNavigation();
+  if (pendingNavigation) {
+    pendingNavigation.collapsedGroupKeys.forEach(function (key) { collapsedGroups[key] = true; });
+  }
   var layoutMode = pendingNavigation ? pendingNavigation.mode : "COMPARTMENTS";
   var selectedGroupKey = pendingNavigation && pendingNavigation.mode === "COMPARTMENTS" ? pendingNavigation.groupKey : null;
   var navigationRestored = false, navigationAnchorKey = null, navigationSaveTimer = null;
@@ -100,6 +104,13 @@
       (row.item_requirement_id ? "|r" + row.item_requirement_id : "");
   }
   function rememberFocus(row, action) { focusIntent = {key: key(row), action: action}; }
+  function listedRow(itemKey) {
+    return checklistRows().filter(function (row) { return key(row) === itemKey; })[0] || null;
+  }
+  function unavailableItemMessage(itemKey) {
+    var row = listedRow(itemKey);
+    return row ? "Open " + groupLabelForRow(row) + " to return to this item." : ITEM_MISSING_MESSAGE;
+  }
   var focusRestoreScheduled = false;
   function focusStatusMessage(message, itemKey) {
     var status = $("session-message");
@@ -117,7 +128,11 @@
   function restoreFocusIntent(afterRender) {
     if (!focusIntent) { return; }
     var item = itemForKey(focusIntent.key), target = item && actionIn(item, focusIntent.action);
-    if (!target) { focusStatusMessage(ITEM_MISSING_MESSAGE, focusIntent.key); focusIntent = null; return; }
+    if (!target) {
+      var unavailableMessage = unavailableItemMessage(focusIntent.key);
+      focusStatusMessage(unavailableMessage, unavailableMessage === ITEM_MISSING_MESSAGE ? focusIntent.key : null);
+      focusIntent = null; return;
+    }
     // Busy actions remain focusable and keep their name stable while a save is pending.
     // Their click handlers reject duplicate attempts before sending another request.
     if (target.disabled) { if (!afterRender) { focusStatusMessage("This checklist action is no longer available."); focusIntent = null; } return; }
@@ -137,8 +152,8 @@
         if (document.activeElement !== target) { target.focus({preventScroll: true}); }
         focusIntent = null;
       } else {
-        focusStatusMessage(target ? "This checklist action is no longer available." : ITEM_MISSING_MESSAGE,
-          target ? null : intent.key);
+        var message = target ? "This checklist action is no longer available." : unavailableItemMessage(intent.key);
+        focusStatusMessage(message, !target && message === ITEM_MISSING_MESSAGE ? intent.key : null);
         focusIntent = null;
       }
     });
@@ -347,14 +362,26 @@
   // A row still shown says it in its own indicator, but that line is rebuilt with its text already
   // in it, so screen readers never hear it: a save that was not recorded, or may not have been, is
   // also said once through the shell's alert region (issue #317). Saved is the toast's.
+  function rowIsShown(row) {
+    var rowKey = key(row), groupKey = groupKeyForRow(row);
+    var inChecklist = checklistRows().some(function (candidate) { return key(candidate) === rowKey; });
+    if (!inChecklist || list.hidden) { return false; }
+    if (layoutMode === "COMPARTMENTS" && (!selectedGroupKey || groupKey !== selectedGroupKey)) { return false; }
+    var item = itemForKey(rowKey);
+    return !!item && !item.hidden;
+  }
   function announceHidden(row, entry) {
-    var shown = rows.some(function (r) { return key(r) === key(row) && (config.verification_for_deficiency_id || r.checklist_version_id === config.checklist_version_id); });
-    if (shown && (entry.status === "failed" || entry.status === "unconfirmed")) {
+    var listed = checklistRows().some(function (candidate) { return key(candidate) === key(row); });
+    var shown = rowIsShown(row);
+    if (listed && (entry.status === "failed" || entry.status === "unconfirmed")) {
       var what = (entry.outcome ? outcomeWords[entry.outcome] :
         row.kind === "QUANTITY" || row.kind === "MEASUREMENT" ? "reading" : "Pass") +
         " for " + row.item_label + (row.kit_label ? " (" + row.kit_label + ")" : "");
       entry.alertText = entry.status === "failed" ? "Not saved: " + what + ". " + (entry.text || "") :
         "Unconfirmed: " + what + " may or may not have been recorded. Use its Retry button, not a new tap.";
+      if (!shown && layoutMode === "COMPARTMENTS") {
+        entry.alertText += " Open " + groupLabelForRow(row) + " to retry it.";
+      }
       alertNow(entry.alertText);
       return;
     }
@@ -362,7 +389,7 @@
     var words = {saved: "was saved", failed: "was not saved", unconfirmed: "is unconfirmed: it may or may not have been recorded"};
     $("session-message").textContent = "Your check of \"" + row.item_label + "\" " + words[entry.status] + "." +
       (entry.text ? " " + entry.text : "") +
-      (entry.status === "saved" || config.verification_for_deficiency_id ? "" : " Turn off ‘Needs attention only’ to find and retry the item.");
+      (entry.status === "saved" || config.verification_for_deficiency_id || !onlyAttention ? "" : " Turn off ‘Needs attention only’ to find and retry the item.");
   }
 
   // ---- conflict dialog (CON-2, CON-3) ----------------------------------------------------
@@ -395,8 +422,9 @@
     if (!target) {
       var status = $("session-message");
       if (status) {
-        status.textContent = ITEM_MISSING_MESSAGE; status.tabIndex = -1;
-        focusMessageKey = dialog.dataset.key || null;
+        var missingMessage = unavailableItemMessage(dialog.dataset.key || "");
+        status.textContent = missingMessage; status.tabIndex = -1;
+        focusMessageKey = missingMessage === ITEM_MISSING_MESSAGE ? dialog.dataset.key || null : null;
       }
       target = status;
       focusIntent = null;
@@ -543,8 +571,9 @@
     if (!target) {
       var status = $("session-message");
       if (status) {
-        status.textContent = ITEM_MISSING_MESSAGE; status.tabIndex = -1;
-        focusMessageKey = key(outcomeDialog.row);
+        var missingMessage = unavailableItemMessage(key(outcomeDialog.row));
+        status.textContent = missingMessage; status.tabIndex = -1;
+        focusMessageKey = missingMessage === ITEM_MISSING_MESSAGE ? key(outcomeDialog.row) : null;
       }
       target = status;
       focusIntent = null;
@@ -819,7 +848,9 @@
       return {
         mode: value.mode,
         groupKey: typeof value.groupKey === "string" ? value.groupKey.slice(0, 160) : null,
-        anchorKey: typeof value.anchorKey === "string" ? value.anchorKey.slice(0, 120) : null
+        anchorKey: typeof value.anchorKey === "string" ? value.anchorKey.slice(0, 120) : null,
+        collapsedGroupKeys: Array.isArray(value.collapsedGroupKeys) ? value.collapsedGroupKeys.slice(0, 10000)
+          .filter(function (key) { return typeof key === "string" && key.length <= 160; }) : []
       };
     } catch (_error) { return null; }
   }
@@ -828,7 +859,8 @@
     if (!storageKey || !navigationRestored) { return; }
     try {
       window.localStorage.setItem(storageKey, JSON.stringify({
-        version: 1, mode: layoutMode, groupKey: selectedGroupKey, anchorKey: anchorKey || null
+        version: 1, mode: layoutMode, groupKey: selectedGroupKey, anchorKey: anchorKey || null,
+        collapsedGroupKeys: Object.keys(collapsedGroups).filter(function (key) { return collapsedGroups[key]; }).slice(0, 10000)
       }));
     } catch (_error) { /* Navigation remains usable when storage is unavailable. */ }
   }
@@ -846,10 +878,31 @@
     if (row.kit_label) { return "Kit: " + row.kit_label; }
     return "Vehicle-wide checks";
   }
-  function checklistRows() {
+  function rowsForCurrentChecklist() {
     return rows.filter(function (row) {
       return config.verification_for_deficiency_id || row.checklist_version_id === config.checklist_version_id;
     });
+  }
+  function unsettled(row) {
+    var rowKey = key(row), entry = entries[rowKey];
+    return !!(entry && ["pending", "failed", "unconfirmed"].indexOf(entry.status) !== -1) ||
+      !!(dialog && dialog.open && dialog.dataset.key === rowKey);
+  }
+  function checklistRows() {
+    var result = rowsForCurrentChecklist();
+    if (onlyAttention && !config.verification_for_deficiency_id) {
+      result = result.filter(function (row) {
+        return unsettled(row) || (!row.check_suspended && (row.item_attention === "ATTENTION" || row.needs_action));
+      });
+    }
+    if (view === "PRIORITY") {
+      result = result.map(function (row, index) { return {row: row, index: index}; }).sort(function (left, right) {
+        var a = left.row.item_attention === "ATTENTION" ? 0 : left.row.needs_action ? 1 : 2;
+        var b = right.row.item_attention === "ATTENTION" ? 0 : right.row.needs_action ? 1 : 2;
+        return a - b || left.index - right.index;
+      }).map(function (entry) { return entry.row; });
+    }
+    return result;
   }
   // Issue #235 C2 (owner decision): a short line with the counts that need action, and the
   // rest of the breakdown behind a Details disclosure beside the card.
@@ -884,7 +937,7 @@
       if (details && details.open) { openDetails[card.dataset.groupKey] = true; }
     });
     while (cards.firstChild) { cards.removeChild(cards.firstChild); }
-    groupProgressRows.forEach(function (group) {
+    displayGroups().forEach(function (group) {
       var card = el("div", "area-card-item");
       card.dataset.groupKey = group.key;
       var button = el("button", "area-card", "");
@@ -957,29 +1010,124 @@
     if (target && typeof target.focus === "function") { target.focus({preventScroll: true}); }
   }
   function kitBuckets(itemRows) {
-    var buckets = [], kits = Object.create(null);
+    var buckets = [], kits = Object.create(null), loose = null;
     itemRows.forEach(function (row) {
-      if (!row.kit_id) { buckets.push({rows: [row]}); return; }
+      if (!row.kit_id) {
+        if (!loose) {
+          loose = {key: "loose:" + (selectedGroupKey || "vehicle"), label: "Loose items", rows: []};
+          buckets.push(loose);
+        }
+        loose.rows.push(row); return;
+      }
       var kitKey = String(row.kit_id), bucket = kits[kitKey];
-      if (!bucket) { bucket = {kitId: kitKey, label: row.kit_label || "Kit", rows: []}; kits[kitKey] = bucket; buckets.push(bucket); }
+      if (!bucket) { bucket = {key: "kit:" + kitKey, kitId: kitKey, label: row.kit_label || "Kit", rows: []}; kits[kitKey] = bucket; buckets.push(bucket); }
       bucket.rows.push(row);
     });
     return buckets;
   }
-  function appendItemRows(target, itemRows) {
-    var buckets = kitBuckets(itemRows), labelCounts = Object.create(null), labelIndexes = Object.create(null);
-    buckets.forEach(function (bucket) { if (bucket.kitId) { labelCounts[bucket.label] = (labelCounts[bucket.label] || 0) + 1; } });
-    var index = 0;
-    buckets.forEach(function (bucket) {
-      if (bucket.kitId) {
-        labelIndexes[bucket.label] = (labelIndexes[bucket.label] || 0) + 1;
-        var label = "Kit instance: " + bucket.label;
-        if (labelCounts[bucket.label] > 1) { label += " (" + labelIndexes[bucket.label] + ")"; }
-        var heading = el("li", "kit-heading");
-        heading.appendChild(el("h4", "", label)); target.appendChild(heading);
-      }
-      bucket.rows.forEach(function (row) { target.appendChild(itemNode(row, index++)); });
+  function kitGroupSummary(itemRows) {
+    var checked = 0, due = 0, dueSoon = 0, overdue = 0, deficiencyIds = Object.create(null), problems = 0;
+    itemRows.forEach(function (row) {
+      if (row.obligation_state === "SATISFIED") { checked += 1; }
+      else if (row.obligation_state === "DUE") { due += 1; }
+      else if (row.obligation_state === "CURRENT") { dueSoon += 1; }
+      else if (row.obligation_state === "OVERDUE") { overdue += 1; }
+      (row.deficiencies || []).forEach(function (deficiency) {
+        if (deficiency.id && !deficiencyIds[deficiency.id]) { deficiencyIds[deficiency.id] = true; problems += 1; }
+      });
     });
+    return itemRows.length + (itemRows.length === 1 ? " item" : " items") +
+      (onlyAttention ? " needing attention" : "") + " · " + checked + " checked · " +
+      due + " due · " + dueSoon + " due soon · " + overdue + " overdue · " + problems +
+      " open problem" + (problems === 1 ? "" : "s");
+  }
+  function groupToggle(groupKey) {
+    for (var i = 0; i < list.children.length; i++) {
+      var child = list.children[i];
+      if (child.dataset.groupHeaderKey === groupKey) { return child.children[0].children[0]; }
+    }
+    return null;
+  }
+  function setGroupsCollapsed(groupKeys, collapsed) {
+    groupKeys.forEach(function (groupKey) { collapsedGroups[groupKey] = collapsed; });
+    saveNavigation(); render();
+  }
+  function toggleGroup(groupKey) {
+    collapsedGroups[groupKey] = !collapsedGroups[groupKey];
+    saveNavigation(); render();
+    var button = groupToggle(groupKey);
+    if (button) { button.focus({preventScroll: true}); }
+  }
+  function appendItemRows(target, itemRows) {
+    var buckets = kitBuckets(itemRows), labelCounts = Object.create(null), labelIndexes = Object.create(null), index = 0;
+    // Number same-label physical kits from the complete configured-order list. Priority and
+    // attention filtering can remove/reorder visible rows, but must never rename a kit.
+    var stableBuckets = kitBuckets(rowsForCurrentChecklist()).filter(function (bucket) { return !!bucket.kitId; }).sort(function (left, right) {
+      return left.kitId < right.kitId ? -1 : left.kitId > right.kitId ? 1 : 0;
+    });
+    var stableKitNumbers = Object.create(null);
+    stableBuckets.forEach(function (bucket) {
+      labelCounts[bucket.label] = (labelCounts[bucket.label] || 0) + 1;
+      labelIndexes[bucket.label] = (labelIndexes[bucket.label] || 0) + 1;
+      stableKitNumbers[bucket.kitId] = labelIndexes[bucket.label];
+    });
+    buckets.forEach(function (bucket, bucketIndex) {
+      var label;
+      if (bucket.kitId) {
+        label = "Kit instance: " + bucket.label;
+        if (labelCounts[bucket.label] > 1) { label += " (" + stableKitNumbers[bucket.kitId] + ")"; }
+      } else { label = bucket.label; }
+      var heading = el("li", "kit-heading kit-group-heading");
+      var toggle = el("button", "kit-group-toggle", "");
+      toggle.type = "button"; toggle.dataset.groupAction = "toggle"; toggle.dataset.groupKey = bucket.key;
+      toggle.setAttribute("aria-expanded", String(!collapsedGroups[bucket.key]));
+      var headingLabel = el("h4", "kit-group-title-heading");
+      var title = el("span", "kit-group-title", label);
+      toggle.appendChild(title);
+      toggle.addEventListener("click", function () { toggleGroup(bucket.key); });
+      heading.dataset.groupHeaderKey = bucket.key;
+      headingLabel.appendChild(toggle);
+      heading.appendChild(headingLabel);
+      var summary = el("span", "kit-group-summary", kitGroupSummary(bucket.rows));
+      summary.id = "kit-group-summary-" + bucketIndex;
+      toggle.setAttribute("aria-describedby", summary.id);
+      heading.appendChild(summary); target.appendChild(heading);
+      bucket.rows.forEach(function (row, rowIndex) {
+        var item = itemNode(row, index++, bucket.key);
+        item.className += " kit-group-item" + (rowIndex === 0 ? " kit-group-first" : "") +
+          (rowIndex === bucket.rows.length - 1 ? " kit-group-last" : "");
+        item.hidden = !!collapsedGroups[bucket.key] && !unsettled(row);
+        target.appendChild(item);
+      });
+    });
+  }
+  function orderedGroups() {
+    if (view !== "PRIORITY") { return groupProgressRows; }
+    // Promote Attention groups, then actionable groups; keep effective position order within rank.
+    var priorityRank = Object.create(null), groupOrder = Object.create(null), active = [], rest = [];
+    checklistRows().forEach(function (row) {
+      var groupKey = groupKeyForRow(row);
+      var rank = row.item_attention === "ATTENTION" ? 0 : row.needs_action ? 1 : null;
+      if (rank !== null && (!Object.prototype.hasOwnProperty.call(priorityRank, groupKey) || rank < priorityRank[groupKey])) {
+        priorityRank[groupKey] = rank;
+      }
+    });
+    groupProgressRows.forEach(function (group) {
+      groupOrder[group.key] = active.length + rest.length;
+      if (Object.prototype.hasOwnProperty.call(priorityRank, group.key)) { active.push(group); }
+      else { rest.push(group); }
+    });
+    active.sort(function (left, right) {
+      return priorityRank[left.key] - priorityRank[right.key] || groupOrder[left.key] - groupOrder[right.key];
+    });
+    return active.concat(rest);
+  }
+  function displayGroups() {
+    var groups = orderedGroups();
+    if (!onlyAttention) { return groups; }
+    var visible = Object.create(null);
+    checklistRows().forEach(function (row) { visible[groupKeyForRow(row)] = true; });
+    return groups.filter(function (group) { return !!visible[group.key]; });
   }
   function setLayout(mode) {
     layoutMode = mode; selectedGroupKey = null; navigationAnchorKey = null;
@@ -1007,13 +1155,26 @@
       }, 150);
     }, {passive: true});
   }
+  if ($("expand-all-groups")) {
+    $("expand-all-groups").addEventListener("click", function () {
+      setGroupsCollapsed(kitBuckets(checklistRows().filter(function (row) {
+        return groupKeyForRow(row) === selectedGroupKey;
+      })).map(function (bucket) { return bucket.key; }), false);
+    });
+    $("collapse-all-groups").addEventListener("click", function () {
+      setGroupsCollapsed(kitBuckets(checklistRows().filter(function (row) {
+        return groupKeyForRow(row) === selectedGroupKey;
+      })).map(function (bucket) { return bucket.key; }), true);
+    });
+  }
 
-  function itemNode(row, index) {
+  function itemNode(row, index, kitGroupKey) {
     var k = key(row), entry = entries[k];
     var li = el("li", "item" + (row.item_attention === "ATTENTION" ? " item-attention" : "") + (k === targetKey ? " item-target" : ""));
     li.id = "item-" + index;
     li._cyaRow = row;
     li.dataset.itemKey = k; li.dataset.groupKey = groupKeyForRow(row); li.tabIndex = -1;
+    if (kitGroupKey) { li.dataset.kitGroupKey = kitGroupKey; }
     var head = el("div", "item-head");
     var titleText = row.item_label;
     if (row.kit_label && (layoutMode === "FLAT" || config.verification_for_deficiency_id)) { titleText += " — " + row.kit_label; }
@@ -1139,6 +1300,8 @@
     current.className = replacement.className;
     current.dataset.itemKey = replacement.dataset.itemKey;
     current.dataset.groupKey = replacement.dataset.groupKey;
+    if (replacement.dataset.kitGroupKey) { current.dataset.kitGroupKey = replacement.dataset.kitGroupKey; }
+    else { delete current.dataset.kitGroupKey; }
     current._cyaRow = replacement._cyaRow;
     Array.prototype.slice.call(current.children).forEach(function (child) {
       if (child !== currentControls) { current.removeChild(child); }
@@ -1164,7 +1327,7 @@
     var anchor = null, anchorIndex = -1, anchorItemIndex = -1, anchorTop = null;
     for (var visible = 0; visible < list.children.length; visible++) {
       var candidate = list.children[visible], rect = candidate.getBoundingClientRect();
-      if (candidate.dataset.itemKey && (typeof window === "undefined" || rect.bottom > 0 && rect.top < window.innerHeight)) {
+      if (candidate.dataset.itemKey && !candidate.hidden && (typeof window === "undefined" || rect.bottom > 0 && rect.top < window.innerHeight)) {
         anchor = candidate; anchorIndex = visible; anchorTop = rect.top; break;
       }
     }
@@ -1184,6 +1347,7 @@
         anchorTop = focusedItem.getBoundingClientRect().top;
       }
     }
+    var currentRows = rowsForCurrentChecklist();
     var allShown = checklistRows();
     applySavedNavigation();
     var selectedGroup = groupProgressRows.filter(function (group) { return group.key === selectedGroupKey; })[0];
@@ -1204,6 +1368,7 @@
     }
     var shown = allShown;
     if (detail) { shown = shown.filter(function (row) { return groupKeyForRow(row) === selectedGroupKey; }); }
+    if ($("kit-group-controls")) { $("kit-group-controls").hidden = !detail || paper || !shown.length; }
     // Build rows off-screen. Keep the focused row and its action controls attached while refreshing
     // its label and status; replacing that subtree makes NVDA announce generic document context.
     var replacement = document.createElement("ol"), replacementNodes, preservedRow = null, focusTransferred = false;
@@ -1299,7 +1464,7 @@
     }
     list.hidden = overview;
     var message = "";
-    if (rows.length && !allShown.length) {
+    if (rows.length && !currentRows.length) {
       message = "This vehicle's checklist changed after the session started. Start a new session to use the current one.";
     } else if (!allShown.length) {
       message = config.verification_for_deficiency_id ? "No outstanding verification items available here. See the report for scope and status." : onlyAttention ? "Nothing needs attention right now." : "This vehicle's checklist has no items yet. Ask an administrator to add them.";
@@ -1329,7 +1494,7 @@
         var itemNodes = Array.prototype.filter.call(list.children, function (node) { return !!node.dataset.itemKey; });
         if (itemNodes.length) { replacement = itemNodes[Math.min(Math.max(anchorItemIndex, 0), itemNodes.length - 1)]; }
       }
-      if (replacement) {
+      if (replacement && !replacement.hidden) {
         var shift = replacement.getBoundingClientRect().top - anchorTop;
         if (shift) { window.scrollBy(0, shift); }
       }
@@ -1367,7 +1532,7 @@
     var all = checklistRows();
     if (layoutMode !== "COMPARTMENTS") { return all; }
     var out = [];
-    groupProgressRows.forEach(function (group) {
+    displayGroups().forEach(function (group) {
       Array.prototype.push.apply(out, flattenBuckets(all.filter(function (row) { return groupKeyForRow(row) === group.key; })));
     });
     return out;
@@ -1403,6 +1568,10 @@
   function showItem(itemKey) {
     var item = itemForKey(itemKey);
     if (!item) { return; }
+    if (item.dataset.kitGroupKey && collapsedGroups[item.dataset.kitGroupKey]) {
+      collapsedGroups[item.dataset.kitGroupKey] = false; saveNavigation(); render(); item = itemForKey(itemKey);
+      if (!item) { return; }
+    }
     if (typeof item.scrollIntoView === "function") { item.scrollIntoView({block: "center"}); }
     item.focus({preventScroll: true});
   }
@@ -1513,7 +1682,7 @@
     while (target.firstChild) { target.removeChild(target.firstChild); }
     var flat = layoutMode !== "COMPARTMENTS", present = {};
     if (flat) { checklistRows().forEach(function (row) { present[groupKeyForRow(row)] = true; }); }
-    groupProgressRows.forEach(function (group) {
+    displayGroups().forEach(function (group) {
       if (flat && !present[group.key]) { return; }
       var item = el("li"), button = el("button", "jump-button"), left = group.due + group.due_soon + group.overdue;
       button.type = "button"; button.dataset.groupKey = group.key;
@@ -1570,7 +1739,7 @@
   function py(value) { return value === null || value === undefined ? "None" : String(value); }
   var STATE_COUNT = {SATISFIED: "checked", DUE: "due", CURRENT: "due_soon", OVERDUE: "overdue",
     UPCOMING: "not_due", SUSPENDED: "exceptions", EXEMPT: "exceptions", WAIVED: "exceptions"};
-  function groupsOf(list) {
+  function groupsOf(list, preferredOrder) {
     var groups = [], byKey = {}, ids = {};
     list.forEach(function (row) {
       var k, label;
@@ -1593,6 +1762,18 @@
         if (d.id && !ids[k][d.id]) { ids[k][d.id] = true; group.open_deficiencies += 1; }
       });
     });
+    if (preferredOrder && preferredOrder.length) {
+      var preferredIndex = Object.create(null), fallbackIndex = Object.create(null);
+      preferredOrder.forEach(function (group, index) { preferredIndex[group.key] = index; });
+      groups.forEach(function (group, index) { fallbackIndex[group.key] = index; });
+      groups.sort(function (left, right) {
+        var leftKnown = Object.prototype.hasOwnProperty.call(preferredIndex, left.key);
+        var rightKnown = Object.prototype.hasOwnProperty.call(preferredIndex, right.key);
+        var leftIndex = leftKnown ? preferredIndex[left.key] : preferredOrder.length + fallbackIndex[left.key];
+        var rightIndex = rightKnown ? preferredIndex[right.key] : preferredOrder.length + fallbackIndex[right.key];
+        return leftIndex - rightIndex;
+      });
+    }
     return groups;
   }
   // Replace the named items' rows in place. False when the answer is not the same set of rows
@@ -1607,25 +1788,29 @@
     }
     var next = 0;
     rows = rows.map(function (r) { return named[r.item_id] ? fresh[next++] : r; });
-    groupProgressRows = groupsOf(rows);
+    // Partial item reads keep the position order supplied by the last whole read. Session
+    // positions are pinned, so check updates can recount groups without rebuilding their order
+    // from checklist-item order.
+    groupProgressRows = groupsOf(rows, groupProgressRows);
     return true;
   }
   function currentListView() {
-    return config.verification_for_deficiency_id || layoutMode === "FLAT" ? view : "NORMAL";
+    return view;
   }
   function reload() {
     if (signedOutNow) { return; }
     if (loading) { reloadAgain = true; return; }
     loading = true;
     hintWaiting = false;   // this read starts after every hint received so far, so it covers them
-    var listView = currentListView();
-    // Issue #278 B: only the named items' rows when nothing else asked for the whole list, and
-    // only where this page holds every row the server counts (Normal order, no filter).
+    // Outside verification the client keeps the complete configured-order list and applies the
+    // selected order/filter locally. This keeps partial item reads valid in every display mode.
+    var listView = config.verification_for_deficiency_id ? currentListView() : "NORMAL";
+    var requestOnlyAttention = !!config.verification_for_deficiency_id && onlyAttention;
     var itemIds = Object.keys(pendingItems);
     var partial = !needFull && itemIds.length > 0 && itemIds.length <= MAX_ITEM_READ && loadedOnce &&
-      listView === "NORMAL" && !onlyAttention && !config.verification_for_deficiency_id;
+      !config.verification_for_deficiency_id;
     needFull = false; pendingItems = {};
-    var q = "?view=" + encodeURIComponent(listView) + "&needs_attention_only=" + (onlyAttention ? "true" : "false");
+    var q = "?view=" + encodeURIComponent(listView) + "&needs_attention_only=" + (requestOnlyAttention ? "true" : "false");
     if (partial) { q += "&item_ids=" + itemIds.map(encodeURIComponent).join(","); }
     // A session reads its own pinned version's rows (SPEC CHK-4), even after a newer version is
     // published, so an item another checklist also lists is shown here too, with the vehicle's
@@ -1656,7 +1841,8 @@
         return;
       }
       if (!Array.isArray(a.body.group_progress)) { throw new Error("checklist groups"); }
-      rows = a.body.items; groupProgressRows = a.body.group_progress; setStatus(a.body.vehicle_status);
+      rows = a.body.items; groupProgressRows = a.body.group_progress;
+      setStatus(a.body.vehicle_status);
       listReadAt = readAt; rowReadAt = {}; reapplyPushed(readAt);
       if (config.verification_for_deficiency_id) {
         // An acknowledgement may be lost after the row was satisfied or removed. Keep its
@@ -1701,15 +1887,14 @@
   var HINT_WAIT_MS = 2000, hintTimer = null;
   // SPEC 8.3.0 §17.3 (issue #278): after a check commits, the server pushes that item's rows,
   // read for this session, before the hint. They replace the re-read only where this page would
-  // make a one-row read (Normal order, no filter, rows loaded), and only when they were read
+  // make a one-row read (complete configured-order rows, rows loaded), and only when they were read
   // later than the rows shown; the hint they cover then needs no read. Pushed rows are kept
   // briefly so a read that started before them, and answers after, cannot show older rows.
   var OWN_ROWS_WAIT_MS = 1000, listReadAt = 0, rowReadAt = {}, pushedRows = {}, covered = {}, coveredOrder = [];
   var ownWaits = {};
   function shownAt(itemId) { return rowReadAt[itemId] || listReadAt; }
   function rowsApply() {
-    return loadedOnce && config.session_id && !config.verification_for_deficiency_id &&
-      currentListView() === "NORMAL" && !onlyAttention;
+    return loadedOnce && config.session_id && !config.verification_for_deficiency_id;
   }
   function cover(eventId) {
     covered[eventId] = true; coveredOrder.push(eventId);
@@ -1831,12 +2016,12 @@
       s.textContent = a.kind === "committed" ? "" : "Your view could not be remembered for next time.";
     });
   }
-  function changeView(next) { view = next; syncControls(); savePreferences(); scheduleReload(0); }
+  function changeView(next) { view = next; syncControls(); render(); savePreferences(); scheduleReload(0); }
   if (!config.verification_for_deficiency_id && !paper) {
     $("view-normal").addEventListener("click", function () { changeView("NORMAL"); });
     $("view-priority").addEventListener("click", function () { changeView("PRIORITY"); });
     $("only-attention").addEventListener("change", function () {
-      onlyAttention = $("only-attention").checked; savePreferences(); scheduleReload(0);
+      onlyAttention = $("only-attention").checked; render(); savePreferences(); scheduleReload(0);
     });
   }
 

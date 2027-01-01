@@ -18,7 +18,13 @@ from cya.kits.definitions import (
 )
 from cya.kits.kit_lists import KitListError, save_vehicle_kit_list_draft
 from cya.kits.models import PositionKey
-from cya.kits.positions import PositionError, add_position, revise_position
+from cya.kits.positions import (
+    PositionError,
+    StaleAlphabetizePreview,
+    add_position,
+    alphabetize_positions,
+    revise_position,
+)
 from cya.kits.sealable import designate_compartment_sealable
 from cya.kits.tests.support import KitCase
 from cya.obligations.commands import BindingError
@@ -127,6 +133,155 @@ class AddAndReviseTests(PositionCase):
         self.add(key="zzz", label="Z first", display_order=1)
         rows = positions.positions(str(self.org.pk), str(self.vehicle.pk), "COMPARTMENT")
         self.assertEqual([row.label for row, _key in rows][:2], ["Z first", "A unordered"])
+
+    def test_unordered_position_names_use_case_insensitive_natural_order_and_stable_ties(self):
+        labels = ["Interior 10", "Interior 2", "Interior 02", "interior 2", "Cab 2"]
+        slots = {}
+        for index, label in enumerate(labels):
+            body = self.add(key=f"natural-{index}", label=label).body
+            slots.setdefault(label, []).append(body["stable_slot_id"])
+        rows = [
+            row
+            for row, _key in positions.positions(
+                str(self.org.pk), str(self.vehicle.pk), "COMPARTMENT"
+            )
+        ]
+        selected = [row.label for row in rows if row.label in labels]
+        self.assertEqual(
+            selected, ["Cab 2", "Interior 02", "Interior 2", "interior 2", "Interior 10"]
+        )
+        duplicate_rows = [row for row in rows if row.label == "Interior 2"]
+        self.assertEqual(
+            [str(row.stable_slot_id) for row in duplicate_rows],
+            sorted(slots["Interior 2"]),
+            "identical labels fall back to stable position identity",
+        )
+
+    def test_system_positions_use_the_same_natural_rule_independently(self):
+        for key, label in (("system-ten", "Cabinet 10"), ("system-two", "Cabinet 2")):
+            add_position(
+                vehicle_id=str(self.vehicle.pk),
+                kind="SYSTEM",
+                label=label,
+                key=key,
+                **self.context(),
+            )
+        rows = positions.positions(str(self.org.pk), str(self.vehicle.pk), "SYSTEM")
+        selected = [row.label for row, _key in rows if row.label in {"Cabinet 2", "Cabinet 10"}]
+        self.assertEqual(selected, ["Cabinet 2", "Cabinet 10"])
+
+    def test_alphabetize_preview_command_appends_order_revisions_and_replays(self):
+        self.add(key="alphabet-zulu", label="Zulu position", display_order=1)
+        self.add(key="alphabet-alpha", label="Alpha position", display_order=2)
+        for key, label in (("system-ten", "System 10"), ("system-two", "System 2")):
+            add_position(
+                vehicle_id=str(self.vehicle.pk),
+                kind="SYSTEM",
+                label=label,
+                key=key,
+                **self.context(),
+            )
+        preview = positions.alphabetize_preview(
+            vehicle_id=str(self.vehicle.pk), organization_id=str(self.org.pk)
+        )
+        by_kind = {section["kind"]: section for section in preview["sections"]}
+        current_compartments = [
+            row
+            for row, _key in positions.positions(
+                str(self.org.pk), str(self.vehicle.pk), "COMPARTMENT"
+            )
+            if not row.retired
+        ]
+        current_systems = [
+            row
+            for row, _key in positions.positions(str(self.org.pk), str(self.vehicle.pk), "SYSTEM")
+            if not row.retired
+        ]
+        self.assertEqual(
+            [row["label"] for row in by_kind["COMPARTMENT"]["proposed"]],
+            [
+                row.label
+                for row in sorted(current_compartments, key=positions.natural_position_sort_key)
+            ],
+        )
+        self.assertEqual(
+            [row["label"] for row in by_kind["SYSTEM"]["proposed"]],
+            [row.label for row in sorted(current_systems, key=positions.natural_position_sort_key)],
+        )
+        before = {
+            kind: positions.SLOT_MODELS[kind].objects.filter(vehicle=self.vehicle).count()
+            for kind in ("COMPARTMENT", "SYSTEM")
+        }
+        context = self.context()
+        result = alphabetize_positions(
+            vehicle_id=str(self.vehicle.pk),
+            expected_layout_digest=preview["layout_digest"],
+            **context,
+        )
+        self.assertEqual(result.body["code"], "POSITION_ALPHABETIZE")
+        self.assertGreater(len(result.body["changes"]), 0)
+        for kind in ("COMPARTMENT", "SYSTEM"):
+            self.assertGreater(
+                positions.SLOT_MODELS[kind].objects.filter(vehicle=self.vehicle).count(),
+                before[kind],
+            )
+            rows = [
+                row
+                for row, _key in positions.positions(str(self.org.pk), str(self.vehicle.pk), kind)
+            ]
+            active = [row for row in rows if not row.retired]
+            self.assertEqual(active, sorted(active, key=positions.natural_position_sort_key))
+        replay = alphabetize_positions(
+            vehicle_id=str(self.vehicle.pk),
+            expected_layout_digest=preview["layout_digest"],
+            **context,
+        )
+        self.assertTrue(replay.replayed)
+        for kind in ("COMPARTMENT", "SYSTEM"):
+            self.assertEqual(
+                positions.SLOT_MODELS[kind].objects.filter(vehicle=self.vehicle).count(),
+                before[kind]
+                + sum(1 for change in result.body["changes"] if change["kind"] == kind),
+            )
+
+    def test_alphabetize_refuses_a_stale_preview_and_future_scheduled_revision(self):
+        preview = positions.alphabetize_preview(
+            vehicle_id=str(self.vehicle.pk), organization_id=str(self.org.pk)
+        )
+        self.add(key="after-preview", label="Later position")
+        before = Compartment.objects.filter(vehicle=self.vehicle).count()
+        with self.assertRaises(StaleAlphabetizePreview):
+            alphabetize_positions(
+                vehicle_id=str(self.vehicle.pk),
+                expected_layout_digest=preview["layout_digest"],
+                **self.context(),
+            )
+        self.assertEqual(Compartment.objects.filter(vehicle=self.vehicle).count(), before)
+
+        latest = positions.tail("COMPARTMENT", str(self.vehicle.pk), self.slot)
+        Compartment.objects.create(
+            organization=self.org,
+            vehicle=self.vehicle,
+            stable_slot_id=self.slot,
+            revision=latest.revision + 1,
+            label=latest.label,
+            effective_at=self.clock.now + timedelta(days=2),
+            display_order=88,
+            retired=False,
+            sealable=latest.sealable,
+        )
+        scheduled = positions.alphabetize_preview(
+            vehicle_id=str(self.vehicle.pk), organization_id=str(self.org.pk)
+        )
+        self.assertTrue(scheduled["has_future"])
+        before = Compartment.objects.filter(vehicle=self.vehicle).count()
+        with self.assertRaisesRegex(PositionError, "future-effective"):
+            alphabetize_positions(
+                vehicle_id=str(self.vehicle.pk),
+                expected_layout_digest=scheduled["layout_digest"],
+                **self.context(),
+            )
+        self.assertEqual(Compartment.objects.filter(vehicle=self.vehicle).count(), before)
 
 
 class RetireTests(PositionCase):

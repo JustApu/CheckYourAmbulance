@@ -22,6 +22,7 @@ here locks it before reading anything it checks. add_position also takes the org
 lock first, because position keys are organization-wide.
 """
 
+import re
 from datetime import datetime
 
 from django.utils import timezone
@@ -53,6 +54,7 @@ from cya.shell.templatetags.station_time import station_time
 ACTION = "manage_vehicle_positions"
 ADD_COMMAND = "POSITION_ADD"
 REVISE_COMMAND = "POSITION_REVISE"
+ALPHABETIZE_COMMAND = "POSITION_ALPHABETIZE"
 SLOT_MODELS = {"COMPARTMENT": Compartment, "SYSTEM": VehicleSystem}
 ITEM_FIELD = {"COMPARTMENT": "compartment", "SYSTEM": "system"}
 MAX_LABEL = 200
@@ -61,6 +63,10 @@ MAX_ORDER = 1_000_000
 
 class PositionError(ValueError):
     """A rule was violated; the command rolls back and is audited as failed."""
+
+
+class StaleAlphabetizePreview(PositionError):
+    """The vehicle layout changed after its alphabetize preview."""
 
 
 def _kind(kind):
@@ -81,6 +87,21 @@ def _order(value):
     if type(value) is not int or not 1 <= value <= MAX_ORDER:
         raise PositionError(f"display_order must be a whole number from 1 to {MAX_ORDER}")
     return value
+
+
+_DIGIT_RUNS = re.compile(r"([0-9]+)")
+
+
+def _natural_label_key(label):
+    """Locale-independent natural comparison with ASCII digit runs compared numerically."""
+    parts = _DIGIT_RUNS.split(label.casefold())
+    return tuple(
+        (1, int(part)) if part.isascii() and part.isdigit() else (0, part) for part in parts
+    )
+
+
+def natural_position_sort_key(row):
+    return (_natural_label_key(row.label), row.label, str(row.stable_slot_id))
 
 
 def tail(kind, vehicle_id, stable_slot_id):
@@ -558,7 +579,8 @@ def positions(organization_id, vehicle_id, kind, at=None):
     """The vehicle's positions of one kind in effect at `at`, in display order.
 
     Each is its latest revision effective by then; retired positions are included and flagged,
-    so callers decide whether to show them. Order: display_order (empty last), then label.
+    so callers decide whether to show them. Explicit display orders come first. Positions
+    without one use case-insensitive natural label order, then exact label and stable identity.
     """
     at = at or timezone.now()
     if not isinstance(at, datetime):
@@ -575,9 +597,160 @@ def positions(organization_id, vehicle_id, kind, at=None):
     keys = key_rules.vehicle_position_keys(organization_id, vehicle_id, kind)
     rows = sorted(
         latest.values(),
-        key=lambda r: (r.display_order is None, r.display_order or 0, r.label, str(r.pk)),
+        key=lambda r: (
+            r.display_order is None,
+            r.display_order or 0,
+            natural_position_sort_key(r),
+        ),
     )
     return [(row, keys.get(str(row.stable_slot_id))) for row in rows]
+
+
+def _alphabetize_state(organization_id, vehicle_id, at):
+    """Return the versioned current layout, natural proposal and future revisions."""
+    snapshot, sections, has_future = [], [], False
+    for kind, heading in (("COMPARTMENT", "Compartments"), ("SYSTEM", "Systems")):
+        current = [row for row, _key in positions(organization_id, vehicle_id, kind, at)]
+        future = list(
+            SLOT_MODELS[kind]
+            .objects.filter(
+                organization_id=organization_id, vehicle_id=vehicle_id, effective_at__gt=at
+            )
+            .order_by("stable_slot_id", "effective_at", "revision")
+        )
+        has_future = has_future or bool(future)
+
+        def identity(row):
+            return {
+                "slot": str(row.stable_slot_id),
+                "revision": row.revision,
+                "label": row.label,
+                "display_order": row.display_order,
+                "retired": row.retired,
+                "sealable": bool(getattr(row, "sealable", False)),
+            }
+
+        current_rows = [identity(row) for row in current]
+        future_rows = [
+            {
+                **identity(row),
+                "effective_at": row.effective_at.isoformat(),
+            }
+            for row in future
+        ]
+        active = sorted((row for row in current if not row.retired), key=natural_position_sort_key)
+        retired = [row for row in current if row.retired]
+        proposed = [{**identity(row), "order": order} for order, row in enumerate(active, start=1)]
+        snapshot.append({"kind": kind, "current": current_rows, "future": future_rows})
+        sections.append(
+            {
+                "kind": kind,
+                "heading": heading,
+                "current": current_rows,
+                "proposed": proposed,
+                "retired": [identity(row) for row in retired],
+                "future": future_rows,
+            }
+        )
+    return {
+        "layout_digest": digest(snapshot),
+        "sections": sections,
+        "has_future": has_future,
+        "as_of": at,
+    }
+
+
+def alphabetize_preview(*, vehicle_id, organization_id, at=None):
+    """Read-only preview for the audited alphabetize action (SPEC 23.3.0 CFG-2)."""
+    canonical_id(vehicle_id)
+    at = at or timezone.now()
+    if not isinstance(at, datetime):
+        raise PositionError("at must be a datetime")
+    state = _alphabetize_state(organization_id, vehicle_id, at)
+    return {
+        "layout_digest": state["layout_digest"],
+        "sections": state["sections"],
+        "has_future": state["has_future"],
+        "as_of": at,
+    }
+
+
+def alphabetize_positions(*, vehicle_id, expected_layout_digest, **context):
+    """Append one atomic, audited revision set that alphabetizes a vehicle's active positions."""
+    canonical_id(vehicle_id)
+    if not isinstance(expected_layout_digest, str) or not re.fullmatch(
+        r"[0-9a-f]{64}", expected_layout_digest
+    ):
+        raise PositionError("preview the vehicle layout before alphabetizing")
+    organization_id = context["organization_id"]
+
+    def build(_actor):
+        _locked_vehicle(organization_id, vehicle_id)
+        state = _alphabetize_state(organization_id, vehicle_id, timezone.now())
+        if state["layout_digest"] != expected_layout_digest:
+            raise StaleAlphabetizePreview(
+                "the vehicle layout changed; preview alphabetize positions again"
+            )
+        if state["has_future"]:
+            raise PositionError(
+                "future-effective position revisions are scheduled; resolve them before alphabetizing"
+            )
+
+        writes = []
+        for section in state["sections"]:
+            # positions() is the source of truth for latest rows. Ignore retired positions.
+            rows = sorted(
+                (
+                    row
+                    for row, _key in positions(
+                        organization_id, vehicle_id, section["kind"], state["as_of"]
+                    )
+                    if not row.retired
+                ),
+                key=natural_position_sort_key,
+            )
+            for order, row in enumerate(rows, start=1):
+                if row.display_order == order:
+                    continue
+                writes.append(
+                    {
+                        "kind": section["kind"],
+                        "slot": str(row.stable_slot_id),
+                        "revision": row.revision + 1,
+                        "row_id": new_id(),
+                        "label": row.label,
+                        "display_order": order,
+                        "sealable": bool(getattr(row, "sealable", False)),
+                    }
+                )
+
+        def apply(receipt, _current):
+            for change in writes:
+                model = SLOT_MODELS[change["kind"]]
+                fields = {"sealable": change["sealable"]} if change["kind"] == "COMPARTMENT" else {}
+                model.objects.create(
+                    id=change["row_id"],
+                    organization_id=organization_id,
+                    vehicle_id=vehicle_id,
+                    stable_slot_id=change["slot"],
+                    revision=change["revision"],
+                    label=change["label"],
+                    effective_at=receipt.recorded_at,
+                    display_order=change["display_order"],
+                    retired=False,
+                    **fields,
+                )
+
+        body = {
+            "code": ALPHABETIZE_COMMAND,
+            "vehicle_id": vehicle_id,
+            "layout_digest": expected_layout_digest,
+            "changes": writes,
+        }
+        return _plan(organization_id, body, apply)
+
+    request = {"vehicle_id": vehicle_id, "layout_digest": expected_layout_digest}
+    return _run(context, ALPHABETIZE_COMMAND, request, build)
 
 
 def vehicles_bound_now_or_later(organization_id, template_id, now=None, vehicle_ids=None):

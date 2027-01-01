@@ -4,16 +4,31 @@ from datetime import timedelta
 from unittest import mock
 from uuid import uuid4
 
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 
-from cya.attention.checklist import ChecklistQueryError, vehicle_checklist
+from cya.attention.checklist import (
+    ChecklistQueryError,
+    _effective_position_order,
+    vehicle_checklist,
+)
 from cya.attention.facts import item_attention, verify_attention
 from cya.attention.tests.support import AttentionCase
 from cya.checklists import commands as checklist_commands
-from cya.checklists.models import ChecklistTemplate, Item
+from cya.checklists.models import ChecklistTemplate, Compartment, Item, VehicleSystem
 from cya.checks.commands import correct_check
 from cya.deficiencies.commands import regrade_severity
 from cya.deficiencies.models import DeficiencyEvent, DeficiencyProjection
+from cya.inspections import commands as inspection_commands
+from cya.inspections.models import InspectionSession
+from cya.kits.positions import (
+    add_position,
+    alphabetize_positions,
+    alphabetize_preview,
+    revise_position,
+)
+from cya.kits.tests.support import KitCase
 from cya.obligations.models import Obligation
 from cya.obligations.projections import get_vehicle_obligations_as_of
 from cya.obligations.state import NO_KIT, CheckEvidence, State, SuspensionEvidence
@@ -715,6 +730,178 @@ class ViewTests(AttentionCase):
         # AC-18: a supervisor-suspended check is excluded from Needs Attention Only even while red.
         only = {r.item_id for r in self.rows(needs_attention_only=True, suspension_lookup=lookup)}
         self.assertNotIn(str(self.suction.pk), only)
+
+
+class AreaOrderTests(KitCase):
+    def setUp(self):
+        super().setUp()
+        self.publish_schedule("test-0600")
+        self.record_cutover()
+        self.checklist = self.vehicle_checklist(vehicle=self.vehicle)
+        self.version_id = self.publish_checklist(self.checklist, self.own_items())
+        self.bind(template=self.checklist, reconcile=False)
+
+    def other_item(self, label="Synthetic other item"):
+        return Item.objects.create(organization=self.org, label=label)
+
+    def current_compartment(self, compartment):
+        return (
+            Compartment.objects.filter(
+                vehicle=self.vehicle,
+                stable_slot_id=compartment.stable_slot_id,
+                effective_at__lte=self.clock.now,
+            )
+            .order_by("-revision")
+            .first()
+        )
+
+    def add_position(self, kind, label, key, display_order=None):
+        result = add_position(
+            vehicle_id=str(self.vehicle.pk),
+            kind=kind,
+            label=label,
+            key=key,
+            display_order=display_order,
+            **self.context(self.supervisor),
+        )
+        model = Compartment if kind == "COMPARTMENT" else VehicleSystem
+        return model.objects.get(pk=result.body["row_id"])
+
+    def add_compartment(self, label, key, display_order=None):
+        return self.add_position("COMPARTMENT", label, key, display_order)
+
+    def add_system(self, label, key, display_order=None):
+        return self.add_position("SYSTEM", label, key, display_order)
+
+    def revise_compartment(self, compartment, display_order):
+        return revise_position(
+            vehicle_id=str(self.vehicle.pk),
+            kind="COMPARTMENT",
+            stable_slot_id=str(compartment.stable_slot_id),
+            display_order=display_order,
+            **self.context(self.supervisor),
+        )
+
+    def publish_positioned_items(self, ten, two, *, explicit=False):
+        unplaced = self.spec(
+            self.other_item("Synthetic unplaced item"), 1, compartment_id=None, system_id=None
+        )
+        ten_item = self.spec(self.suction, 10, compartment_id=str(ten.pk), system_id=None)
+        two_item = self.spec(self.masks, 20, compartment_id=str(two.pk), system_id=None)
+        system_item = self.spec(self.siren, 30, compartment_id=None, system_id=str(self.system.pk))
+        items = [unplaced, ten_item, two_item, system_item]
+        if explicit:
+            explicit_item = self.other_item()
+            cabinet = self.current_compartment(self.cabinet)
+            items.append(self.spec(explicit_item, 15, compartment_id=str(cabinet.pk)))
+        self.version_id = self.publish_checklist(self.checklist, items)
+        return self.version_id
+
+    def group_keys(self, **kwargs):
+        if "session" not in kwargs:
+            kwargs["checklist_version_id"] = self.version_id
+        result = vehicle_checklist(str(self.org.pk), str(self.vehicle.pk), **kwargs)
+        return [group["key"] for group in result.group_progress]
+
+    def test_area_groups_use_effective_position_order_and_put_not_placed_last(self):
+        ten = self.add_compartment("Interior 10", "attention-interior-10")
+        two = self.add_compartment("Interior 2", "attention-interior-2")
+        self.revise_compartment(self.cabinet, 1)
+        self.publish_positioned_items(ten, two, explicit=True)
+
+        result = vehicle_checklist(
+            str(self.org.pk), str(self.vehicle.pk), checklist_version_id=self.version_id
+        )
+        self.assertEqual([row.display_order for row in result.rows], [1, 10, 15, 20, 30])
+        self.assertEqual(
+            [group["key"] for group in result.group_progress],
+            [
+                f"compartment:{self.current_compartment(self.cabinet).pk}",
+                f"compartment:{two.pk}",
+                f"compartment:{ten.pk}",
+                f"system:{self.system.pk}",
+                "not-placed",
+            ],
+        )
+        with CaptureQueriesContext(connection) as queries:
+            _effective_position_order(str(self.org.pk), str(self.vehicle.pk), self.clock.now)
+        self.assertEqual(len(queries), 1)
+        self.assertIn("UNION ALL", queries[0]["sql"].upper())
+
+    def test_alphabetizing_positions_reorders_area_groups(self):
+        ten = self.add_compartment("Interior 10", "attention-alphabetize-10", display_order=1)
+        two = self.add_compartment("Interior 2", "attention-alphabetize-2", display_order=2)
+        self.publish_positioned_items(ten, two)
+        self.assertEqual(self.group_keys()[:2], [f"compartment:{ten.pk}", f"compartment:{two.pk}"])
+
+        preview = alphabetize_preview(
+            vehicle_id=str(self.vehicle.pk), organization_id=str(self.org.pk), at=self.clock.now
+        )
+        alphabetize_positions(
+            vehicle_id=str(self.vehicle.pk),
+            expected_layout_digest=preview["layout_digest"],
+            **self.context(self.supervisor),
+        )
+
+        current_ten = self.current_compartment(ten)
+        current_two = self.current_compartment(two)
+        self.assertEqual(
+            self.group_keys()[:2],
+            [f"compartment:{current_two.pk}", f"compartment:{current_ten.pk}"],
+        )
+
+    def test_system_area_groups_use_natural_order_independently(self):
+        ten = self.add_system("Electrical 10", "attention-system-10")
+        two = self.add_system("Electrical 2", "attention-system-2")
+        items = [
+            self.spec(self.siren, 10, compartment_id=None, system_id=str(ten.pk)),
+            self.spec(
+                self.other_item("Synthetic second system item"),
+                20,
+                compartment_id=None,
+                system_id=str(two.pk),
+            ),
+        ]
+        self.version_id = self.publish_checklist(self.checklist, items)
+
+        self.assertEqual(self.group_keys(), [f"system:{two.pk}", f"system:{ten.pk}"])
+
+    def test_session_area_order_uses_position_revisions_at_open_time(self):
+        ten = self.add_compartment("Interior 10", "attention-session-10", display_order=1)
+        two = self.add_compartment("Interior 2", "attention-session-2", display_order=2)
+        self.publish_positioned_items(ten, two)
+        opened = inspection_commands.open_or_join_session(
+            vehicle_id=str(self.vehicle.pk),
+            template_id=str(self.checklist.pk),
+            **self.context(self.crew),
+        )
+        session = InspectionSession.objects.get(pk=opened.body["session_id"])
+
+        self.revise_compartment(ten, 3)
+        self.revise_compartment(two, 1)
+
+        self.assertEqual(
+            self.group_keys(session=session)[:2],
+            [f"compartment:{ten.pk}", f"compartment:{two.pk}"],
+        )
+        self.assertEqual(
+            self.group_keys(as_of=self.clock.now)[:2],
+            [
+                f"compartment:{self.current_compartment(two).pk}",
+                f"compartment:{self.current_compartment(ten).pk}",
+            ],
+        )
+        ranked = _effective_position_order(str(self.org.pk), str(self.vehicle.pk), self.clock.now)
+        current_ten = self.current_compartment(ten)
+        current_two = self.current_compartment(two)
+        self.assertEqual(
+            ranked[("COMPARTMENT", str(ten.pk))],
+            ranked[("COMPARTMENT", str(current_ten.pk))],
+        )
+        self.assertEqual(
+            ranked[("COMPARTMENT", str(two.pk))],
+            ranked[("COMPARTMENT", str(current_two.pk))],
+        )
 
 
 class MissedObligationTests(AttentionCase):

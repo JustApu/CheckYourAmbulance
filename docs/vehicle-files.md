@@ -144,7 +144,7 @@ An older file, without `measurement_rules` (JSON) or the four columns (CSV), is 
 
 ## Export and templates
 
-- **Export:** one vehicle in normal form from the configuration in force, so re-importing it changes nothing once its drafts are published. Positions are written in display order (unnumbered last), then by label, and retired positions are left out. The vehicle, its template and each of its positions need keys, and the vehicle must be bound to exactly one template; otherwise the export is refused with the reason. Each export is an audited command (`VEHICLE_EXPORT`) that writes nothing and records the actor, vehicle, format and item and kit counts.
+- **Export:** one vehicle in normal form from the configuration in force, so re-importing it changes nothing once its drafts are published. Position arrays are written in display order, with unordered positions in locale-independent natural, case-insensitive label order, and retired positions left out. Their array order is retained when a file creates a vehicle, so importing an explicitly ordered file does not silently alphabetize it. The vehicle, its template and each of its positions need keys, and the vehicle must be bound to exactly one template; otherwise the export is refused with the reason. Each export is an audited command (`VEHICLE_EXPORT`) that writes nothing and records the actor, vehicle, format and item and kit counts.
 - **Templates:** the blank templates hold one synthetic example vehicle and come from the same code the importer validates with.
 
 ## Code

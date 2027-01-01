@@ -72,6 +72,7 @@ from cya.kits.models import (
     VehicleKitRequirement,
     VehiclePositionKey,
 )
+from cya.kits.positions import natural_position_sort_key
 from cya.obligations.models import RequirementBinding
 from cya.schedules.models import ScheduleRule
 from cya.schedules.names import NO_SCHEDULE, slot_names, slot_resolver
@@ -373,6 +374,7 @@ def build_plan(organization_id, vehicle, source=""):
                             "slot": slot,
                             "row": current,
                             "action": "UNCHANGED",
+                            "file_order": index + 1,
                         }
                     )
                     continue
@@ -397,6 +399,7 @@ def build_plan(organization_id, vehicle, source=""):
                     "slot": slot,
                     "row": row,
                     "action": action,
+                    "file_order": index + 1,
                 }
             )
     listed = {(p["kind"], p["key"]) for p in plan.positions}
@@ -787,6 +790,7 @@ def _apply(org, plan, receipt, current, vehicle_id, kit_ids):
     }
     fields = plan.vehicle_fields
     vehicle = plan.vehicle
+    new_vehicle = vehicle is None
     if vehicle is None:
         vehicle = Vehicle.objects.create(
             id=vehicle_id,
@@ -824,7 +828,9 @@ def _apply(org, plan, receipt, current, vehicle_id, kit_ids):
             # A relabel keeps the position's sealable designation (SPEC 10.2 CAB-1).
             **({"sealable": p["row"].sealable} if model is Compartment and p["row"] else {}),
             # and its display order (CFG-2); a retired position never reaches here.
-            display_order=p["row"].display_order if p["row"] else None,
+            display_order=(
+                p["row"].display_order if p["row"] else p["file_order"] if new_vehicle else None
+            ),
         )
         if p["action"] == "NEW_POSITION" and plan.per_vehicle:
             VehiclePositionKey.objects.create(
@@ -1153,13 +1159,17 @@ def vehicle_file(organization_id, vehicle_id, template_id=None):
     for name, kind in KIND_OF.items():
         positions[name] = []
         for slot, row in sorted(
-            # SPEC 4.8 CFG-2: display order (empty last), then label; retired positions left out.
+            # SPEC 23.3.0 CFG-2: explicit order first, then natural label order; retired positions left out.
             (
                 (s, r)
                 for s, r in _latest_rows(vehicle, SLOT_MODEL[kind], now).items()
                 if not r.retired
             ),
-            key=lambda x: (x[1].display_order is None, x[1].display_order or 0, x[1].label),
+            key=lambda x: (
+                x[1].display_order is None,
+                x[1].display_order or 0,
+                natural_position_sort_key(x[1]),
+            ),
         ):
             if slot not in keys[kind]:
                 raise ImportRefused(
@@ -1244,7 +1254,11 @@ def _vehicle_file_v2(org, vehicle, now):
         current = {s: r for s, r in _latest_rows(vehicle, SLOT_MODEL[kind], now).items()}
         for slot, row in sorted(
             ((s, r) for s, r in current.items() if not r.retired),
-            key=lambda x: (x[1].display_order is None, x[1].display_order or 0, x[1].label),
+            key=lambda x: (
+                x[1].display_order is None,
+                x[1].display_order or 0,
+                natural_position_sort_key(x[1]),
+            ),
         ):
             if slot not in keys[kind]:
                 raise ImportRefused(

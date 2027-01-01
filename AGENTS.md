@@ -69,7 +69,7 @@ For committed content, obtain the ID from the repository root with `git rev-pars
 | [/docs/inventory-reports.md](docs/inventory-reports.md) | `4629bfacbbd86ee31fd5428e31a7259f77adcc85` | Non-normative |
 | [/docs/model-efficiency.md](docs/model-efficiency.md) | `9abf40f5511a0c4996bfd78c5ca0c11f9900e476` | Non-normative |
 | [/CONTRIBUTING.md](CONTRIBUTING.md) | `c7c3328619661d53ae0db131c9a610bcc5811a31` | Non-normative |
-| [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `cfd67ed2ecaf72f86e62cb79a41b38ea6c56f633` | Non-normative |
+| [/docs/crew-inspection-ui.md](docs/crew-inspection-ui.md) | `ea48f22883c4f65e01a3f8081ee65a68be65bd50` | Non-normative |
 | [/docs/routing-concurrency.md](docs/routing-concurrency.md) | `3df247a2c58db972c974980ba78a3bb719494abf` | Non-normative |
 | [/docs/deployment-runbook.md](docs/deployment-runbook.md) | `716864f0eb9738fb7d57ce4ba2866568481d31c4` | Non-normative |
 | [/docs/production-release-plan.md](docs/production-release-plan.md) | `ad9ef60a8989523733a6f3c69057729fc2b6cc5a` | Non-normative |

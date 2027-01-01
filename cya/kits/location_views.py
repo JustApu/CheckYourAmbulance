@@ -49,6 +49,7 @@ from cya.kits.models import (
     KitInstanceDefinition,
     KitMovement,
 )
+from cya.kits.positions import natural_position_sort_key
 from cya.kits.views import UNAVAILABLE, _context_ids
 
 logger = logging.getLogger(__name__)
@@ -136,7 +137,8 @@ def _live_rows(org, vehicle_id):
     """One vehicle's unretired compartments, in display order (as positions() orders them)."""
     rows = [row for row in _latest(org, vehicle_id=vehicle_id).values() if not row.retired]
     return sorted(
-        rows, key=lambda r: (r.display_order is None, r.display_order or 0, r.label, str(r.pk))
+        rows,
+        key=lambda r: (r.display_order is None, r.display_order or 0, natural_position_sort_key(r)),
     )
 
 

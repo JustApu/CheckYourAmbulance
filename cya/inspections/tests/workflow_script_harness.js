@@ -771,6 +771,177 @@ function generic(kind) {
     assert.equal(run.window.cyaShell.toasts.length, 0, "an unsaved Fail is never toasted as saved");
   }
   {
+    // Issue #881 review: an unconfirmed save stays reachable after another crew member's Pass
+    // removes the row from Needs attention only.
+    const run = checklist("OPEN", {needs_attention_only: true});
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    run.context.testUI.setRows([due]); run.context.testUI.render();
+    findAction(run.elements.items.children[0], "pass").fire("click");
+    run.context.testUI.setRows([{...due, obligation_state: "SATISFIED", needs_action: false,
+      obligation_outcome: "PASSED", latest_check_id: "other-crew-pass"}]);
+    run.context.testUI.render();
+    assert.equal(run.elements.items.children.length, 1, "a pending save stays visible after another Pass satisfies the window");
+    run.posts()[0].reject(new Error("synthetic lost response")); await tick();
+    const item = run.elements.items.children.find(child => child.dataset.itemKey === "item|kit-a");
+    assert(item, "the unconfirmed row remains visible after leaving the attention filter");
+    assert(findAction(item, "retry"), "the unconfirmed row keeps its Retry button visible");
+    assert.equal(findClass(item, "save-state").textContent.startsWith("?Unconfirmed"), true);
+    assert.match(run.window.cyaShell.alerts.at(-1), /Use its Retry button/,
+      "the alert only promises Retry while Retry is present");
+  }
+  {
+    // Issue #881 review: a failed save keeps its Retry action visible when its group is closed.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const group = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    run.context.testUI.setRows([due]); run.context.testUI.setGroups([group]);
+    run.context.testUI.setLayout("COMPARTMENTS"); run.context.testUI.selectGroup(group.key, group);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    const heading = run.elements.items.children.find(child => child.dataset.groupHeaderKey === "kit:kit-a");
+    const toggle = heading.children[0].children[0];
+    toggle.fire("click");
+    response(run.posts()[0], 400, {status: "REJECTED", code: "INVALID_OUTCOME"}); await tick();
+    const failed = run.elements.items.children.find(child => child.dataset.itemKey === "item|kit-a");
+    const collapsedHeading = run.elements.items.children.find(child => child.dataset.groupHeaderKey === "kit:kit-a");
+    assert.equal(collapsedHeading.children[0].children[0].getAttribute("aria-expanded"), "false", "the group remains collapsed");
+    assert(failed && !failed.hidden, "the failed item remains visible in its collapsed group");
+    assert(findAction(failed, "retry"), "the failed save's Retry button remains visible");
+    assert.match(run.window.cyaShell.alerts.at(-1), /^Not saved:/);
+  }
+  {
+    // Issue #881 review: a saved row that leaves the attention filter gets a visible status message.
+    const run = checklist("OPEN", {needs_attention_only: true});
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    run.context.testUI.setRows([due]); run.context.testUI.render();
+    findAction(run.elements.items.children[0], "pass").fire("click");
+    run.context.testUI.setRows([{...due, obligation_state: "SATISFIED", needs_action: false,
+      obligation_outcome: "PASSED", latest_check_id: "saved-pass"}]);
+    run.context.testUI.render();
+    assert.equal(run.elements.items.children.length, 1, "a pending save stays until its outcome is known");
+    response(run.posts()[0], 201, {status: "COMMITTED", result: {
+      check_id: "saved-pass", outcome: "PASSED", server_recorded_at: "2026-06-01T00:00:00Z"
+    }}); await tick();
+    assert.equal(run.elements.items.children.length, 0, "a saved row leaves Needs attention only");
+    assert.match(run.get("session-message").textContent, /was saved/,
+      "the successful outcome is said after its row leaves the list");
+  }
+  {
+    // Issue #881 review: a successful Retry can leave the attention filter after staying visible
+    // throughout the retry request.
+    const run = checklist("OPEN", {needs_attention_only: true});
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    run.context.testUI.setRows([due]); run.context.testUI.render();
+    findAction(run.elements.items.children[0], "pass").fire("click");
+    response(run.posts()[0], 400, {status: "REJECTED", code: "INVALID_OUTCOME"}); await tick();
+    let item = run.elements.items.children.find(child => child.dataset.itemKey === "item|kit-a");
+    assert(findAction(item, "retry"), "the failed save can be retried before the server refresh");
+    findAction(item, "retry").fire("click");
+    run.context.testUI.setRows([{...due, obligation_state: "SATISFIED", needs_action: false,
+      obligation_outcome: "PASSED", latest_check_id: "retry-pass"}]);
+    run.context.testUI.render();
+    item = run.elements.items.children.find(child => child.dataset.itemKey === "item|kit-a");
+    assert(item && !item.hidden, "the pending Retry stays visible after the server row leaves the filter");
+    response(run.posts()[1], 201, {status: "COMMITTED", result: {
+      check_id: "retry-pass", outcome: "PASSED", server_recorded_at: "2026-06-01T00:01:00Z"
+    }}); await tick();
+    assert.equal(run.elements.items.children.length, 0, "a successful Retry hides its now-satisfied row");
+    assert.match(run.get("session-message").textContent, /was saved/,
+      "the Retry outcome is announced after the row leaves the list");
+  }
+  {
+    // Issue #881 review: an unsaved answer is still announced after returning to the area overview.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const group = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    run.context.testUI.setRows([due]); run.context.testUI.selectGroup(group.key, group);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    run.context.testUI.setLayout("COMPARTMENTS");
+    response(run.posts()[0], 400, {status: "REJECTED", code: "INVALID_OUTCOME"}); await tick();
+    const alert = run.window.cyaShell.alerts.at(-1);
+    assert.match(alert, /^Not saved:/, "a refused answer is announced while its area is closed");
+    assert.match(alert, /Open Driver-side exterior compartment to retry it\./,
+      "the alert tells the crew which area to open");
+    assert.doesNotMatch(alert, /Needs attention only/,
+      "the alert does not suggest a filter change when that filter is off");
+    assert.match(run.get("session-message").textContent, /Open Driver-side exterior compartment to return to this item\./,
+      "focus guidance sends the crew to the listed row's area");
+  }
+  {
+    // Issue #881 review: a lost answer is announced after opening another area.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const first = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    const second = {...first, key: "compartment:compartment-b", label: "Rear cabinet"};
+    run.context.testUI.setRows([due]); run.context.testUI.selectGroup(first.key, first);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    run.context.testUI.selectGroup(second.key, second);
+    run.posts()[0].reject(new Error("synthetic lost response")); await tick();
+    const alert = run.window.cyaShell.alerts.at(-1);
+    assert.match(alert, /^Unconfirmed:/, "a lost answer is announced while another area is open");
+    assert.match(alert, /Open Driver-side exterior compartment to retry it\./,
+      "the alert directs the crew back to the item's area");
+    assert.doesNotMatch(alert, /Needs attention only/,
+      "the alert does not suggest a filter change when that filter is off");
+  }
+  {
+    // Issue #881 review: a lost answer is announced after returning to the overview.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const group = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    run.context.testUI.setRows([due]); run.context.testUI.selectGroup(group.key, group);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    run.context.testUI.setLayout("COMPARTMENTS");
+    run.posts()[0].reject(new Error("synthetic lost response")); await tick();
+    const alert = run.window.cyaShell.alerts.at(-1);
+    assert.match(alert, /^Unconfirmed:/, "a lost answer is announced at the overview");
+    assert.match(alert, /Open Driver-side exterior compartment to retry it\./);
+    assert.doesNotMatch(alert, /Needs attention only/);
+  }
+  {
+    // Issue #881 review: a refused answer is announced after opening another area.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const first = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    const second = {...first, key: "compartment:compartment-b", label: "Rear cabinet"};
+    run.context.testUI.setRows([due]); run.context.testUI.selectGroup(first.key, first);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    run.context.testUI.selectGroup(second.key, second);
+    response(run.posts()[0], 400, {status: "REJECTED", code: "INVALID_OUTCOME"}); await tick();
+    const alert = run.window.cyaShell.alerts.at(-1);
+    assert.match(alert, /^Not saved:/, "a refused answer is announced while another area is open");
+    assert.match(alert, /Open Driver-side exterior compartment to retry it\./);
+    assert.doesNotMatch(alert, /Needs attention only/);
+  }
+  {
+    // Issue #881 review: a saved answer after navigating away receives a success message only.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const first = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    const second = {...first, key: "compartment:compartment-b", label: "Rear cabinet"};
+    run.context.testUI.setRows([due]); run.context.testUI.selectGroup(first.key, first);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    run.context.testUI.selectGroup(second.key, second);
+    response(run.posts()[0], 201, {status: "COMMITTED", result: {
+      check_id: "saved-pass", outcome: "PASSED", server_recorded_at: "2026-06-01T00:00:00Z"
+    }}); await tick();
+    const message = run.get("session-message").textContent;
+    assert.match(message, /was saved/, "the saved answer is announced after navigating away");
+    assert.doesNotMatch(message, /not saved|unconfirmed|no longer on the checklist|Needs attention only/i,
+      "a successful answer has no failure or recovery text");
+  }
+  {
     // Issue #317: a save refused because the sign-in ended is the signed-out state. It is said once,
     // and the banner and the item both offer Sign in again, returning to this page.
     const run = checklist(), item = () => run.elements.items.children[0];
@@ -1438,6 +1609,204 @@ function generic(kind) {
     }
   }
   {
+    // Issue #881: each physical kit instance has an independent disclosure. Loose rows have
+    // their own bounded group, collapsed headers retain actionable status, and refresh/navigation
+    // do not silently reopen content.
+    const run = checklist();
+    const kitA = {...row, item_id: "kit-presence-a", kit_id: "kit-a", kit_label: "Airway Kit", kit_presence: true,
+      obligation_state: "DUE", deficiencies: [{id: "problem-a", status: "OPEN", severity_label: "High", summary: "Synthetic"}]};
+    const kitAContent = {...row, item_id: "kit-content-a", kit_id: "kit-a", kit_label: "Airway Kit", obligation_state: "OVERDUE", deficiencies: []};
+    const kitB = {...row, item_id: "kit-b", kit_id: "kit-b", kit_label: "Airway Kit", obligation_state: "CURRENT", deficiencies: []};
+    const loose = {...row, item_id: "loose", kit_id: null, kit_label: null, obligation_state: "SATISFIED", deficiencies: []};
+    const area = {key: "compartment:compartment-a", label: "Driver-side exterior compartment", total: 4,
+      checked: 1, due: 1, due_soon: 1, overdue: 1, not_due: 0, no_obligation: 0, exceptions: 0, open_deficiencies: 1};
+    run.context.testUI.setRows([kitA, kitAContent, kitB, loose]);
+    run.context.testUI.render(); // apply the persisted All items navigation before selecting an area
+    run.context.testUI.selectGroup(area.key, area);
+    const heading = key => run.elements.items.children.find(child => child.dataset.groupHeaderKey === key);
+    const items = key => run.elements.items.children.filter(child => child.dataset.kitGroupKey === key);
+    const toggle = key => heading(key).children[0].children[0];
+    assert.equal(run.elements.items.children.filter(child => child.className.includes("kit-group-heading")).length, 3,
+      "two same-definition physical kits and the loose items each have their own header");
+    assert.equal(heading("kit:kit-a").children[0].tagName, "H4", "kit disclosure remains reachable by heading navigation");
+    assert.equal(toggle("kit:kit-a").getAttribute("aria-expanded"), "true");
+    assert.equal(toggle("kit:kit-a").getAttribute("aria-describedby"), "kit-group-summary-0");
+    assert.match(heading("kit:kit-a").textContent, /2 items · 0 checked · 1 due · 0 due soon · 1 overdue · 1 open problem/,
+      "the collapsed summary carries item progress, due, overdue and problem indicators");
+    toggle("kit:kit-a").fire("click");
+    assert.equal(toggle("kit:kit-a").getAttribute("aria-expanded"), "false");
+    assert(items("kit:kit-a").every(item => item.hidden), "collapsing one kit hides all of that instance's presence/content rows");
+    assert(items("kit:kit-b").every(item => !item.hidden), "another instance stays expanded");
+    assert.equal(run.document.activeElement, toggle("kit:kit-a"), "the disclosure keeps keyboard focus after its live rerender");
+    run.context.testUI.setRows([kitA, kitAContent, kitB, loose].map(value => ({...value})));
+    run.context.testUI.render();
+    assert(items("kit:kit-a").every(item => item.hidden), "a live update keeps the instance collapsed");
+    run.get("collapse-all-groups").fire("click");
+    assert(["kit:kit-a", "kit:kit-b", "loose:compartment:compartment-a"].every(key => items(key).every(item => item.hidden)),
+      "Collapse all closes every visible kit and loose-item group");
+    run.context.testUI.goToFound({item_id: "kit-content-a", kit_id: "kit-a", item_requirement_id: null});
+    assert(items("kit:kit-a").every(item => !item.hidden), "find-item navigation opens the matching physical kit");
+    run.get("collapse-all-groups").fire("click");
+    run.get("expand-all-groups").fire("click");
+    assert(["kit:kit-a", "kit:kit-b", "loose:compartment:compartment-a"].every(key => items(key).every(item => !item.hidden)),
+      "Expand all restores every visible group");
+  }
+  {
+    // Issue #881: Priority sorts attention-needed compartments ahead of the configured Normal
+    // order and is sent to the server in compartment mode too.
+    const run = checklist("OPEN", {view: "PRIORITY"});
+    const normal = {...row, item_id: "normal", kit_id: null, kit_label: null, compartment_id: "normal-area",
+      compartment_label: "Cab 2", item_attention: "CLEAR", needs_action: false};
+    const priority = {...row, item_id: "priority", kit_id: null, kit_label: null, compartment_id: "priority-area",
+      compartment_label: "Cab 10", item_attention: "ATTENTION", needs_action: true};
+    const group = (key, label) => ({key, label, total: 1, checked: 0, due: 1, due_soon: 0, overdue: 0,
+      not_due: 0, no_obligation: 0, exceptions: 0, open_deficiencies: 0});
+    run.context.testUI.setRows([priority, normal]);
+    run.context.testUI.setGroups([group("compartment:normal-area", "Cab 2"), group("compartment:priority-area", "Cab 10")]);
+    run.context.testUI.render();
+    run.context.testUI.setLayout("COMPARTMENTS");
+    assert.equal(findClass(run.get("area-cards").children[0], "area-card-title").textContent, "Cab 10",
+      "an attention-needed compartment leads the configured compartment order in Priority");
+    assert.equal(findClass(run.get("area-cards").children[1], "area-card-title").textContent, "Cab 2",
+      "non-attention compartments retain configured order after priority compartments");
+    run.context.testUI.reload();
+    assert.match(run.requests.at(-1).url, /view=NORMAL&needs_attention_only=false/, "display preferences are applied client-side while the server returns the complete configured-order list");
+  }
+  {
+    // Issue #881: Needs attention only removes nonactionable area cards while retaining whole-
+    // checklist progress, and gives a useful empty state for an already selected empty area.
+    const run = checklist("OPEN", {needs_attention_only: true});
+    const attention = {...row, item_id: "attention", kit_id: null, kit_label: null,
+      compartment_id: "attention-area", compartment_label: "Cab", obligation_state: "DUE", needs_action: true};
+    const group = (key, label, due) => ({key, label, total: 1, checked: 0, due, due_soon: 0, overdue: 0,
+      not_due: 0, no_obligation: 0, exceptions: 0, open_deficiencies: 0});
+    const groups = [group("compartment:attention-area", "Cab", 1), group("compartment:suspended-area", "Rear", 0)];
+    run.context.testUI.setRows([attention]); run.context.testUI.setGroups(groups); run.context.testUI.render();
+    run.context.testUI.setLayout("COMPARTMENTS");
+    assert.equal(run.get("area-cards").children.length, 1, "the nonactionable area is filtered from the overview");
+    assert.equal(run.get("checklist-progress-text").textContent, "0 of 1 checked · 1 still due",
+      "global progress continues to count the same due work while the nonactionable group is hidden");
+    assert.equal(run.context.testUI.groups().length, 2, "the full unfiltered group counts remain available");
+    run.context.testUI.selectGroup("compartment:suspended-area", groups[1]);
+    assert.equal(run.get("screen-notice").hidden, false);
+    assert.equal(run.get("screen-notice").textContent, "Nothing in this area needs attention.",
+      "an empty selected area has an explicit filter-specific state");
+  }
+  {
+    // A complete, current checklist whose rows are all nonactionable is a valid empty attention
+    // view, not a stale-version warning, in flat mode and compartment overview.
+    for (const layout of ["FLAT", "COMPARTMENTS"]) {
+      const run = checklist("OPEN", {needs_attention_only: true});
+      const satisfied = {...row, item_id: "satisfied", kit_id: null, kit_label: null,
+        item_attention: "CLEAR", needs_action: false, obligation_state: "SATISFIED"};
+      const group = {key: "compartment:cab", label: "Cab", total: 1, checked: 1, due: 0, due_soon: 0,
+        overdue: 0, not_due: 0, no_obligation: 0, exceptions: 0, open_deficiencies: 0};
+      run.context.testUI.setRows([satisfied]); run.context.testUI.setGroups([group]);
+      run.context.testUI.setLayout(layout);
+      assert.equal(run.get("screen-notice").textContent, "Nothing needs attention right now.",
+        "all current rows filtered out show the attention empty state in " + layout);
+      assert.equal(run.get("screen-notice").hidden, false, "the empty attention state remains visible in " + layout);
+      if (layout === "COMPARTMENTS") {
+        assert.equal(run.get("area-cards").children.length, 0, "nonactionable areas are hidden from compartment overview");
+      } else {
+        assert.equal(run.elements.items.hidden, false, "the flat checklist region remains available in " + layout);
+      }
+    }
+    const stale = checklist("OPEN", {needs_attention_only: true});
+    stale.context.testUI.setRows([{...row, checklist_version_id: "previous-version", item_attention: "CLEAR", needs_action: false}]);
+    stale.context.testUI.render();
+    assert.equal(stale.get("screen-notice").textContent,
+      "This vehicle's checklist changed after the session started. Start a new session to use the current one.",
+      "a filter that hides all rows from an older version still reports the stale checklist");
+  }
+  {
+    // Issue #881: view and filter controls apply from the complete configured-order rows while
+    // every ordinary refresh returns that same complete set from the server.
+    const run = checklist();
+    const normal = {...row, item_id: "normal", kit_id: null, kit_label: null, item_attention: "CLEAR", needs_action: false};
+    const priority = {...row, item_id: "priority", kit_id: null, kit_label: null, item_attention: "ATTENTION", needs_action: true};
+    const suspended = {...row, item_id: "suspended", kit_id: null, kit_label: null,
+      item_attention: "ATTENTION", needs_action: false, check_suspended: true};
+    run.context.testUI.setRows([normal, priority, suspended]); run.context.testUI.render();
+    run.get("view-priority").fire("click");
+    assert.deepEqual(run.elements.items.children.map(item => item.dataset.itemKey), ["priority|", "suspended|", "normal|"],
+      "Priority updates the visible list before waiting for the server refresh");
+    run.get("only-attention").checked = true; run.get("only-attention").fire("change");
+    assert.deepEqual(run.elements.items.children.map(item => item.dataset.itemKey), ["priority|"],
+      "the local attention filter excludes suspended checks while the response is pending");
+
+    const filtered = checklist("OPEN", {needs_attention_only: true});
+    filtered.context.testUI.setRows([priority]); filtered.context.testUI.render();
+    filtered.context.testUI.reload();
+    filtered.get("only-attention").checked = false; filtered.get("only-attention").fire("change");
+    assert.equal(filtered.elements.items.hidden, false, "turning the filter off preserves the visible rows while refreshing");
+    assert.equal(filtered.elements.items.children[0].dataset.itemKey, "priority|", "the current rows and any retry action remain reachable while a refresh is pending");
+  }
+  {
+    // Same-label physical kits retain their configured kit_id order number when filtering hides
+    // the first kit or Priority changes which kit appears first.
+    const run = checklist();
+    const firstKit = {...row, item_id: "same-label-first", kit_id: "kit-a", kit_label: "Medical kit",
+      compartment_id: "cab", item_attention: "CLEAR", needs_action: false};
+    const secondKit = {...row, item_id: "same-label-second", kit_id: "kit-b", kit_label: "Medical kit",
+      compartment_id: "cab", item_attention: "ATTENTION", needs_action: true};
+    const group = {key: "compartment:cab", label: "Cab", total: 2, checked: 0, due: 1, due_soon: 0,
+      overdue: 0, not_due: 0, no_obligation: 0, exceptions: 0, open_deficiencies: 0};
+    run.context.testUI.setRows([firstKit, secondKit]); run.context.testUI.setGroups([group]);
+    run.context.testUI.setLayout("COMPARTMENTS"); run.context.testUI.selectGroup(group.key, group);
+    run.get("only-attention").checked = true; run.get("only-attention").fire("change");
+    let titles = run.elements.items.children.filter(node => node.dataset.groupHeaderKey).map(node => findClass(node, "kit-group-title").textContent);
+    assert.deepEqual(titles, ["Kit instance: Medical kit (2)"], "the second kit keeps its number when the first is filtered out");
+    run.get("only-attention").checked = false; run.get("only-attention").fire("change");
+    titles = run.elements.items.children.filter(node => node.dataset.groupHeaderKey).map(node => findClass(node, "kit-group-title").textContent);
+    assert.deepEqual(titles, ["Kit instance: Medical kit (1)", "Kit instance: Medical kit (2)"], "restoring all rows preserves the same physical kit numbers");
+    run.get("view-priority").fire("click");
+    titles = run.elements.items.children.filter(node => node.dataset.groupHeaderKey).map(node => findClass(node, "kit-group-title").textContent);
+    assert.deepEqual(titles, ["Kit instance: Medical kit (2)", "Kit instance: Medical kit (1)"], "Priority reorders kits without renaming them");
+  }
+  {
+    // Issue #881: exercise the full layout × order × filter matrix with actionable, ordinary,
+    // and suspended rows so neither layout drops the same configured-order or filter semantics.
+    for (const layout of ["FLAT", "COMPARTMENTS"]) {
+      for (const view of ["NORMAL", "PRIORITY"]) {
+        for (const needsAttention of [false, true]) {
+          const run = checklist("OPEN", {view});
+          const ordinary = {...row, item_id: "ordinary", kit_id: null, kit_label: null,
+            compartment_id: "ordinary", compartment_label: "Cab 2", item_attention: "CLEAR", needs_action: false};
+          const due = {...row, item_id: "due", kit_id: null, kit_label: null,
+            compartment_id: "due", compartment_label: "Cab 10", item_attention: "CLEAR", needs_action: true};
+          const attention = {...row, item_id: "attention", kit_id: null, kit_label: null,
+            compartment_id: "attention", compartment_label: "Cab 3", item_attention: "ATTENTION", needs_action: false};
+          const suspended = {...row, item_id: "suspended", kit_id: null, kit_label: null,
+            compartment_id: "suspended", compartment_label: "Cab 4", item_attention: "ATTENTION", needs_action: false, check_suspended: true};
+          const rows = [ordinary, due, attention, suspended];
+          const groups = rows.map(value => ({key: "compartment:" + value.compartment_id, label: value.compartment_label,
+            total: 1, checked: 0, due: value.needs_action ? 1 : 0, due_soon: 0, overdue: 0,
+            not_due: 0, no_obligation: 0, exceptions: 0, open_deficiencies: 0}));
+          run.context.testUI.setRows(rows); run.context.testUI.setGroups(groups); run.context.testUI.render();
+          run.context.testUI.setLayout(layout);
+          if (needsAttention) {
+            run.get("only-attention").checked = true; run.get("only-attention").fire("change");
+          }
+          if (layout === "COMPARTMENTS") {
+            run.context.testUI.selectGroup("compartment:ordinary", groups[0]);
+          }
+          const expected = needsAttention
+            ? (view === "PRIORITY" ? ["attention", "due"] : ["due", "attention"])
+            : (view === "PRIORITY" ? ["attention", "suspended", "due", "ordinary"] : ["ordinary", "due", "attention", "suspended"]);
+          assert.deepEqual(run.elements.items.children.filter(item => item.dataset.itemKey).map(item => item.dataset.itemKey),
+            layout === "FLAT" ? expected.map(id => id + "|") : (needsAttention ? [] : ["ordinary|"]),
+            "row order and filtering stay consistent in " + layout + "/" + view);
+          const visibleCards = run.get("area-cards").children.map(card => findClass(card, "area-card-title").textContent);
+          const expectedCards = layout === "FLAT" ? [] : needsAttention
+            ? (view === "PRIORITY" ? ["Cab 3", "Cab 10"] : ["Cab 10", "Cab 3"])
+            : (view === "PRIORITY" ? ["Cab 3", "Cab 4", "Cab 10", "Cab 2"] : ["Cab 2", "Cab 10", "Cab 3", "Cab 4"]);
+          assert.deepEqual(visibleCards, expectedCards, "area ordering and attention filtering agree in " + layout + "/" + view);
+        }
+      }
+    }
+  }
+  {
     // Issue #278 A: a save costs its saver one checklist read, not two, whichever arrives first,
     // the save's answer or its own push. Other people's hints are still read, never lost.
     const scenario = () => {
@@ -1566,7 +1935,7 @@ function generic(kind) {
       }
       return out.map(({ids, ...g}) => ({...g, open_deficiencies: ids.size}));
     };
-    const scenario = async (extra = {}) => {
+    const scenario = async (extra = {}, initialGroups) => {
       const run = checklist("OPEN", extra), clock = [];
       run.context.setTimeout = (fn, ms) => { clock.push({fn, ms: ms || 0, live: true}); return clock.length; };
       run.context.clearTimeout = id => { if (clock[id - 1]) clock[id - 1].live = false; };
@@ -1582,7 +1951,7 @@ function generic(kind) {
         await tick(); await tick();
       };
       run.context.testUI.reload();
-      await answer(reads()[0], base);
+      await answer(reads()[0], base, initialGroups);
       const push = message => run.sockets[0].onmessage({data: JSON.stringify(message)});
       return {run, reads, fire, itemsOf, answer, push, groups: () => JSON.parse(JSON.stringify(run.context.testUI.groups()))};
     };
@@ -1601,6 +1970,29 @@ function generic(kind) {
       assert.equal(t.run.elements.items.children.length > 0, true);
       await t.fire();
       assert.equal(t.reads().length, 2, "a patched item needs no further read");
+    }
+    {
+      const byPosition = serverGroups(base).reverse();
+      const t = await scenario({}, byPosition);
+      assert.deepEqual(t.groups().map(group => group.key), byPosition.map(group => group.key));
+      t.push({type: "vehicle.update", event_id: "e1", kind: "check.recorded", item_id: "a"});
+      await t.fire(250);
+      await t.answer(t.reads()[1], [make("a", "c1", "SATISFIED")], null);
+      assert.deepEqual(
+        t.groups().map(group => group.key),
+        byPosition.map(group => group.key),
+        "a partial item read recounts group progress without replacing server position order"
+      );
+    }
+    {
+      const byPosition = serverGroups(base).reverse();
+      const t = await scenario({view: "PRIORITY"}, byPosition);
+      t.run.context.testUI.setLayout("COMPARTMENTS");
+      assert.deepEqual(
+        t.run.get("area-cards").children.map(card => findClass(card, "area-card-title").textContent),
+        byPosition.map(group => group.label),
+        "Priority keeps position order within the same attention rank"
+      );
     }
     {
       const t = await scenario();
@@ -1637,9 +2029,10 @@ function generic(kind) {
     }
     {
       const t = await scenario({needs_attention_only: true});
+      assert.match(t.reads()[0].url, /view=NORMAL&needs_attention_only=false/, "a saved attention preference still loads complete configured-order rows");
       t.push({type: "vehicle.update", event_id: "e1", kind: "check.recorded", item_id: "a"});
       await t.fire(250);
-      assert.equal(t.itemsOf(t.reads()[1]), null, "a filtered list does not hold every counted row, so it reads the whole list");
+      assert.deepEqual(t.itemsOf(t.reads()[1]), ["a"], "client-side filtering keeps the complete row set available for a partial item read");
     }
     {
       const t = await scenario();
@@ -1716,7 +2109,8 @@ function generic(kind) {
       t.rows("e1", make("a", "c1", "SATISFIED"), "2026-06-01T00:00:20Z");
       t.push({type: "vehicle.update", event_id: "e1", kind: "check.recorded", item_id: "a"});
       await t.fire(250);
-      assert.equal(t.reads().length, before + 1, "a filtered list does not apply pushed rows");
+      assert.equal(t.reads().length, before, "a client-filtered list applies pushed rows without a redundant read");
+      assert.deepEqual(t.groups(), serverGroups([make("a", "c1", "SATISFIED"), ...base.slice(1)]), "pushed rows update complete group progress under a client-side filter");
     }
     {
       const t = await rowsScenario();
@@ -2081,5 +2475,5 @@ function generic(kind) {
       assert.equal(stepped.run.posts().length, 0); assert(/steps of 50/.test(stepped.error()), "off-step is refused, never rounded");
     }
   }
-  console.log("Offline workflow script regressions passed: item dates, limits, steps and choices (issue #880), paper history invalidation forms (issue #9 B6b), paper entry mode (issue #9 B6), checklist item reads (issue #278 B), checklist pushed rows (SPEC 8.3.0), checklist live hints (own saves read once), checklist scroll/focus preservation, Retry conflict focus and stale-alert clearing (issue #112), checklist bar progress and Next unchecked item, loading placeholders, split view, outcomes, kit scope, explicit match choice, reasons, exact retries, full conflict payloads, hidden rows, labels, permissions, single-flight forms and supervisor forms.");
+  console.log("Offline workflow script regressions passed: issue #880 dates and measurements, issue #881 independent kit groups and persistence, layout/order/filter combinations, compartment Priority ordering, attention-only behavior, plus paper history, retries, conflicts and permissions.");
 })().catch(error => { console.error(error); process.exitCode = 1; });

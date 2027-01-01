@@ -37,6 +37,7 @@ from cya.kits.models import (
     VehicleKitRequirement,
 )
 from cya.kits.placements import placements_of, validate_placements
+from cya.kits.positions import natural_position_sort_key
 from cya.obligations.models import RequirementBinding
 from cya.operations.vehicles import (
     MAX_NAME,
@@ -329,7 +330,12 @@ def _positions_now(vehicle, now):
     for kind, model in SLOT_MODELS:
         rows = _latest_rows(model, ("stable_slot_id",), vehicle=vehicle, effective_at__lte=now)
         for row in sorted(
-            rows, key=lambda r: (r.display_order is None, r.display_order or 0, r.label)
+            rows,
+            key=lambda r: (
+                r.display_order is None,
+                r.display_order or 0,
+                natural_position_sort_key(r),
+            ),
         ):
             if not row.retired:
                 found.append((kind, row))

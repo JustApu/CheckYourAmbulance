@@ -26,7 +26,7 @@ from cya.kits import admin_pages
 from cya.kits import keys as key_rules
 from cya.kits import positions as position_rules
 from cya.kits.keys import KeyRuleError
-from cya.kits.positions import PositionError
+from cya.kits.positions import PositionError, StaleAlphabetizePreview
 from cya.kits.views import UNAVAILABLE, _context_ids
 from cya.shell import navigation
 
@@ -41,6 +41,8 @@ SAVED = {
     "revise": "Compartment or system saved.",
     "retire": "Compartment or system retired. It is kept in the history and is no longer used.",
     "set-key": "Key set. It can't be changed later.",
+    "alphabetize": "Positions alphabetized. Their earlier order remains in history.",
+    "alphabetize-unchanged": "The positions were already in alphabetic order. Nothing needed changing.",
 }
 
 
@@ -86,7 +88,9 @@ def _sections(user, vehicle):
     return sections
 
 
-def _page(request, user, vehicle, *, status=200, errors=None, retiring=None, form=None):
+def _page(
+    request, user, vehicle, *, status=200, errors=None, retiring=None, alphabetizing=None, form=None
+):
     organization_id = str(user.organization_id)
     context = {
         "title": f"Compartments and systems: {vehicle.display_name}",
@@ -94,8 +98,10 @@ def _page(request, user, vehicle, *, status=200, errors=None, retiring=None, for
         "sections": _sections(user, vehicle),
         "kinds": KINDS,
         "add_operation_id": admin_pages.new_operation_id(),
+        "alphabetize_operation_id": admin_pages.new_operation_id(),
         "errors": errors or [],
         "retiring": retiring,
+        "alphabetizing": alphabetizing,
         "form": form or {},
         "saved": SAVED.get(request.GET.get("saved", "")),
         # F1b: after the 5.0.0 cutover a key is this vehicle's own (IMP-6); before it, shared.
@@ -135,6 +141,16 @@ def _retire_preview(request, user, vehicle):
     )
     retiring = {"kind": kind, "row": row, "blockers": blockers}
     return _page(request, user, vehicle, retiring=retiring)
+
+
+def _alphabetize_preview(request, user, vehicle):
+    try:
+        preview = position_rules.alphabetize_preview(
+            vehicle_id=str(vehicle.pk), organization_id=str(user.organization_id)
+        )
+    except (PositionError, ValueError) as error:
+        return _page(request, user, vehicle, status=400, errors=[str(error)])
+    return _page(request, user, vehicle, alphabetizing=preview)
 
 
 def _command(request, user, vehicle, stage):
@@ -178,6 +194,12 @@ def _command(request, user, vehicle, stage):
                 key=form["key"].strip(),
                 **ids,
             )
+        elif stage == "alphabetize":
+            result = position_rules.alphabetize_positions(
+                vehicle_id=str(vehicle.pk),
+                expected_layout_digest=request.POST.get("layout_digest", ""),
+                **ids,
+            )
         else:
             result = position_rules.revise_position(
                 vehicle_id=str(vehicle.pk),
@@ -188,6 +210,8 @@ def _command(request, user, vehicle, stage):
             )
     except OperationConflict:
         return _page(request, user, vehicle, status=409, errors=[admin_pages.REUSED])
+    except StaleAlphabetizePreview as error:
+        return _page(request, user, vehicle, status=409, errors=[str(error)])
     except (PositionError, KeyRuleError, ValueError) as error:
         keep = form if stage == "add" else None
         return _page(request, user, vehicle, status=400, errors=[str(error)], form=keep)
@@ -205,7 +229,10 @@ def _command(request, user, vehicle, stage):
     if result.operation_reused:
         return _page(request, user, vehicle, status=409, errors=[admin_pages.REUSED])
     url = reverse("vehicle-positions", args=[vehicle.pk])
-    return HttpResponseRedirect(url + "?" + urlencode({"saved": stage}))
+    saved = stage
+    if stage == "alphabetize" and not result.body.get("changes"):
+        saved = "alphabetize-unchanged"
+    return HttpResponseRedirect(url + "?" + urlencode({"saved": saved}))
 
 
 @never_cache
@@ -221,6 +248,8 @@ def vehicle_positions(request, vehicle_id):
     stage = request.POST.get("stage")
     if stage == "retire-preview":
         return _retire_preview(request, user, vehicle)
-    if stage in ("add", "revise", "retire", "set-key"):
+    if stage == "alphabetize-preview":
+        return _alphabetize_preview(request, user, vehicle)
+    if stage in ("add", "revise", "retire", "set-key", "alphabetize"):
         return _command(request, user, vehicle, stage)
     return _page(request, user, vehicle, status=400, errors=["the request was not valid"])

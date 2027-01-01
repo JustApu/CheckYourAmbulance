@@ -56,6 +56,20 @@
 .area-card-details > summary { display: flex; align-items: center; min-height: 48px; cursor: pointer; }
 .area-card-breakdown { margin: 0 0 .5rem; line-height: 1.4; }
 .kit-heading { margin: .5rem 0 0; padding: .5rem .75rem; border-bottom: 2px solid var(--line); font-size: 1rem; }
+.kit-group-heading { margin: .75rem 0 -.75rem; padding: 0; border: 2px solid var(--line); border-bottom: 0; border-radius: .5rem .5rem 0 0; background: var(--bg); }
+.kit-group-title-heading { margin: 0; font-size: inherit; }
+.kit-group-toggle { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: .35rem 1rem; width: 100%; min-height: 48px; padding: .5rem .75rem; color: var(--fg); background: transparent; border: 0; font: inherit; text-align: left; cursor: pointer; }
+.kit-group-toggle::before { content: "\25B8"; content: "\25B8" / ""; }
+.kit-group-toggle[aria-expanded="true"]::before { content: "\25BE"; content: "\25BE" / ""; }
+.kit-group-toggle:hover { background: var(--info-bg); }
+.kit-group-heading:has(.kit-group-toggle[aria-expanded="false"]) { border-bottom: 2px solid var(--line); border-radius: .5rem; margin-bottom: 0; }
+.kit-group-title { font-weight: 700; overflow-wrap: anywhere; }
+.kit-group-summary { display: block; padding: 0 .75rem .5rem; color: var(--muted); font-size: .95rem; font-weight: 400; overflow-wrap: anywhere; }
+.kit-group-item { margin-left: .75rem; margin-right: .75rem; border-right-width: 2px; border-left-width: 2px; border-radius: 0; }
+.kit-group-item.kit-group-first { border-top-width: 2px; }
+.kit-group-item.kit-group-last { margin-bottom: .75rem; border-bottom-width: 2px; border-radius: 0 0 .5rem .5rem; }
+.kit-group-item[hidden] { display: none; }
+.kit-group-controls .button { min-height: 48px; }
 .area-detail-heading { margin-top: .75rem; }
 @media (min-width: 48rem) { .area-cards { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); } }
 /* Split view (#194): the area list in a narrow column beside the open area's items. The short
