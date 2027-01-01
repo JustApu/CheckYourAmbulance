@@ -39,6 +39,7 @@ from cya.kits.drafts import KIT_DEFINITIONS
 from cya.kits.drafts import restorable as kit_restorable
 from cya.kits.models import KitDefinition, KitDefinitionDraftDiscard, KitDefinitionPublication
 from cya.kits.tests.support import KitCase
+from cya.kits.views import _definitions
 from cya.operations import draft_pages
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
@@ -356,6 +357,18 @@ class ChecklistDraftTests(Checklists, CommandRules, KitCase):
 
 
 class KitDefinitionDraftTests(KitDefinitions, CommandRules, KitCase):
+    def test_the_kit_library_never_shows_a_discarded_draft_as_the_latest(self):  # CHK-2c
+        def latest():
+            (row,) = _definitions(str(self.org.pk))
+            return row["latest_revision"]
+
+        first = self.save(self.items(1))
+        self.publish_it(first)
+        second = self.save(self.items(2))
+        self.assertEqual(latest(), 2)
+        self.discard(second)
+        self.assertEqual(latest(), 1)
+
     def test_an_inactive_definition_is_not_changed(self):
         first = self.save(self.items(1))
         second = self.save(self.items(2))
