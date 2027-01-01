@@ -1,0 +1,110 @@
+#!/usr/bin/env node
+// Native form feedback smoke for issue #884. Exercises the production shell handler in Chromium.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const feedback = readFileSync(path.join(root, "cya/shell/templates/shell/form_feedback.js"), "utf8");
+const origin = "http://form-feedback.test";
+const pageMarkup = (extra = "", timeout = 15000) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Form feedback smoke</title></head><body>
+  <main><h1>Checklist assignment</h1><form method="post" action="${origin}/submit" data-pending-label="Assigning checklist…" data-pending-timeout="${timeout}" data-retry-safe>
+  <input type="hidden" name="operation_id" value="op-synthetic-1"><label>Checklist <input name="template" value="version-a" required></label>
+  <button type="submit">Assign</button></form>${extra}</main>
+  <script>window.cyaShell = {setSaveState(node, state, text) { node.className = "save-state save-state-" + state; node.setAttribute("data-save-state", state); node.querySelector(".indicator-icon").textContent = state; node.querySelector(".save-state-text").textContent = text || state; }};</script>
+  <script>${feedback}</script></body></html>`;
+const confirmed = "<!doctype html><html lang=\"en\"><head><title>Confirmed</title></head><body><h1>Server confirmed assignment</h1></body></html>";
+const browser = await chromium.launch({ headless: true });
+try {
+  {
+    const page = await browser.newPage();
+    let posts = 0;
+    await page.route(`${origin}/**`, async (route) => {
+      if (route.request().method() === "POST") posts++;
+      return route.fulfill({ status: 200, contentType: "text/html", body: pageMarkup() });
+    });
+    await page.goto(origin, { waitUntil: "load" });
+    await page.getByRole("button", { name: "Assign" }).click();
+    assert.equal(posts, 0, "native required-field validation prevents a request");
+    assert.equal(await page.locator(".save-state").isVisible(), false,
+      "validation denial does not announce a pending action");
+    await page.close();
+  }
+
+  {
+    const page = await browser.newPage();
+    const bodies = [];
+    await page.route(`${origin}/**`, async (route) => {
+      if (route.request().method() === "POST") {
+        bodies.push(route.request().postData());
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        return route.fulfill({ status: 200, contentType: "text/html", body: confirmed });
+      }
+      return route.fulfill({ status: 200, contentType: "text/html", body: pageMarkup() });
+    });
+    await page.goto(origin, { waitUntil: "load" });
+    await page.locator('input[name="template"]').fill("version-a");
+    await page.getByRole("button", { name: "Assign" }).click();
+    await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "pending");
+    const duplicatePrevented = await page.locator("form").evaluate((form) => {
+      const event = new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: form.querySelector("button") });
+      form.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    assert.equal(duplicatePrevented, true, "a second activation is prevented while the request is pending");
+    await page.getByRole("heading", { name: "Server confirmed assignment" }).waitFor();
+    assert.equal(bodies.length, 1, "only one native POST reaches the server");
+    assert.match(bodies[0], /template=version-a/);
+    await page.close();
+  }
+
+  {
+    const page = await browser.newPage();
+    const bodies = [];
+    let releaseFirst;
+    let firstRequestSeen;
+    const firstSeen = new Promise((resolve) => { firstRequestSeen = resolve; });
+    const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+    await page.route(`${origin}/**`, async (route) => {
+      if (route.request().method() === "POST") {
+        bodies.push(route.request().postData());
+        if (bodies.length === 1) {
+          firstRequestSeen();
+          await firstGate;
+          await route.fulfill({ status: 200, contentType: "text/html", body: confirmed }).catch(() => undefined);
+          return;
+        }
+        return route.fulfill({ status: 200, contentType: "text/html", body: confirmed });
+      }
+      return route.fulfill({ status: 200, contentType: "text/html", body: pageMarkup("", 30) });
+    });
+    await page.goto(origin, { waitUntil: "load" });
+    await page.locator('input[name="template"]').fill("version-a");
+    await page.getByRole("button", { name: "Assign" }).click();
+    await firstSeen;
+    await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "unconfirmed");
+    assert.equal(await page.getByRole("button", { name: "Retry same request" }).isVisible(), true);
+    await page.getByRole("button", { name: "Retry same request" }).click();
+    await page.getByRole("heading", { name: "Server confirmed assignment" }).waitFor();
+    assert.equal(bodies.length, 2, "retry sends one replay after the original request is unconfirmed");
+    assert.equal(bodies[1], bodies[0], "retry preserves the exact operation ID and form values");
+    releaseFirst();
+    await page.close();
+  }
+
+  {
+    const page = await browser.newPage();
+    await page.route(`${origin}/**`, async (route) => route.fulfill({ status: 200, contentType: "text/html", body: pageMarkup(`<form id="async-form" method="post" action="${origin}/async"><button type="submit">Async save</button></form><p id="async-status" role="status"></p><script>document.getElementById("async-form").addEventListener("submit", (event) => { event.preventDefault(); document.getElementById("async-status").textContent = "Saving asynchronously"; });</script>`) }));
+    await page.goto(origin, { waitUntil: "load" });
+    await page.getByRole("button", { name: "Async save" }).click();
+    assert.equal(await page.locator("#async-status").textContent(), "Saving asynchronously");
+    const asyncState = await page.locator("#async-form").evaluate((form) => form.__cyaFormFeedback.phase);
+    assert.equal(asyncState, "idle", "an async form that prevents submit retains its own feedback flow");
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}
+console.log("form feedback browser smoke passed: validation denial, native success, duplicate submit, safe retry and async exception");
