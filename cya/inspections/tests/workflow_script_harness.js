@@ -378,6 +378,21 @@ async function sealTests() {
     run.get("seal-cancel").fire("click");
     assert.equal(run.get("seal-work").hidden, true);
   }
+  for (const late of ["contents", "failure"]) {
+    // Cancelled while its contents load: the late answer never reaches the form opened next.
+    const run = await sealed([cabinetSeal, kitSeal]), items = run.get("items");
+    findId(run.get("area-seal"), "seal-slot-slot-a-inspect").fire("click");
+    response(run.posts().at(-1), 200, {status: "COMMITTED", result: {start_operation_id: "start"}}); await settle();
+    const scope = run.requests.at(-1);
+    assert.equal(scope.url, "/scope/slot/slot-a");
+    run.get("seal-cancel").fire("click");
+    findId(items, "seal-kit-kit-a-verify").fire("click");
+    if (late === "contents") response(scope, 200, {kit_lines: [], kit_presence: [], items: []});
+    else response(scope, 503, {});
+    await settle();
+    assert.equal(run.get("seal-form").children.length, 1, "only the verification form is shown");
+    assert.equal(run.get("seal-error").hidden, true, "a cancelled form's failure is not shown on the next one");
+  }
   {
     // Why a seal does not count is said where it is shown.
     for (const [change, pattern, present, absent] of [

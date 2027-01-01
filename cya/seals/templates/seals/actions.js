@@ -7,7 +7,7 @@
   function create(o) {
     var observation = root.CyaObservation, config = o.config, csrf = o.csrf, work = o.work, formArea = o.formArea;
     var message = o.message, heading = o.heading, errorBox = o.errorBox || null, invalidInputs = [];
-    var pending = null, current = null;
+    var pending = null, current = null, opened = 0;
     // Paper entry (SPEC 8.5.0 LATE-7; issue #9 B6c): each verification, break or reseal copied
     // from the outage sheet names the batch and is judged at its performance time. There is no
     // audit request, no live inspection start and no nested kit verification in this mode.
@@ -163,7 +163,7 @@
     }
     function open(subject, title) {
       if (pending) { fail("Retry the unconfirmed action first."); return false; }
-      formArea.replaceChildren(); retryButton = null; current = subject; heading.textContent = title + ": " + subject.label; work.hidden = false;
+      formArea.replaceChildren(); retryButton = null; current = subject; opened += 1; heading.textContent = title + ": " + subject.label; work.hidden = false;
       heading.focus(); show(""); clearErrors(); return true;
     }
     function verify(subject) {
@@ -221,11 +221,16 @@
     }
     function inspect(subject) {
       if (!open(subject, paper ? "Resealed on the sheet" : inspectLabel(subject))) { return; }
+      // Cancelled or replaced while its contents were loading: a late answer must not fill another form.
+      var mine = opened;
+      function left() { return mine !== opened || work.hidden; }
       function scope(startId) {
+        if (left()) { return; }
         fetch(scopeUrl(subject), {credentials: "same-origin", cache: "no-store"}).then(function (response) {
           if (paper && response.status === 404) { throw new Error("absent"); }
           if (!response.ok) { throw new Error("scope unavailable"); } return response.json();
-        }).then(function (data) { inspectionForm(subject, data, startId); }).catch(function (error) {
+        }).then(function (data) { if (!left()) { inspectionForm(subject, data, startId); } }).catch(function (error) {
+          if (left()) { return; }
           fail(error.message === "absent" ?
             "This was not sealable at the sheet's time, or this paper entry is no longer available, so a reseal cannot be copied." :
             paper ? "The contents at the sheet's time are unavailable. Refresh and try again." :
