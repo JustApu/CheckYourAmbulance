@@ -150,6 +150,25 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
 }
 {
   const page = fixture();
+  const submitButton = new Element("button"); submitButton.ownerDocument = page.root.document;
+  page.form.appendChild(submitButton); page.root.document.activeElement = submitButton;
+  page.submit();
+  page.root.document.activeElement = page.root.document.body;
+  [...page.timers.values()][0]();
+  assert.equal(page.root.document.activeElement, page.form.__cyaFormFeedback.retry,
+    "the first timeout moves lost focus to Retry");
+  page.form.__cyaFormFeedback.retry.click();
+  assert.equal(page.form.__cyaFormFeedback.phase, "pending");
+  assert.equal(page.form.__cyaFormFeedback.hadFocusAtSubmit, true,
+    "retry action focus counts as the focus origin for the replay");
+  page.root.document.activeElement = page.root.document.body;
+  [...page.timers.values()][0]();
+  assert.equal(page.form.__cyaFormFeedback.phase, "unconfirmed");
+  assert.equal(page.root.document.activeElement, page.form.__cyaFormFeedback.retry,
+    "a retry timeout restores focus to Retry again");
+}
+{
+  const page = fixture();
   const dynamicForm = new Element("form"); dynamicForm.ownerDocument = page.root.document;
   dynamicForm.method = "post"; dynamicForm.target = ""; dynamicForm.setAttribute("method", "post");
   dynamicForm.elements = {namedItem() { return null; }};

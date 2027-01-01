@@ -112,8 +112,10 @@
     state.phase = "pending";
     state.submitter = submitter || null;
     state.label = pendingLabel(state.form, submitter);
-    state.hadFocusAtSubmit = !!(root.document.activeElement && state.form.contains &&
-      state.form.contains(root.document.activeElement));
+    var activeElement = root.document.activeElement;
+    state.hadFocusAtSubmit = !!(activeElement && (
+      (state.form.contains && state.form.contains(activeElement)) ||
+      activeElement === state.retry || activeElement === state.reload));
     state.form.inert = true;
     state.form.setAttribute("aria-busy", "true");
     state.retry.hidden = true;

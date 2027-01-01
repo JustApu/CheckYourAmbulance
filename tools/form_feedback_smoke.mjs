@@ -64,9 +64,13 @@ try {
     const page = await browser.newPage();
     const bodies = [];
     let releaseFirst;
+    let releaseRetry;
     let firstRequestSeen;
+    let retryRequestSeen;
     const firstSeen = new Promise((resolve) => { firstRequestSeen = resolve; });
+    const retrySeen = new Promise((resolve) => { retryRequestSeen = resolve; });
     const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+    const retryGate = new Promise((resolve) => { releaseRetry = resolve; });
     await page.route(`${origin}/**`, async (route) => {
       if (route.request().method() === "POST") {
         bodies.push(route.request().postData());
@@ -75,6 +79,10 @@ try {
           await firstGate;
           await route.fulfill({ status: 200, contentType: "text/html", body: confirmed }).catch(() => undefined);
           return;
+        }
+        if (bodies.length === 2) {
+          retryRequestSeen();
+          await retryGate;
         }
         return route.fulfill({ status: 200, contentType: "text/html", body: confirmed });
       }
@@ -97,6 +105,13 @@ try {
     assert.equal(retryShown.shown, true);
     assert.equal(retryShown.focusRestored, true, "timeout restores focus to Retry when inerting lost submitted-form focus");
     await firstSeen;
+    await retrySeen;
+    await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "pending");
+    await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "unconfirmed" &&
+      document.activeElement?.textContent === "Retry same request");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Retry same request",
+      "a retry that also times out returns focus to Retry again");
+    releaseRetry();
     await page.getByRole("heading", { name: "Server confirmed assignment" }).waitFor();
     assert.equal(bodies.length, 2, "retry sends one replay after the original request is unconfirmed");
     assert.equal(bodies[1], bodies[0], "retry preserves the exact operation ID and form values");
