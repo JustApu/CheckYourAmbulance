@@ -107,13 +107,15 @@ try {
   {
     const page = await browser.newPage();
     const markup = pageMarkup('<button id="outside-action" type="button">Outside action</button>', 120);
-    await page.route(`${origin}/**`, async (route) => {
-      if (route.request().method() === "POST") { await new Promise((resolve) => setTimeout(resolve, 1000)); }
-      return route.fulfill({ status: 200, contentType: "text/html", body: markup });
-    });
+    await page.route(`${origin}/**`, async (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: markup }));
     await page.goto(origin, { waitUntil: "load" });
     await page.locator('input[name="template"]').fill("version-a");
-    await page.locator("form button").evaluate((button) => {
+    await page.evaluate(() => {
+      // Let the shared listener enter pending state, then cancel only the native navigation so
+      // the synthetic unresolved request remains on this document for the timeout check.
+      window.addEventListener("submit", (event) => event.preventDefault(), { once: true });
+      const button = document.querySelector("form button");
       button.focus();
       button.click();
       document.querySelector("#outside-action").focus();
