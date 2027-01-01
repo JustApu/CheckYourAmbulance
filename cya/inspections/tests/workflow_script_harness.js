@@ -771,6 +771,86 @@ function generic(kind) {
     assert.equal(run.window.cyaShell.toasts.length, 0, "an unsaved Fail is never toasted as saved");
   }
   {
+    // Issue #881 review: an unconfirmed save stays reachable after another crew member's Pass
+    // removes the row from Needs attention only.
+    const run = checklist("OPEN", {needs_attention_only: true});
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    run.context.testUI.setRows([due]); run.context.testUI.render();
+    findAction(run.elements.items.children[0], "pass").fire("click");
+    run.context.testUI.setRows([{...due, obligation_state: "SATISFIED", needs_action: false,
+      obligation_outcome: "PASSED", latest_check_id: "other-crew-pass"}]);
+    run.context.testUI.render();
+    assert.equal(run.elements.items.children.length, 1, "a pending save stays visible after another Pass satisfies the window");
+    run.posts()[0].reject(new Error("synthetic lost response")); await tick();
+    const item = run.elements.items.children.find(child => child.dataset.itemKey === "item|kit-a");
+    assert(item, "the unconfirmed row remains visible after leaving the attention filter");
+    assert(findAction(item, "retry"), "the unconfirmed row keeps its Retry button visible");
+    assert.equal(findClass(item, "save-state").textContent.startsWith("?Unconfirmed"), true);
+    assert.match(run.window.cyaShell.alerts.at(-1), /Use its Retry button/,
+      "the alert only promises Retry while Retry is present");
+  }
+  {
+    // Issue #881 review: a failed save keeps its Retry action visible when its group is closed.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const group = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    run.context.testUI.setRows([due]); run.context.testUI.setGroups([group]);
+    run.context.testUI.setLayout("COMPARTMENTS"); run.context.testUI.selectGroup(group.key, group);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    const heading = run.elements.items.children.find(child => child.dataset.groupHeaderKey === "kit:kit-a");
+    const toggle = heading.children[0].children[0];
+    toggle.fire("click");
+    response(run.posts()[0], 400, {status: "REJECTED", code: "INVALID_OUTCOME"}); await tick();
+    const failed = run.elements.items.children.find(child => child.dataset.itemKey === "item|kit-a");
+    const collapsedHeading = run.elements.items.children.find(child => child.dataset.groupHeaderKey === "kit:kit-a");
+    assert.equal(collapsedHeading.children[0].children[0].getAttribute("aria-expanded"), "false", "the group remains collapsed");
+    assert(failed && !failed.hidden, "the failed item remains visible in its collapsed group");
+    assert(findAction(failed, "retry"), "the failed save's Retry button remains visible");
+    assert.match(run.window.cyaShell.alerts.at(-1), /^Not saved:/);
+  }
+  {
+    // Issue #881 review: a saved row that leaves the attention filter gets a visible status message.
+    const run = checklist("OPEN", {needs_attention_only: true});
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    run.context.testUI.setRows([due]); run.context.testUI.render();
+    findAction(run.elements.items.children[0], "pass").fire("click");
+    run.context.testUI.setRows([{...due, obligation_state: "SATISFIED", needs_action: false,
+      obligation_outcome: "PASSED", latest_check_id: "saved-pass"}]);
+    run.context.testUI.render();
+    assert.equal(run.elements.items.children.length, 1, "a pending save stays until its outcome is known");
+    response(run.posts()[0], 201, {status: "COMMITTED", result: {
+      check_id: "saved-pass", outcome: "PASSED", server_recorded_at: "2026-06-01T00:00:00Z"
+    }}); await tick();
+    assert.equal(run.elements.items.children.length, 0, "a saved row leaves Needs attention only");
+    assert.match(run.get("session-message").textContent, /was saved/,
+      "the successful outcome is said after its row leaves the list");
+  }
+  {
+    // Issue #881 review: a successful Retry can leave the attention filter after staying visible
+    // throughout the retry request.
+    const run = checklist("OPEN", {needs_attention_only: true});
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    run.context.testUI.setRows([due]); run.context.testUI.render();
+    findAction(run.elements.items.children[0], "pass").fire("click");
+    response(run.posts()[0], 400, {status: "REJECTED", code: "INVALID_OUTCOME"}); await tick();
+    let item = run.elements.items.children.find(child => child.dataset.itemKey === "item|kit-a");
+    assert(findAction(item, "retry"), "the failed save can be retried before the server refresh");
+    findAction(item, "retry").fire("click");
+    run.context.testUI.setRows([{...due, obligation_state: "SATISFIED", needs_action: false,
+      obligation_outcome: "PASSED", latest_check_id: "retry-pass"}]);
+    run.context.testUI.render();
+    item = run.elements.items.children.find(child => child.dataset.itemKey === "item|kit-a");
+    assert(item && !item.hidden, "the pending Retry stays visible after the server row leaves the filter");
+    response(run.posts()[1], 201, {status: "COMMITTED", result: {
+      check_id: "retry-pass", outcome: "PASSED", server_recorded_at: "2026-06-01T00:01:00Z"
+    }}); await tick();
+    assert.equal(run.elements.items.children.length, 0, "a successful Retry hides its now-satisfied row");
+    assert.match(run.get("session-message").textContent, /was saved/,
+      "the Retry outcome is announced after the row leaves the list");
+  }
+  {
     // Issue #317: a save refused because the sign-in ended is the signed-out state. It is said once,
     // and the banner and the item both offer Sign in again, returning to this page.
     const run = checklist(), item = () => run.elements.items.children[0];

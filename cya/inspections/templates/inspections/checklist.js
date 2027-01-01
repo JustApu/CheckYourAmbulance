@@ -351,8 +351,16 @@
   // A row still shown says it in its own indicator, but that line is rebuilt with its text already
   // in it, so screen readers never hear it: a save that was not recorded, or may not have been, is
   // also said once through the shell's alert region (issue #317). Saved is the toast's.
+  function rowIsShown(row) {
+    var rowKey = key(row), groupKey = groupKeyForRow(row);
+    var inChecklist = checklistRows().some(function (candidate) { return key(candidate) === rowKey; });
+    if (!inChecklist || list.hidden) { return false; }
+    if (layoutMode === "COMPARTMENTS" && (!selectedGroupKey || groupKey !== selectedGroupKey)) { return false; }
+    var item = itemForKey(rowKey);
+    return !!item && !item.hidden;
+  }
   function announceHidden(row, entry) {
-    var shown = rows.some(function (r) { return key(r) === key(row) && (config.verification_for_deficiency_id || r.checklist_version_id === config.checklist_version_id); });
+    var shown = rowIsShown(row);
     if (shown && (entry.status === "failed" || entry.status === "unconfirmed")) {
       var what = (entry.outcome ? outcomeWords[entry.outcome] :
         row.kind === "QUANTITY" || row.kind === "MEASUREMENT" ? "reading" : "Pass") +
@@ -858,11 +866,16 @@
       return config.verification_for_deficiency_id || row.checklist_version_id === config.checklist_version_id;
     });
   }
+  function unsettled(row) {
+    var rowKey = key(row), entry = entries[rowKey];
+    return !!(entry && ["pending", "failed", "unconfirmed"].indexOf(entry.status) !== -1) ||
+      !!(dialog && dialog.open && dialog.dataset.key === rowKey);
+  }
   function checklistRows() {
     var result = rowsForCurrentChecklist();
     if (onlyAttention && !config.verification_for_deficiency_id) {
       result = result.filter(function (row) {
-        return !row.check_suspended && (row.item_attention === "ATTENTION" || row.needs_action);
+        return unsettled(row) || (!row.check_suspended && (row.item_attention === "ATTENTION" || row.needs_action));
       });
     }
     if (view === "PRIORITY") {
@@ -1066,7 +1079,7 @@
         var item = itemNode(row, index++, bucket.key);
         item.className += " kit-group-item" + (rowIndex === 0 ? " kit-group-first" : "") +
           (rowIndex === bucket.rows.length - 1 ? " kit-group-last" : "");
-        item.hidden = !!collapsedGroups[bucket.key];
+        item.hidden = !!collapsedGroups[bucket.key] && !unsettled(row);
         target.appendChild(item);
       });
     });
