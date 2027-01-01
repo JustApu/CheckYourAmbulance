@@ -51,6 +51,7 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   root.document = document; root.cyaShell = shell;
   const parent = new Element("div");
   const form = new Element("form"); form.method = "post"; form.target = "";
+  form.elements = {namedItem(name) { return name === "operation_id" ? form.operationInput || null : null; }};
   form.setAttribute("method", "post");
   if (retrySafe) form.setAttribute("data-retry-safe", "");
   form.setAttribute("data-pending-timeout", String(timeout));

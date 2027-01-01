@@ -13,6 +13,10 @@
     return (node.innerText || node.textContent || node.value || "").replace(/\s+/g, " ").trim();
   }
 
+  function hasOperationId(form) {
+    return !!(form.elements && form.elements.namedItem("operation_id"));
+  }
+
   function pendingLabel(form, submitter) {
     var explicit = (submitter && submitter.getAttribute("data-pending-label")) ||
       form.getAttribute("data-pending-label");
@@ -71,7 +75,7 @@
     states.push(state);
     retry.addEventListener("click", function () {
       if (state.phase !== "unconfirmed" || !form.hasAttribute("data-retry-safe") ||
-          !form.querySelector('input[name="operation_id"]')) { return; }
+          !hasOperationId(form)) { return; }
       clearTimeout(state.timeout);
       state.timeout = null;
       state.phase = "idle";
@@ -117,7 +121,7 @@
     state.status.hidden = false;
     if (state.form.hasAttribute("data-retry-safe") &&
         typeof state.form.requestSubmit === "function" &&
-        state.form.querySelector('input[name="operation_id"]')) {
+        hasOperationId(state.form)) {
       root.cyaShell.setSaveState(state.status, "unconfirmed",
         reason + " The request may have been recorded. Retry this unchanged request to safely check or replay it.");
       state.retry.hidden = false;
