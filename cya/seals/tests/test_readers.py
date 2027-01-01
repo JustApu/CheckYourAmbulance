@@ -52,6 +52,40 @@ class SealReaderTests(SimpleTestCase):
         # on, so the page asks for a break and a full inspection.
         self.assertEqual(self.kit_row(designated_after_seal=True)["state"], "RESEAL_REQUIRED")
 
+    def test_a_cabinet_carries_every_revision_a_checklist_row_may_name(self):
+        # Issue #882: a session's rows keep the revision their checklist was published with.
+        now = datetime(2026, 11, 14, tzinfo=UTC)
+        vehicle = SimpleNamespace(pk="vehicle", organization=SimpleNamespace(station_zone="UTC"))
+        revisions = [
+            SimpleNamespace(
+                pk=pk,
+                vehicle_id="vehicle",
+                stable_slot_id=slot,
+                label=slot,
+                sealable=sealable,
+                retired=False,
+            )
+            for pk, slot, sealable in (
+                ("new", "cabinet", True),
+                ("old", "cabinet", False),
+                ("other", "shelf", False),
+            )
+        ]
+        with (
+            patch("cya.seals.readers._vehicle", return_value=vehicle),
+            patch("cya.seals.readers._bounded", side_effect=[revisions, [], []]),
+            patch("cya.seals.readers.Compartment.objects"),
+            patch("cya.seals.readers.KitInstance.objects"),
+            patch("cya.seals.readers.SealEvent.objects"),
+            patch("cya.seals.readers.compartment_designation_starts", return_value={}),
+        ):
+            rows = subjects("org", "vehicle", at=now)
+        self.assertEqual(
+            [(r["id"], r["state"], r["compartment_ids"]) for r in rows],
+            [("cabinet", "OPEN", ["new", "old"])],
+        )
+        self.assertNotIn("compartment_ids", self.kit_row())
+
     def test_inspection_scope_never_includes_previous_counts_or_dates(self):
         item = ScopeItem(
             "item", None, "definition", "TEMPLATE", "QUANTITY", 2, None, True, ("PASSED", "FAILED")

@@ -1176,7 +1176,9 @@ Commands compare the expected event tip; verification requires the entered marki
 and intact attestation. Reseal supplies fresh observations, attestations and, for a
 cabinet, inspection-start and line-check evidence. Audit requests require Supervisor
 or Administrator and an intact seal; an already open subject requires a full inspection
-before resealing. `GET /api/v1/vehicles/{vehicle}/seals` lists seal subjects, and
+before resealing. `GET /api/v1/vehicles/{vehicle}/seals` lists seal subjects (a cabinet
+also names every revision of its compartment in `compartment_ids`, because a checklist
+row names the revision it was published with), and
 `GET /api/v1/vehicles/{vehicle}/seals/{kit|slot}/{subject}` supplies the current
 inspection scope. Stale tips give 409; invalid requests give 422 and unavailable
 configuration fails closed. Seal commands never claim to resolve a deficiency.

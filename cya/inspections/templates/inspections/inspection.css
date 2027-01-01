@@ -69,6 +69,19 @@
 .kit-group-item.kit-group-first { border-top-width: 2px; }
 .kit-group-item.kit-group-last { margin-bottom: .75rem; border-bottom-width: 2px; border-radius: 0 0 .5rem .5rem; }
 .kit-group-item[hidden] { display: none; }
+/* Seal state and actions in a cabinet's area and a kit's group (issue #882). */
+.kit-group-seal, .area-card-seal { display: block; font-size: .95rem; font-weight: 700; overflow-wrap: anywhere; }
+.kit-group-seal { padding: 0 .75rem .25rem; }
+.area-card-seal { margin-top: .25rem; }
+.seal-row { padding: .5rem .75rem; margin-bottom: -.75rem; border: 2px solid var(--line); border-bottom: 0; list-style: none; }
+.area-seal { margin: 0 0 1rem; padding: .5rem .75rem; border: 2px solid var(--line); border-radius: .5rem; }
+.area-seal[hidden], .seal-work[hidden], #seal-message:empty { display: none; }
+.seal-state { margin: 0 0 .25rem; font-weight: 700; }
+.seal-note { margin: 0 0 .5rem; }
+.seal-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.seal-actions .button { min-height: 48px; }
+.seal-work fieldset { min-width: 0; margin: 0 0 1rem; }
+.seal-work label { display: block; margin: .5rem 0; }
 .kit-group-controls .button { min-height: 48px; }
 .area-detail-heading { margin-top: .75rem; }
 @media (min-width: 48rem) { .area-cards { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); } }

@@ -37,6 +37,9 @@
 {# F1c: what a key is for, and what "Not set" means. #}
 <p id="position-key-help">The <strong>key</strong> names a compartment or system in this vehicle's files, which export and import its setup{% if local_keys %}. It is this vehicle's own: the same key on another vehicle names an unrelated place{% endif %}. A key is set once and never changes. &ldquo;Not set&rdquo; matters only for vehicle files: the vehicle can't be exported until every compartment and system in use has a key. {% if can_set_keys and local_keys %}You can set a missing key below.{% elif local_keys %}An Administrator can set a missing key on this page.{% else %}An Administrator can set a missing key.{% endif %}</p>
 
+{# Issue #882: the setting (CAB-1) is not the seal's state. #}
+<p id="sealable-help"><strong>Sealable</strong> means crews may close a compartment with a seal and verify that seal instead of checking everything inside. The setting does not say that a seal is on it now: the seal's actual state is shown beside it. Turning the setting off stops a current seal from counting. After turning it on, the compartment must be inspected in full and sealed before a seal counts.{% if not can_designate and vehicle.active %} A Supervisor or an Administrator can change it.{% endif %}</p>
+
 {% if alphabetizing %}
 <section aria-labelledby="alphabetize-heading">
 <h2 id="alphabetize-heading">Preview alphabetize positions</h2>
@@ -71,7 +74,7 @@
 {% if section.rows %}
 <div class="table-scroll" role="region" aria-labelledby="heading-{{ section.kind|lower }}" tabindex="0">
 <table aria-labelledby="heading-{{ section.kind|lower }}">
-  <thead><tr><th scope="col">Name and order</th><th scope="col">Key</th><th scope="col">Status</th><th scope="col">Retire</th></tr></thead>
+  <thead><tr><th scope="col">Name and order</th><th scope="col">Key</th><th scope="col">Status</th>{% if section.kind == "COMPARTMENT" %}<th scope="col">Seal</th>{% endif %}<th scope="col">Retire</th></tr></thead>
   <tbody>
   {% for row in section.rows %}
     <tr>
@@ -100,7 +103,18 @@
           <input id="key-{{ row.slot }}" name="key" maxlength="100" required aria-describedby="position-key-help key-format-help">
           <button type="submit" class="button">Set key</button>
         </form>{% else %}Not set{% endif %}</td>
-      <td>{% if row.retired %}Retired{% else %}In use{% if row.sealable %} · Sealable{% endif %}{% endif %}</td>
+      <td>{% if row.retired %}Retired{% else %}In use{% endif %}</td>
+      {% if section.kind == "COMPARTMENT" %}<td>{% if not row.retired %}
+        <p>{% if row.sealable %}Sealable{% else %}Not sealable{% endif %}</p>
+        {% if row.sealable and row.seal_state %}<p class="muted">{{ row.seal_state }}</p>{% endif %}
+        {% if can_designate %}<form method="post" action="{% url 'vehicle-positions' vehicle.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="stage" value="sealable">
+          <input type="hidden" name="compartment_id" value="{{ row.id }}">
+          <input type="hidden" name="sealable" value="{% if row.sealable %}false{% else %}true{% endif %}">
+          <input type="hidden" name="operation_id" value="{{ row.seal_operation_id }}">
+          <button type="submit" class="button" aria-describedby="sealable-help">Make {{ row.label }} {% if row.sealable %}not sealable{% else %}sealable{% endif %}</button>
+        </form>{% endif %}{% endif %}</td>{% endif %}
       <td>{% if not row.retired %}
         <form method="post" action="{% url 'vehicle-positions' vehicle.pk %}">
           {% csrf_token %}

@@ -641,6 +641,15 @@ def session(request, session_id):
         options = report_options(user.organization_id, now)
     except (DatabaseError, ValueError):
         options = {"categories": [], "severities": [], "unavailable": True}
+    # The seals of this vehicle, handled where they are inspected (issue #882). The seal page
+    # stays for seals whose contents this checklist does not list.
+    config["seals"] = {
+        "subjects_url": reverse("api-seal-subjects", args=[found.vehicle_id]),
+        "scope_url": reverse("api-seal-scope", args=[found.vehicle_id, "KIND", "SUBJECT"]),
+        "command_url": reverse("api-seal-command", args=["ACTION"]),
+        "report_options": options,
+        "can_request_audit": bool(navigation.roles_for(user) & {"SUPERVISOR", "ADMINISTRATOR"}),
+    }
     context = {
         "title": found.vehicle.display_name,
         "vehicle": found.vehicle,

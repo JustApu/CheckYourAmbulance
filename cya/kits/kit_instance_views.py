@@ -5,6 +5,9 @@ vehicle's active kit instances and add one with its kit definition, a compartmen
 Duplicating an instance (CFG-5) is an ordinary addition: it picks a target vehicle, then opens
 that vehicle's add form with the same definition and a suggested label. No assignment, seal or
 check history is copied.
+
+Supervisors and Administrators also set here whether one physical kit is sealable (SEAL-1;
+issue #882). The setting belongs to that kit, not to its kit type.
 """
 
 import logging
@@ -13,16 +16,18 @@ from urllib.parse import urlencode
 from django.http import HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods
 
 from cya.authorization.policy import permitted
 from cya.checklists.models import KitInstance
 from cya.core.audit_commands import CommandDenied, OperationConflict
-from cya.kits import admin_pages
+from cya.kits import admin_pages, seal_settings
 from cya.kits import positions as position_rules
 from cya.kits.commands import KitError, record_kit_assignment
 from cya.kits.models import KitInstanceDefinition
+from cya.kits.sealable import SealableError, designate_kit_sealable, kit_sealable
 from cya.kits.views import UNAVAILABLE, _context_ids
 from cya.shell import navigation
 
@@ -30,7 +35,12 @@ logger = logging.getLogger(__name__)
 
 ACTION = "manage_kit_assignment"
 DENIAL = "MANAGE_KIT_ASSIGNMENT"
-SAVED = {"assign": "Physical kit assigned.", "stock": "Physical kit returned to unassigned stock."}
+SAVED = {
+    "assign": "Physical kit assigned.",
+    "stock": "Physical kit returned to unassigned stock.",
+    "sealable-on": "Physical kit set as sealable. It counts as open until someone inspects it in full and seals it.",
+    "sealable-off": "Physical kit set as not sealable. Its contents are now checked one by one.",
+}
 
 
 @never_cache
@@ -49,7 +59,7 @@ def vehicles(request):
     )
 
 
-def _kits(org, vehicle):
+def _kits(user, org, vehicle):
     kits = list(
         KitInstance.objects.filter(organization_id=org, vehicle=vehicle, active=True)
         .select_related("compartment")
@@ -63,9 +73,16 @@ def _kits(org, vehicle):
     definition_ids = dict(
         KitInstanceDefinition.objects.filter(kit__in=kits).values_list("kit_id", "definition_id")
     )
+    sealable = kit_sealable(org, [kit.pk for kit in kits], timezone.now())
+    states = seal_settings.seal_states(user, vehicle)
     return [
         {
             "id": str(kit.pk),
+            "sealable": str(kit.pk) in sealable,
+            "seal_state": seal_settings.UNAVAILABLE_TEXT
+            if states is None
+            else states.get(("kit", str(kit.pk)), ""),
+            "seal_operation_id": admin_pages.new_operation_id(),
             "operation_id": admin_pages.new_operation_id(),
             "label": kit.label,
             "compartment": kit.compartment.label if kit.compartment else "",
@@ -97,7 +114,8 @@ def _page(request, user, vehicle, *, status=200, errors=None, form=None):
         "title": f"Physical kit assignments: {vehicle.display_name}",
         "can_manage_positions": permitted("manage_vehicle_positions", str(user.pk), roles),
         "vehicle": vehicle,
-        "kits": _kits(org, vehicle),
+        "can_designate": seal_settings.may_designate(user),
+        "kits": _kits(user, org, vehicle),
         "stock_kits": [
             {
                 "id": str(k.pk),
@@ -208,6 +226,42 @@ def _return_to_stock(request, user, vehicle):
     return HttpResponseRedirect(url + "?" + urlencode({"saved": "stock"}))
 
 
+def _set_sealable(request, user, vehicle):
+    operation_id = admin_pages.operation_id_from(request)
+    sealable = seal_settings.wanted(request.POST.get("sealable"))
+    kit_id = request.POST.get("kit_id", "")
+    if operation_id is None or sealable is None:
+        return _page(
+            request, user, vehicle, status=400, errors=["the form was not valid; try again"]
+        )
+    try:
+        result = designate_kit_sealable(
+            kit_id=kit_id,
+            sealable=sealable,
+            **{**_context_ids(user), "operation_id": operation_id},
+        )
+    except OperationConflict:
+        return _page(request, user, vehicle, status=409, errors=[admin_pages.REUSED])
+    except (SealableError, ValueError) as error:
+        return _page(request, user, vehicle, status=400, errors=[str(error)])
+    except CommandDenied:
+        return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
+    except UNAVAILABLE as error:
+        logger.error("kit sealable setting unavailable (%s)", type(error).__name__)
+        return _page(
+            request,
+            user,
+            vehicle,
+            status=503,
+            errors=["the change could not be completed; nothing was changed. Try again."],
+        )
+    if result.operation_reused:
+        return _page(request, user, vehicle, status=409, errors=[admin_pages.REUSED])
+    url = reverse("vehicle-kit-instances", args=[vehicle.pk])
+    saved = "sealable-on" if sealable else "sealable-off"
+    return HttpResponseRedirect(url + "?" + urlencode({"saved": saved}))
+
+
 @never_cache
 @require_http_methods(["GET", "POST"])
 def vehicle_kit_instances(request, vehicle_id):
@@ -222,4 +276,6 @@ def vehicle_kit_instances(request, vehicle_id):
         return _assign(request, user, vehicle)
     if request.POST.get("stage") == "stock":
         return _return_to_stock(request, user, vehicle)
+    if request.POST.get("stage") == "sealable":
+        return _set_sealable(request, user, vehicle)
     return _page(request, user, vehicle, status=400, errors=["the request was not valid"])
