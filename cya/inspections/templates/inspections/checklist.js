@@ -104,6 +104,13 @@
       (row.item_requirement_id ? "|r" + row.item_requirement_id : "");
   }
   function rememberFocus(row, action) { focusIntent = {key: key(row), action: action}; }
+  function listedRow(itemKey) {
+    return checklistRows().filter(function (row) { return key(row) === itemKey; })[0] || null;
+  }
+  function unavailableItemMessage(itemKey) {
+    var row = listedRow(itemKey);
+    return row ? "Open " + groupLabelForRow(row) + " to return to this item." : ITEM_MISSING_MESSAGE;
+  }
   var focusRestoreScheduled = false;
   function focusStatusMessage(message, itemKey) {
     var status = $("session-message");
@@ -121,7 +128,11 @@
   function restoreFocusIntent(afterRender) {
     if (!focusIntent) { return; }
     var item = itemForKey(focusIntent.key), target = item && actionIn(item, focusIntent.action);
-    if (!target) { focusStatusMessage(ITEM_MISSING_MESSAGE, focusIntent.key); focusIntent = null; return; }
+    if (!target) {
+      var unavailableMessage = unavailableItemMessage(focusIntent.key);
+      focusStatusMessage(unavailableMessage, unavailableMessage === ITEM_MISSING_MESSAGE ? focusIntent.key : null);
+      focusIntent = null; return;
+    }
     // Busy actions remain focusable and keep their name stable while a save is pending.
     // Their click handlers reject duplicate attempts before sending another request.
     if (target.disabled) { if (!afterRender) { focusStatusMessage("This checklist action is no longer available."); focusIntent = null; } return; }
@@ -141,8 +152,8 @@
         if (document.activeElement !== target) { target.focus({preventScroll: true}); }
         focusIntent = null;
       } else {
-        focusStatusMessage(target ? "This checklist action is no longer available." : ITEM_MISSING_MESSAGE,
-          target ? null : intent.key);
+        var message = target ? "This checklist action is no longer available." : unavailableItemMessage(intent.key);
+        focusStatusMessage(message, !target && message === ITEM_MISSING_MESSAGE ? intent.key : null);
         focusIntent = null;
       }
     });
@@ -360,13 +371,17 @@
     return !!item && !item.hidden;
   }
   function announceHidden(row, entry) {
+    var listed = checklistRows().some(function (candidate) { return key(candidate) === key(row); });
     var shown = rowIsShown(row);
-    if (shown && (entry.status === "failed" || entry.status === "unconfirmed")) {
+    if (listed && (entry.status === "failed" || entry.status === "unconfirmed")) {
       var what = (entry.outcome ? outcomeWords[entry.outcome] :
         row.kind === "QUANTITY" || row.kind === "MEASUREMENT" ? "reading" : "Pass") +
         " for " + row.item_label + (row.kit_label ? " (" + row.kit_label + ")" : "");
       entry.alertText = entry.status === "failed" ? "Not saved: " + what + ". " + (entry.text || "") :
         "Unconfirmed: " + what + " may or may not have been recorded. Use its Retry button, not a new tap.";
+      if (!shown && layoutMode === "COMPARTMENTS") {
+        entry.alertText += " Open " + groupLabelForRow(row) + " to retry it.";
+      }
       alertNow(entry.alertText);
       return;
     }
@@ -374,7 +389,7 @@
     var words = {saved: "was saved", failed: "was not saved", unconfirmed: "is unconfirmed: it may or may not have been recorded"};
     $("session-message").textContent = "Your check of \"" + row.item_label + "\" " + words[entry.status] + "." +
       (entry.text ? " " + entry.text : "") +
-      (entry.status === "saved" || config.verification_for_deficiency_id ? "" : " Turn off ‘Needs attention only’ to find and retry the item.");
+      (entry.status === "saved" || config.verification_for_deficiency_id || !onlyAttention ? "" : " Turn off ‘Needs attention only’ to find and retry the item.");
   }
 
   // ---- conflict dialog (CON-2, CON-3) ----------------------------------------------------
@@ -407,8 +422,9 @@
     if (!target) {
       var status = $("session-message");
       if (status) {
-        status.textContent = ITEM_MISSING_MESSAGE; status.tabIndex = -1;
-        focusMessageKey = dialog.dataset.key || null;
+        var missingMessage = unavailableItemMessage(dialog.dataset.key || "");
+        status.textContent = missingMessage; status.tabIndex = -1;
+        focusMessageKey = missingMessage === ITEM_MISSING_MESSAGE ? dialog.dataset.key || null : null;
       }
       target = status;
       focusIntent = null;
@@ -555,8 +571,9 @@
     if (!target) {
       var status = $("session-message");
       if (status) {
-        status.textContent = ITEM_MISSING_MESSAGE; status.tabIndex = -1;
-        focusMessageKey = key(outcomeDialog.row);
+        var missingMessage = unavailableItemMessage(key(outcomeDialog.row));
+        status.textContent = missingMessage; status.tabIndex = -1;
+        focusMessageKey = missingMessage === ITEM_MISSING_MESSAGE ? key(outcomeDialog.row) : null;
       }
       target = status;
       focusIntent = null;

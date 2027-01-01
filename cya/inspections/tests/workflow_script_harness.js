@@ -851,6 +851,97 @@ function generic(kind) {
       "the Retry outcome is announced after the row leaves the list");
   }
   {
+    // Issue #881 review: an unsaved answer is still announced after returning to the area overview.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const group = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    run.context.testUI.setRows([due]); run.context.testUI.selectGroup(group.key, group);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    run.context.testUI.setLayout("COMPARTMENTS");
+    response(run.posts()[0], 400, {status: "REJECTED", code: "INVALID_OUTCOME"}); await tick();
+    const alert = run.window.cyaShell.alerts.at(-1);
+    assert.match(alert, /^Not saved:/, "a refused answer is announced while its area is closed");
+    assert.match(alert, /Open Driver-side exterior compartment to retry it\./,
+      "the alert tells the crew which area to open");
+    assert.doesNotMatch(alert, /Needs attention only/,
+      "the alert does not suggest a filter change when that filter is off");
+    assert.match(run.get("session-message").textContent, /Open Driver-side exterior compartment to return to this item\./,
+      "focus guidance sends the crew to the listed row's area");
+  }
+  {
+    // Issue #881 review: a lost answer is announced after opening another area.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const first = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    const second = {...first, key: "compartment:compartment-b", label: "Rear cabinet"};
+    run.context.testUI.setRows([due]); run.context.testUI.selectGroup(first.key, first);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    run.context.testUI.selectGroup(second.key, second);
+    run.posts()[0].reject(new Error("synthetic lost response")); await tick();
+    const alert = run.window.cyaShell.alerts.at(-1);
+    assert.match(alert, /^Unconfirmed:/, "a lost answer is announced while another area is open");
+    assert.match(alert, /Open Driver-side exterior compartment to retry it\./,
+      "the alert directs the crew back to the item's area");
+    assert.doesNotMatch(alert, /Needs attention only/,
+      "the alert does not suggest a filter change when that filter is off");
+  }
+  {
+    // Issue #881 review: a lost answer is announced after returning to the overview.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const group = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    run.context.testUI.setRows([due]); run.context.testUI.selectGroup(group.key, group);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    run.context.testUI.setLayout("COMPARTMENTS");
+    run.posts()[0].reject(new Error("synthetic lost response")); await tick();
+    const alert = run.window.cyaShell.alerts.at(-1);
+    assert.match(alert, /^Unconfirmed:/, "a lost answer is announced at the overview");
+    assert.match(alert, /Open Driver-side exterior compartment to retry it\./);
+    assert.doesNotMatch(alert, /Needs attention only/);
+  }
+  {
+    // Issue #881 review: a refused answer is announced after opening another area.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const first = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    const second = {...first, key: "compartment:compartment-b", label: "Rear cabinet"};
+    run.context.testUI.setRows([due]); run.context.testUI.selectGroup(first.key, first);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    run.context.testUI.selectGroup(second.key, second);
+    response(run.posts()[0], 400, {status: "REJECTED", code: "INVALID_OUTCOME"}); await tick();
+    const alert = run.window.cyaShell.alerts.at(-1);
+    assert.match(alert, /^Not saved:/, "a refused answer is announced while another area is open");
+    assert.match(alert, /Open Driver-side exterior compartment to retry it\./);
+    assert.doesNotMatch(alert, /Needs attention only/);
+  }
+  {
+    // Issue #881 review: a saved answer after navigating away receives a success message only.
+    const run = checklist("OPEN");
+    const due = {...row, obligation_state: "DUE", item_attention: "CLEAR", needs_action: true};
+    const first = {key: "compartment:compartment-a", label: row.compartment_label, total: 1,
+      checked: 0, due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0,
+      exceptions: 0, open_deficiencies: 0};
+    const second = {...first, key: "compartment:compartment-b", label: "Rear cabinet"};
+    run.context.testUI.setRows([due]); run.context.testUI.selectGroup(first.key, first);
+    findAction(run.elements.items.children.find(child => child.dataset.itemKey), "pass").fire("click");
+    run.context.testUI.selectGroup(second.key, second);
+    response(run.posts()[0], 201, {status: "COMMITTED", result: {
+      check_id: "saved-pass", outcome: "PASSED", server_recorded_at: "2026-06-01T00:00:00Z"
+    }}); await tick();
+    const message = run.get("session-message").textContent;
+    assert.match(message, /was saved/, "the saved answer is announced after navigating away");
+    assert.doesNotMatch(message, /not saved|unconfirmed|no longer on the checklist|Needs attention only/i,
+      "a successful answer has no failure or recovery text");
+  }
+  {
     // Issue #317: a save refused because the sign-in ended is the signed-out state. It is said once,
     // and the banner and the item both offer Sign in again, returning to this page.
     const run = checklist(), item = () => run.elements.items.children[0];
