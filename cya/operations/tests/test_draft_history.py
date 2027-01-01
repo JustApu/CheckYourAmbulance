@@ -165,7 +165,7 @@ class CommandRules:
     def test_only_the_newest_save_is_the_working_draft_and_can_be_published(self):  # CHK-2a
         first, second = self.save(self.items(1)), self.save(self.items(2))
         self.assertEqual(str(self.history.working_draft(self.owner).pk), second)
-        self.assertEqual(self.version(second).saved_by, self.supervisor)
+        self.assertEqual(self.version(second).saved_by, self.admin)
         with self.assertRaisesMessage(self.error, "earlier save, not the working draft"):
             self.publish_it(first)
         with self.assertRaisesMessage(self.error, "earlier save, not the working draft"):
@@ -186,7 +186,7 @@ class CommandRules:
         self.discard(self.save(self.items(4)))
         self.assertEqual(self.start(), scheduled)
         row = self.discards.objects.order_by("recorded_at").first()
-        self.assertEqual(row.actor_user, self.supervisor)
+        self.assertEqual(row.actor_user, self.admin)
 
     def test_discard_with_nothing_published_leaves_an_empty_list(self):
         self.discard(self.save(self.items()))
@@ -341,7 +341,7 @@ class ChecklistDraftTests(Checklists, CommandRules, KitCase):
                     "item_id", flat=True
                 )
             ),
-            {self.suction.pk, self.masks.pk},
+            {self.suction.pk, self.masks.pk, self.siren.pk},  # the siren had no place before
         )
 
     def test_an_inactive_kit_definition_is_left_out(self):
@@ -427,7 +427,7 @@ class PageRules:
         for text in (
             "Working draft</span> Revision 3",
             "based on revision 2 (scheduled)",
-            f"by {self.supervisor.display_name}",
+            f"by {self.admin.display_name}",
             "Scheduled: revision 2",
             "In force: revision 1",
             'aria-label="Edit Synthetic 7"',
