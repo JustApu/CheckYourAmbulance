@@ -397,7 +397,7 @@ def _review(template, query):
     """The comparison, restore preview or discard confirmation a link asks for, or {}."""
 
     def found(name):
-        return draft_pages.one_version(CHECKLISTS, template, query[name])
+        return draft_pages.one_version(CHECKLISTS, template, query.get(name))
 
     if "compare" in query:
         old, new = found("compare"), found("with")

@@ -270,7 +270,7 @@ def _review(definition, query):
     """The comparison, restore preview or discard confirmation a link asks for, or {}."""
 
     def found(name):
-        return draft_pages.one_version(KIT_DEFINITIONS, definition, query[name])
+        return draft_pages.one_version(KIT_DEFINITIONS, definition, query.get(name))
 
     if "compare" in query:
         old, new = found("compare"), found("with")

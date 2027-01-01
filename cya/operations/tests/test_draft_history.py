@@ -523,7 +523,7 @@ class PageRules:
 
     def test_unknown_revisions_are_not_found(self):
         self.save(self.items())
-        for query in ("?view=9", "?view=x", "?compare=1&with=9", "?restore=9"):
+        for query in ("?view=9", "?view=x", "?compare=1&with=9", "?compare=1", "?restore=9"):
             with self.subTest(query):
                 self.assertEqual(self.client_.get(self.url + query).status_code, 404)
 
