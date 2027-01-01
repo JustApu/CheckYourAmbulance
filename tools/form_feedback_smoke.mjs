@@ -106,8 +106,26 @@ try {
     assert.equal(retryShown.focusRestored, true, "timeout restores focus to Retry when inerting lost submitted-form focus");
     await firstSeen;
     await retrySeen;
-    await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "unconfirmed" &&
-      document.activeElement?.textContent === "Retry same request");
+    const retrySubmission = await page.evaluate(() => ({
+      phase: document.querySelector("form").__cyaFormFeedback.phase,
+      hadFocusAtSubmit: document.querySelector("form").__cyaFormFeedback.hadFocusAtSubmit,
+      activeElement: document.activeElement?.textContent || document.activeElement?.tagName,
+    }));
+    assert.equal(retrySubmission.hadFocusAtSubmit, true,
+      `the replay carries recovery-button focus into submit: ${JSON.stringify(retrySubmission)}`);
+    try {
+      await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "unconfirmed" &&
+        document.activeElement?.textContent === "Retry same request", { timeout: 3000 });
+    } catch (error) {
+      const retryState = await page.evaluate(() => ({
+        phase: document.querySelector("form").__cyaFormFeedback.phase,
+        hadFocusAtSubmit: document.querySelector("form").__cyaFormFeedback.hadFocusAtSubmit,
+        state: document.querySelector(".save-state")?.dataset.saveState,
+        activeElement: document.activeElement?.textContent || document.activeElement?.tagName,
+        retryHidden: [...document.querySelectorAll("button")].find((button) => button.textContent === "Retry same request")?.hidden,
+      }));
+      throw new Error(`second timeout did not restore Retry focus: ${JSON.stringify(retryState)}`, { cause: error });
+    }
     assert.equal(await page.evaluate(() => document.activeElement.textContent), "Retry same request",
       "a retry that also times out returns focus to Retry again");
     releaseRetry();
