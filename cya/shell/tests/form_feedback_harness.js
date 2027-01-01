@@ -145,17 +145,46 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   assert.equal(get.form.__cyaFormFeedback.phase, "idle", "GET forms are ignored");
 }
 {
-  const preview = fixture();
-  const previewButton = new Element("button"); previewButton.textContent = "Preview publication";
-  preview.submit({submitter: previewButton});
-  assert.equal(preview.form.__cyaFormFeedback.status.querySelector(".save-state-text").textContent,
-    "Previewing publication…", "preview forms receive action-specific pending text");
+  const cases = [
+    ["Acknowledge check", "Acknowledging check…"], ["Adjust limits", "Adjusting limits…"],
+    ["Allow item", "Allowing item…"], ["Apply all rows", "Applying all rows…"],
+    ["Attach photo", "Attaching photo…"], ["Bind checklist", "Binding checklist…"],
+    ["Carry draft", "Carrying draft…"], ["Check vehicle", "Checking vehicle…"],
+    ["Classify problem", "Classifying problem…"], ["Clear restriction", "Clearing restriction…"],
+    ["Convert record", "Converting record…"], ["Correct result", "Correcting result…"],
+    ["Deactivate asset", "Deactivating asset…"], ["Reactivate asset", "Reactivating asset…"],
+    ["Detach kit", "Detaching kit…"], ["Discard draft", "Discarding draft…"],
+    ["Dispatch request", "Dispatching request…"], ["Duplicate checklist", "Duplicating checklist…"],
+    ["Exempt item", "Exempting item…"], ["Expand scope", "Expanding scope…"],
+    ["Extend deadline", "Extending deadline…"], ["Finish inspection", "Finishing inspection…"],
+    ["Invalidate result", "Invalidating result…"], ["Link problem", "Linking problem…"],
+    ["Make available", "Making available…"], ["Map import", "Mapping import…"],
+    ["Open request", "Opening request…"], ["Override setting", "Overriding setting…"],
+    ["Place order", "Placing order…"], ["Post update", "Posting update…"],
+    ["Preview publication", "Previewing publication…"], ["Publish revision", "Publishing revision…"],
+    ["Purge records", "Purging records…"], ["Put back", "Putting back…"],
+    ["Receive kit", "Receiving kit…"], ["Reconcile count", "Reconciling count…"],
+    ["Release vehicle", "Releasing vehicle…"], ["Replace item", "Replacing item…"],
+    ["Report issue", "Reporting issue…"], ["Require inspection", "Requiring inspection…"],
+    ["Reset access", "Resetting access…"], ["Resolve problem", "Resolving problem…"],
+    ["Resume work", "Resuming work…"], ["Revoke access", "Revoking access…"],
+    ["Send request", "Sending request…"], ["Suspend checklist", "Suspending checklist…"],
+    ["Undo change", "Undoing change…"], ["Void record", "Voiding record…"],
+    ["Unbind checklist", "Unbinding checklist…"],
+  ];
+  for (const [label, expected] of cases) {
+    const page = fixture();
+    const submitter = new Element("button"); submitter.textContent = label;
+    page.submit({submitter});
+    assert.equal(page.form.__cyaFormFeedback.status.querySelector(".save-state-text").textContent, expected,
+      `${label} receives natural action-specific pending text`);
+  }
 
-  const apply = fixture();
-  const applyButton = new Element("button"); applyButton.textContent = "Apply all rows";
-  apply.submit({submitter: applyButton});
-  assert.equal(apply.form.__cyaFormFeedback.status.querySelector(".save-state-text").textContent,
-    "Applying all rows…", "import confirmation receives action-specific pending text");
+  const phrase = fixture();
+  const phraseButton = new Element("button"); phraseButton.textContent = "See what this change affects";
+  phrase.submit({submitter: phraseButton});
+  assert.equal(phrase.form.__cyaFormFeedback.status.querySelector(".save-state-text").textContent,
+    "Submitting: See what this change affects…", "clear action phrases retain the documented fallback");
 }
 {
   const page = fixture();

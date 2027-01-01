@@ -24,15 +24,26 @@
     var label = text(submitter) || form.getAttribute("aria-label") || "request";
     var match = label.match(/^([A-Za-z]+)(.*)$/);
     var verbs = {
-      add: "Adding", apply: "Applying", approve: "Approving", archive: "Archiving", assign: "Assigning",
-      cancel: "Cancelling", change: "Changing", close: "Closing", confirm: "Confirming",
-      copy: "Copying", create: "Creating", decide: "Recording", delete: "Removing",
-      disable: "Disabling", enable: "Enabling", end: "Ending", export: "Exporting",
-      finalize: "Finalizing", import: "Importing", issue: "Issuing", mark: "Marking",
-      move: "Moving", preview: "Previewing", publish: "Publishing", record: "Recording", remove: "Removing",
-      reopen: "Reopening", request: "Requesting", restore: "Restoring", retire: "Retiring",
-      save: "Saving", set: "Saving", sign: "Signing", start: "Starting",
-      submit: "Submitting", transfer: "Transferring", update: "Updating", withdraw: "Withdrawing"
+      acknowledge: "Acknowledging", add: "Adding", adjust: "Adjusting", allow: "Allowing",
+      apply: "Applying", approve: "Approving", archive: "Archiving", assign: "Assigning",
+      attach: "Attaching", bind: "Binding", cancel: "Cancelling", carry: "Carrying",
+      change: "Changing", check: "Checking", classify: "Classifying", clear: "Clearing",
+      close: "Closing", confirm: "Confirming", convert: "Converting", copy: "Copying",
+      correct: "Correcting", create: "Creating", decide: "Recording", deactivate: "Deactivating",
+      delete: "Removing", detach: "Detaching", disable: "Disabling", discard: "Discarding",
+      dispatch: "Dispatching", duplicate: "Duplicating", enable: "Enabling", end: "Ending",
+      exempt: "Exempting", expand: "Expanding", export: "Exporting", extend: "Extending",
+      finalize: "Finalizing", finish: "Finishing", import: "Importing", invalidate: "Invalidating",
+      issue: "Issuing", link: "Linking", make: "Making", map: "Mapping", mark: "Marking",
+      move: "Moving", open: "Opening", override: "Overriding", place: "Placing", post: "Posting",
+      preview: "Previewing", publish: "Publishing", purge: "Purging", put: "Putting",
+      reactivate: "Reactivating", receive: "Receiving", reconcile: "Reconciling", record: "Recording",
+      release: "Releasing", remove: "Removing", reopen: "Reopening", replace: "Replacing",
+      report: "Reporting", request: "Requesting", require: "Requiring", reset: "Resetting",
+      resolve: "Resolving", resume: "Resuming", restore: "Restoring", retire: "Retiring", revoke: "Revoking",
+      save: "Saving", send: "Sending", set: "Saving", sign: "Signing", start: "Starting",
+      submit: "Submitting", suspend: "Suspending", transfer: "Transferring", undo: "Undoing",
+      unbind: "Unbinding", update: "Updating", void: "Voiding", withdraw: "Withdrawing"
     };
     if (match && verbs[match[1].toLowerCase()]) {
       return verbs[match[1].toLowerCase()] + match[2] + "…";
