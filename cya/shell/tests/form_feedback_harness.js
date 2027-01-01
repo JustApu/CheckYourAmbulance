@@ -10,14 +10,18 @@ class Element {
   constructor(tagName) {
     this.tagName = tagName.toUpperCase(); this.children = []; this.attributes = {}; this.listeners = {};
     this.hidden = false; this.inert = false; this.className = ""; this.textContent = ""; this.value = "";
+    this.ownerDocument = null;
   }
-  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  appendChild(child) { child.parentNode = this; child.ownerDocument = this.ownerDocument; this.children.push(child); return child; }
   insertBefore(child, before) {
     child.parentNode = this;
+    child.ownerDocument = this.ownerDocument;
     const index = before ? this.children.indexOf(before) : -1;
     this.children.splice(index < 0 ? this.children.length : index, 0, child);
     return child;
   }
+  contains(node) { return node === this || this.children.some(child => child.contains(node)); }
+  focus() { if (this.ownerDocument) this.ownerDocument.activeElement = this; }
   get nextSibling() { const at = this.parentNode.children.indexOf(this); return this.parentNode.children[at + 1] || null; }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null; }
@@ -40,7 +44,8 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
     clearTimeout(id) { timers.delete(id); }};
   root.reloadCount = 0;
   root.location = {reload() { root.reloadCount++; }};
-  const document = {forms: [], createElement(tagName) { return new Element(tagName); },
+  const document = {forms: [], body: null, documentElement: null, activeElement: null,
+    createElement(tagName) { const node = new Element(tagName); node.ownerDocument = this; return node; },
     querySelectorAll(selector) { assert.equal(selector, 'form'); return this.forms; }};
   const shell = {setSaveState(node, state, text) {
     node.className = "save-state save-state-" + state;
@@ -50,7 +55,12 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   }};
   root.document = document; root.cyaShell = shell;
   const parent = new Element("div");
+  parent.ownerDocument = document;
+  document.body = new Element("body"); document.body.ownerDocument = document;
+  document.documentElement = new Element("html"); document.documentElement.ownerDocument = document;
+  document.activeElement = document.body;
   const form = new Element("form"); form.method = "post"; form.target = "";
+  form.ownerDocument = document;
   form.elements = {namedItem(name) { return name === "operation_id" ? form.operationInput || null : null; }};
   form.setAttribute("method", "post");
   if (retrySafe) form.setAttribute("data-retry-safe", "");
@@ -64,15 +74,17 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
       preventDefault() { this.defaultPrevented = true; }});
   };
   vm.runInNewContext(source, {window: root, Array, setTimeout: root.setTimeout, clearTimeout: root.clearTimeout});
-  function submit({defaultPrevented = false, method = "post"} = {}) {
-    form.method = method;
-    const event = {target: form, submitter: null, defaultPrevented, preventDefault() { this.defaultPrevented = true; }};
+  function submit({defaultPrevented = false, method = "post", targetForm = form, submitter = null} = {}) {
+    targetForm.method = method;
+    const event = {target: targetForm, submitter, defaultPrevented, preventDefault() { this.defaultPrevented = true; }};
     root.listeners.submit(event); return event;
   }
   return {form, root, timers, submit, parent};
 }
 {
   const page = fixture();
+  const submitButton = new Element("button"); submitButton.ownerDocument = page.root.document;
+  page.form.appendChild(submitButton); page.root.document.activeElement = submitButton;
   const first = page.submit();
   assert.equal(first.defaultPrevented, false, "native submission remains unprevented");
   assert.equal(page.form.inert, true);
@@ -80,10 +92,13 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   assert.match(page.form.__cyaFormFeedback.status.querySelector(".save-state-text").textContent, /Requesting/);
   const duplicate = page.submit();
   assert.equal(duplicate.defaultPrevented, true, "duplicate submit is blocked");
+  page.root.document.activeElement = page.root.document.body; // inerting the form drops focus in the browser
   const timer = [...page.timers.values()][0]; timer();
   assert.equal(page.form.__cyaFormFeedback.phase, "unconfirmed");
   assert.equal(page.form.__cyaFormFeedback.retry.hidden, false);
   assert.equal(page.form.__cyaFormFeedback.reload.hidden, false);
+  assert.equal(page.root.document.activeElement, page.form.__cyaFormFeedback.retry,
+    "timeout returns lost focus to the first recovery action");
   page.form.__cyaFormFeedback.retry.click();
   assert.equal(page.form.requestCount, 1, "retry re-enters native submit through requestSubmit");
   assert.equal(page.form.__cyaFormFeedback.phase, "pending");
@@ -121,5 +136,36 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   const getSubmit = get.submit({method: "get"});
   assert.equal(getSubmit.defaultPrevented, false);
   assert.equal(get.form.__cyaFormFeedback.phase, "idle", "GET forms are ignored");
+}
+{
+  const page = fixture();
+  const submitButton = new Element("button"); submitButton.ownerDocument = page.root.document;
+  page.form.appendChild(submitButton); page.root.document.activeElement = submitButton;
+  page.submit();
+  const outsideControl = new Element("button"); outsideControl.ownerDocument = page.root.document;
+  page.root.document.activeElement = outsideControl;
+  [...page.timers.values()][0]();
+  assert.equal(page.root.document.activeElement, outsideControl,
+    "timeout does not take focus from a control the user moved to");
+}
+{
+  const page = fixture();
+  const dynamicForm = new Element("form"); dynamicForm.ownerDocument = page.root.document;
+  dynamicForm.method = "post"; dynamicForm.target = ""; dynamicForm.setAttribute("method", "post");
+  dynamicForm.elements = {namedItem() { return null; }};
+  page.parent.appendChild(dynamicForm);
+  page.root.document.forms.push(dynamicForm);
+  page.submit({targetForm: dynamicForm});
+  assert.equal(dynamicForm.__cyaFormFeedback.phase, "pending",
+    "a form inserted after load gets feedback when submitted");
+}
+{
+  const page = fixture({retrySafe: true, operationId: true});
+  page.form.requestSubmit = undefined;
+  page.submit(); [...page.timers.values()][0]();
+  assert.equal(page.form.__cyaFormFeedback.retry.hidden, true,
+    "a browser without requestSubmit does not offer replay");
+  assert.equal(page.form.__cyaFormFeedback.reload.hidden, false,
+    "a browser without requestSubmit offers reload recovery");
 }
 console.log("form_feedback.js native pending, duplicate, timeout, retry, reset and exception checks passed");

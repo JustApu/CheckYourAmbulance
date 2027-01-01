@@ -83,20 +83,77 @@ try {
     await page.goto(origin, { waitUntil: "load" });
     await page.locator('input[name="template"]').fill("version-a");
     const retryShown = await page.evaluate(async () => {
-      document.querySelector("form button").click();
+      const submitter = document.querySelector("form button");
+      submitter.focus();
+      submitter.click();
       const status = document.querySelector(".save-state");
       for (let n = 0; n < 200 && status.dataset.saveState !== "unconfirmed"; n++) { await new Promise((r) => setTimeout(r, 10)); }
       const retry = [...document.querySelectorAll("button")].find((b) => b.textContent === "Retry same request");
       const shown = status.dataset.saveState === "unconfirmed" && !retry.hidden;
+      const focusRestored = document.activeElement === retry;
       setTimeout(() => retry.click(), 0);
-      return shown;
+      return { shown, focusRestored };
     });
-    assert.equal(retryShown, true);
+    assert.equal(retryShown.shown, true);
+    assert.equal(retryShown.focusRestored, true, "timeout restores focus to Retry when inerting lost submitted-form focus");
     await firstSeen;
     await page.getByRole("heading", { name: "Server confirmed assignment" }).waitFor();
     assert.equal(bodies.length, 2, "retry sends one replay after the original request is unconfirmed");
     assert.equal(bodies[1], bodies[0], "retry preserves the exact operation ID and form values");
     releaseFirst();
+    await page.close();
+  }
+
+  {
+    const page = await browser.newPage();
+    const markup = pageMarkup('<button id="outside-action" type="button">Outside action</button>', 30);
+    await page.route(`${origin}/**`, async (route) => {
+      if (route.request().method() === "POST") { await new Promise((resolve) => setTimeout(resolve, 500)); }
+      return route.fulfill({ status: 200, contentType: "text/html", body: markup });
+    });
+    await page.goto(origin, { waitUntil: "load" });
+    await page.locator('input[name="template"]').fill("version-a");
+    await page.getByRole("button", { name: "Assign" }).click();
+    await page.getByRole("button", { name: "Outside action" }).click();
+    await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "unconfirmed");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "outside-action",
+      "timeout does not take focus from a control the user moved to");
+    await page.close();
+  }
+
+  {
+    const page = await browser.newPage();
+    await page.route(`${origin}/**`, async (route) => route.fulfill({
+      status: 200, contentType: "text/html", body: pageMarkup("", 30)
+    }));
+    await page.goto(origin, { waitUntil: "load" });
+    const dynamic = await page.evaluate(() => {
+      const host = document.querySelector("main");
+      host.insertAdjacentHTML("beforeend", '<form id="late-form" method="post"><button type="submit">Late submit</button></form>');
+      const form = document.querySelector("#late-form");
+      form.querySelector("button").click();
+      return { phase: form.__cyaFormFeedback.phase, status: form.nextElementSibling?.dataset.saveState };
+    });
+    assert.equal(dynamic.phase, "pending", "a form inserted after load gets pending feedback on submission");
+    assert.equal(dynamic.status, "pending");
+    await page.close();
+  }
+
+  {
+    const page = await browser.newPage();
+    await page.route(`${origin}/**`, async (route) => {
+      if (route.request().method() === "POST") { await new Promise((resolve) => setTimeout(resolve, 500)); }
+      return route.fulfill({ status: 200, contentType: "text/html", body: pageMarkup("", 30) });
+    });
+    await page.goto(origin, { waitUntil: "load" });
+    await page.locator('input[name="template"]').fill("version-a");
+    await page.locator("form").evaluate((form) => { form.requestSubmit = undefined; form.querySelector("button").click(); });
+    await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "unconfirmed");
+    assert.equal(await page.locator('button').evaluateAll((buttons) =>
+      buttons.some((button) => button.textContent === "Retry same request" && !button.hidden)), false,
+      "a browser without requestSubmit does not offer replay");
+    assert.equal(await page.getByRole("button", { name: "Reload page" }).count(), 1,
+      "a browser without requestSubmit offers reload recovery");
     await page.close();
   }
 
@@ -123,4 +180,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log("form feedback browser smoke passed: validation denial, native success, duplicate submit, safe retry and async exception");
+console.log("form feedback browser smoke passed: validation denial, native success, duplicate submit, safe retry, recovery focus, dynamic forms, no-requestSubmit recovery and async exception");

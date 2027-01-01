@@ -40,6 +40,16 @@
     return "Submitting: " + label + "…";
   }
 
+  function focusIsLost(activeElement) {
+    return !activeElement || activeElement === root.document.body || activeElement === root.document.documentElement;
+  }
+
+  function focusRecoveryControl(state) {
+    if (!state.hadFocusAtSubmit || !focusIsLost(root.document.activeElement)) { return; }
+    var recovery = state.retry.hidden ? state.reload : state.retry;
+    if (recovery && typeof recovery.focus === "function") { recovery.focus(); }
+  }
+
   function makeState(form) {
     if (form.__cyaFormFeedback) { return form.__cyaFormFeedback; }
     var status = root.document.createElement("p");
@@ -70,7 +80,7 @@
     status.parentNode.insertBefore(reload, retry.nextSibling);
 
     var state = {form: form, status: status, retry: retry, reload: reload, phase: "idle", timeout: null,
-      submitter: null, label: ""};
+      submitter: null, label: "", hadFocusAtSubmit: false};
     form.__cyaFormFeedback = state;
     states.push(state);
     retry.addEventListener("click", function () {
@@ -102,6 +112,8 @@
     state.phase = "pending";
     state.submitter = submitter || null;
     state.label = pendingLabel(state.form, submitter);
+    state.hadFocusAtSubmit = !!(root.document.activeElement && state.form.contains &&
+      state.form.contains(root.document.activeElement));
     state.form.inert = true;
     state.form.setAttribute("aria-busy", "true");
     state.retry.hidden = true;
@@ -132,6 +144,7 @@
       state.retry.hidden = true;
       state.reload.hidden = false;
     }
+    focusRecoveryControl(state);
   }
 
   function onSubmit(event) {
@@ -155,6 +168,7 @@
       state.timeout = null;
       state.phase = "idle";
       state.submitter = null;
+      state.hadFocusAtSubmit = false;
       state.form.inert = false;
       state.form.removeAttribute("aria-busy");
       state.status.hidden = true;
