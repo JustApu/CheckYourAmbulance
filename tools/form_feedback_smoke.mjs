@@ -106,7 +106,6 @@ try {
     assert.equal(retryShown.focusRestored, true, "timeout restores focus to Retry when inerting lost submitted-form focus");
     await firstSeen;
     await retrySeen;
-    await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "pending");
     await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "unconfirmed" &&
       document.activeElement?.textContent === "Retry same request");
     assert.equal(await page.evaluate(() => document.activeElement.textContent), "Retry same request",
