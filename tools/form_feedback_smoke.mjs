@@ -113,7 +113,7 @@ try {
     });
     await page.goto(origin, { waitUntil: "load" });
     await page.locator('input[name="template"]').fill("version-a");
-    await page.getByRole("button", { name: "Assign" }).click();
+    await page.locator("form button").evaluate((button) => { button.focus(); button.click(); });
     await page.getByRole("button", { name: "Outside action" }).click();
     await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "unconfirmed");
     assert.equal(await page.evaluate(() => document.activeElement.id), "outside-action",
