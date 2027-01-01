@@ -170,7 +170,7 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
     ["Resume work", "Resuming work…"], ["Revoke access", "Revoking access…"],
     ["Send request", "Sending request…"], ["Suspend checklist", "Suspending checklist…"],
     ["Undo change", "Undoing change…"], ["Void record", "Voiding record…"],
-    ["Unbind checklist", "Unbinding checklist…"], ["Unbind…", "Unbinding…"],
+    ["Unbind checklist", "Unbinding checklist…"], ["Unbind…", "Unbinding…"], ["Unbind...", "Unbinding…"],
   ];
   for (const [label, expected] of cases) {
     const page = fixture();
