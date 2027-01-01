@@ -391,8 +391,7 @@ class PageRules:
         return page[start : page.index("</section>", start)]
 
     def list_rows(self, page):
-        table = page.split('class="table-scroll draft-rows"')[1].split("</table>")[0]
-        return table.count("<tr>") - 1
+        return page.split('class="draft-rows"')[1].split("</ul>")[0].count("<li>")
 
     def test_a_long_list_is_shown_once_and_says_which_it_is(self):  # the owner's 29 items
         items = [
@@ -409,9 +408,9 @@ class PageRules:
         self.publish_it(self.save(items), timezone.now() + timedelta(days=2))
         self.save(items)
         page = self.page()
-        self.assertEqual(page.count("draft-rows"), 1)
+        self.assertEqual(page.count('class="draft-rows"'), 1)
         self.assertEqual(self.list_rows(page), 29)
-        self.assertIn("29 items", page)
+        self.assertIn("29 items,", page)
         for text in (
             "Working draft</span> Revision 3",
             "based on revision 2 (scheduled)",
