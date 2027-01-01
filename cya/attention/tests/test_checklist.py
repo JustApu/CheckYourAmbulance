@@ -28,6 +28,7 @@ from cya.kits.positions import (
     alphabetize_preview,
     revise_position,
 )
+from cya.kits.tests.support import KitCase
 from cya.obligations.models import Obligation
 from cya.obligations.projections import get_vehicle_obligations_as_of
 from cya.obligations.state import NO_KIT, CheckEvidence, State, SuspensionEvidence
@@ -731,7 +732,19 @@ class ViewTests(AttentionCase):
         self.assertNotIn(str(self.suction.pk), only)
 
 
-class AreaOrderTests(AttentionCase):
+class AreaOrderTests(KitCase):
+    def setUp(self):
+        super().setUp()
+        self.publish_schedule("test-0600")
+        self.record_cutover()
+        self.vehicle = self.vehicles[0]
+        self.checklist = self.vehicle_checklist(vehicle=self.vehicle)
+        self.version_id = self.publish_checklist(self.checklist, self.own_items())
+        self.bind(template=self.checklist, reconcile=False)
+
+    def other_item(self, label="Synthetic other item"):
+        return Item.objects.create(organization=self.org, label=label)
+
     def current_compartment(self, compartment):
         return (
             Compartment.objects.filter(
@@ -771,7 +784,9 @@ class AreaOrderTests(AttentionCase):
         )
 
     def publish_positioned_items(self, ten, two, *, explicit=False):
-        unplaced = self.spec(self.kit_item, 1, compartment_id=None, system_id=None)
+        unplaced = self.spec(
+            self.other_item("Synthetic unplaced item"), 1, compartment_id=None, system_id=None
+        )
         ten_item = self.spec(self.suction, 10, compartment_id=str(ten.pk), system_id=None)
         two_item = self.spec(self.masks, 20, compartment_id=str(two.pk), system_id=None)
         system_item = self.spec(self.siren, 30, compartment_id=None, system_id=str(self.system.pk))
@@ -780,9 +795,12 @@ class AreaOrderTests(AttentionCase):
             explicit_item = self.other_item()
             cabinet = self.current_compartment(self.cabinet)
             items.append(self.spec(explicit_item, 15, compartment_id=str(cabinet.pk)))
-        return self.published_version(items)
+        self.version_id = self.publish_checklist(self.checklist, items)
+        return self.version_id
 
     def group_keys(self, **kwargs):
+        if "session" not in kwargs:
+            kwargs["checklist_version_id"] = self.version_id
         result = vehicle_checklist(str(self.org.pk), str(self.vehicle.pk), **kwargs)
         return [group["key"] for group in result.group_progress]
 
@@ -792,7 +810,9 @@ class AreaOrderTests(AttentionCase):
         self.revise_compartment(self.cabinet, 1)
         self.publish_positioned_items(ten, two, explicit=True)
 
-        result = vehicle_checklist(str(self.org.pk), str(self.vehicle.pk))
+        result = vehicle_checklist(
+            str(self.org.pk), str(self.vehicle.pk), checklist_version_id=self.version_id
+        )
         self.assertEqual([row.display_order for row in result.rows], [1, 10, 15, 20, 30])
         self.assertEqual(
             [group["key"] for group in result.group_progress],
@@ -836,9 +856,14 @@ class AreaOrderTests(AttentionCase):
         two = self.add_system("Electrical 2", "attention-system-2")
         items = [
             self.spec(self.siren, 10, compartment_id=None, system_id=str(ten.pk)),
-            self.spec(self.other_item(), 20, compartment_id=None, system_id=str(two.pk)),
+            self.spec(
+                self.other_item("Synthetic second system item"),
+                20,
+                compartment_id=None,
+                system_id=str(two.pk),
+            ),
         ]
-        self.published_version(items)
+        self.version_id = self.publish_checklist(self.checklist, items)
 
         self.assertEqual(self.group_keys(), [f"system:{two.pk}", f"system:{ten.pk}"])
 
@@ -848,7 +873,7 @@ class AreaOrderTests(AttentionCase):
         self.publish_positioned_items(ten, two)
         opened = inspection_commands.open_or_join_session(
             vehicle_id=str(self.vehicle.pk),
-            template_id=str(self.template.pk),
+            template_id=str(self.checklist.pk),
             **self.context(self.crew),
         )
         session = InspectionSession.objects.get(pk=opened.body["session_id"])

@@ -461,7 +461,7 @@ async function testInspectionNavigation(viewport) {
     await page.getByRole("button", { name: "Collapse all groups" }).click();
     assert.deepEqual(await groupToggles.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-expanded"))), ["false", "false", "false"], `${viewport.name}: Collapse all closes each physical kit and loose-item group`);
     assert.equal(await page.locator(".kit-group-item:visible").count(), 0, `${viewport.name}: collapsed groups hide their rows`);
-    assert.match((await groupToggles.nth(0).innerText()).replace(/\s+/g, " "), /\d+ checked · \d+ due/, `${viewport.name}: a collapsed group retains progress`);
+    assert.match((await page.locator(".kit-group-heading").nth(0).innerText()).replace(/\s+/g, " "), /\d+ checked · \d+ due/, `${viewport.name}: a collapsed group retains progress`);
     const collapsedMetrics = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth, body: document.body.scrollWidth }));
     assert.ok(collapsedMetrics.document <= viewport.width && collapsedMetrics.body <= viewport.width, `${viewport.name}: collapsed groups overflow horizontally ${JSON.stringify(collapsedMetrics)}`);
     await page.getByRole("button", { name: "Expand all groups" }).click();
@@ -489,13 +489,15 @@ async function testInspectionNavigation(viewport) {
     await page.getByRole("heading", { name: "Cab", exact: true }).waitFor();
     assert.equal(await page.getByRole("heading", { name: /Kit instance: Airway Kit \(2\)/ }).count(), 1, `${viewport.name}: the current EMT's compartment did not restore after reload`);
     const radio = page.getByRole("heading", { name: "Radio", exact: true });
-    const filteredChecklist = page.waitForResponse((response) => {
-      const url = new URL(response.url());
-      return url.pathname === "/api/checklist" && url.searchParams.get("needs_attention_only") === "true";
+    const checklistRequests = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === "/api/checklist") checklistRequests.push(url);
     });
     await page.getByRole("checkbox", { name: "Needs attention only" }).check();
-    await filteredChecklist;
     await radio.waitFor({ state: "detached" });
+    await page.waitForTimeout(100);
+    assert.equal(checklistRequests.some((url) => url.searchParams.get("needs_attention_only") === "true"), false, `${viewport.name}: the attention filter does not request a filtered checklist`);
     assert.equal(await radio.count(), 0, `${viewport.name}: suspended red row escaped the attention filter`);
     await page.getByRole("button", { name: "All areas and compartments" }).click();
     await page.locator("#area-overview").waitFor({ state: "visible" });
