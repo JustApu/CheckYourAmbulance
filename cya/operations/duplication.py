@@ -13,7 +13,7 @@ from django.utils import timezone
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
-from cya.checklists.drafts import version_specs
+from cya.checklists.drafts import SPEC_FIELDS, version_specs
 from cya.checklists.models import (
     ChecklistItemDef,
     ChecklistTemplate,
@@ -66,20 +66,7 @@ NEVER_COPIED = (
     "every history",
 )
 # The item definition fields a draft is saved with (cya.checklists.validation.FIELDS).
-DEFINITION_FIELDS = (
-    "item_id",
-    "display_order",
-    "kind",
-    "instructions",
-    "expected_quantity",
-    "unit",
-    "allowed_outcomes",
-    "expiration_tracked",
-    "measurement_rules",
-    "compartment_id",
-    "system_id",
-    "kit_id",
-)
+DEFINITION_FIELDS = SPEC_FIELDS
 
 assert MAX_NAME >= 200  # a template label fits the same bound
 
