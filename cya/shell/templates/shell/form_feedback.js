@@ -80,28 +80,35 @@
     status.parentNode.insertBefore(reload, retry.nextSibling);
 
     var state = {form: form, status: status, retry: retry, reload: reload, phase: "idle", timeout: null,
-      submitter: null, label: "", hadFocusAtSubmit: false};
+      submitter: null, label: "", hadFocusAtSubmit: false, retryRecoveryHadFocus: false};
     form.__cyaFormFeedback = state;
     states.push(state);
     retry.addEventListener("click", function () {
       if (state.phase !== "unconfirmed" || !form.hasAttribute("data-retry-safe") ||
           !hasOperationId(form)) { return; }
+      state.retryRecoveryHadFocus = root.document.activeElement === retry ||
+        root.document.activeElement === reload;
       clearTimeout(state.timeout);
       state.timeout = null;
       state.phase = "idle";
       retry.hidden = true;
       form.inert = false;
-      if (typeof form.requestSubmit === "function") {
-        if (state.submitter && state.submitter.form === form && !state.submitter.disabled) {
-          form.requestSubmit(state.submitter);
+      try {
+        if (typeof form.requestSubmit === "function") {
+          if (state.submitter && state.submitter.form === form && !state.submitter.disabled) {
+            form.requestSubmit(state.submitter);
+          } else {
+            form.requestSubmit();
+          }
         } else {
-          form.requestSubmit();
+          state.phase = "unconfirmed";
+          form.inert = true;
+          retry.hidden = true;
+          root.cyaShell.setSaveState(status, "unconfirmed", "This browser cannot safely replay the request. Check the page before continuing.");
+          state.retryRecoveryHadFocus = false;
         }
-      } else {
-        state.phase = "unconfirmed";
-        form.inert = true;
-        retry.hidden = true;
-        root.cyaShell.setSaveState(status, "unconfirmed", "This browser cannot safely replay the request. Check the page before continuing.");
+      } finally {
+        if (state.phase === "idle") { state.retryRecoveryHadFocus = false; }
       }
     });
     reload.addEventListener("click", function () { root.location.reload(); });
@@ -115,7 +122,8 @@
     var activeElement = root.document.activeElement;
     state.hadFocusAtSubmit = !!(activeElement && (
       (state.form.contains && state.form.contains(activeElement)) ||
-      activeElement === state.retry || activeElement === state.reload));
+      activeElement === state.retry || activeElement === state.reload || state.retryRecoveryHadFocus));
+    state.retryRecoveryHadFocus = false;
     state.form.inert = true;
     state.form.setAttribute("aria-busy", "true");
     state.retry.hidden = true;
@@ -171,6 +179,7 @@
       state.phase = "idle";
       state.submitter = null;
       state.hadFocusAtSubmit = false;
+      state.retryRecoveryHadFocus = false;
       state.form.inert = false;
       state.form.removeAttribute("aria-busy");
       state.status.hidden = true;

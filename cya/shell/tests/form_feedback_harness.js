@@ -9,8 +9,15 @@ const source = fs.readFileSync(path.join(__dirname, "../templates/shell/form_fee
 class Element {
   constructor(tagName) {
     this.tagName = tagName.toUpperCase(); this.children = []; this.attributes = {}; this.listeners = {};
-    this.hidden = false; this.inert = false; this.className = ""; this.textContent = ""; this.value = "";
+    this._hidden = false; this.inert = false; this.className = ""; this.textContent = ""; this.value = "";
     this.ownerDocument = null;
+  }
+  get hidden() { return this._hidden; }
+  set hidden(value) {
+    this._hidden = !!value;
+    if (this._hidden && this.ownerDocument && this.ownerDocument.activeElement === this) {
+      this.ownerDocument.activeElement = this.ownerDocument.body;
+    }
   }
   appendChild(child) { child.parentNode = this; child.ownerDocument = this.ownerDocument; this.children.push(child); return child; }
   insertBefore(child, before) {
@@ -34,7 +41,7 @@ class Element {
     if (selector === ".save-state-text") return this.children.find(item => item.className === "save-state-text") || null;
     return null;
   }
-  click() { this.listeners.click(); }
+  click() { if (!this.hidden) this.focus(); this.listeners.click(); }
 }
 function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   let nextTimer = 0;
