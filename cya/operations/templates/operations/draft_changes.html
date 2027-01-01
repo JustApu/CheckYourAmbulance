@@ -1,0 +1,7 @@
+{% if changes.added or changes.removed or changes.changed %}
+<ul id="{{ changes_id }}">
+  {% for label in changes.added %}<li>Added: {{ label }}</li>{% endfor %}
+  {% for label in changes.removed %}<li>Removed: {{ label }}</li>{% endfor %}
+  {% for row in changes.changed %}<li>Changed: {{ row.label }}<ul>{% for field in row.fields %}<li>{{ field.name }}: {{ field.old }} → {{ field.new }}</li>{% endfor %}</ul></li>{% endfor %}
+</ul>
+{% else %}<p>There is no difference.</p>{% endif %}

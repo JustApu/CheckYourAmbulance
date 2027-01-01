@@ -16,7 +16,7 @@ from cya.checklists.models import (
 )
 from cya.core.models import AuditEvent
 from cya.kits.tests.support import KitCase
-from cya.operations import template_admin_views
+from cya.operations import draft_pages, template_admin_views
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 LIST = "/administration/checklists/"
@@ -79,7 +79,7 @@ class TemplatePageTests(KitCase):
         self.assertIn(str(template.pk), created["Location"])
         page = self.client_.get(created["Location"])
         self.assertContains(page, "Template created.")
-        self.assertContains(page, "This template has no versions yet.")
+        self.assertContains(page, "has no working draft and no published version")
         self.assertContains(self.client_.get(LIST), "Synthetic weekly")
         taken = self.post(LIST, stage="create", label="Again", key="weekly")
         self.assertContains(taken, "another template has that key", status_code=400)
@@ -108,7 +108,7 @@ class TemplatePageTests(KitCase):
             [("Synthetic masks", None), ("Synthetic splint", 4)],
         )
         page = self.client_.get(self.url)
-        self.assertContains(page, "Draft revision 2")
+        self.assertContains(page, "Working draft</span> Revision 2")
         self.assertContains(page, "Synthetic splint")
         edit_url = f"{self.url}items/{splint.pk}/"
         self.assertContains(self.client_.get(edit_url), 'value="4"')
@@ -211,8 +211,8 @@ class TemplatePageTests(KitCase):
         self.assertEqual(published.status_code, 302)
         self.assertTrue(ChecklistPublication.objects.filter(checklist_version=draft).exists())
         page = self.client_.get(self.url)
-        self.assertContains(page, "Revision 1, in force since")
-        self.assertContains(page, "Every version is published.")
+        self.assertContains(page, "In force</span> Revision 1")
+        self.assertContains(page, "There is no working draft.")
 
     def test_publishing_needs_an_explicit_time_and_this_templates_draft(self):
         self.post(f"{self.url}items/new/", new_item="Synthetic splint", **self.item_fields())
@@ -247,14 +247,14 @@ class TemplatePageTests(KitCase):
     def test_version_history_is_paged(self):
         for _ in range(5):
             self.draft()
-        with mock.patch.object(template_admin_views, "VERSION_PAGE", 3):
+        with mock.patch.object(draft_pages, "VERSION_PAGE", 3):
             first = self.client_.get(self.url).content.decode()
             history = first.split('id="history-heading"')[1]
-            self.assertEqual(re.findall(r"<tr><td>(\d+)</td>", history), ["5", "4", "3"])
+            self.assertEqual(re.findall(r"<tr>\s*<td>(\d+)</td>", history), ["5", "4", "3"])
             self.assertIn("?before=3", history)
             older = self.client_.get(f"{self.url}?before=3").content.decode()
             history = older.split('id="history-heading"')[1]
-            self.assertEqual(re.findall(r"<tr><td>(\d+)</td>", history), ["2", "1"])
+            self.assertEqual(re.findall(r"<tr>\s*<td>(\d+)</td>", history), ["2", "1"])
             self.assertIn("Newest versions", history)
             self.assertNotIn("Older versions", history)
 
@@ -263,7 +263,7 @@ class TemplatePageTests(KitCase):
         self.draft()
         self.draft()
         url = f"{self.url}duplicate/"
-        with mock.patch.object(template_admin_views, "VERSION_PAGE", 2):
+        with mock.patch.object(draft_pages, "VERSION_PAGE", 2):
             page = self.client_.get(url)
             self.assertContains(page, "Or an older revision number")
             self.assertNotContains(page, ">Revision 1 (draft)<")

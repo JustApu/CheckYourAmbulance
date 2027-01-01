@@ -346,6 +346,7 @@ def _write_versions(org, pair, checklist, evidence):
             template=checklist,
             revision=revision,
             created_at=evidence["recorded_at"],
+            saved_by=evidence["actor_user"],
         )
         for legacy_id, fields in version.items:
             item_def = ChecklistItemDef.objects.create(

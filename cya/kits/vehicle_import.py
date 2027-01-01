@@ -33,6 +33,7 @@ from cya.authorization.persistence import digest
 from cya.checklists import measurement, measurement_text
 from cya.checklists.models import (
     KINDS,
+    ChecklistDraftDiscard,
     ChecklistItemDef,
     ChecklistTemplate,
     ChecklistVersion,
@@ -730,7 +731,15 @@ def build_plan(organization_id, vehicle, source=""):
                         )
                     )
                     if found
-                    else []
+                    else [],
+                    # A discard changes which version the file is compared with (CHK-2c).
+                    "discarded": sorted(
+                        ChecklistDraftDiscard.objects.filter(
+                            checklist_version__template__vehicle=found
+                        ).values_list("pk", flat=True)
+                    )
+                    if found
+                    else [],
                 }
                 if plan.per_vehicle
                 else {}

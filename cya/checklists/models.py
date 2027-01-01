@@ -21,6 +21,7 @@ from django.db import models
 from cya.accounts.fields import IdentityIDField, new_id
 
 # Historical migrations import these two from here, so the names stay for good (issue #722).
+from cya.core.evidence import Evidence
 from cya.core.fields import non_blank, organization_fk
 
 KINDS = ("PRESENCE_CONDITION", "QUANTITY", "MEASUREMENT", "SPECIAL_OBSERVATION", "VEHICLE_READING")
@@ -250,6 +251,10 @@ class ChecklistVersion(models.Model):
     template = models.ForeignKey(ChecklistTemplate, on_delete=models.PROTECT, related_name="+")
     revision = models.PositiveIntegerField()
     created_at = models.DateTimeField()
+    # Who saved it (SPEC 23.4.0 CHK-2a); null only for a revision published before that was kept.
+    saved_by = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "checklist_version"
@@ -329,6 +334,28 @@ class ChecklistPublication(models.Model):
 
     def __str__(self):
         return f"ChecklistPublication {self.pk}"
+
+
+class ChecklistDraftDiscard(Evidence):
+    """Append-only: this revision was the working draft and was discarded (SPEC 23.4.0 CHK-2c).
+
+    The revision stays in the history and can be restored, but never published (migration 0006).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    checklist_version = models.OneToOneField(
+        ChecklistVersion, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        db_table = "checklist_draft_discard"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="draftdiscard_org_id")
+        ]
+
+    def __str__(self):
+        return f"ChecklistDraftDiscard {self.pk}"
 
 
 class ChecklistItemDef(models.Model):

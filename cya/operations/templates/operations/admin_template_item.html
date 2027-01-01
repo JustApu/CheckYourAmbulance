@@ -20,6 +20,7 @@
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="base_revision" value="{{ base_revision }}">
+  <input type="hidden" name="base_version" value="{{ base_version }}">
 
   {% if item_id %}
   <h2>{{ item_label }}</h2>

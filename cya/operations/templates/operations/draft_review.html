@@ -1,0 +1,43 @@
+{# SPEC 23.4.0 CHK-2a to CHK-2c: a comparison, a restore preview, or a discard confirmation. #}
+{% if compare %}
+<section aria-labelledby="compare-heading">
+<h2 id="compare-heading">From revision {{ compare.old.revision }} to revision {{ compare.new.revision }}</h2>
+{% include "operations/draft_changes.html" with changes=compare.changes changes_id="compare-changes" %}
+<p><a class="button" href="{{ page_url }}">Close</a></p>
+</section>
+{% endif %}
+{% if restore %}
+<section aria-labelledby="restore-heading">
+<h2 id="restore-heading">Restore revision {{ restore.version.revision }}?</h2>
+<p>This copies revision {{ restore.version.revision }} into a new working draft{% if restore.start_is_draft %}, which replaces the working draft, revision {{ restore.start.revision }}. That one stays in the history{% endif %}. Nothing is published.</p>
+{% if restore.notes %}
+<p>Some of it can no longer be used:</p>
+<ul id="restore-notes">{% for note in restore.notes %}<li>{{ note.label }}: {{ note.text }}.</li>{% endfor %}</ul>
+{% endif %}
+{% if restore.possible %}
+<h3>What changes against {% if restore.start %}{% if restore.start_is_draft %}the working draft{% else %}revision {{ restore.start.revision }}{% endif %}{% else %}an empty list{% endif %}</h3>
+{% include "operations/draft_changes.html" with changes=restore.changes changes_id="restore-changes" %}
+<form method="post" action="{{ page_url }}">
+  {% csrf_token %}
+  <input type="hidden" name="stage" value="restore">
+  <input type="hidden" name="version_id" value="{{ restore.version.pk }}">
+  <input type="hidden" name="token" value="{{ restore.token }}">
+  <input type="hidden" name="operation_id" value="{{ review_operation_id }}">
+  <p><button type="submit" class="button primary">Restore as the working draft</button> <a class="button" href="{{ page_url }}">Cancel</a></p>
+</form>
+{% else %}<p>Nothing in this revision can be used any more, so it cannot be restored.</p><p><a class="button" href="{{ page_url }}">Close</a></p>{% endif %}
+</section>
+{% endif %}
+{% if discard %}
+<section aria-labelledby="discard-heading">
+<h2 id="discard-heading">Discard the working draft?</h2>
+<p>Revision {{ discard.revision }} stays in the history and can be restored. {% if baseline %}The editor then shows revision {{ baseline.version.revision }} ({{ baseline.state_label|lower }}), which does not change.{% else %}Nothing was published yet, so the editor is then empty.{% endif %}</p>
+<form method="post" action="{{ page_url }}">
+  {% csrf_token %}
+  <input type="hidden" name="stage" value="discard">
+  <input type="hidden" name="version_id" value="{{ discard.pk }}">
+  <input type="hidden" name="operation_id" value="{{ review_operation_id }}">
+  <p><button type="submit" class="button danger">Discard the draft</button> <a class="button" href="{{ page_url }}">Keep it</a></p>
+</form>
+</section>
+{% endif %}

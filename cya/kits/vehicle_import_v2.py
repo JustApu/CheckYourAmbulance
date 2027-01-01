@@ -25,6 +25,7 @@ keys there, and the kit list is unchanged):
 from django.db.models import Max
 
 from cya.accounts.fields import new_id
+from cya.checklists.drafts import CHECKLISTS
 from cya.checklists.models import (
     ChecklistItemDef,
     ChecklistPublication,
@@ -112,7 +113,8 @@ def legacy_to_v2(org, vehicle, errors):
 
 
 def current_version(checklist, now):
-    """The version an import compares with and an export writes: in force, else the latest."""
+    """The version an import compares with and an export writes: in force, else the working draft
+    or the newest scheduled one; never a discarded draft (SPEC CHK-2c)."""
     publication = (
         ChecklistPublication.objects.filter(
             checklist_version__template=checklist, effective_at__lte=now
@@ -122,7 +124,7 @@ def current_version(checklist, now):
     )
     if publication is not None:
         return publication.checklist_version
-    return ChecklistVersion.objects.filter(template=checklist).order_by("-revision").first()
+    return CHECKLISTS.start(checklist)
 
 
 def _signature(fields, kind, slot):
@@ -367,9 +369,10 @@ def _carried_kit_items(version):
     return list(ChecklistItemDef.objects.filter(checklist_version=version, kit__isnull=False))
 
 
-def _write_draft(org, checklist, entry, rows, created, at):
+def _write_draft(org, checklist, entry, rows, created, evidence):
     from cya.checks.locks import ensure_item_locks
 
+    at = evidence["recorded_at"]
     current = current_version(checklist, at)
     top = ChecklistVersion.objects.filter(template=checklist).aggregate(m=Max("revision"))
     draft = ChecklistVersion.objects.create(
@@ -378,6 +381,7 @@ def _write_draft(org, checklist, entry, rows, created, at):
         template=checklist,
         revision=(top["m"] or 0) + 1,
         created_at=at,
+        saved_by=evidence["actor_user"],
     )
     orders = {}
     if current is not None:
@@ -461,7 +465,7 @@ def apply_checklists(org, vehicle, plans, rows, created, evidence):
                 precedence=precedence,
             )
         if entry["changed"]:
-            _write_draft(org, checklist, entry, rows, created, at)
+            _write_draft(org, checklist, entry, rows, created, evidence)
         for slot in entry["assign"]:
             prior = (
                 RequirementBinding.objects.filter(vehicle=vehicle, template=checklist, slot=slot)

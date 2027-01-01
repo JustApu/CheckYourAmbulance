@@ -13,7 +13,7 @@
 <p><a href="{% url 'checklist-templates' %}">All templates</a> · {{ template.label }} · Key {{ template.key|default:"not set" }}{% if not template.active %} · Inactive{% endif %}</p>
 {% if read_only %}<p>Checklists now belong to each vehicle. This shared template is kept as history and can no longer be changed.</p>{% endif %}
 {% endif %}
-{% if can_duplicate and latest %}<p><a href="{% url 'checklist-template-duplicate' template.pk %}">Duplicate this template</a></p>{% endif %}
+{% if can_duplicate and newest %}<p><a href="{% url 'checklist-template-duplicate' template.pk %}">Duplicate this template</a></p>{% endif %}
 
 {% if impact %}
 <section aria-labelledby="impact-heading">
@@ -59,56 +59,22 @@
 </section>
 {% endif %}
 
-<h2 id="in-force-heading">In force</h2>
-{% if in_force %}
-<p>Revision {{ in_force.checklist_version.revision }}, in force since {{ in_force.effective_at|station_time }} ({{ zone }}).</p>
-{% include "operations/admin_template_items.html" with rows=in_force_rows heading_id="in-force-heading" %}
-{% else %}<p>No version of this template is in force.</p>{% endif %}
-{% if scheduled %}
-<h3>Scheduled</h3>
-<ul>{% for p in scheduled %}<li>Revision {{ p.checklist_version.revision }} takes effect {{ p.effective_at|station_time }} ({{ zone }}).</li>{% endfor %}</ul>
-{% endif %}
+{% include "operations/draft_review.html" %}
 
-<h2 id="edit-heading">{% if draft %}Draft revision {{ draft.revision }}{% else %}Edit{% endif %}</h2>
-{% if not latest %}
-<p>This template has no versions yet. Add its first item to start a draft.</p>
-{% elif not draft %}
-<p>Every version is published. A change starts a new draft from revision {{ latest.revision }}.</p>
+<h2 id="list-heading">{% if not shown %}No items yet{% else %}{{ shown.state_label }}{% endif %}</h2>
+{% include "operations/draft_state.html" %}
+{% if not editable %}<p>You are looking at this revision only; nothing here can be changed.{% if can_change and shown.state != "DRAFT" %} <a href="{{ page_url }}?restore={{ shown.version.revision }}">Restore it as the working draft</a>{% endif %}</p>
+{% elif not can_change %}<p>This checklist is inactive or kept as history, so it cannot be edited.</p>
 {% else %}
-<p>Each change saves a new draft revision; nothing is in force until it is published.</p>
+<p>{% if not shown %}This checklist has no working draft and no published version. Add its first item to start a draft.{% elif draft %}Each change is saved in this draft. Nothing is in force until you publish it.{% else %}There is no working draft. A change starts one from this revision.{% endif %}</p>
+<p><a class="button" href="{% url 'checklist-template-item-new' template.pk %}">Add an item</a>{% if draft %} <a class="button" href="{{ page_url }}?discard=1">Discard the draft</a>{% endif %}</p>
 {% endif %}
-<p><a class="button" href="{% url 'checklist-template-item-new' template.pk %}">Add an item</a></p>
-{% if edit_rows %}
-<div class="table-scroll" role="region" aria-labelledby="edit-heading" tabindex="0">
-<table aria-labelledby="edit-heading">
-  <thead><tr><th scope="col">Order</th><th scope="col">Item</th><th scope="col">Where</th><th scope="col">Check</th><th scope="col">Outcomes</th><th scope="col">Change</th></tr></thead>
-  <tbody>
-  {% for row in edit_rows %}
-    <tr>
-      <td>{{ row.display_order }}</td>
-      <td>{{ row.label }}</td>
-      <td>{{ row.where }}</td>
-      <td>{{ row.kind }}{% if row.target %}: {{ row.target }}{% endif %}</td>
-      <td>{{ row.outcomes }}</td>
-      <td>
-        <a href="{% url 'checklist-template-item' template.pk row.item_id %}" aria-label="Edit {{ row.label }}">Edit</a>
-        <form method="post" action="{% url 'checklist-template' template.pk %}">
-          {% csrf_token %}
-          <input type="hidden" name="stage" value="remove">
-          <input type="hidden" name="item_id" value="{{ row.item_id }}">
-          <input type="hidden" name="base_revision" value="{{ base_revision }}">
-          <input type="hidden" name="operation_id" value="{{ row.operation_id }}">
-          <button type="submit" class="button" aria-label="Remove {{ row.label }}">Remove</button>
-        </form>
-      </td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
-{% endif %}
+{% if placed_kits %}<p>Kits inspected by type: {{ placed_kits|join:", " }}.</p>{% endif %}
+{% with edit_url="checklist-template-item" owner_id=template.pk %}
+{% if editable and can_change %}{% include "operations/draft_rows.html" with can_edit=True with_place=True %}{% else %}{% include "operations/draft_rows.html" with can_edit=False with_place=True %}{% endif %}
+{% endwith %}
 
-{% if draft and can_publish and not impact %}
+{% if draft and editable and can_change and can_publish and not impact %}
 <h2 id="publish-heading">Publish the draft</h2>
 <p>First see what publishing revision {{ draft.revision }} would change. Nothing is published until you confirm.</p>
 <form method="post" action="{% url 'checklist-template' template.pk %}" class="admin-form" aria-labelledby="publish-heading">
@@ -126,7 +92,7 @@
 </form>
 {% endif %}
 
-{% if in_force or scheduled %}
+{% if not vehicle_checklist and in_force or not vehicle_checklist and scheduled %}
 <h2 id="overrides-heading">Vehicle overrides</h2>
 <p>An override changes this checklist for one vehicle. Overrides are published only for vehicles bound to this template; you can prepare a draft for any vehicle.</p>
 <div class="table-scroll" role="region" aria-labelledby="overrides-heading" tabindex="0">
@@ -142,20 +108,6 @@
 {% if override_vehicles.1 %}<p>Showing the first 500 vehicles.</p>{% endif %}
 {% endif %}
 
-<h2 id="history-heading">Versions</h2>
-{% if versions %}
-<div class="table-scroll" role="region" aria-labelledby="history-heading" tabindex="0">
-<table aria-labelledby="history-heading">
-  <thead><tr><th scope="col">Revision</th><th scope="col">Saved</th><th scope="col">Published</th><th scope="col">Takes effect</th></tr></thead>
-  <tbody>
-  {% for v in versions %}
-    <tr><td>{{ v.version.revision }}</td><td>{{ v.version.created_at|station_time }}</td><td>{% if v.publication %}{{ v.publication.recorded_at|station_time }}{% else %}Draft{% endif %}</td><td>{% if v.publication %}{{ v.publication.effective_at|station_time }}{% endif %}</td></tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
-<p>Times are {{ zone }}.</p>
-{% if older or paged %}<p>{% if paged %}<a href="{% url 'checklist-template' template.pk %}">Newest versions</a>{% endif %}{% if older and paged %} · {% endif %}{% if older %}<a href="{% url 'checklist-template' template.pk %}?before={{ older }}">Older versions</a>{% endif %}</p>{% endif %}
-{% else %}<p>No versions yet.</p>{% endif %}
+{% include "operations/draft_history.html" %}
 </div>
 {% endblock %}

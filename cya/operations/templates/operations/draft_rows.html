@@ -1,0 +1,31 @@
+{# The one list this page shows: short rows, with a chip only where something is unusual. #}
+{% if rows %}
+<p>{{ rows|length }} item{{ rows|length|pluralize }}</p>
+<div class="table-scroll draft-rows" role="region" aria-labelledby="list-heading" tabindex="0">
+<table aria-labelledby="list-heading">
+  <thead><tr><th scope="col">Order</th><th scope="col">Item</th>{% if with_place %}<th scope="col">Where</th>{% endif %}<th scope="col">Check</th>{% if can_edit %}<th scope="col">Change</th>{% endif %}</tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.display_order }}</td>
+      <td>{{ row.label }}</td>
+      {% if with_place %}<td>{{ row.where }}</td>{% endif %}
+      <td>{{ row.kind }}{% if row.target %}: {{ row.target }}{% endif %}{% if row.expiration_tracked %} <span class="pill pill-neutral">Expiration</span>{% endif %}{% if row.outcomes %} <span class="pill pill-neutral">Only {{ row.outcomes }}</span>{% endif %}</td>
+      {% if can_edit %}<td class="draft-actions">
+        <a class="button" href="{% url edit_url owner_id row.item_id %}" aria-label="Edit {{ row.label }}" title="Edit">{% include "operations/draft_icon.html" with name="edit" %}</a>
+        <form method="post" action="{{ page_url }}">
+          {% csrf_token %}
+          <input type="hidden" name="stage" value="remove">
+          <input type="hidden" name="item_id" value="{{ row.item_id }}">
+          <input type="hidden" name="base_revision" value="{{ base_revision }}">
+          <input type="hidden" name="base_version" value="{{ base_version }}">
+          <input type="hidden" name="operation_id" value="{{ row.operation_id }}">
+          <button type="submit" class="button" aria-label="Remove {{ row.label }}" title="Remove">{% include "operations/draft_icon.html" with name="remove" %}</button>
+        </form>
+      </td>{% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}

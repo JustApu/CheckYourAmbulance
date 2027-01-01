@@ -27,7 +27,20 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from cya.checklists import measurement_text
-from cya.checklists.commands import publish_template_version, save_template_draft
+from cya.checklists.commands import (
+    discard_template_draft,
+    publish_template_version,
+    restore_template_version,
+    save_template_draft,
+)
+from cya.checklists.drafts import (
+    CHECKLISTS,
+    UNSET,
+    placement_specs,
+    restorable,
+    restore_token,
+    version_specs,
+)
 from cya.checklists.measurement import MeasurementRuleError
 from cya.checklists.models import (
     KINDS,
@@ -49,9 +62,11 @@ from cya.kits import keys as key_rules
 from cya.kits import positions as position_rules
 from cya.kits.keys import KeyRuleError
 from cya.kits.models import KitDefinition, PositionKey
-from cya.kits.placements import placements_of
 from cya.kits.views import UNAVAILABLE, _can, _context_ids
-from cya.operations.duplication import _specs, duplicate_template
+from cya.operations import draft_pages
+from cya.operations.draft_pages import KIND_LABELS
+from cya.operations.draft_pages import revision_param as _revision_param
+from cya.operations.duplication import duplicate_template
 from cya.operations.templates import (
     TemplateError,
     create_template,
@@ -68,19 +83,14 @@ logger = logging.getLogger(__name__)
 
 ACTION = "draft_edit_template"
 DENIAL = "MANAGE_CHECKLIST_TEMPLATES"
-KIND_LABELS = {
-    "PRESENCE_CONDITION": "Present and in good condition",
-    "QUANTITY": "Quantity",
-    "MEASUREMENT": "Measurement",
-    "SPECIAL_OBSERVATION": "Special observation",
-    "VEHICLE_READING": "Vehicle reading",
-}
 OPTIONAL_OUTCOMES = (("FAILED", "Failed"), ("UNABLE_TO_INSPECT", "Unable to inspect"))
 SAVED = {
     "create": "Template created. Add its first item to start a draft.",
     "item": "Draft saved. Publish it to put it in force.",
     "remove": "Item removed from the draft.",
     "publish": "Version published.",
+    "restore": "Revision restored as the working draft. Nothing is published.",
+    "discard": "Working draft discarded. It stays in the history and can be restored.",
     "duplicate": "Template duplicated. Its draft copies the chosen version.",
 }
 REFUSALS = (
@@ -92,8 +102,6 @@ REFUSALS = (
 )
 
 
-VERSION_PAGE = 25  # versions per page of history, and offered for duplication (SPEC NFR-6)
-SCHEDULED_LIMIT = 25
 CHOICE_LIMIT = 500  # places and kits offered in the item form
 ITEM_CHOICES = 200  # existing items offered at once; a name search reaches the rest
 MAX_QUERY = 100
@@ -154,39 +162,6 @@ def _template_of(user, template_id):
     return template
 
 
-def _is_draft(version):
-    """True for a version no publication names."""
-    return (
-        version is not None
-        and not ChecklistPublication.objects.filter(checklist_version=version).exists()
-    )
-
-
-def _revision_param(value):
-    """A revision number from a query parameter, or None (SPEC NFR-6 keyset pages)."""
-    value = value or ""
-    return int(value) if value.isascii() and value.isdigit() and len(value) <= 9 else None
-
-
-def _versions(template, before=None):
-    """One page of versions, newest first, older than revision `before` (SPEC NFR-6).
-
-    Returns (rows with their publication, the revision to continue from, or None at the end).
-    """
-    versions = ChecklistVersion.objects.filter(template=template)
-    if before is not None:
-        versions = versions.filter(revision__lt=before)
-    page = list(versions.order_by("-revision")[: VERSION_PAGE + 1])
-    more = len(page) > VERSION_PAGE
-    page = page[:VERSION_PAGE]
-    publications = {
-        p.checklist_version_id: p
-        for p in ChecklistPublication.objects.filter(checklist_version__in=page)
-    }
-    rows = [{"version": v, "publication": publications.get(v.pk)} for v in page]
-    return rows, (page[-1].revision if more else None)
-
-
 def _override_vehicles(org, template):
     """(vehicles to open an override for, bound ones first; whether more exist) (part 6b).
 
@@ -211,10 +186,6 @@ def _override_vehicles(org, template):
     rows = [{"vehicle": v, "bound": True} for v in bound]
     rows += [{"vehicle": v, "bound": False} for v in others[:room]]
     return rows, more_bound or len(others) > room
-
-
-def _latest(template):
-    return ChecklistVersion.objects.filter(template=template).order_by("-revision").first()
 
 
 def _labels_for(definitions):
@@ -270,7 +241,11 @@ def _rows(version):
                 "where": where,
                 "kind": KIND_LABELS.get(d.kind, d.kind),
                 "target": target,
-                "outcomes": ", ".join(o.replace("_", " ").lower() for o in d.allowed_outcomes),
+                # Shown only where they differ from the usual three, to keep the rows short.
+                "outcomes": ""
+                if set(d.allowed_outcomes) == draft_pages.DEFAULT_OUTCOMES
+                else ", ".join(o.replace("_", " ").lower() for o in d.allowed_outcomes),
+                "expiration_tracked": d.expiration_tracked,
                 "display_order": d.display_order,
             }
         )
@@ -401,20 +376,63 @@ def _item_choices(org, exclude, query=""):
 
 
 def _base(template):
-    """(the latest version, its specs, its placements or None) an edit starts from."""
-    latest = _latest(template)
-    if latest is None:
-        return None, [], None
-    placed = [
-        {"definition_id": str(p.definition_id), "display_order": p.display_order}
-        for p in placements_of(latest.pk)
-    ]
-    specs = _specs(latest)
-    if not _is_draft(latest):
+    """(the version an edit starts from, its specs, its placements or None) (CHK-2a, CHK-2c)."""
+    start = CHECKLISTS.start(template)
+    return start, *_edit_specs(template, start)
+
+
+def _edit_specs(template, start):
+    """What an edit starting from this version begins with: (specs, placements or None)."""
+    if start is None:
+        return [], None
+    specs = version_specs(start)
+    if CHECKLISTS.is_published(start):
         # Issue #256 C4: a published base takes its item requirements' current values, so an
         # edit of one item never reverts a requirement edited since. A draft stays as saved.
-        specs = refresh_specs(str(template.organization_id), template, latest, specs)
-    return latest, specs, placed or None
+        specs = refresh_specs(str(template.organization_id), template, start, specs)
+    return specs, placement_specs(start) or None
+
+
+def _review(template, query):
+    """The comparison, restore preview or discard confirmation a link asks for, or {}."""
+
+    def found(name):
+        return draft_pages.one_version(CHECKLISTS, template, query[name])
+
+    if "compare" in query:
+        old, new = found("compare"), found("with")
+        return {
+            "compare": {
+                "old": old,
+                "new": new,
+                "changes": draft_pages.differences(
+                    version_specs(old),
+                    version_specs(new),
+                    placement_specs(old),
+                    placement_specs(new),
+                ),
+            }
+        }
+    if "restore" in query:
+        version = found("restore")
+        specs, placements, notes = restorable(str(template.organization_id), template, version)
+        start, now, placed = _base(template)
+        return {
+            "restore": {
+                "version": version,
+                "start": start,
+                "start_is_draft": start is not None and not CHECKLISTS.is_published(start),
+                "notes": draft_pages.note_rows(notes),
+                "possible": bool(specs),
+                "token": restore_token(
+                    version, CHECKLISTS.base(template), [specs, placements, notes]
+                ),
+                "changes": draft_pages.differences(now, specs, placed or [], placements),
+            }
+        }
+    if "discard" in query:
+        return {"discard": CHECKLISTS.working_draft(template)}
+    return {}
 
 
 def _list_page(request, user, *, status=200, errors=None, form=None):
@@ -431,7 +449,7 @@ def _list_page(request, user, *, status=200, errors=None, form=None):
     else:
         order = ("-active", "label", "id")
     for template in listed.order_by(*order)[: admin_pages.LIST_LIMIT]:
-        latest = _latest(template)
+        latest = CHECKLISTS.start(template)
         in_force = (
             ChecklistPublication.objects.filter(
                 checklist_version__template=template, effective_at__lte=now
@@ -447,7 +465,9 @@ def _list_page(request, user, *, status=200, errors=None, form=None):
                 "scheduled": ChecklistPublication.objects.filter(
                     checklist_version__template=template, effective_at__gt=now
                 ).count(),
-                "draft": latest.revision if _is_draft(latest) else None,
+                "draft": latest.revision
+                if latest and not CHECKLISTS.is_published(latest)
+                else None,
             }
         )
     context = {
@@ -471,22 +491,27 @@ def _list_page(request, user, *, status=200, errors=None, form=None):
     return render(request, "operations/admin_templates.html", context, status=status)
 
 
+def _placed_kits(shown):
+    """The labels of the kit definitions the shown version places, in order (KDEF-4)."""
+    if shown is None:
+        return []
+    placements = placement_specs(shown["version"])
+    labels = {
+        str(pk): label
+        for pk, label in KitDefinition.objects.filter(
+            pk__in=[p["definition_id"] for p in placements]
+        ).values_list("pk", "label")
+    }
+    return [labels[p["definition_id"]] for p in placements]
+
+
 def _template_page(
     request, user, template, *, status=200, errors=None, impact=None, when=None, at=""
 ):
     roles = navigation.roles_for(user)
-    now = timezone.now()
-    latest = _latest(template)
-    draft = latest if _is_draft(latest) else None
-    versions, older = _versions(template, _revision_param(request.GET.get("before")))
-    in_force = (
-        ChecklistPublication.objects.filter(
-            checklist_version__template=template, effective_at__lte=now
-        )
-        .order_by("-effective_at")
-        .select_related("checklist_version")
-        .first()
-    )
+    read_only = template.vehicle_id is None and cutover_at(str(template.organization_id))
+    query = request.GET
+    shown = draft_pages.state(CHECKLISTS, template, query)
     context = {
         "title": (
             f"Checklist: {template.label} ({template.vehicle.display_name})"
@@ -494,27 +519,21 @@ def _template_page(
             else f"Checklist template: {template.label}"
         ),
         "template": template,
-        "in_force": in_force,
-        "in_force_rows": _rows(in_force.checklist_version) if in_force else [],
-        "scheduled": ChecklistPublication.objects.filter(
-            checklist_version__template=template, effective_at__gt=now
-        )
-        .select_related("checklist_version")
-        .order_by("effective_at")[:SCHEDULED_LIMIT],
-        "latest": latest,
-        "draft": draft,
-        "edit_rows": [
-            {**row, "operation_id": admin_pages.new_operation_id()} for row in _rows(latest)
+        **shown,
+        **(_review(template, query) if request.method == "GET" else {}),
+        "page_url": reverse("checklist-template", args=[template.pk]),
+        "rows": [
+            {**row, "operation_id": admin_pages.new_operation_id()}
+            for row in _rows(shown["shown"]["version"] if shown["shown"] else None)
         ],
-        "base_revision": latest.revision if latest else 0,
-        "versions": versions,
-        "older": older,
-        "paged": request.GET.get("before") is not None,
+        "placed_kits": _placed_kits(shown["shown"]),
+        "review_operation_id": admin_pages.new_operation_id(),
         "can_publish": _can(user, roles, "publish_template"),
         # SPEC 5.0.0: a vehicle checklist has no overrides (CHK-6) and is not duplicated on
         # its own (CFG-3 withdrawn); a legacy template is read-only after the cutover.
         "vehicle_checklist": template.vehicle_id is not None,
-        "read_only": template.vehicle_id is None and cutover_at(str(template.organization_id)),
+        "read_only": read_only,
+        "can_change": template.active and not read_only,
         "can_duplicate": template.vehicle_id is None
         and _can(user, roles, "duplicate_configuration"),
         "override_vehicles": []
@@ -567,6 +586,22 @@ def _base_revision(post):
     if not value.isascii() or not value.isdigit() or len(value) > 9:
         raise PageError("the form was not valid; reload the page and try again")
     return int(value)
+
+
+def _base_version(post):
+    """The version the form's list was, None for an empty list, or UNSET (CHK-2a).
+
+    A form without the field is a page opened before this release: only its revision is compared.
+    """
+    if "base_version" not in post:
+        return UNSET
+    value = post["base_version"]
+    if not value:
+        return None
+    try:
+        return str(UUID(value))
+    except ValueError:
+        raise PageError("the form was not valid; reload the page and try again") from None
 
 
 @never_cache
@@ -630,6 +665,8 @@ def template(request, template_id):
         return _remove(request, user, template)
     if stage in ("preview", "publish"):
         return _publish(request, user, template, stage)
+    if stage in ("restore", "discard"):
+        return _restore_or_discard(request, user, template, stage)
     return _template_page(request, user, template, status=400, errors=["the request was not valid"])
 
 
@@ -639,6 +676,7 @@ def _remove(request, user, template):
 
     try:
         base_revision = _base_revision(request.POST)
+        base_version = _base_version(request.POST)
     except PageError as error:
         return error_page(400, [str(error)])
     item_id = request.POST.get("item_id", "")
@@ -656,6 +694,7 @@ def _remove(request, user, template):
             items=kept,
             placements=placed,
             base_revision=base_revision,
+            base_version_id=base_version,
             **ids,
         ),
         error_page,
@@ -663,14 +702,36 @@ def _remove(request, user, template):
     return refused or _saved("checklist-template", [template.pk], "remove")
 
 
-def _draft_of(template, post):
+def _restore_or_discard(request, user, template, stage):
+    def error_page(status, errors):
+        return _template_page(request, user, template, status=status, errors=errors)
+
+    version = _posted_version(template, request.POST)
+    if version is None:
+        return error_page(400, ["choose a revision of this checklist"])
+
+    def call(ids):
+        if stage == "discard":
+            return discard_template_draft(version_id=str(version.pk), **ids)
+        token = request.POST.get("token", "")
+        return restore_template_version(version_id=str(version.pk), token=token, **ids)
+
+    _result, refused = _run(request, user, call, error_page)
+    return refused or _saved("checklist-template", [template.pk], stage)
+
+
+def _posted_version(template, post):
     try:
-        version = ChecklistVersion.objects.filter(
+        return ChecklistVersion.objects.filter(
             template=template, pk=post.get("version_id", "")
         ).first()
     except (ValueError, ValidationError):  # a malformed id
-        version = None
-    if not _is_draft(version):
+        return None
+
+
+def _draft_of(template, post):
+    version = _posted_version(template, post)
+    if version is None or CHECKLISTS.working_draft(template) != version:
         raise PageError("choose this template's draft to publish")
     return version
 
@@ -890,7 +951,8 @@ def _item_page(request, user, template, item_id, *, status=200, errors=None, for
         "title": f"{'Edit' if item_id else 'Add'} an item: {template.label}",
         "template": template,
         "latest": latest,
-        "base_revision": latest.revision if latest else 0,
+        "base_revision": CHECKLISTS.base(template)[0],
+        "base_version": str(latest.pk) if latest else "",
         **item_form_context(
             request,
             org,
@@ -1001,6 +1063,7 @@ def template_item(request, template_id, item_id=None):
     _latest_version, specs, placed = _base(template)
     try:
         base_revision = _base_revision(request.POST)
+        base_version = _base_version(request.POST)
         posted = _spec_from(request.POST, item_id, specs, template.vehicle_id is not None)
     except PageError as error:
         return error_page(400, [str(error)])
@@ -1018,6 +1081,7 @@ def template_item(request, template_id, item_id=None):
             items=items,
             placements=placed,
             base_revision=base_revision,
+            base_version_id=base_version,
             **ids,
         ),
         error_page,
@@ -1040,7 +1104,8 @@ def duplicate(request, template_id):
     template = _template_of(user, template_id)
     # The newest versions are offered in a list; any older one is chosen by its revision number
     # (SPEC NFR-6: the list is bounded, every version stays reachable).
-    versions, older = _versions(template)
+    recent = draft_pages.state(CHECKLISTS, template, {})
+    versions, older = recent["versions"], recent["older"]
     form = {
         "version_id": request.POST.get("version_id", ""),
         "revision": request.POST.get("revision", "").strip(),

@@ -24,15 +24,17 @@ from django.db.models import Max
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
-from cya.checklists import measurement
+from cya.checklists import drafts, measurement
 from cya.checklists.models import OUTCOMES, Item
 from cya.checklists.validation import MAX_INSTRUCTIONS, MAX_UNIT, is_count
 from cya.core.audit_commands import Plan, run_command
 from cya.core.authorizers import authorizer as core_authorizer
+from cya.kits.drafts import KIT_DEFINITIONS, restorable
 from cya.kits.models import (
     KIT_KINDS,
     MAX_KEY,
     KitDefinition,
+    KitDefinitionDraftDiscard,
     KitDefinitionItem,
     KitDefinitionPublication,
     KitDefinitionVersion,
@@ -44,6 +46,8 @@ CREATE_COMMAND = "KIT_DEFINITION_CREATE"
 DRAFT_COMMAND = "KIT_DEFINITION_DRAFT"
 PUBLISH_COMMAND = "KIT_DEFINITION_PUBLISH"
 DUPLICATE_COMMAND = "KIT_DEFINITION_DUPLICATE"
+RESTORE_COMMAND = "KIT_DEFINITION_DRAFT_RESTORE"
+DISCARD_COMMAND = "KIT_DEFINITION_DRAFT_DISCARD"
 ACTIVE_COMMAND = "KIT_DEFINITION_ACTIVE"
 MAX_CONTENTS = 500
 MAX_LABEL = 200
@@ -270,13 +274,14 @@ def _aware(value):
 # --- commands --------------------------------------------------------------------------------
 
 
-def _insert_version(org, definition, revision, version_id, contents, created_at):
+def _insert_version(org, definition, revision, version_id, contents, receipt, actor):
     KitDefinitionVersion.objects.create(
         id=version_id,
         organization_id=org,
         definition=definition,
         revision=revision,
-        created_at=created_at,
+        created_at=receipt.recorded_at,
+        saved_by=actor.user,
     )
     KitDefinitionItem.objects.bulk_create(
         KitDefinitionItem(id=new_id(), organization_id=org, version_id=version_id, **fields)
@@ -325,17 +330,21 @@ def _new_content_items(org, contents):
         raise KitDefinitionError(str(error)) from None
 
 
-def save_kit_definition_draft(*, definition_id, contents, base_revision=None, **context):
-    """Insert the next draft revision of a definition with its complete contents (KDEF-2).
+def save_kit_definition_draft(
+    *, definition_id, contents, base_revision=None, base_version_id=drafts.UNSET, **context
+):
+    """Save the next revision of a definition, its working draft, with all contents (KDEF-2).
 
     A content entry may give "new_item" (a label) in place of "item_id"; the command creates the
     item. base_revision (optional) is the definition's latest revision the edit started from (0
-    for none): a save is refused if another version was saved since.
+    for none): a save is refused if another version was saved since. base_version_id (optional) is
+    the version it started from, None for none: it also notices a discarded working draft.
     """
     canonical_id(definition_id)
     org = context["organization_id"]
     if base_revision is not None and not is_count(base_revision):
         raise KitDefinitionError("base_revision must be a nonnegative integer")
+    base_version_id = drafts.base_version(base_version_id, KitDefinitionError)
     creates_items = isinstance(contents, list) and any(
         isinstance(entry, dict) and "new_item" in entry for entry in contents
     )
@@ -352,16 +361,19 @@ def save_kit_definition_draft(*, definition_id, contents, base_revision=None, **
             raise KitDefinitionError(
                 "the kit definition was changed since this edit started; reload it and try again"
             )
+        KIT_DEFINITIONS.require_start(
+            definition, base_version_id, KitDefinitionError, "kit definition"
+        )
         resolved, new_items = _new_content_items(org, contents)
         validated = validate_contents(org, resolved, frozenset(new_items))
         revision, version_id = latest + 1, new_id()
 
-        def apply(receipt, _current):
+        def apply(receipt, current):
             Item.objects.bulk_create(
                 Item(id=item_id, organization_id=org, label=label, active=True)
                 for item_id, label in new_items.items()
             )
-            _insert_version(org, definition, revision, version_id, validated, receipt.recorded_at)
+            _insert_version(org, definition, revision, version_id, validated, receipt, current)
 
         body = {
             "code": "KIT_DEFINITION_DRAFT_SAVED",
@@ -380,9 +392,103 @@ def save_kit_definition_draft(*, definition_id, contents, base_revision=None, **
     if base_revision is not None:
         # Only when given, so the digest of an existing kind of request is unchanged.
         request["base_revision"] = base_revision
+    if base_version_id is not drafts.UNSET:
+        request["base_version_id"] = base_version_id
     # New items: an active item label must stay unique across the organization, so take its
     # lock first (docs/configuration-management.md, level 1).
     return _run(context, DRAFT_COMMAND, request, build, lock_organization=creates_items)
+
+
+def _version_and_definition(org, version_id):
+    """A version and its active, locked kit definition."""
+    version = KitDefinitionVersion.objects.filter(organization_id=org, pk=version_id).first()
+    if version is None:
+        raise KitDefinitionError(f"kit definition version {version_id} does not exist")
+    definition = _locked_definition(org, version.definition_id)
+    if not definition.active:
+        raise KitDefinitionError("kit definition is inactive")
+    return version, definition
+
+
+def restore_kit_definition_version(*, version_id, token, **context):
+    """Copy an earlier revision into a new one, which becomes the working draft (CHK-2b).
+
+    token is the one its preview gave (cya.checklists.drafts.restore_token): anything that
+    changed since refuses the restore. No earlier revision or publication changes.
+    """
+    canonical_id(version_id)
+    org = context["organization_id"]
+
+    def build(actor):
+        version, definition = _version_and_definition(org, version_id)
+        base = KIT_DEFINITIONS.base(definition)
+        if KIT_DEFINITIONS.working_draft(definition) == version:
+            raise KitDefinitionError("that revision is the working draft already")
+        contents, notes = restorable(org, version)
+        if drafts.restore_token(version, base, [contents, notes]) != token:
+            raise KitDefinitionError(
+                "the kit definition was changed since this preview; preview the restore again"
+            )
+        if not contents:
+            raise KitDefinitionError(f"no item of revision {version.revision} can be used any more")
+        validated = validate_contents(org, contents)
+        revision, new_version = base[0] + 1, new_id()
+
+        def apply(receipt, current):
+            _insert_version(org, definition, revision, new_version, validated, receipt, current)
+
+        body = {
+            "code": "KIT_DEFINITION_VERSION_RESTORED",
+            "version_id": new_version,
+            "revision": revision,
+            "content_count": len(validated),
+        }
+        return _plan(
+            org,
+            body,
+            apply,
+            definition_id=str(definition.pk),
+            restored_version_id=version_id,
+            restored_revision=version.revision,
+            changed_content=[{"result": result, "id": pk} for result, pk in notes],
+            **body,
+        )
+
+    return _run(context, RESTORE_COMMAND, {"version_id": version_id, "token": token}, build)
+
+
+def discard_kit_definition_draft(*, version_id, **context):
+    """Discard the working draft; it stays in the history and can be restored (CHK-2c)."""
+    canonical_id(version_id)
+    org = context["organization_id"]
+
+    def build(actor):
+        version, definition = _version_and_definition(org, version_id)
+        if _is_published(version_id):
+            raise KitDefinitionError("a published version cannot be discarded")
+        KIT_DEFINITIONS.require_working_draft(definition, version, KitDefinitionError)
+        discard_id = new_id()
+
+        def apply(receipt, current):
+            KitDefinitionDraftDiscard.objects.create(
+                id=discard_id,
+                organization_id=org,
+                command=receipt,
+                recorded_at=receipt.recorded_at,
+                actor_user=current.user,
+                actor_roles_at_time=list(current.roles),
+                version=version,
+            )
+
+        body = {
+            "code": "KIT_DEFINITION_DRAFT_DISCARDED",
+            "discard_id": discard_id,
+            "version_id": version_id,
+            "revision": version.revision,
+        }
+        return _plan(org, body, apply, definition_id=str(definition.pk), **body)
+
+    return _run(context, DISCARD_COMMAND, {"version_id": version_id}, build)
 
 
 def publish_kit_definition_version(*, version_id, effective_at=None, **context):
@@ -400,6 +506,8 @@ def publish_kit_definition_version(*, version_id, effective_at=None, **context):
             raise KitDefinitionError("kit definition is inactive")
         if _is_published(version_id):
             raise KitDefinitionError("kit definition version is already published")
+        # SPEC 23.4.0 CHK-2a: an earlier or discarded save is history; restore it first.
+        KIT_DEFINITIONS.require_working_draft(definition, version, KitDefinitionError)
         publication_id = new_id()
 
         def apply(receipt, current):
@@ -491,7 +599,7 @@ def duplicate_kit_definition(*, source_version_id, key, label, **context):
             raise KitDefinitionError("the source version has no contents")
         definition_id, version_id = new_id(), new_id()
 
-        def apply(receipt, _current):
+        def apply(receipt, current):
             definition = KitDefinition.objects.create(
                 id=definition_id,
                 organization_id=org,
@@ -500,7 +608,7 @@ def duplicate_kit_definition(*, source_version_id, key, label, **context):
                 active=True,
                 presence_item=create_presence_item(org, label),
             )
-            _insert_version(org, definition, 1, version_id, copied, receipt.recorded_at)
+            _insert_version(org, definition, 1, version_id, copied, receipt, current)
 
         body = {
             "code": "KIT_DEFINITION_DUPLICATED",

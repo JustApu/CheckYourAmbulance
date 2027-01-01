@@ -218,6 +218,10 @@ class KitDefinitionVersion(models.Model):
     definition = models.ForeignKey(KitDefinition, on_delete=models.PROTECT, related_name="+")
     revision = models.PositiveIntegerField()
     created_at = models.DateTimeField()
+    # Who saved it (SPEC 23.4.0 CHK-2a); null only for a revision published before that was kept.
+    saved_by = models.ForeignKey(
+        "cya_accounts.User", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         db_table = "kit_definition_version"
@@ -306,6 +310,26 @@ class KitDefinitionPublication(Evidence):
 
     def __str__(self):
         return f"KitDefinitionPublication {self.pk}"
+
+
+class KitDefinitionDraftDiscard(Evidence):
+    """Append-only: this revision was the working draft and was discarded (SPEC 23.4.0 CHK-2c).
+
+    The revision stays in the history and can be restored, but never published (migration 0006).
+    """
+
+    id = IdentityIDField(primary_key=True, default=new_id, editable=False)
+    organization = organization_fk()
+    version = models.OneToOneField(KitDefinitionVersion, on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        db_table = "kit_definition_draft_discard"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "id"], name="kitdefdiscard_org_id")
+        ]
+
+    def __str__(self):
+        return f"KitDefinitionDraftDiscard {self.pk}"
 
 
 class KitInstanceDefinition(Evidence):

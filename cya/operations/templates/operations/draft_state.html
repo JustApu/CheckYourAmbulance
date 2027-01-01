@@ -1,0 +1,10 @@
+{% load station_time %}{# SPEC 23.4.0 CHK-2a: which one list this page shows, and the others to switch to. #}
+{% if shown %}
+<p class="draft-state"><span class="pill {% if shown.state == 'DRAFT' %}pill-wait{% elif shown.state == 'IN_FORCE' %}pill-ok{% elif shown.state == 'SCHEDULED' %}pill-info{% else %}pill-neutral{% endif %}">{{ shown.state_label }}</span> Revision {{ shown.version.revision }}{% if shown.state == "DRAFT" %} · {% if based_on %}based on revision {{ based_on.version.revision }} ({{ based_on.state_label|lower }}){% else %}not based on a published version{% endif %}{% endif %} · last saved {{ shown.version.created_at|station_time }}{% if shown.version.saved_by %} by {{ shown.version.saved_by.display_name }}{% endif %}{% if shown.publication %} · {% if shown.state == "SCHEDULED" %}takes effect{% else %}took effect{% endif %} {{ shown.publication.effective_at|station_time }}{% endif %}{% if shown.discard %} · discarded {{ shown.discard.recorded_at|station_time }} by {{ shown.discard.actor_user.display_name }}{% endif %}</p>
+{% endif %}
+{% if lists|length > 1 or not editable %}
+<nav aria-label="Lists"><ul class="draft-lists">
+{% for entry in lists %}<li><a class="button" href="{{ page_url }}?view={{ entry.version.revision }}"{% if shown and entry.version.pk == shown.version.pk %} aria-current="true"{% endif %}>{{ entry.state_label }}: revision {{ entry.version.revision }}</a></li>{% endfor %}
+{% if not editable %}<li><a class="button" href="{{ page_url }}">Back to editing</a></li>{% endif %}
+</ul></nav>
+{% endif %}

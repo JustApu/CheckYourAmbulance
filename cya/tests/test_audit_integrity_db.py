@@ -311,6 +311,7 @@ class AuditIntegrityTests(TestCase):
             "seal_inspection_kit_instance",  # issue #131: kit instances certified by a cabinet count
             "seal_inspection_kit_verification",  # issue #131: nested kit-seal verification evidence
             "kit_definition_publication",  # issue #129: publication of a kit definition version
+            "kit_definition_draft_discard",  # issue #885: a discarded working draft (SPEC CHK-2c)
             "vehicle_kit_list_publication",  # issue #129: publication of a vehicle kit list
             "position_key",  # issue #129: organization-wide compartment and system keys
             "kit_instance_definition",  # issue #129: the kit definition a kit instance has
@@ -323,6 +324,7 @@ class AuditIntegrityTests(TestCase):
             "session_resume_limit",  # issue #256: administrator-set inspection resume limit
             "expiry_warning_setting",  # issue #609: expiration warning intervals (SPEC EXW-4)
             "item_alias",  # issue #203: an item's alternate names (SPEC 15.4.0 LOC-3)
+            "checklist_draft_discard",  # issue #885: a discarded working draft (SPEC CHK-2c)
             "schedule_slot_name",  # issue #878: the names given to schedule slots
             "checklist_cutover",  # issue #220: SPEC 5.0.0 move to vehicle-owned checklists
             "legacy_checklist_map",  # issue #220: SPEC 5.0.0 migration (18.2)
@@ -477,6 +479,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "session_resume_limit",
                         "expiry_warning_setting",
                         "item_alias",
+                        "checklist_draft_discard",
                         "schedule_slot_name",
                         "checklist_cutover",
                         "legacy_checklist_map",
@@ -501,6 +504,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                         "seal_inspection_kit_instance",
                         "seal_inspection_kit_verification",
                         "kit_definition_publication",
+                        "kit_definition_draft_discard",
                         "vehicle_kit_list_publication",
                         "position_key",
                         "kit_instance_definition",
@@ -636,6 +640,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "session_resume_limit",
                     "expiry_warning_setting",
                     "item_alias",
+                    "checklist_draft_discard",
                     "schedule_slot_name",
                     "checklist_cutover",
                     "legacy_checklist_map",
@@ -660,6 +665,7 @@ class AuditSchemaLifecycleTests(TransactionTestCase):
                     "seal_inspection_kit_instance",
                     "seal_inspection_kit_verification",
                     "kit_definition_publication",
+                    "kit_definition_draft_discard",
                     "vehicle_kit_list_publication",
                     "position_key",
                     "kit_instance_definition",

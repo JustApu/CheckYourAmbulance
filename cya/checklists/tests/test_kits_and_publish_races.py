@@ -101,11 +101,12 @@ class PublishRaceTests(ChecklistCase):
             return [future.result(timeout=30) for future in futures]
 
     def test_concurrent_template_publications_keep_strict_ordering(self):
-        first, second = self.draft(), self.draft()
+        # One working draft (SPEC CHK-2a): two people publish the same one at once.
+        draft = self.draft()
         at = timezone.now() + timedelta(days=1)
         results = self.race(
-            lambda: self.publish(first, effective_at=at, actor=self.admin),
-            lambda: self.publish(second, effective_at=at, actor=self.supervisor),
+            lambda: self.publish(draft, effective_at=at, actor=self.admin),
+            lambda: self.publish(draft, effective_at=at, actor=self.supervisor),
         )
         self.assertEqual(sum(isinstance(r, ChecklistValidationError) for r in results), 1)
         self.assertEqual(ChecklistPublication.objects.count(), 1)

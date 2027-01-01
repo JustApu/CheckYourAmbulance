@@ -110,7 +110,7 @@ class DefinitionPageTests(KitCase):
 
     def test_create_add_edit_remove_and_publish(self):
         definition, url = self.create()
-        self.assertContains(self.client_.get(url), "has no versions yet")
+        self.assertContains(self.client_.get(url), "has no working draft and no published version")
         self.post(f"{url}items/new/", new_item="Synthetic gauze", **self.fields())
         self.post(
             f"{url}items/new/", item_id=str(self.kit_item.pk), **self.fields(base_revision="1")
@@ -120,7 +120,7 @@ class DefinitionPageTests(KitCase):
             f"{url}items/{gauze.pk}/", **self.fields(base_revision="2", expected_quantity="5")
         )
         page = self.client_.get(url)
-        self.assertContains(page, "Draft revision 3")
+        self.assertContains(page, "Working draft</span> Revision 3")
         self.assertContains(page, "Quantity: 5")
         self.post(url, stage="remove", item_id=str(self.kit_item.pk), base_revision="3")
         draft = (
