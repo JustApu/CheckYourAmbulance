@@ -30,6 +30,10 @@ SPEC §10.1 and §10.2 ([issue #882](https://github.com/JustApu/CheckYourAmbulan
 - **Reading.** The seals are read from `GET /api/v1/vehicles/{vehicle}/seals` with every whole read of the checklist; a seal change is one of the live hints that cause one. If they cannot be read the screen says so.
 - **Elsewhere.** The All items layout has no groups, so it shows no seals. The Sealed kits and cabinets page remains for that layout and for seals whose contents are not on this checklist. Paper entry keeps its own seal page; verification screens show no seals.
 
+## Loading an inspection
+
+[Issue #883](https://github.com/JustApu/CheckYourAmbulance/issues/883). The session page carries its scripts and styles inline, and the checklist read returns every row, so the two are the largest responses a phone waits for. Both are sent compressed (gzip) to a browser that accepts it, through Django's `gzip_page`, which adds random padding against attacks that measure compressed lengths. Neither is cached: every read is current and authorized. Items that name the same reference kit share one lookup of the kits in its slot within one read, so more items in a kit need no more queries.
+
 ## Inspection search
 
 SPEC RPT-1 and RPT-4 ([issue #485](https://github.com/JustApu/CheckYourAmbulance/issues/485); owner decisions recorded there on 2026-12-08), on `/inspection/search/`. Code: `cya/inspections/search_views.py` and `templates/inspections/search.html`.

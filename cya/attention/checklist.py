@@ -544,16 +544,25 @@ def _kits_at(organization_id, vehicle_id, reference_kit_id, as_of, slots, record
     """(kit id, label) of the vehicle's kits in the reference kit's slot, from assignment history.
 
     The kit_instance row is only the current placement, so a past instant must not read it.
-    recorded_before is as _kit_instant gives it.
+    recorded_before is as _kit_instant gives it. `slots` keeps each reference kit's answer for
+    one read of one vehicle at one instant: a kit's items all name the same reference kit, and
+    each asked again (issue #883).
     """
     if reference_kit_id not in slots:
-        slots[reference_kit_id] = slot_of_reference_kit(reference_kit_id)
-    if slots[reference_kit_id] is None:
+        slots[reference_kit_id] = _kits_in_slot_of(
+            organization_id, vehicle_id, reference_kit_id, as_of, recorded_before
+        )
+    return slots[reference_kit_id]
+
+
+def _kits_in_slot_of(organization_id, vehicle_id, reference_kit_id, as_of, recorded_before):
+    slot = slot_of_reference_kit(reference_kit_id)
+    if slot is None:
         return []
     active = active_kits(
         organization_id,
         vehicle_id,
-        slots[reference_kit_id],
+        slot,
         as_of,
         recorded_before=recorded_before,
     )

@@ -6,11 +6,14 @@ behavior is exercised by the browser smoke and the offline script harnesses; see
 `docs/crew-inspection-ui.md`.
 """
 
+import gzip
 import json
 import re
 from uuid import uuid4
 
+from django.db import connection
 from django.test import Client, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils.html import strip_tags
 
 from cya.accounts.returns import sign_in_location
@@ -497,6 +500,50 @@ class PageTests(CrewUiCase):
             for url in urls:
                 with self.subTest(url=url):
                     self.assertEqual(self.client.get(url).status_code, 403)
+
+
+class LoadingTests(CrewUiCase):
+    """What opening an inspection costs (issue #883): bytes sent and queries, never timings."""
+
+    def checklist_url(self):
+        session_id = self.open().json()["result"]["session_id"]
+        return session_id, f"/api/v1/vehicles/{self.vehicle.pk}/checklist?session_id={session_id}"
+
+    def test_the_session_page_and_checklist_are_compressed_when_the_browser_allows_it(self):
+        session_id, checklist = self.checklist_url()
+        for url in (f"/inspection/sessions/{session_id}/", checklist):
+            with self.subTest(url=url):
+                plain = self.client.get(url)
+                self.assertNotIn("Content-Encoding", plain)
+                packed = self.client.get(url, HTTP_ACCEPT_ENCODING="gzip")
+                self.assertEqual(packed.status_code, 200)
+                self.assertEqual(packed["Content-Encoding"], "gzip")
+                self.assertEqual(int(packed["Content-Length"]), len(packed.content))
+                for answer in (plain, packed):
+                    self.assertIn("Accept-Encoding", answer["Vary"])
+                    self.assertIn("no-store", answer["Cache-Control"])
+                self.assertLess(len(packed.content), len(plain.content) / 2)
+                body = gzip.decompress(packed.content)
+                if url == checklist:
+                    self.assertEqual(json.loads(body)["items"], plain.json()["items"])
+                else:
+                    self.assertIn(b'id="cya-config"', body)
+
+    def test_more_items_in_a_kit_need_no_more_queries(self):
+        def queries(extra):
+            specs = [
+                self.spec(self.other_item(), 200 + n, kit_id=self.reference) for n in range(extra)
+            ]
+            version = self.published_version([*self.items, *specs])
+            url = f"/api/v1/vehicles/{self.vehicle.pk}/checklist?checklist_version_id={version}"
+            self.client.get(url)
+            with CaptureQueriesContext(connection) as seen:
+                rows = self.client.get(url).json()["items"]
+            kit_rows = [row for row in rows if row["kit_id"]]
+            self.assertEqual(len(kit_rows), 2 * (1 + extra), "both kits list every item")
+            return len(seen)
+
+        self.assertEqual(queries(2), queries(12))
 
 
 class SessionSealTests(CrewUiCase):

@@ -19,6 +19,7 @@ import uuid
 from django.db import DatabaseError
 from django.http import JsonResponse
 from django.views.decorators.cache import never_cache
+from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import require_http_methods
 
 from cya.attention import preferences
@@ -191,6 +192,7 @@ def _flag(value):
 
 
 @never_cache
+@gzip_page  # the largest response a phone waits for (issue #883)
 @require_http_methods(["GET"])
 @require_module(VEHICLE_CHECKLIST)
 def checklist(request, vehicle_id):
