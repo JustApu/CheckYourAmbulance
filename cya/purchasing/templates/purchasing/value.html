@@ -1,0 +1,46 @@
+{% extends "shell/base.html" %}
+{% load station_time %}
+{% block content %}
+<p><a href="{{ back }}">{{ back_label }}</a></p>
+{% include "purchasing/_messages.html" %}
+{% if not value or value.active %}
+<form method="post" class="admin-form">
+  {% csrf_token %}
+  <input type="hidden" name="operation_id" value="{{ operation_id }}">
+  {% if value %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
+  <p><label for="name">Name</label><br><input id="name" name="name" value="{{ form.name }}" maxlength="{{ max_name }}" required{% if error_field == "name" %} aria-invalid="true" aria-describedby="form-error"{% endif %}></p>
+  <p><label for="parent">Under (optional)</label><br><select id="parent" name="parent"{% if error_field == "parent" %} aria-invalid="true" aria-describedby="form-error"{% endif %}><option value="">Nothing: at the top of the list</option>{% for other in parents %}<option value="{{ other.id }}"{% if form.parent == other.id %} selected{% endif %}>{{ other.path }}</option>{% endfor %}</select></p>
+  {% if is_location %}
+  <p><label for="address">Delivery address</label><br><textarea id="address" name="address" rows="4" maxlength="{{ max_address }}" required{% if error_field == "address" %} aria-invalid="true" aria-describedby="form-error"{% endif %}>{{ form.address }}</textarea></p>
+  {% if storage.options is not None %}
+  <p><label for="storage_location">Storage location in Inventory (optional)</label><br><select id="storage_location" name="storage_location"{% if error_field == "storage_location" %} aria-invalid="true" aria-describedby="form-error"{% endif %}><option value="">None</option>{% if storage.kept %}<option value="{{ keep }}"{% if form.storage_location == keep %} selected{% endif %}>Keep the one it has, which is not in use or not shown to you</option>{% endif %}{% for key, label in storage.options %}<option value="{{ key }}"{% if form.storage_location == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+  {% elif storage.kept %}
+  <input type="hidden" name="storage_location" value="{{ keep }}">
+  <p>It is linked to a storage location, which belongs to a module the agency does not have. The link is kept.</p>
+  {% endif %}
+  {% endif %}
+  <p><button type="submit" class="button primary">{{ submit }}</button> <a class="button" href="{{ back }}">Cancel</a></p>
+</form>
+{% else %}
+<p><span class="pill pill-neutral">Retired</span></p>
+{% if value.text.address %}<p>{{ value.text.address|linebreaksbr }}</p>{% endif %}
+{% endif %}
+{% if value %}
+<h2 id="active-heading">{% if value.active %}Retire this {{ singular }}{% else %}Use this {{ singular }} again{% endif %}</h2>
+<form method="post" aria-labelledby="active-heading">
+  {% csrf_token %}
+  <input type="hidden" name="stage" value="{% if value.active %}retire{% else %}restore{% endif %}">
+  <input type="hidden" name="operation_id" value="{{ active_operation_id }}">
+  <input type="hidden" name="revision" value="{{ value.revision }}">
+  <p>{% if value.active %}It can no longer be chosen for new purchases. Earlier purchases keep it, with the name it had.{% else %}It can be chosen for new purchases again.{% endif %}</p>
+  <p><button type="submit" class="button">{% if value.active %}Retire it{% else %}Restore it{% endif %}</button></p>
+</form>
+<h2>History</h2>
+<div class="table-scroll" role="region" aria-label="History" tabindex="0">
+<table aria-label="History">
+  <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th><th scope="col">Name</th><th scope="col">Under</th>{% if is_location %}<th scope="col">Delivery address</th><th scope="col">Storage location</th>{% endif %}</tr></thead>
+  <tbody>{% for entry in history %}<tr><td>{{ entry.row.recorded_at|station_time }}</td><td>{{ entry.event }}</td><td>{{ entry.who }}</td><td>{{ entry.row.name }}</td><td>{{ entry.under|default:"Nothing" }}</td>{% if is_location %}<td>{{ entry.row.address|linebreaksbr }}</td><td>{% if entry.row.storage_location_id %}Linked{% else %}None{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

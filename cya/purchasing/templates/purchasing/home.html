@@ -1,0 +1,13 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% if lists %}
+<p>Set up what purchases are for. Every list is optional: use only those your agency needs. Values can be nested, and one that is no longer used can be retired without changing earlier purchases.</p>
+<div class="table-scroll" role="region" aria-label="Lists" tabindex="0">
+<table aria-label="Lists">
+  <thead><tr><th scope="col">List</th><th scope="col">What it is for</th><th scope="col">In use</th></tr></thead>
+  <tbody>{% for item in lists %}<tr><td><a href="{{ item.url }}">{{ item.label }}</a></td><td>{{ item.about }}</td><td class="tabular">{{ item.count }}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+<p class="muted">These lists are for your agency's own reports and budgets. They are not accounting records.</p>
+{% else %}<p>Nothing is ready for you here yet.</p>{% endif %}
+{% endblock %}

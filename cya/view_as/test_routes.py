@@ -207,6 +207,8 @@ def _route_path(name, pattern, route_values=None):
     if name.startswith("equipment-maintenance-checklist-template") and "template_id" in kwargs:
         # A checklist template of an asset, which is not a template of maintenance rules (#835).
         kwargs["template_id"] = route_values.get("check_template_id", kwargs["template_id"])
+    if name.startswith("purchasing") and "kind" in kwargs:
+        kwargs["kind"] = "locations"
     path = reverse(name, kwargs=kwargs)
     query = dict(ROUTE_QUERY.get(name, {}))
     if name == "inspection-paper-entry-new":
@@ -488,9 +490,15 @@ class ReadableRouteViewAsTests(ScopeCase):
         self.addCleanup(self._cleanup_incomplete_setup)
         super().setUp()
         from cya.maintenance.bootstrap import STARTING_GRANTS, bootstrap_maintenance_access
-        from cya.routing.modules import INVENTORY, VEHICLE_CHECKS, test_agency_modules
+        from cya.routing.modules import (
+            INVENTORY,
+            PURCHASING,
+            VEHICLE_CHECKS,
+            test_agency_modules,
+        )
 
-        self.enterContext(test_agency_modules({VEHICLE_CHECKS, INVENTORY, *STARTING_GRANTS}))
+        modules = {VEHICLE_CHECKS, INVENTORY, PURCHASING, *STARTING_GRANTS}
+        self.enterContext(test_agency_modules(modules))
         from cya.authorization.inventory_bootstrap import (
             ensure_inventory_access_bootstrap,
         )
@@ -514,6 +522,7 @@ class ReadableRouteViewAsTests(ScopeCase):
             bootstrap_maintenance_access(str(self.org.pk), module)
         self.route_values = self._seed_route_family_fixtures()
         self.route_values |= self._seed_maintenance_fixtures()
+        self.route_values |= self._seed_purchasing_fixtures()
         self.routes = dict(_named_routes())
         if installed("inventory"):
             self.assertEqual(set(self.routes), URL_ROUTE_NAMES)
@@ -532,6 +541,20 @@ class ReadableRouteViewAsTests(ScopeCase):
                 interactive=False,
                 reset_sequences=True,
             )
+
+    def _seed_purchasing_fixtures(self):
+        if not installed("purchasing"):
+            return {}
+        from cya.purchasing.lists import ValueText, create_value
+
+        value = create_value(
+            kind="LOCATION",
+            text=ValueText("Synthetic station", address="Synthetic address"),
+            organization_id=str(self.org.pk),
+            actor_id=str(self.agency_admin.pk),
+            **command_ids(),
+        )
+        return {"value_id": value.body["value_id"]}
 
     def _seed_maintenance_fixtures(self):
         """A rule, template, work, draft, file and contract of each maintenance module."""

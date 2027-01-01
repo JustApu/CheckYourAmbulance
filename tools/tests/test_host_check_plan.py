@@ -25,6 +25,9 @@ MIGRATION = "cya/checks/migrations/0099_example.py"
 ALL_STEPS = ["round-trips", "audit", "deployment"]
 AMBULANCE_LABELS = ci_lanes.lane_labels("vehicle_checks")
 INVENTORY_LABELS = ci_lanes.lane_labels("inventory")
+# The lane also runs the tests that Purchasing declares for Inventory (issue #622).
+_CONTRACT, _ERROR = ci_lanes.load_contract()
+INVENTORY_RUN_LABELS = (*INVENTORY_LABELS, *_CONTRACT.modules["purchasing"]["uses"]["inventory"])
 
 
 def make_plan(*paths, **kwargs):
@@ -227,7 +230,7 @@ class CommandLineTests(unittest.TestCase):
 
 class ModuleLaneTests(unittest.TestCase):
     def test_labels_of_each_module_are_its_lane_labels(self):
-        self.assertEqual(module_lane.labels_for("inventory"), INVENTORY_LABELS)
+        self.assertEqual(module_lane.labels_for("inventory"), INVENTORY_RUN_LABELS)
         self.assertEqual(
             module_lane.labels_for("vehicle_checks"),
             (
@@ -252,7 +255,7 @@ class ModuleLaneTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(module_lane.main(["--labels", "inventory"]), 0)
         printed = out.getvalue().split()
-        self.assertEqual(tuple(printed), INVENTORY_LABELS)
+        self.assertEqual(tuple(printed), INVENTORY_RUN_LABELS)
         for label in printed:
             self.assertTrue(ci_lanes.valid_label(label), label)
 

@@ -58,6 +58,7 @@ EFFECTS = {
     "equipment_maintenance": (
         "The Equipment maintenance page and its permissions, vehicles and suppliers"
     ),
+    "purchasing": ("The Purchasing page and its categories, cost centers, projects and locations"),
 }
 
 SOURCE_LABELS = {

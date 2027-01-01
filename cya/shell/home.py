@@ -144,7 +144,7 @@ def build(user, now=None):
     """Context for the Home template; None for a user with no role (no sections)."""
     roles = navigation.roles_for(user)
     custom_inventory = navigation.has_custom_inventory_role(user)
-    maintenance = navigation.maintenance_tabs(user)
+    maintenance = navigation.module_tabs(user)
     if not roles and not custom_inventory and not maintenance:
         return None
     now = now or timezone.now()

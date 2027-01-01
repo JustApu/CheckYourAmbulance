@@ -12,7 +12,7 @@ Registries expose plain data for routes, view-as access, actions, notification e
 apps and jobs, combined-module marks, audit target models and table classifications, test
 truncation order, URL configurations, organization seeders, route fixtures, schema links, role
 guards, role bootstrap hooks, navigation access, after-command hooks, home panels, troubleshooting
-sections, live-update authorizers, notification recipients, notification visibility hooks (which let core ask an event's owner whether a held digest row is still visible to its recipient), zone changes, the vehicles and readings that the maintenance records use (`VEHICLE_RECORDS`), and the service vendors that they name (`VENDOR_RECORDS`). Values that need
+sections, live-update authorizers, notification recipients, notification visibility hooks (which let core ask an event's owner whether a held digest row is still visible to its recipient), zone changes, the vehicles and readings that the maintenance records use (`VEHICLE_RECORDS`), the service vendors that they name (`VENDOR_RECORDS`), and a module's tab in the app navigation with the hook that says who sees it (`WORKSPACE_TABS`). Values that need
 application imports use dotted paths and are resolved only when the integration runs. Duplicate
 keys or marks fail collection instead of silently overriding another module.
 
@@ -142,6 +142,14 @@ A shared command that must read either subject uses the explicit `all_subjects` 
 applies the trusted descriptor and organization-scoped authorization. Home, inspection history and
 search, overdue processing, and the vehicle photo API therefore exclude asset-owned sessions,
 checks and problems.
+
+`cya/purchasing/` is the Purchasing module
+([issue #622](https://github.com/JustApu/CheckYourAmbulance/issues/622), SPEC 20.0.0 §11a). Its code
+and tables are its own, and what it does is in [Purchasing](purchasing.md). It reaches Inventory
+only through that module's facade, and asks which modules the agency has first. Like the maintenance
+modules it is not a separate install, because the catalog and the suppliers that it will share are
+Inventory's tables (PUR-2). No agency can subscribe to it before issue #623 records its starting
+permissions.
 
 ## Manifests and ownership
 

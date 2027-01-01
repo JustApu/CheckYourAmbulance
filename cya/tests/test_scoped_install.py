@@ -45,8 +45,8 @@ def python(code, settings_module, **env):
 
 
 class ScopedSettingsTests(SimpleTestCase):
-    # Isolated by subscription, with every app installed (issue #805).
-    SHARE_TABLES = frozenset({"vehicle_maintenance", "equipment_maintenance"})
+    # Isolated by subscription, with every app installed (issues #805 and #622).
+    SHARE_TABLES = frozenset({"vehicle_maintenance", "equipment_maintenance", "purchasing"})
 
     def test_each_module_loads_with_core_and_the_shared_records_alone(self):
         everything = python(READ, FULL)

@@ -1,0 +1,2 @@
+{% if saved %}{% include "shell/save_state.html" with state="saved" %}{% endif %}
+{% if error %}<div class="banner banner-error" role="alert" id="form-error"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><p>{{ error }}</p></div></div>{% endif %}

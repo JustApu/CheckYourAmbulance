@@ -1,0 +1,19 @@
+{% extends "shell/base.html" %}
+{% block content %}
+{% include "purchasing/_messages.html" %}
+<p>{{ about }}</p>
+{% if in_use %}
+<div class="table-scroll" role="region" aria-label="{{ title }} in use" tabindex="0">
+<table aria-label="{{ title }} in use">
+  <thead><tr><th scope="col">Name</th>{% if is_location %}<th scope="col">Delivery address</th>{% endif %}</tr></thead>
+  <tbody>{% for value in in_use %}<tr><td><a href="{% url 'purchasing-value' value.id %}">{{ value.path }}</a></td>{% if is_location %}<td>{{ value.text.address|linebreaksbr }}</td>{% endif %}</tr>{% endfor %}</tbody>
+</table>
+</div>
+{% else %}<p>{% if retired %}None are in use.{% else %}None yet. This list is optional.{% endif %}</p>{% endif %}
+<p><a class="button{% if not in_use %} primary{% endif %}" href="{{ new_url }}">Add a {{ singular }}</a></p>
+{% if retired %}
+<h2>Retired</h2>
+<p>They stay on earlier purchases and cannot be chosen for new ones.</p>
+<ul>{% for value in retired %}<li><a href="{% url 'purchasing-value' value.id %}">{{ value.path }}</a></li>{% endfor %}</ul>
+{% endif %}
+{% endblock %}

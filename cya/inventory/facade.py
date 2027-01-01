@@ -83,6 +83,13 @@ def may_manage_suppliers(user):
     return effective_access(user=user, permission="catalog").allowed
 
 
+def visible_storage_locations(user):
+    """{id: name} of the storage locations in use where ``user`` may view stock (IAZ-5)."""
+    from cya.inventory import stock
+
+    return stock.visible_location_names(user)
+
+
 def links_offered(organization_id):
     """Whether the agency has both modules, so problem pages may link to stock (INT-1)."""
     from cya.inventory import withdrawals

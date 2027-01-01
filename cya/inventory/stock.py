@@ -163,6 +163,35 @@ def viewable_location_ids(user):
     return _Locations(user).viewable()
 
 
+def visible_location_names(user):
+    """{id: name} of the locations in use where a user may view stock, for a choice in a form.
+
+    A location has the names of those above it, as far up as the user may view them. A location
+    that only holds a transfer on its way is never a choice (MOV-8).
+    """
+    viewable = set(viewable_location_ids(user))
+    rows = {
+        row.pk: row
+        for row in StorageLocation.objects.filter(pk__in=viewable).only(
+            "pk", "name", "parent_id", "kind", "state"
+        )
+    }
+
+    def path(row):
+        names = []
+        while row is not None:
+            names.append(row.name)
+            row = rows.get(row.parent_id)
+        return " / ".join(reversed(names))
+
+    named = [
+        (path(row), str(pk))
+        for pk, row in rows.items()
+        if row.state == "ACTIVE" and row.kind != "IN_TRANSIT"
+    ]
+    return {pk: name for name, pk in sorted(named, key=lambda pair: (pair[0].casefold(), pair[1]))}
+
+
 EXPIRY_FILTERS = ("attention", "expired", "expiring")
 
 
