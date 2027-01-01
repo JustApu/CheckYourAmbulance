@@ -111,6 +111,9 @@ class InitialOnlyTests(TestCase):
             "kit_definition_item",
         ):
             live[table].discard("measurement_rules")
+        # Checklists 0006 and kits 0006 (#885) add who saved a revision.
+        for table in ("checklist_version", "kit_definition_version"):
+            live[table].discard("saved_by_id")
         # Obligations 0004 (#838) adds the asset that an obligation is about.
         for column in (
             "asset_id",
