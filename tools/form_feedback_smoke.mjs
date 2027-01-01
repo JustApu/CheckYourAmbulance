@@ -96,12 +96,22 @@ try {
 
   {
     const page = await browser.newPage();
-    await page.route(`${origin}/**`, async (route) => route.fulfill({ status: 200, contentType: "text/html", body: pageMarkup(`<form id="async-form" method="post" action="${origin}/async"><button type="submit">Async save</button></form><p id="async-status" role="status"></p><script>document.getElementById("async-form").addEventListener("submit", (event) => { event.preventDefault(); document.getElementById("async-status").textContent = "Saving asynchronously"; });</script>`) }));
+    let asyncPosts = 0;
+    const asyncForm = `<form id="async-form" method="post" action="${origin}/async">
+      <button type="submit">Async save</button></form><p id="async-status" role="status"></p>
+      <script>document.getElementById("async-form").addEventListener("submit", (event) => {
+        event.preventDefault(); document.getElementById("async-status").textContent = "Saving asynchronously";
+      });</script>`;
+    await page.route(`${origin}/**`, async (route) => {
+      if (route.request().method() === "POST") { asyncPosts++; }
+      return route.fulfill({ status: 200, contentType: "text/html", body: pageMarkup(asyncForm) });
+    });
     await page.goto(origin, { waitUntil: "load" });
     await page.getByRole("button", { name: "Async save" }).click();
     assert.equal(await page.locator("#async-status").textContent(), "Saving asynchronously");
     const asyncState = await page.locator("#async-form").evaluate((form) => form.__cyaFormFeedback.phase);
     assert.equal(asyncState, "idle", "an async form that prevents submit retains its own feedback flow");
+    assert.equal(asyncPosts, 0, "async-owned submit does not fall through to a native POST");
     await page.close();
   }
 } finally {
