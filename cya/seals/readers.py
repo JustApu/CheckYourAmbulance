@@ -125,6 +125,12 @@ def subjects_by_vehicle(organization_id, vehicles, *, at=None):
             ).items()
         )
 
+    # Checklist rows name a cabinet by the revision their checklist was published with, so each
+    # cabinet carries every revision id it has had (issue #882).
+    revisions = defaultdict(list)
+    for row in compartments:
+        revisions[(str(row.vehicle_id), str(row.stable_slot_id))].append(str(row.pk))
+
     def state(key, kind, subject_id, label, today, slot_id=None):
         stream = streams[key]
         seal, pending = _event_state(stream, as_of=at)
@@ -158,6 +164,7 @@ def subjects_by_vehicle(organization_id, vehicles, *, at=None):
         today = at.astimezone(ZoneInfo(vehicle.organization.station_zone)).date()
         rows = [
             state(("slot", vehicle_id, slot), "slot", slot, row.label, today)
+            | {"compartment_ids": revisions[(vehicle_id, slot)]}
             for (owner, slot), row in latest.items()
             if owner == vehicle_id
         ]

@@ -84,6 +84,7 @@ Part 5b opens the Administration section to Supervisors, and part 5c to Supply O
   The refusal lists each dependency. A retired slot stays readable for history. It is left out of pickers and new placements, and an un-retire is one more revision.
 - **Designations and seals** (added once issue #131 merged):
   - A sealable designation (`cya/kits/sealable.py`) copies the position's order and retirement into its new revision. Making a retired compartment sealable is refused.
+  - **Screens** ([issue #882](https://github.com/JustApu/CheckYourAmbulance/issues/882)). `/administration/positions/{vehicle}/` sets a compartment sealable or not, and `/administration/kit-instances/{vehicle}/` sets one physical kit, never its kit type. Each row shows the setting and, apart from it, the seal's actual state read from the seal events. A state that cannot be read says so and is never shown as open. The control is offered to users with `designate_sealable` (Supervisor, Administrator); the command authorizes again, so a Supply Officer sees a kit's setting but gets 403 and an audited denial for a change. A change takes effect when recorded, a resubmitted form replays, and a value already in force is refused.
   - Seal commands refuse a retired cabinet, and the seal subject list leaves it out. Breaking a seal still left on it stays possible.
 - **Writers refuse a retired position.** A position whose newest revision is retired cannot receive:
   - a kit instance (`add_kit_instance` and `record_kit_assignment`, through `_placement` in `cya/kits/commands.py`);

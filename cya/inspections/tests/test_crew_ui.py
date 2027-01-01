@@ -17,6 +17,7 @@ from cya.accounts.returns import sign_in_location
 from cya.attention.tests.support import AttentionCase
 from cya.checklists.models import ChecklistTemplate, Vehicle
 from cya.inspections.models import InspectionSession
+from cya.kits.sealable import designate_compartment_sealable
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
 SESSIONS = "/api/v1/inspection-sessions"
@@ -496,6 +497,43 @@ class PageTests(CrewUiCase):
             for url in urls:
                 with self.subTest(url=url):
                     self.assertEqual(self.client.get(url).status_code, 403)
+
+
+class SessionSealTests(CrewUiCase):
+    """Seals handled in the inspection screen (SPEC 10.1, 10.2; issue #882)."""
+
+    def session_page(self, client=None, token=None):
+        session_id = self.open(client, token).json()["result"]["session_id"]
+        page = (client or self.client).get(f"/inspection/sessions/{session_id}/")
+        self.assertEqual(page.status_code, 200)
+        return session_id, page
+
+    def test_the_screen_carries_the_seal_forms_and_who_may_request_an_audit(self):
+        _session, page = self.session_page()
+        seals = self.config(page)["seals"]
+        self.assertEqual(seals["subjects_url"], f"/api/v1/vehicles/{self.vehicle.pk}/seals")
+        self.assertIs(seals["can_request_audit"], False)
+        for part in ('id="seal-work"', 'id="area-seal"', "root.CyaSeals"):
+            self.assertContains(page, part)
+        supervisor, _ = self.harness.sign_in("supervisor")
+        _session, page = self.session_page(supervisor, self.csrf(supervisor))
+        self.assertIs(self.config(page)["seals"]["can_request_audit"], True)
+
+    def test_a_cabinet_designated_after_the_checklist_was_published_matches_its_rows(self):
+        session_id, _page = self.session_page()
+        url = f"/api/v1/vehicles/{self.vehicle.pk}/checklist?session_id={session_id}"
+        rows = [r for r in self.client.get(url).json()["items"] if r["compartment_id"]]
+        self.assertTrue(rows)
+        designate_compartment_sealable(
+            vehicle_id=str(self.vehicle.pk),
+            compartment_id=rows[0]["compartment_id"],
+            sealable=True,
+            **self.context(self.supervisor),
+        )
+        found = self.client.get(f"/api/v1/vehicles/{self.vehicle.pk}/seals").json()["subjects"]
+        self.assertEqual([(s["kind"], s["state"]) for s in found], [("slot", "OPEN")])
+        self.assertIn(rows[0]["compartment_id"], found[0]["compartment_ids"])
+        self.assertGreaterEqual(len(found[0]["compartment_ids"]), 2)
 
 
 class ChecklistContractTests(CrewUiCase):

@@ -19,6 +19,17 @@
 
 A vehicle in another organization, an inactive vehicle and a malformed id are all 404. A signed-out visitor is sent to sign-in and a user with no role gets 403, as for the other sections.
 
+## Seals in the inspection screen
+
+SPEC §10.1 and §10.2 ([issue #882](https://github.com/JustApu/CheckYourAmbulance/issues/882)). In the Compartments layout the checklist screen shows the seal of each sealable cabinet and physical kit where its contents are inspected.
+
+- **State.** A cabinet's state is on its area card and under the area's heading; a kit's is in its group heading, also when the group is closed. The states are open, sealed, expired, full audit pending, and needs a new seal, with the expiration written on the seal. A note says why a seal does not count, including an open problem on a row inside it.
+- **Actions.** Verify seal, Break seal (with a reason), Inspect and seal or reseal, and, for a Supervisor or Administrator, Request audit. They are outside the group's disclosure button and appear only in an open session. Each opens the seal page's own form above the checklist: both pages run `cya/seals/templates/seals/actions.js`, and the server decides every action.
+- **Full inspection.** The form takes a fresh count, result and date for everything the seal covers, once. It never prefills an earlier check (SEAL-6), and a check made in the session before the inspection started does not replace an entry in it. Recording it satisfies the obligations it covers, so its items need no second check on the list. A verification records no Passed check of any item.
+- **Safety.** A form being filled in is not replaced by another one. If a newer seal list shows that its seal has changed, the form says it can no longer be saved. An unconfirmed action keeps its exact request until the server answers, and cannot be cancelled.
+- **Reading.** The seals are read from `GET /api/v1/vehicles/{vehicle}/seals` with every whole read of the checklist; a seal change is one of the live hints that cause one. If they cannot be read the screen says so.
+- **Elsewhere.** The All items layout has no groups, so it shows no seals. The Sealed kits and cabinets page remains for that layout and for seals whose contents are not on this checklist. Paper entry keeps its own seal page; verification screens show no seals.
+
 ## Inspection search
 
 SPEC RPT-1 and RPT-4 ([issue #485](https://github.com/JustApu/CheckYourAmbulance/issues/485); owner decisions recorded there on 2026-12-08), on `/inspection/search/`. Code: `cya/inspections/search_views.py` and `templates/inspections/search.html`.

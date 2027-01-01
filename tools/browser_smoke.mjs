@@ -36,6 +36,14 @@ const observationScript = readFileSync(
   path.join(root, "cya/inspections/templates/inspections/observation.js"),
   "utf8",
 );
+const sealScript = readFileSync(
+  path.join(root, "cya/seals/templates/seals/actions.js"),
+  "utf8",
+);
+const sessionTemplate = readFileSync(
+  path.join(root, "cya/inspections/templates/inspections/session.html"),
+  "utf8",
+);
 const navIcon = '<svg class="app-nav-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg>';
 const themeBootstrap = readFileSync(
   path.join(root, "cya/shell/templates/shell/theme_bootstrap.js"),
@@ -371,6 +379,87 @@ async function testChecklistAids(viewport) {
     await page.close();
   }
 }
+async function testSeals(viewport) {
+  // Issue #882: a cabinet's and a kit's seal state where they are inspected, and the seal page's
+  // forms opened from there: verify, and a first full inspection and seal.
+  const page = await browser.newPage({ viewport });
+  const sealForms = sessionTemplate.match(/<p id="seal-message"[\s\S]*?<\/section>/)[0];
+  assert.doesNotMatch(sealForms, /\{[%{#]/, "the seal form markup has template tags the smoke does not fill");
+  const seals = { subjects_url: "/api/seals", scope_url: "/api/scope/KIND/SUBJECT", command_url: "/api/seal/ACTION",
+    report_options: { categories: [{ id: "cat", label: "Equipment" }], severities: [{ code: "HIGH", label: "High", description: "Synthetic" }] }, can_request_audit: true };
+  const subjects = [
+    { kind: "slot", id: "slot-cab", label: "Cab", state: "OPEN", tip_id: null, expiration: null, no_expiration: false, audit_pending: false, audit_source: null, slot_id: null, compartment_ids: ["comp-new", "comp-cab"] },
+    { kind: "kit", id: "kit-one", label: "Airway Kit", state: "SEALED", tip_id: "tip", expiration: "2027-03-31", no_expiration: false, audit_pending: false, audit_source: null, slot_id: "slot-cab" },
+  ];
+  const sent = [];
+  const markup = inspectionMarkup("emt-seals", `session-seals-${viewport.name}`)
+    .replace('"urls":', `"seals":${JSON.stringify(seals)},"urls":`)
+    .replace('<section><h2 id="checklist-heading"', `${sealForms}<section><h2 id="checklist-heading"`)
+    .replace('<h3 id="area-heading" tabindex="-1"></h3>', '<h3 id="area-heading" tabindex="-1"></h3><div id="area-seal" class="area-seal" hidden></div>')
+    .replace(`<script>${checklistScript}`, () => `<script>${sealScript}</script><script>${checklistScript}`);
+  await page.route("http://seals.test/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (!url.pathname.startsWith("/api/")) { await route.fulfill({ status: 200, contentType: "text/html", body: markup }); return; }
+    let body = { status: "COMMITTED", result: { start_operation_id: "start", substitution_id: "sub" } };
+    if (url.pathname === "/api/checklist") {
+      body = { status: "OK", items: sampleRows, vehicle_status: { status: "IN_SERVICE", restrictions: "" },
+        group_progress: [{ key: "compartment:comp-cab", label: "Cab", total: 4, checked: 1, due: 1, due_soon: 0, overdue: 1, not_due: 0, no_obligation: 0, exceptions: 1, open_deficiencies: 1 }] };
+    } else if (url.pathname === "/api/seals") { body = { subjects }; }
+    else if (url.pathname.startsWith("/api/scope/")) {
+      body = { kit_lines: [], kit_presence: [], items: [
+        { item_id: "item-oxygen", kit_id: null, label: "Oxygen", kit_label: null, kind: "PRESENCE", expected_quantity: null, unit: null, expiration_tracked: false, measurement_rules: null },
+        { item_id: "item-saline", kit_id: null, label: "Saline flush", kit_label: null, kind: "QUANTITY", expected_quantity: 2, unit: null, expiration_tracked: true, measurement_rules: null }] };
+    } else if (route.request().method() === "POST") { sent.push({ path: url.pathname, body: route.request().postDataJSON() }); }
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+  });
+  const evidence = async (name) => {
+    if (process.env.BROWSER_SMOKE_OUTPUT_DIR) { await page.screenshot({ path: path.join(process.env.BROWSER_SMOKE_OUTPUT_DIR, `seals-${name}-${viewport.name}.png`), fullPage: true }); }
+  };
+  const noOverflow = async (where) => {
+    const extra = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(extra <= 1, `${viewport.name}: ${where} overflows horizontally by ${extra}`);
+  };
+  try {
+    await page.goto("http://seals.test/", { waitUntil: "load" });
+    await page.locator(".area-card-seal").waitFor();
+    assert.equal(await page.locator(".area-card-seal").textContent(), "Seal: Open, no seal on it");
+    await page.getByRole("button", { name: /^Cab / }).click();
+    assert.match(await page.locator("#area-seal").innerText(), /Seal: Open, no seal on it/);
+    const verify = page.getByRole("button", { name: "Verify seal: Airway Kit" });
+    for (const target of [verify, page.getByRole("button", { name: "Break seal: Airway Kit" }), page.getByRole("button", { name: "Inspect and seal: Cab" })]) {
+      assert.ok((await target.boundingBox()).height >= 48, `${viewport.name}: a seal action is shorter than 48 CSS pixels`);
+    }
+    assert.equal(await page.locator(".kit-group-heading button").filter({ hasText: "Verify" }).count(), 0, `${viewport.name}: a seal action is inside the group heading`);
+    await noOverflow("the seal state");
+    await evidence("groups");
+    await page.getByRole("button", { name: "Collapse all groups" }).click();
+    assert.equal(await verify.isVisible(), false, `${viewport.name}: a closed kit still shows its seal actions`);
+    assert.match(await page.locator(".kit-group-seal").innerText(), /Sealed · expires 2027-03-31/);
+    await page.getByRole("button", { name: "Expand all groups" }).click();
+    await verify.click();
+    assert.equal(await page.evaluate(() => document.activeElement.id), "seal-work-heading");
+    await page.getByLabel("Crew ID written on seal").fill("crew-7");
+    await page.getByLabel("I checked that the seal is intact").check();
+    await page.getByRole("button", { name: "Record seal verification" }).click();
+    await page.waitForFunction(() => document.getElementById("seal-work").hidden);
+    assert.equal(sent.at(-1).path, "/api/seal/verify");
+    assert.equal(sent.at(-1).body.marking, "crew-7");
+    assert.equal(await page.locator("#seal-message").textContent(), "Seal verified.");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "toggle-kit:kit-one", `${viewport.name}: focus did not return to the kit`);
+    await page.getByRole("button", { name: "Inspect and seal: Cab" }).click();
+    await page.getByLabel("Fresh count (target 2)").fill("2");
+    await page.getByLabel("Fresh expiration date").fill("2027-06-30");
+    assert.match(await page.locator("#seal-form").innerText(), /Write this earliest expiration on the seal: 2027-06-30/);
+    await noOverflow("the full inspection form");
+    await evidence("inspection");
+    await page.getByRole("button", { name: "Cancel" }).first().click();
+    assert.equal(await page.evaluate(() => document.activeElement.id), "area-heading", `${viewport.name}: Cancel did not return to the area`);
+    console.log(`${viewport.name}: seal state and actions in the inspection groups passed`);
+  } finally {
+    await page.close();
+  }
+}
+
 async function testDateTimeFocus(viewport) {
   // Issue #194 evidence: Tab inside a date-time field's parts must keep a visible focus ring.
   const page = await browser.newPage({ viewport });
@@ -1517,6 +1606,7 @@ try {
       await testInspectionNavigation(viewport);
       await testDateTimeFocus(viewport);
       await testChecklistAids(viewport);
+      await testSeals(viewport);
       await testTapFeedback(viewport);
       await testKeyboardShortcuts(viewport);
       await testEmptyAndLoadingStates(viewport);

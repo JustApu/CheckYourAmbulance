@@ -951,6 +951,11 @@
         button.appendChild(el("span", "area-card-summary", progressText(group)));
         button.appendChild(el("span", "area-card-short", left ? left + " still due" : "Nothing due"));
       }
+      var cabinet = cabinetFor(group.key);
+      if (cabinet) {
+        var cabinetLine = el("span", "area-card-seal", sealText(cabinet));
+        cabinetLine.dataset.sealState = cabinet.state; button.appendChild(cabinetLine);
+      }
       if (group.key === selectedGroupKey) { button.setAttribute("aria-current", "true"); }
       button.addEventListener("click", function () {
         layoutMode = "COMPARTMENTS"; selectedGroupKey = group.key; navigationAnchorKey = null;
@@ -1077,8 +1082,10 @@
         label = "Kit instance: " + bucket.label;
         if (labelCounts[bucket.label] > 1) { label += " (" + stableKitNumbers[bucket.kitId] + ")"; }
       } else { label = bucket.label; }
+      var seal = bucket.kitId ? sealSubject("kit", bucket.kitId) : null;
       var heading = el("li", "kit-heading kit-group-heading");
       var toggle = el("button", "kit-group-toggle", "");
+      toggle.id = "toggle-" + bucket.key;   // focus returns to it after a live refresh
       toggle.type = "button"; toggle.dataset.groupAction = "toggle"; toggle.dataset.groupKey = bucket.key;
       toggle.setAttribute("aria-expanded", String(!collapsedGroups[bucket.key]));
       var headingLabel = el("h4", "kit-group-title-heading");
@@ -1091,7 +1098,19 @@
       var summary = el("span", "kit-group-summary", kitGroupSummary(bucket.rows));
       summary.id = "kit-group-summary-" + bucketIndex;
       toggle.setAttribute("aria-describedby", summary.id);
+      if (seal) {
+        var sealLine = el("span", "kit-group-seal", sealText(seal));
+        sealLine.id = "kit-group-seal-" + bucketIndex; sealLine.dataset.sealState = seal.state;
+        toggle.setAttribute("aria-describedby", sealLine.id + " " + summary.id);
+        heading.appendChild(sealLine);
+      }
       heading.appendChild(summary); target.appendChild(heading);
+      if (seal) {
+        // Outside the disclosure button, above the items; the heading keeps the state when closed.
+        var sealRow = el("li", "kit-group-item kit-group-first seal-row");
+        sealRow.dataset.sealRow = bucket.key; sealRow.hidden = !!collapsedGroups[bucket.key];
+        sealRow.appendChild(sealBox(seal, false)); target.appendChild(sealRow);
+      }
       bucket.rows.forEach(function (row, rowIndex) {
         var item = itemNode(row, index++, bucket.key);
         item.className += " kit-group-item" + (rowIndex === 0 ? " kit-group-first" : "") +
@@ -1165,6 +1184,125 @@
       setGroupsCollapsed(kitBuckets(checklistRows().filter(function (row) {
         return groupKeyForRow(row) === selectedGroupKey;
       })).map(function (bucket) { return bucket.key; }), true);
+    });
+  }
+
+  // ---- seals (SPEC 10.1, 10.2; issue #882) -----------------------------------------------
+  // The state of each sealable cabinet and kit, shown where it is inspected. The forms are the
+  // seal page's own (seals/actions.js). A seal never makes an item Passed here: the rows show
+  // what the server says once a verification or a full inspection is recorded.
+  var sealSubjects = [], sealReadSequence = 0, areaSealShown = null, seals = null;
+  var SEAL_WORDS = {OPEN: "Open, no seal on it", SEALED: "Sealed", EXPIRED: "Seal expired",
+    AUDIT_PENDING: "Sealed, full audit pending", RESEAL_REQUIRED: "Needs a full inspection and a new seal"};
+  var SEAL_DONE = {verify: "Seal verified.", "break": "Seal break recorded. Inspect everything inside, then reseal.",
+    audit: "Full audit requested.", reseal: "Inspection and new seal recorded."};
+  function sealSubject(kind, id) {
+    return sealSubjects.filter(function (subject) { return subject.kind === kind && subject.id === id; })[0] || null;
+  }
+  // A row names its cabinet by the revision its checklist was published with (compartment_ids).
+  function cabinetFor(groupKey) {
+    if (!groupKey || groupKey.indexOf("compartment:") !== 0) { return null; }
+    var id = groupKey.slice("compartment:".length);
+    return sealSubjects.filter(function (subject) {
+      return subject.kind === "slot" && (subject.compartment_ids || []).indexOf(id) !== -1;
+    })[0] || null;
+  }
+  function sealText(subject) {
+    return "Seal: " + SEAL_WORDS[subject.state] +
+      (subject.state === "OPEN" ? "" : subject.no_expiration ? " · no expiration" :
+        subject.expiration ? " · expires " + subject.expiration : "");
+  }
+  function problemInside(subject) {
+    return rows.some(function (row) {
+      return (row.deficiencies || []).length > 0 && (subject.kind === "kit" ? row.kit_id === subject.id :
+        (subject.compartment_ids || []).indexOf(row.compartment_id) !== -1);
+    });
+  }
+  function sealNotes(subject) {
+    var notes = seals.notes(subject);
+    if (subject.state === "OPEN") {
+      notes.push((subject.audit_pending ? "A full audit is pending. " : "") +
+        "Inspecting and sealing records everything inside once; items in that form need no second check below.");
+    } else if (subject.state === "EXPIRED") {
+      notes.push("An expired seal does not count. Break it, then inspect everything inside and reseal.");
+    } else if (subject.state === "AUDIT_PENDING") {
+      notes.push((subject.audit_source === "PROGRAM" ? "An audit program selected this seal. " : "A supervisor requested an audit. ") +
+        "The seal does not count until it is broken, everything inside is inspected, and it is resealed.");
+    } else if (subject.state === "SEALED" && problemInside(subject)) {
+      notes.push("An open problem inside keeps this seal from counting. The contents need to be inspected.");
+    }
+    var cabinet = subject.kind === "kit" && subject.slot_id ? sealSubject("slot", subject.slot_id) : null;
+    if (cabinet && cabinet.state !== "OPEN") { notes.push("This kit is inside " + cabinet.label + ", which has its own seal."); }
+    return notes;
+  }
+  function sealBox(subject, withState) {
+    var box = el("div", "seal-box");
+    if (withState) {
+      var state = el("p", "seal-state", sealText(subject)); state.dataset.sealState = subject.state;
+      box.appendChild(state);
+    }
+    sealNotes(subject).forEach(function (note) { box.appendChild(el("p", "seal-note", note)); });
+    if (config.state === "OPEN") {
+      var actions = el("div", "seal-actions");
+      seals.actions(subject).forEach(function (action) {
+        var button = seals.button(action.label, function () {
+          // A full inspection is long: never replace a form somebody is filling in.
+          if ($("seal-work").hidden) { action.run(); } else { seals.busy(); }
+        });
+        // The id lets a live refresh return focus to the same action.
+        button.id = "seal-" + subject.kind + "-" + subject.id + "-" + action.name;
+        button.setAttribute("aria-label", action.label + ": " + subject.label);
+        actions.appendChild(button);
+      });
+      box.appendChild(actions);
+    }
+    return box;
+  }
+  // Rebuilt only when it says something new, so a live refresh never takes focus from its buttons.
+  function renderAreaSeal(subject) {
+    var area = $("area-seal");
+    if (!area) { return; }
+    var said = subject ? JSON.stringify([subject, sealNotes(subject)]) : null;
+    if (said === areaSealShown) { return; }
+    var focused = document.activeElement, focusId = focused && focused.id && area.contains(focused) ? focused.id : null;
+    areaSealShown = said;
+    while (area.firstChild) { area.removeChild(area.firstChild); }
+    area.hidden = !subject;
+    if (subject) { area.appendChild(sealBox(subject, true)); }
+    if (focusId) { ($(focusId) || $("area-heading")).focus({preventScroll: true}); }
+  }
+  function loadSeals() {
+    if (!seals || signedOutNow) { return; }
+    var sequence = ++sealReadSequence;
+    fetch(config.seals.subjects_url, {credentials: "same-origin", cache: "no-store"}).then(function (answer) {
+      if (!answer.ok) { throw new Error("seals"); }
+      return answer.json();
+    }).then(function (body) {
+      if (sequence !== sealReadSequence) { return; }
+      sealSubjects = body.subjects; $("seal-unavailable").hidden = true;
+      seals.refreshed(sealSubjects);
+      if (loadedOnce) { render(); }
+    }).catch(function () {
+      if (sequence === sealReadSequence) { $("seal-unavailable").hidden = false; }
+    });
+  }
+  // The form closes: focus goes to the cabinet's or kit's own heading, which every refresh keeps.
+  function leaveSeal(subject) {
+    var target = subject && subject.kind === "kit" ? groupToggle("kit:" + subject.id) :
+      subject && cabinetFor(selectedGroupKey) === sealSubject(subject.kind, subject.id) ? $("area-heading") : null;
+    target = target || (list.hidden ? $("area-overview-heading") : list);
+    target.focus();
+  }
+  if (config.seals) {
+    seals = window.CyaSeals.create({
+      config: Object.assign({vehicle_id: config.vehicle_id, checks_url: config.urls.checks}, config.seals),
+      csrf: csrf, work: $("seal-work"), formArea: $("seal-form"), message: $("seal-message"),
+      heading: $("seal-work-heading"), errorBox: $("seal-error"), cancel: $("seal-cancel"), firstSeal: true,
+      subjects: function () { return sealSubjects; }, cancelled: leaveSeal,
+      done: function (action, subject) {
+        seals.show(SEAL_DONE[action]); toast(SEAL_DONE[action], {announce: false});
+        leaveSeal(subject); scheduleReload(0);
+      }
     });
   }
 
@@ -1365,6 +1503,7 @@
       $("layout-flat").setAttribute("aria-pressed", String(layoutMode === "FLAT"));
       if (overview || split) { renderAreaCards(); }
       if (detail && selectedGroup) { $("area-heading").textContent = selectedGroup.label; }
+      renderAreaSeal(detail ? cabinetFor(selectedGroupKey) : null);
     }
     var shown = allShown;
     if (detail) { shown = shown.filter(function (row) { return groupKeyForRow(row) === selectedGroupKey; }); }
@@ -1810,6 +1949,7 @@
     var partial = !needFull && itemIds.length > 0 && itemIds.length <= MAX_ITEM_READ && loadedOnce &&
       !config.verification_for_deficiency_id;
     needFull = false; pendingItems = {};
+    if (!partial) { loadSeals(); }   // a seal change is one of the hints that owe a whole read
     var q = "?view=" + encodeURIComponent(listView) + "&needs_attention_only=" + (requestOnlyAttention ? "true" : "false");
     if (partial) { q += "&item_ids=" + itemIds.map(encodeURIComponent).join(","); }
     // A session reads its own pinned version's rows (SPEC CHK-4), even after a newer version is

@@ -20,6 +20,15 @@
 </div>
 <p id="session-message" class="notice" role="status"></p>
 <form id="csrf-holder">{% csrf_token %}</form>
+{% if not verification and not paper %}{# Issue #882: the seal page's forms, opened from a cabinet or kit group below. #}
+<p id="seal-message" class="notice" role="status"></p>
+<p id="seal-unavailable" class="notice" role="status" hidden>Seal states could not be read, so the ones shown may be missing or out of date. They are read again with the next update.</p>
+<section id="seal-work" class="panel seal-work" aria-labelledby="seal-work-heading" hidden>
+  <h2 id="seal-work-heading" tabindex="-1"></h2>
+  <div id="seal-error" class="banner banner-error" role="alert" hidden></div>
+  <div id="seal-form"></div>
+  <button type="button" id="seal-cancel" class="button">Cancel</button>
+</section>{% endif %}
 <p><a href="{% url 'inspection-check-history' vehicle.pk %}">Check history, correct entry and supervisor completion</a> · <a href="{% url 'inspection-deficiency-report' vehicle.pk %}">Independent problem report</a></p>
 {% if not verification and not paper %}<p><a class="button" href="{% url 'inspection-vehicle-seals' vehicle.pk %}">Sealed kits and cabinets</a></p>{% endif %}
 {% if paper %}<p><a id="paper-seals-link" class="button" href="{% url 'inspection-paper-entry-seals' paper.batch_id %}">Seal records from this sheet</a> <span class="muted">Seals written on the sheet as intact, broken or resealed.</span></p>{% endif %}
@@ -82,6 +91,7 @@
   <section id="area-detail" aria-labelledby="area-heading" hidden>
     <button type="button" id="area-overview-button" class="button">All areas and compartments</button>
     <h3 id="area-heading" tabindex="-1"></h3>
+    {% if not paper %}<div id="area-seal" class="area-seal" hidden></div>{% endif %}
   </section>
   {% endif %}
   <p id="screen-notice" class="notice" role="status" hidden></p>
@@ -138,4 +148,4 @@
   </form>
 </dialog>
 {% endblock %}
-{% block scripts %}<script>{% include "shell/command_flow.js" %}</script><script>{% include "inspections/observation.js" %}</script><script>{% include "inspections/checklist.js" %}</script>{% if not verification and not paper %}<script>{% include "inspections/find_item.js" %}</script>{% endif %}{% endblock %}
+{% block scripts %}<script>{% include "shell/command_flow.js" %}</script><script>{% include "inspections/observation.js" %}</script>{% if not verification and not paper %}<script>{% include "seals/actions.js" %}</script>{% endif %}<script>{% include "inspections/checklist.js" %}</script>{% if not verification and not paper %}<script>{% include "inspections/find_item.js" %}</script>{% endif %}{% endblock %}

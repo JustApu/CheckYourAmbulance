@@ -64,6 +64,7 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
     }};
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../inspections/templates/inspections/observation.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../templates/seals/actions.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(script, "utf8"), context);
   return {elements, requests, sockets, window};
 }

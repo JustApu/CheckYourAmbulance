@@ -66,6 +66,8 @@ class Element {
     node.parentNode = this; node._document = this._document;
     this.children.splice(index, 0, node); return node;
   }
+  replaceChildren() { while (this.children.length) this.removeChild(this.children[0]); }
+  reportValidity() { return true; }
   removeChild(node) {
     this.children.splice(this.children.indexOf(node), 1);
     if (this._document.activeElement && node.contains(this._document.activeElement)) {
@@ -224,8 +226,12 @@ function checklist(state = "OPEN", extra = {}) {
   run.run("cya/shell/templates/shell/command_flow.js");
   run.run("cya/shell/templates/shell/dialogs.js"); run.window.CyaDialogs.strict = true;
   run.run("cya/inspections/templates/inspections/observation.js");
+  if (config.seals) {
+    for (const id of ["seal-work", "seal-error", "seal-unavailable", "area-seal"]) run.get(id).hidden = true;
+    run.run("cya/seals/templates/seals/actions.js");
+  }
   run.run("cya/inspections/templates/inspections/checklist.js", source => source.replace("  // ---- start ",
-    "  globalThis.testUI={startCheck,retryCheck,openOutcome,askConflict,stateText,controls,reload,render,setLayout,selectGroup(key,group){layoutMode=\"COMPARTMENTS\";selectedGroupKey=key;groupProgressRows=[group];render();},setRows(value){rows=value;loadedOnce=true;},setGroups(value){groupProgressRows=value;},groups(){return groupProgressRows;},nextUnchecked,goToFound,drafts,getEntry(row){return entries[key(row)];},odo,submitOdometer};\n  // ---- start "));
+    "  globalThis.testUI={startCheck,retryCheck,openOutcome,askConflict,stateText,controls,reload,render,setLayout,loadSeals,selectGroup(key,group){layoutMode=\"COMPARTMENTS\";selectedGroupKey=key;groupProgressRows=[group];render();},setRows(value){rows=value;loadedOnce=true;},setGroups(value){groupProgressRows=value;},groups(){return groupProgressRows;},nextUnchecked,goToFound,drafts,getEntry(row){return entries[key(row)];},odo,submitOdometer};\n  // ---- start "));
   // Verification regressions exercise item actions, including the no-session retry path.
   if (config.verification_for_deficiency_id) run.get("layout-flat").fire("click");
   return run;
@@ -261,7 +267,156 @@ function generic(kind) {
   run.run("cya/inspections/templates/inspections/workflows.js");
   return {...run, form, button};
 }
+// Issue #882: seal state and actions in a cabinet's area and a kit's group.
+const sealConfig = {subjects_url: "/seals", scope_url: "/scope/KIND/SUBJECT", command_url: "/seal/ACTION",
+  report_options: {categories: [], severities: []}, can_request_audit: false};
+const sealGroup = {key: "compartment:compartment-a", label: "Driver-side exterior compartment", total: 1, checked: 0,
+  due: 1, due_soon: 0, overdue: 0, not_due: 0, no_obligation: 0, exceptions: 0, open_deficiencies: 0};
+const cabinetSeal = {kind: "slot", id: "slot-a", label: "Driver-side exterior compartment", state: "OPEN", tip_id: null,
+  expiration: null, no_expiration: false, audit_pending: false, audit_source: null, slot_id: null,
+  compartment_ids: ["newest-revision", "compartment-a"]};
+const kitSeal = {...cabinetSeal, kind: "kit", id: "kit-a", label: "Airway response kit A", state: "SEALED", tip_id: "kit-tip",
+  expiration: "2027-03-31", slot_id: "slot-a", compartment_ids: undefined};
+const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
+function findId(node, id) {
+  if (node.id === id) return node;
+  for (const child of node.children) { const found = findId(child, id); if (found) return found; }
+  return null;
+}
+function findInput(node, type) {
+  if (node.type === type && node.tagName !== "BUTTON") return node;
+  for (const child of node.children) { const found = findInput(child, type); if (found) return found; }
+  return null;
+}
+async function sealed(subjects, extra = {}, rowChanges = {}) {
+  const run = checklist("OPEN", {seals: {...sealConfig, ...extra}});
+  run.context.testUI.setRows([{...row, ...rowChanges}]);
+  run.context.testUI.render();
+  run.context.testUI.selectGroup(sealGroup.key, sealGroup);
+  run.reply = async list => {
+    run.context.testUI.loadSeals();
+    response(run.requests.filter(r => r.url === "/seals").at(-1), 200, {subjects: list}); await settle();
+  };
+  await run.reply(subjects);
+  return run;
+}
+async function sealTests() {
+  {
+    // The state is in the heading and the area, apart from the items; nothing is shown as Passed.
+    const run = await sealed([cabinetSeal, kitSeal]), area = run.get("area-seal"), items = run.get("items");
+    assert.equal(area.hidden, false);
+    assert.match(area.textContent, /Seal: Open, no seal on it/, "a cabinet is found by an older revision of its row");
+    assert.ok(findId(area, "seal-slot-slot-a-inspect"), "a never sealed cabinet offers its first inspection");
+    assert.equal(findId(area, "seal-slot-slot-a-inspect").textContent, "Inspect and seal");
+    assert.equal(findId(area, "seal-slot-slot-a-verify"), null);
+    const heading = items.children[0];
+    assert.match(findClass(heading, "kit-group-seal").textContent, /^Seal: Sealed · expires 2027-03-31$/);
+    const verify = findId(items, "seal-kit-kit-a-verify");
+    assert.equal(verify.getAttribute("aria-label"), "Verify seal: Airway response kit A");
+    assert.equal(findId(heading, "seal-kit-kit-a-verify"), null, "actions are outside the disclosure button");
+    assert.equal(findId(items, "seal-kit-kit-a-audit"), null, "only a supervisor is offered an audit");
+    // Closing the group keeps the state and hides the actions; a live refresh keeps focus.
+    findId(items, "toggle-kit:kit-a").fire("click");
+    assert.match(items.children[0].textContent, /Seal: Sealed/);
+    assert.equal(items.children[1].hidden, true);
+    findId(items, "toggle-kit:kit-a").fire("click");
+    findId(items, "seal-kit-kit-a-verify").focus();
+    await run.reply([cabinetSeal, kitSeal]);
+    assert.equal(run.document.activeElement.id, "seal-kit-kit-a-verify", "a live refresh keeps focus on the action");
+    findId(area, "seal-slot-slot-a-inspect").focus();
+    const before = run.document.activeElement;
+    await run.reply([cabinetSeal, kitSeal]);
+    assert.equal(run.document.activeElement, before, "an unchanged cabinet seal is not rebuilt");
+  }
+  {
+    // Verify: the exact request is retried, then the whole list and the seals are read again.
+    const run = await sealed([kitSeal]), items = run.get("items");
+    findId(items, "seal-kit-kit-a-verify").fire("click");
+    assert.equal(run.get("seal-work").hidden, false);
+    assert.equal(run.document.activeElement, run.get("seal-work-heading"));
+    const form = run.get("seal-form").children[0];
+    findInput(form, "text").value = "crew-id"; findInput(form, "checkbox").checked = true;
+    form.fire("submit");
+    const sent = run.posts().at(-1);
+    assert.equal(sent.url, "/seal/verify");
+    assert.deepEqual([sent.body.kit_id, sent.body.expected_tip_id, sent.body.marking], ["kit-a", "kit-tip", "crew-id"]);
+    sent.reject(new Error("offline")); await settle();
+    assert.match(run.get("seal-message").textContent, /Unconfirmed/);
+    run.get("seal-cancel").fire("click");
+    assert.equal(run.get("seal-work").hidden, false, "an unconfirmed action cannot be cancelled away");
+    run.get("seal-form").children.at(-1).fire("click");
+    assert.deepEqual(run.posts().at(-1).body, sent.body, "a retry keeps the operation id");
+    response(run.posts().at(-1), 200, {status: "COMMITTED", result: {}}); await settle();
+    assert.equal(run.get("seal-work").hidden, true);
+    assert.equal(run.get("seal-message").textContent, "Seal verified.");
+    assert.equal(run.document.activeElement.id, "toggle-kit:kit-a", "focus returns to the kit's own heading");
+    assert.equal(run.context.testUI.getEntry(row), undefined, "a verification records no check of any item");
+    const reads = run.requests.length; run.timers.at(-1)();
+    assert.deepEqual(run.requests.slice(reads).map(r => r.url.split("?")[0]).sort(), ["/checklist", "/seals"]);
+  }
+  {
+    // An unfinished form is never replaced, and a seal changed by someone else is said at once.
+    const run = await sealed([cabinetSeal, {...kitSeal, state: "OPEN"}]), items = run.get("items");
+    assert.equal(findId(items, "seal-kit-kit-a-inspect").textContent, "Inspect and reseal");
+    findId(items, "seal-kit-kit-a-inspect").fire("click");
+    assert.equal(run.posts().at(-1).url, "/seal/start");
+    response(run.posts().at(-1), 200, {status: "COMMITTED", result: {start_operation_id: "start"}}); await settle();
+    assert.equal(run.requests.at(-1).url, "/scope/kit/kit-a");
+    response(run.requests.at(-1), 200, {kit_lines: [], kit_presence: [], items: [{item_id: "item", kit_id: "kit-a",
+      label: "Synthetic mask", kit_label: "Airway response kit A", kind: "QUANTITY", expected_quantity: 2,
+      expiration_tracked: true, unit: null, measurement_rules: null}]}); await settle();
+    const count = findInput(run.get("seal-form"), "number");
+    assert.equal(count.value, "", "nothing recorded earlier is prefilled (SEAL-6)");
+    count.value = "2";
+    findId(run.get("area-seal"), "seal-slot-slot-a-inspect").fire("click");
+    assert.match(run.get("seal-error").textContent, /Finish or cancel this form/);
+    assert.equal(findInput(run.get("seal-form"), "number"), count, "typed values survive");
+    await run.reply([cabinetSeal, {...kitSeal, state: "OPEN"}]);
+    assert.doesNotMatch(run.get("seal-error").textContent, /changed while/);
+    await run.reply([cabinetSeal, {...kitSeal, tip_id: "newer"}]);
+    assert.match(run.get("seal-error").textContent, /changed while the form was open/);
+    run.get("seal-cancel").fire("click");
+    assert.equal(run.get("seal-work").hidden, true);
+  }
+  {
+    // Why a seal does not count is said where it is shown.
+    for (const [change, pattern, present, absent] of [
+      [{state: "EXPIRED"}, /expired seal does not count/, "break", "verify"],
+      [{state: "AUDIT_PENDING", audit_pending: true, audit_source: "PROGRAM"}, /audit program selected this seal/, "break", "verify"],
+      [{state: "AUDIT_PENDING", audit_pending: true, audit_source: "MANUAL"}, /supervisor requested an audit/, "break", "audit"],
+      [{state: "RESEAL_REQUIRED"}, /before the current sealed designation/, "break", "verify"],
+      [{state: "OPEN", audit_pending: true}, /A full audit is pending/, "inspect", "break"],
+    ]) {
+      const run = await sealed([{...kitSeal, ...change}], {can_request_audit: true}), items = run.get("items");
+      assert.match(items.children[1].textContent, pattern);
+      assert.ok(findId(items, "seal-kit-kit-a-" + present), change.state);
+      assert.equal(findId(items, "seal-kit-kit-a-" + absent), null, change.state);
+    }
+    const problem = await sealed([kitSeal, {...cabinetSeal, state: "SEALED", tip_id: "tip"}], {can_request_audit: true},
+      {deficiencies: [{id: "d", status: "REPORTED", severity_label: "High", summary: "Synthetic problem"}]});
+    assert.match(problem.get("area-seal").textContent, /An open problem inside keeps this seal from counting/);
+    assert.match(problem.get("items").children[1].textContent, /An open problem inside/);
+    assert.match(problem.get("items").children[1].textContent, /inside Driver-side exterior compartment, which has its own seal/);
+    assert.ok(findId(problem.get("items"), "seal-kit-kit-a-audit"), "a supervisor is offered an audit");
+  }
+  {
+    // An unread state is said, never shown as open; an ended session shows states without actions.
+    const run = checklist("OPEN", {seals: sealConfig});
+    run.context.testUI.setRows([row]); run.context.testUI.render(); run.context.testUI.selectGroup(sealGroup.key, sealGroup);
+    run.context.testUI.loadSeals(); response(run.requests.at(-1), 503, {}); await settle();
+    assert.equal(run.get("seal-unavailable").hidden, false);
+    assert.equal(run.get("area-seal").hidden, true);
+    await (async () => { run.context.testUI.loadSeals(); response(run.requests.at(-1), 200, {subjects: []}); await settle(); })();
+    assert.equal(run.get("seal-unavailable").hidden, true);
+    const ended = checklist("COMPLETED", {seals: sealConfig});
+    ended.context.testUI.setRows([row]); ended.context.testUI.render(); ended.context.testUI.selectGroup(sealGroup.key, sealGroup);
+    ended.context.testUI.loadSeals(); response(ended.requests.at(-1), 200, {subjects: [kitSeal]}); await settle();
+    assert.match(ended.get("items").textContent, /Seal: Sealed/);
+    assert.equal(findId(ended.get("items"), "seal-kit-kit-a-verify"), null);
+  }
+}
 (async () => {
+  await sealTests();
   {
     const run = checklist();
     run.context.testUI.setRows([row]); run.context.testUI.render();
