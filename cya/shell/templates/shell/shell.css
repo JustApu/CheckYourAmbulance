@@ -187,7 +187,7 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .table-scroll table { border-collapse: collapse; width: 100%; }
 .table-scroll th, .table-scroll td { padding: .5rem .75rem; border-bottom: 1px solid var(--line-soft); text-align: left; }
 .table-scroll .maintenance-date { white-space: nowrap; }
-/* Checklist and kit definition editors: one list, short rows, icon actions side by side (issue #885). */
+/* Draft editors: one list, short rows, icon actions side by side (issue #885). */
 .draft-state { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
 .draft-lists { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
 .draft-lists [aria-current] { border-color: var(--accent); font-weight: 800; }
