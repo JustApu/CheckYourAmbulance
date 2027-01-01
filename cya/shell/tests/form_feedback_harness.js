@@ -100,9 +100,16 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   const page = fixture({retrySafe: false});
   page.submit(); [...page.timers.values()][0]();
   assert.equal(page.form.__cyaFormFeedback.retry.hidden, true, "unsafe replay is not offered");
+  const missingId = fixture({retrySafe: true, operationId: false});
+  missingId.submit(); [...missingId.timers.values()][0]();
+  assert.equal(missingId.form.__cyaFormFeedback.retry.hidden, true,
+    "retry requires an operation id as well as explicit opt-in");
   const prevented = fixture();
   prevented.submit({defaultPrevented: true});
   assert.equal(prevented.form.__cyaFormFeedback.phase, "idle", "async handler retains ownership");
+  const invalid = fixture();
+  // Browser constraint validation rejects an invalid form before the submit event exists.
+  assert.equal(invalid.form.__cyaFormFeedback.phase, "idle", "validation denial shows no false pending state");
   const get = fixture();
   const getSubmit = get.submit({method: "get"});
   assert.equal(getSubmit.defaultPrevented, false);
