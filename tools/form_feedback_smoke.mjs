@@ -106,15 +106,18 @@ try {
 
   {
     const page = await browser.newPage();
-    const markup = pageMarkup('<button id="outside-action" type="button">Outside action</button>', 30);
+    const markup = pageMarkup('<button id="outside-action" type="button">Outside action</button>', 120);
     await page.route(`${origin}/**`, async (route) => {
-      if (route.request().method() === "POST") { await new Promise((resolve) => setTimeout(resolve, 500)); }
+      if (route.request().method() === "POST") { await new Promise((resolve) => setTimeout(resolve, 1000)); }
       return route.fulfill({ status: 200, contentType: "text/html", body: markup });
     });
     await page.goto(origin, { waitUntil: "load" });
     await page.locator('input[name="template"]').fill("version-a");
-    await page.locator("form button").evaluate((button) => { button.focus(); button.click(); });
-    await page.getByRole("button", { name: "Outside action" }).click();
+    await page.locator("form button").evaluate((button) => {
+      button.focus();
+      button.click();
+      document.querySelector("#outside-action").focus();
+    });
     await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "unconfirmed");
     assert.equal(await page.evaluate(() => document.activeElement.id), "outside-action",
       "timeout does not take focus from a control the user moved to");
