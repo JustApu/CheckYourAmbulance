@@ -737,7 +737,6 @@ class AreaOrderTests(KitCase):
         super().setUp()
         self.publish_schedule("test-0600")
         self.record_cutover()
-        self.vehicle = self.vehicles[0]
         self.checklist = self.vehicle_checklist(vehicle=self.vehicle)
         self.version_id = self.publish_checklist(self.checklist, self.own_items())
         self.bind(template=self.checklist, reconcile=False)
