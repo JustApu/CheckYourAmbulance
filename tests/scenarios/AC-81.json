@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "AC-81",
+  "criterion": "AC-81",
+  "requirements": [
+    "CHK-2",
+    "CHK-2a",
+    "CHK-2b",
+    "CHK-2c",
+    "KDEF-2"
+  ],
+  "fixture": "../fixtures/base.json",
+  "synthetic": true,
+  "given": [
+    "a vehicle checklist and a kit definition, each with an in-force version, a scheduled version, several saves and a working draft",
+    "sessions, checks and obligations that pin the in-force version",
+    "EMT, Supply Officer, Supervisor and Administrator users"
+  ],
+  "when": [
+    "the editor is opened and another revision is viewed",
+    "two revisions are compared",
+    "an earlier draft and a published version are each restored after a preview",
+    "the working draft is discarded, with and without a scheduled version",
+    "an edit, restore or discard is repeated or made from a stale page",
+    "an EMT and a Supply Officer attempt each action"
+  ],
+  "then": [
+    "one list is shown at a time and named",
+    "the comparison names every item and field that differs",
+    "each restore makes one new working draft and leaves every other revision, publication, session, check and obligation unchanged",
+    "discard returns to the scheduled version when there is one and otherwise to the version in force, and the discarded revision stays in the history",
+    "a stale or repeated request writes nothing more",
+    "the EMT and the Supply Officer are refused"
+  ],
+  "status": "contract",
+  "notes": "Language-neutral contract for owner-approved SPEC amendment 23.4.0 (issue #885). Direct coverage is in cya/operations/tests/test_draft_history.py; the symbolic scenario is not yet bound to application commands.",
+  "database": "commit"
+}

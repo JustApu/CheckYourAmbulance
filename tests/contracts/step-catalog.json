@@ -2424,6 +2424,38 @@
         "IMP-7",
         "REC-4"
       ]
+    },
+    "AC-81": {
+      "setup": [
+        "checklist_and_kit_definition_with_in_force_scheduled_and_saved_revisions",
+        "records_pinning_the_in_force_version",
+        "users_by_checklist_edit_permission"
+      ],
+      "actions": [
+        "open_editor_and_view_another_revision",
+        "compare_two_revisions",
+        "preview_and_restore_draft_and_published_revisions",
+        "discard_working_draft_with_and_without_scheduled_version",
+        "repeat_and_send_stale_edit_restore_and_discard",
+        "attempt_each_action_by_each_role"
+      ],
+      "assert": [
+        "one_list_shown_and_named",
+        "comparison_names_every_difference",
+        "restore_makes_one_new_working_draft",
+        "other_revisions_publications_and_records_unchanged",
+        "discard_returns_to_scheduled_then_in_force_version",
+        "discarded_revision_stays_in_history",
+        "stale_or_repeated_request_writes_nothing",
+        "emt_and_supply_officer_refused"
+      ],
+      "requirements": [
+        "CHK-2",
+        "CHK-2a",
+        "CHK-2b",
+        "CHK-2c",
+        "KDEF-2"
+      ]
     }
   }
 }
