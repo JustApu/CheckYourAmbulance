@@ -37,6 +37,25 @@ and two seconds, single-process CPU and MariaDB CPU. Retain the owner's p90 >3 s
 cutoff before trying higher load steps. Record any remaining bottleneck instead
 of treating a faster isolated query as a passing shift-change result.
 
+## Issue #883: checklists with many placed kits (2027-01-01)
+
+The owner saw an inspection load in about 7–14 s on a laptop on fast Wi-Fi: the page took 0.3 s and each of its two checklist requests 7.65 s and 13.75 s. The cause was in `placed_items` (`cya/kits/placements.py`): every content entry of every placed kit looked up the version and contents of every kit on the checklist again, so queries grew with entries times kits. The data preparation tools for the runs below (`tools/load_prepare.py`, `tools/rehearsal_history.py`) create no kits placed by definition, so those runs could not show it.
+
+[PR #889](https://github.com/JustApu/CheckYourAmbulance/pull/889) reads the versions, contents and compartments once per checklist, looks up each reference kit once, and sends the page and the checklist compressed. Whole responses through Django's test client, 10 kits of 20 items, 229 rows, base a498c0cc and 8d257f6c:
+
+| Response | Readers | Before: median / p95 | After: median / p95 |
+|---|---|---|---|
+| Session page | 1 | 0.024 s / 0.028 s | 0.031 s / 0.034 s |
+| Checklist | 1 | 2.749 s / 3.018 s | 0.064 s / 0.070 s |
+| Checklist | 3 | 5.235 s / 6.384 s | 0.119 s / 0.136 s |
+| Checklist | 6 | 12.019 s / 15.411 s | 0.262 s / 0.363 s |
+
+Checklist queries fell from 4,268 to 60; one query per kit remains. Sent bytes fell from 304,809 to 77,550 (page) and from 277,476 to 15,283 (checklist; the synthetic text repeats, so real text compresses less). Compression costs the page about 7 ms.
+
+In Chromium with the real checklist script, a 305 KB page and a 227 KB checklist filled with random text, and a CPU slowed four times, the first area card appeared after (median of 5, server time excluded): 10 Mbit/s 1.10 s before and 0.58 s compressed; 1.6 Mbit/s 3.17 s and 1.18 s; 0.75 Mbit/s 6.37 s and 2.23 s.
+
+On this benchmark the server part is well inside the proposed targets of 1 s, and 2 s at p95. The slowest two connections do not reach 1 s. Limits: synthetic data, an in-memory database on a development machine, no TLS, proxy or WebSocket, and no cold start from a slow disk. The result on the deployed server is not measured. The page still reads the checklist twice, at start and when the live connection opens (SPEC §17.3).
+
 ## Issue #10: final configuration on the Ubuntu host (2026-11-30)
 
 The owner chose the Ubuntu test host as the initial production server ([issue #6](https://github.com/JustApu/CheckYourAmbulance/issues/6)), with MariaDB 11.8, the data directory on local storage and no standby until after R1 ([issue #10](https://github.com/JustApu/CheckYourAmbulance/issues/10)). With the owner's go-ahead the host was then changed to that configuration:

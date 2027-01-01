@@ -20,6 +20,7 @@ from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
+from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import require_GET
 
 from cya.accounts.returns import sign_in_redirect
@@ -580,6 +581,7 @@ def _odometer_unit(user, vehicle):
 
 
 @never_cache
+@gzip_page  # its scripts and styles are inline (issue #883)
 @require_GET
 def session(request, session_id):
     user, refusal = _authorized(request)

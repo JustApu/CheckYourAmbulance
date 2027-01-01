@@ -110,27 +110,60 @@ def placed_contents(organization_id, resolved, item_id, at, recorded_before=None
     kit reference a paper entry used (SPEC 8.0.0 LATE-4); that version is used in place of the
     one in force, and a placement with no printed version contributes nothing.
     """
+    listed = _listed_contents(
+        organization_id, resolved, at, recorded_before, printed, item_id=item_id
+    )
+    return _contents_of_item(resolved, listed, str(item_id), _kit_compartments(resolved))
+
+
+def _kit_compartments(resolved):
+    """{compartment id: row} of every compartment a placed kit is in."""
     # Imported late: overlay is imported by the checklists app, which the kits app depends on.
     from cya.checklists.models import Compartment
-    from cya.checklists.overlay import Requirement, ResolvedItem
-    from cya.kits.models import KitDefinitionItem
 
-    rows = {
+    return {
         str(row.pk): row
         for row in Compartment.objects.filter(
             pk__in={c for p in resolved.placements for _k, _l, c in p.kits if c}
         )
     }
-    found = []
+
+
+def _listed_contents(organization_id, resolved, at, recorded_before, printed, item_id=None):
+    """{placement id: {item id: content entry}} in display order, for each placement with a
+    version in force (or printed); only that item's entries when item_id is given."""
+    from cya.kits.models import KitDefinitionItem
+
+    versions = {}
     for placement in resolved.placements:
         version_id = (
             definition_version_at(organization_id, placement.definition_id, at, recorded_before)
             if printed is None
             else printed.get(str(placement.definition_id))
         )
-        if version_id is None:
-            continue
-        content = KitDefinitionItem.objects.filter(version_id=version_id, item_id=item_id).first()
+        if version_id is not None:
+            versions[placement.placement_id] = str(version_id)
+    if not versions:
+        return {}
+    entries = KitDefinitionItem.objects.filter(version_id__in=set(versions.values()))
+    if item_id is not None:
+        entries = entries.filter(item_id=item_id)
+    by_version = {}
+    for content in entries.order_by("display_order", "id"):
+        by_version.setdefault(str(content.version_id), {})[str(content.item_id)] = content
+    return {
+        placement_id: by_version.get(version_id, {})
+        for placement_id, version_id in versions.items()
+    }
+
+
+def _contents_of_item(resolved, listed, item_id, rows):
+    """placed_contents for one item, from contents and compartments already read."""
+    from cya.checklists.overlay import Requirement, ResolvedItem
+
+    found = []
+    for placement in resolved.placements:
+        content = listed.get(placement.placement_id, {}).get(item_id)
         if content is None:
             continue
         located = [
@@ -194,26 +227,19 @@ def placed_items(organization_id, resolved, at, recorded_before=None, printed=No
 
     printed is as for placed_contents: the kit-definition versions printed on the kit reference
     a paper entry used (SPEC 8.0.0 LATE-4); a placement with no printed version lists nothing.
-    """
-    from cya.kits.models import KitDefinitionItem
 
+    Contents and compartments are read once for all entries: asking placed_contents per entry
+    repeated its queries for every placement, so a checklist read grew with entries times kits
+    (issue #883).
+    """
+    if not resolved.placements:
+        return []
+    listed = _listed_contents(organization_id, resolved, at, recorded_before, printed)
+    rows = _kit_compartments(resolved)
     items = []
     for placement in resolved.placements:
-        version_id = (
-            definition_version_at(organization_id, placement.definition_id, at, recorded_before)
-            if printed is None
-            else printed.get(str(placement.definition_id))
-        )
-        if version_id is None:
-            continue
-        for content in KitDefinitionItem.objects.filter(version_id=version_id).order_by(
-            "display_order", "id"
-        ):
-            items.extend(
-                placed_contents(
-                    organization_id, resolved, str(content.item_id), at, recorded_before, printed
-                )
-            )
+        for item_id in listed.get(placement.placement_id, {}):
+            items.extend(_contents_of_item(resolved, listed, item_id, rows))
     unique = {}
     for item in items:
         if item.kits:  # a placement with no instance present has nothing to inspect

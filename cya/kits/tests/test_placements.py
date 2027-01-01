@@ -3,11 +3,12 @@
 from datetime import timedelta
 from uuid import uuid4
 
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from cya.checklists import commands
-from cya.checklists.models import Compartment
+from cya.checklists.models import Compartment, Item
 from cya.checklists.overlay import resolve_checklist
 from cya.checklists.tests.support import ChecklistCase
 from cya.checklists.validation import ChecklistValidationError
@@ -31,6 +32,7 @@ from cya.kits.models import (
     VehicleKitListVersion,
     VehicleKitRequirement,
 )
+from cya.kits.placements import placed_contents, placed_items
 
 
 class PlacementCase(ChecklistCase):
@@ -369,6 +371,86 @@ class ResolutionTests(PlacementCase):
     def test_a_version_without_placements_resolves_none(self):
         self.published_version()
         self.assertEqual(self.resolve().placements, ())
+
+
+class PlacedItemsTests(PlacementCase):
+    """Every kit's contents in one read (issue #883)."""
+
+    def filled(self, key, items):
+        """A published definition listing the items, each with its position as the count."""
+        definition_id = self.definition(key, publish=False)
+        version_id = save_kit_definition_draft(
+            definition_id=definition_id,
+            contents=[
+                {
+                    "item_id": str(item.pk),
+                    "display_order": order,
+                    "kind": "QUANTITY",
+                    "expected_quantity": order,
+                    "allowed_outcomes": ["PASSED", "FAILED"],
+                }
+                for order, item in enumerate(items, 1)
+            ],
+            **self.context(),
+        ).body["version_id"]
+        publish_kit_definition_version(version_id=version_id, **self.context())
+        return definition_id
+
+    def new_items(self, count):
+        return [
+            Item.objects.create(organization=self.org, label=f"Synthetic content {uuid4()}")
+            for _ in range(count)
+        ]
+
+    def resolved_with(self, definitions):
+        self.publish(
+            self.draft_with([self.placement(d, order) for order, d in enumerate(definitions, 1)])
+        )
+        return self.resolve()
+
+    def test_all_contents_match_what_each_item_resolves_to(self):
+        shared, *own = self.new_items(5)
+        first = self.filled("first-kit", [own[0], shared, own[1]])
+        second = self.filled("second-kit", [shared, own[2]])
+        absent = self.filled("absent-kit", [own[3]])
+        drawer = self.make_slot(Compartment, "drawer")
+        a = self.add_kit("First A", first)
+        b = self.add_kit("First B", first, compartment=drawer)
+        c = self.add_kit("Second", second)
+        resolved = self.resolved_with([first, second, absent])
+        now = timezone.now()
+        found = placed_items(str(self.org.pk), resolved, now)
+        self.assertEqual(
+            {(i.requirement.item_id, i.kits[0][0], i.effective_quantity) for i in found},
+            {(str(own[0].pk), kit, 1) for kit in (a, b)}
+            | {(str(shared.pk), kit, 2) for kit in (a, b)}
+            | {(str(own[1].pk), kit, 3) for kit in (a, b)}
+            | {(str(shared.pk), c, 1), (str(own[2].pk), c, 2)},
+            "one row per kit present; the absent kit lists nothing",
+        )
+        self.assertEqual(len(found), 8)
+        for item in (shared, *own):
+            single = placed_contents(str(self.org.pk), resolved, str(item.pk), now)
+            self.assertEqual(
+                [i for i in found if i.requirement.item_id == str(item.pk)],
+                [i for i in single if i.kits],
+            )
+
+    def test_more_contents_need_no_more_queries(self):
+        def queries(prefix, size):
+            definitions = []
+            for n in range(3):
+                definitions.append(self.filled(f"{prefix}-kit-{n}", self.new_items(size)))
+                self.add_kit(f"{prefix} {n}", definitions[-1])
+            resolved = self.resolved_with(definitions)
+            with CaptureQueriesContext(connection) as seen:
+                found = placed_items(str(self.org.pk), resolved, timezone.now())
+            self.assertEqual(len(found), 3 * size)
+            return len(seen)
+
+        small = queries("small", 2)
+        self.assertEqual(small, queries("large", 12))
+        self.assertLessEqual(small, 3 + 2, "one per kit for its version, then two for all")
 
 
 class AsOfResolutionTests(PlacementCase):
