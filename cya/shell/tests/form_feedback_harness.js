@@ -83,8 +83,16 @@ function fixture({retrySafe = true, operationId = true, timeout = 15} = {}) {
   page.form.__cyaFormFeedback.retry.click();
   assert.equal(page.form.requestCount, 1, "retry re-enters native submit through requestSubmit");
   assert.equal(page.form.__cyaFormFeedback.phase, "pending");
-  page.root.listeners.pageshow();
-  assert.equal(page.form.inert, false, "back/forward restoration releases the form");
+  page.root.listeners.pageshow({persisted: true});
+  assert.equal(page.form.__cyaFormFeedback.phase, "unconfirmed",
+    "back/forward restoration does not reuse an uncertain operation id for changed input");
+  assert.equal(page.form.inert, true, "the unchanged form stays locked while confirmation is unknown");
+  assert.equal(page.form.__cyaFormFeedback.retry.hidden, false,
+    "back/forward restoration retains safe same-operation recovery");
+  page.form.__cyaFormFeedback.retry.click();
+  assert.equal(page.form.requestCount, 2);
+  page.root.listeners.pageshow({persisted: false});
+  assert.equal(page.form.inert, false, "a fresh page load releases an idle form");
   assert.equal(page.form.__cyaFormFeedback.status.querySelector(".save-state-text") !== null, true,
     "reset preserves status nodes for later announcements");
 }

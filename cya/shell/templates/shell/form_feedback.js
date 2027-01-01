@@ -99,19 +99,25 @@
     clearTimeout(state.timeout);
     state.timeout = setTimeout(function () {
       if (state.phase !== "pending") { return; }
-      state.phase = "unconfirmed";
-      state.form.removeAttribute("aria-busy");
-      if (state.form.hasAttribute("data-retry-safe") &&
-          typeof state.form.requestSubmit === "function" &&
-          state.form.querySelector('input[name="operation_id"]')) {
-        root.cyaShell.setSaveState(state.status, "unconfirmed",
-          "No confirmation received. The request may have been recorded. Retry this unchanged request to safely check or replay it.");
-        state.retry.hidden = false;
-      } else {
-        root.cyaShell.setSaveState(state.status, "unconfirmed",
-          "No confirmation received. The request may have been recorded. Check the current state before trying another action.");
-      }
+      markUnconfirmed(state, "No confirmation received.");
     }, Number(state.form.getAttribute("data-pending-timeout")) || TIMEOUT_MS);
+  }
+
+  function markUnconfirmed(state, reason) {
+    state.phase = "unconfirmed";
+    state.form.removeAttribute("aria-busy");
+    state.status.hidden = false;
+    if (state.form.hasAttribute("data-retry-safe") &&
+        typeof state.form.requestSubmit === "function" &&
+        state.form.querySelector('input[name="operation_id"]')) {
+      root.cyaShell.setSaveState(state.status, "unconfirmed",
+        reason + " The request may have been recorded. Retry this unchanged request to safely check or replay it.");
+      state.retry.hidden = false;
+    } else {
+      root.cyaShell.setSaveState(state.status, "unconfirmed",
+        reason + " The request may have been recorded. Check the current state before trying another action.");
+      state.retry.hidden = true;
+    }
   }
 
   function onSubmit(event) {
@@ -143,13 +149,22 @@
     });
   }
 
+  function onPageShow(event) {
+    if (!event || !event.persisted) { reset(); return; }
+    states.forEach(function (state) {
+      clearTimeout(state.timeout);
+      state.timeout = null;
+      if (state.phase === "pending") { markUnconfirmed(state, "Returned before confirmation."); }
+    });
+  }
+
   Array.prototype.forEach.call(root.document.querySelectorAll("form"), function (form) {
     if (String(form.method || "get").toLowerCase() === "post") { makeState(form); }
   });
   root.addEventListener("submit", onSubmit);
-  // A native POST normally leaves this document. If the browser restores it from back/forward
-  // cache, its old pending marker is stale and the unchanged form is safe to use again.
-  root.addEventListener("pageshow", reset);
+  // A native POST normally leaves this document. A back/forward-cache restore may leave its
+  // result uncertain, so keep the same-operation recovery path instead of re-enabling the form.
+  root.addEventListener("pageshow", onPageShow);
   root.addEventListener("pagehide", function () {
     states.forEach(function (state) { clearTimeout(state.timeout); state.timeout = null; });
   });
