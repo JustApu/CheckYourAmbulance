@@ -156,6 +156,8 @@ class ChecklistScreenTests(KitCase):
         self.assertContains(page, self.own.label)
         self.assertNotContains(page, other.label)
         self.assertNotContains(page, self.template.label)
+        self.assertContains(page, 'data-pending-label="Assigning checklist…"')
+        self.assertContains(page, "data-retry-safe")
         assigned = self.post(
             url, stage="bind", template_id=str(self.own.pk), slot="test-0600", when="now"
         )
