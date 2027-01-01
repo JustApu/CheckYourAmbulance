@@ -146,19 +146,27 @@ try {
 
   {
     const page = await browser.newPage();
-    await page.route(`${origin}/**`, async (route) => {
-      if (route.request().method() === "POST") { await new Promise((resolve) => setTimeout(resolve, 500)); }
-      return route.fulfill({ status: 200, contentType: "text/html", body: pageMarkup("", 30) });
-    });
+    await page.route(`${origin}/**`, async (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: pageMarkup("", 120) }));
     await page.goto(origin, { waitUntil: "load" });
     await page.locator('input[name="template"]').fill("version-a");
-    await page.locator("form").evaluate((form) => { form.requestSubmit = undefined; form.querySelector("button").click(); });
+    await page.evaluate(() => {
+      // Simulate a browser without requestSubmit while leaving the feedback listener active.
+      window.addEventListener("submit", (event) => event.preventDefault(), { once: true });
+      const form = document.querySelector("form");
+      form.requestSubmit = undefined;
+      const button = form.querySelector("button");
+      button.focus();
+      button.click();
+    });
     await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "unconfirmed");
     assert.equal(await page.locator('button').evaluateAll((buttons) =>
       buttons.some((button) => button.textContent === "Retry same request" && !button.hidden)), false,
       "a browser without requestSubmit does not offer replay");
     assert.equal(await page.getByRole("button", { name: "Reload page" }).count(), 1,
       "a browser without requestSubmit offers reload recovery");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Reload page",
+      "when replay is unavailable, timeout restores lost focus to Reload");
     await page.close();
   }
 
