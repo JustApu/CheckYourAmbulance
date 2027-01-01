@@ -1,0 +1,24 @@
+{# The one list this page shows: short rows, with a chip only where something is unusual. #}
+{% if rows %}
+<p>{{ rows|length }} item{{ rows|length|pluralize }}, in the order they are checked</p>
+<ul class="draft-rows" aria-labelledby="list-heading">
+{% for row in rows %}
+  <li>
+    <div class="draft-row-text"><strong>{{ row.label }}</strong>
+      <span>{% if with_place %}{{ row.where }} · {% endif %}{{ row.kind }}{% if row.target %}: {{ row.target }}{% endif %} · order {{ row.display_order }}{% if row.expiration_tracked %} <span class="pill pill-neutral">Expiration</span>{% endif %}{% if row.outcomes %} <span class="pill pill-neutral">Only {{ row.outcomes }}</span>{% endif %}</span></div>
+    {% if can_edit %}<div class="draft-actions">
+      <a class="button" href="{% url edit_url owner_id row.item_id %}" aria-label="Edit {{ row.label }}" title="Edit">{% include "operations/draft_icon.html" with name="edit" %}</a>
+      <form method="post" action="{{ page_url }}" data-pending-label="Removing {{ row.label }}…">
+        {% csrf_token %}
+        <input type="hidden" name="stage" value="remove">
+        <input type="hidden" name="item_id" value="{{ row.item_id }}">
+        <input type="hidden" name="base_revision" value="{{ base_revision }}">
+        <input type="hidden" name="base_version" value="{{ base_version }}">
+        <input type="hidden" name="operation_id" value="{{ row.operation_id }}">
+        <button type="submit" class="button" aria-label="Remove {{ row.label }}" title="Remove">{% include "operations/draft_icon.html" with name="remove" %}</button>
+      </form>
+    </div>{% endif %}
+  </li>
+{% endfor %}
+</ul>
+{% endif %}

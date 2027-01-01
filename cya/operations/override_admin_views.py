@@ -41,12 +41,12 @@ from cya.checklists.overlay import OverrideEntry, apply_overlay, requirement_fro
 from cya.kits import admin_pages
 from cya.kits import positions as position_rules
 from cya.kits.views import _can
+from cya.operations.draft_pages import SCHEDULED_LIMIT
 from cya.operations.duplication import DEFINITION_FIELDS
 from cya.operations.template_admin_views import (
     ACTION,
     DENIAL,
     KIND_LABELS,
-    SCHEDULED_LIMIT,
     PageError,
     _base_revision,
     _posted_form,

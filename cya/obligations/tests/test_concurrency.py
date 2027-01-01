@@ -198,21 +198,24 @@ class GenerationRacingPublicationTests(ConcurrencyCase):
 
     def test_busy_publishing_and_generating_converge_with_consistent_streams(self):
         self.bind(vehicle=self.vehicles[1], reconcile=False)
-        drafts = [self.draft(), self.draft()]
+
+        def save_and_publish():
+            """Only the newest save can be published (SPEC CHK-2a), so save each just before."""
+            version_id = self.draft()
+            self.publish(version_id, actor=self.admin)
+            return version_id
+
         with ThreadPoolExecutor(max_workers=3) as pool:
             generating = [
                 self.run_in_thread(pool, self.generate),
                 self.run_in_thread(pool, self.generate),
             ]
-            publishing = self.run_in_thread(
-                pool, lambda: [self.publish(d, actor=self.admin) for d in drafts]
-            )
+            publishing = self.run_in_thread(pool, lambda: [save_and_publish() for _ in range(2)])
             for future in generating:
                 self.assertEqual(future.result(timeout=120).failures, [])
-            publishing.result(timeout=120)
+            latest = publishing.result(timeout=120)[-1]
         self.generate()  # a final run repairs whatever the interleaving left pending
         self.assert_streams_consistent()
-        latest = drafts[-1]
         self.assertEqual(self.versions_at(self.d1), {latest})
         self.assertEqual(len(self.obligations()), 12)  # 2 vehicles x 2 due instants x 3 items
         self.assertEqual(

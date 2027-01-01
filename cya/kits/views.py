@@ -18,7 +18,6 @@ import logging
 import uuid
 from urllib.parse import urlencode
 
-from django.db.models import Max
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
@@ -32,6 +31,7 @@ from cya.core.admin_pages import can as _can
 from cya.core.admin_pages import context_ids as _context_ids
 from cya.core.audit_commands import CommandDenied, OperationConflict
 from cya.kits import library_files
+from cya.kits.drafts import KIT_DEFINITIONS
 from cya.kits.library_import import (
     EXPORT_ACTION,
     IMPORT_ACTION,
@@ -40,7 +40,7 @@ from cya.kits.library_import import (
     import_kit_library,
     preview_kit_library,
 )
-from cya.kits.models import KitDefinition, KitDefinitionPublication, KitDefinitionVersion
+from cya.kits.models import KitDefinition, KitDefinitionPublication
 from cya.shell import navigation
 from cya.shell.views import deny_section
 
@@ -57,8 +57,7 @@ def _definitions(organization_id):
     ]
     listed = []
     for definition in rows:
-        versions = KitDefinitionVersion.objects.filter(definition=definition)
-        latest = versions.aggregate(m=Max("revision"))["m"]
+        latest = KIT_DEFINITIONS.start(definition)  # never a discarded draft (CHK-2c)
         published = (
             KitDefinitionPublication.objects.filter(version__definition=definition)
             .order_by("-effective_at")
@@ -70,7 +69,7 @@ def _definitions(organization_id):
                 "key": definition.key,
                 "label": definition.label,
                 "active": definition.active,
-                "latest_revision": latest,
+                "latest_revision": latest.revision if latest else None,
                 "published_revision": published.version.revision if published else None,
                 "published_effective_at": published.effective_at if published else None,
             }

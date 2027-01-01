@@ -43,6 +43,7 @@ from cya.kits.definitions import (
     check_label,
     content_rules,
 )
+from cya.kits.drafts import KIT_DEFINITIONS
 from cya.kits.models import KitDefinition, KitDefinitionItem, KitDefinitionVersion
 from cya.kits.presence import create_presence_item, presence_item_ids, presence_label
 
@@ -93,10 +94,8 @@ class LibraryPlan:
 
 
 def _latest_version(definition):
-    top = KitDefinitionVersion.objects.filter(definition=definition).aggregate(m=Max("revision"))
-    if top["m"] is None:
-        return None
-    return KitDefinitionVersion.objects.get(definition=definition, revision=top["m"])
+    """The version a file is compared with: the working draft, otherwise the baseline (CHK-2c)."""
+    return KIT_DEFINITIONS.start(definition)
 
 
 def _version_contents(version, labels_by_id):
@@ -321,7 +320,7 @@ def _authorize(organization_id, actor_id, action, *, lock_organization=False):
     return authorize
 
 
-def _apply(organization_id, plan, recorded_at):
+def _apply(organization_id, plan, receipt, actor):
     item_ids = {}
     for label in plan.new_items:
         item_ids[label] = new_id()
@@ -362,7 +361,8 @@ def _apply(organization_id, plan, recorded_at):
             organization_id=organization_id,
             definition=definition,
             revision=(top["m"] or 0) + 1,
-            created_at=recorded_at,
+            created_at=receipt.recorded_at,
+            saved_by=actor.user,
         )
         KitDefinitionItem.objects.bulk_create(
             KitDefinitionItem(
@@ -398,8 +398,8 @@ def import_kit_library(*, data, fmt, base_token, **context):
                 ["the kit library changed since this file was previewed; preview it again"]
             )
 
-        def apply(receipt, _current):
-            _apply(org, plan, receipt.recorded_at)
+        def apply(receipt, current):
+            _apply(org, plan, receipt, current)
 
         body = {"code": "KIT_LIBRARY_IMPORTED", **plan.summary()}
         return Plan(

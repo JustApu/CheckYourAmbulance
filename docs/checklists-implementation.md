@@ -14,7 +14,7 @@ Implementation notes for the `cya.checklists` app. The product rules are SPEC §
 | Synthetic sample agency seed and `seed_synthetic_fleet` command | `cya/checklists/seed.py`, `tests/fixtures/demo-fleet.json` |
 | Tests | `cya/checklists/tests/` |
 
-Table kinds match `tools/audit_enforcement.py`: `vehicle`, `kit_instance`, `checklist_template`, `item` are mutable (M); `compartment`, `vehicle_system`, `checklist_version`, `checklist_item_def`, `vehicle_override_version`, `vehicle_override_item`, `stocking_deviation` are versioned (V); `checklist_publication` and `checklist_cutover` are append-only (A, with the standard `append-only table` triggers the schema inspector requires).
+Table kinds match `tools/audit_enforcement.py`: `vehicle`, `kit_instance`, `checklist_template`, `item` are mutable (M); `compartment`, `vehicle_system`, `checklist_version`, `checklist_item_def`, `vehicle_override_version`, `vehicle_override_item`, `stocking_deviation` are versioned (V); `checklist_publication`, `checklist_draft_discard` and `checklist_cutover` are append-only (A, with the standard `append-only table` triggers the schema inspector requires).
 
 ## Vehicle-owned checklists (SPEC 5.0.0, [issue #220](https://github.com/JustApu/CheckYourAmbulance/issues/220))
 
@@ -131,6 +131,7 @@ A template version or override version is **published exactly when a `checklist_
 - `BEFORE UPDATE` / `BEFORE DELETE` on `checklist_version`, `vehicle_override_version`, `checklist_item_def` and `vehicle_override_item` reject the change when the row's owning version is published (the update trigger also checks the *new* owner, so a definition cannot be moved into a published version).
 - `BEFORE INSERT` on `checklist_item_def` and `vehicle_override_item` rejects adding a row to a published version.
 - `compartment`, `vehicle_system` and `stocking_deviation` rows are revisions and are never updated or deleted.
+- `checklist_draft_discard` is append-only (SPEC 23.4.0 CHK-2c). Its insert must match its command receipt and name the checklist's newest revision, not a published one. A discarded version cannot be published. See [drafts and history](configuration-management.md#drafts-and-history-spec-2340).
 - `checklist_publication` is append-only, its insert must match its command receipt (organization, actor, `recorded_at`) and name a version that has content, and `effective_at >= recorded_at` is a CHECK.
 - `id` and `organization_id` cannot change on `vehicle`, `item`, `kit_instance` and `checklist_template`.
 - A `checklist_template` cannot be deactivated while a vehicle is (or will be) bound to it for obligation generation; unbind it first ([issue #59](https://github.com/JustApu/CheckYourAmbulance-archive/issues/59), [obligation generation](obligation-generation.md)).

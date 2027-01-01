@@ -28,7 +28,9 @@ from cya.authorization.guard import PermissionDenied, Principal, require_permiss
 from cya.authorization.locking import locked_identities
 from cya.authorization.persistence import DatabaseRoleBackend, digest
 from cya.authorization.policy import Role
+from cya.checklists import drafts
 from cya.checklists.models import (
+    ChecklistDraftDiscard,
     ChecklistItemDef,
     ChecklistPublication,
     ChecklistTemplate,
@@ -206,89 +208,118 @@ def _with_new_items(org, items):
     return specs, created
 
 
-def save_template_draft(*, template_id, items, placements=None, base_revision=None, **context):
-    """Create the next draft revision of a template with its complete item set (CHK-2).
+def _draft_plan(org, template, revision, specs, new_items, placements, action, **more):
+    """Validate a complete item set and plan its insertion as the next revision."""
+    definitions = validate_definitions(
+        org,
+        specs,
+        frozenset(new_items),
+        str(template.vehicle_id) if template.vehicle_id else None,
+    )
+    placed = validate_placements(org, placements) if placements is not None else []
+    version_id = new_id()
+
+    def apply(receipt, current_actor):
+        Item.objects.bulk_create(
+            Item(id=item_id, organization_id=org, label=label, active=True)
+            for item_id, label in new_items.items()
+        )
+        ChecklistVersion.objects.create(
+            id=version_id,
+            organization_id=org,
+            template=template,
+            revision=revision,
+            created_at=receipt.recorded_at,
+            saved_by=current_actor.user,
+        )
+        ChecklistItemDef.objects.bulk_create(
+            ChecklistItemDef(
+                id=new_id(), organization_id=org, checklist_version_id=version_id, **fields
+            )
+            for fields in definitions
+        )
+        if placed:
+            ChecklistKitPlacement.objects.bulk_create(
+                ChecklistKitPlacement(
+                    id=new_id(), organization_id=org, checklist_version_id=version_id, **fields
+                )
+                for fields in placed
+            )
+
+    body = {"version_id": version_id, "revision": revision, "item_count": len(definitions)}
+    extra = {}
+    if new_items:
+        # Only when there are any, so an existing kind of save keeps its result and snapshot.
+        body["new_item_ids"] = sorted(new_items)
+        extra["new_items"] = [{"item_id": k, "label": v} for k, v in sorted(new_items.items())]
+    return _plan(
+        org,
+        body,
+        apply,
+        action=action,
+        template_id=str(template.pk),
+        version_id=version_id,
+        revision=revision,
+        item_count=len(definitions),
+        placement_count=len(placed),
+        **extra,
+        **more,
+    )
+
+
+def _editable_template(org, template_id):
+    """The locked template, if it may be edited now."""
+    template = _locked(ChecklistTemplate, org, template_id, "template")
+    if not template.active:
+        raise ChecklistValidationError("template is inactive")
+    # SPEC 5.0.0: a legacy template is read-only after the cutover; a vehicle checklist
+    # places its items on its own vehicle or leaves them Not placed (CHK-8, CHK-9).
+    require_template_writable(org, template, error=ChecklistValidationError)
+    return template
+
+
+def save_template_draft(
+    *,
+    template_id,
+    items,
+    placements=None,
+    base_revision=None,
+    base_version_id=drafts.UNSET,
+    **context,
+):
+    """Save the next revision of a template with its complete item set (CHK-2).
+
+    It becomes the working draft (CHK-2a).
 
     placements (optional) names the kit definitions this version inspects (SPEC 4.6 KDEF-4).
     An item spec may name a new item by label ("new_item") instead of an item_id; the command
     creates it. base_revision (optional) is the template's latest revision the edit started
     from (0 for none): if another version was saved since, the save is refused rather than
-    silently replacing that change.
+    silently replacing that change. base_version_id (optional) is the version the edit started
+    from, None for an empty list: it also notices that the working draft was discarded.
     """
     canonical_id(template_id)
     org = context["organization_id"]
     if base_revision is not None and not is_count(base_revision):
         raise ChecklistValidationError("base_revision must be a nonnegative integer")
+    base_version_id = drafts.base_version(base_version_id, ChecklistValidationError)
     creates_items = isinstance(items, list) and any(
         isinstance(s, dict) and "new_item" in s for s in items
     )
 
     def build(actor):
-        template = _locked(ChecklistTemplate, org, template_id, "template")
-        if not template.active:
-            raise ChecklistValidationError("template is inactive")
-        # SPEC 5.0.0: a legacy template is read-only after the cutover; a vehicle checklist
-        # places its items on its own vehicle or leaves them Not placed (CHK-8, CHK-9).
-        require_template_writable(org, template, error=ChecklistValidationError)
+        template = _editable_template(org, template_id)
         latest = _next_revision(ChecklistVersion.objects.filter(template=template)) - 1
         if base_revision is not None and base_revision != latest:
             raise ChecklistValidationError(
                 "the template was changed since this edit started; reload it and try again"
             )
-        specs, new_items = _with_new_items(org, items)
-        definitions = validate_definitions(
-            org,
-            specs,
-            frozenset(new_items),
-            str(template.vehicle_id) if template.vehicle_id else None,
+        drafts.CHECKLISTS.require_start(
+            template, base_version_id, ChecklistValidationError, "template"
         )
-        placed = validate_placements(org, placements) if placements is not None else []
-        revision = latest + 1
-        version_id = new_id()
-
-        def apply(receipt, current_actor):
-            Item.objects.bulk_create(
-                Item(id=item_id, organization_id=org, label=label, active=True)
-                for item_id, label in new_items.items()
-            )
-            ChecklistVersion.objects.create(
-                id=version_id,
-                organization_id=org,
-                template=template,
-                revision=revision,
-                created_at=receipt.recorded_at,
-            )
-            ChecklistItemDef.objects.bulk_create(
-                ChecklistItemDef(
-                    id=new_id(), organization_id=org, checklist_version_id=version_id, **fields
-                )
-                for fields in definitions
-            )
-            if placed:
-                ChecklistKitPlacement.objects.bulk_create(
-                    ChecklistKitPlacement(
-                        id=new_id(), organization_id=org, checklist_version_id=version_id, **fields
-                    )
-                    for fields in placed
-                )
-
-        body = {"version_id": version_id, "revision": revision, "item_count": len(definitions)}
-        extra = {}
-        if new_items:
-            # Only when there are any, so an existing kind of save keeps its result and snapshot.
-            body["new_item_ids"] = sorted(new_items)
-            extra["new_items"] = [{"item_id": k, "label": v} for k, v in sorted(new_items.items())]
-        return _plan(
-            org,
-            body,
-            apply,
-            action="TEMPLATE_DRAFT_SAVED",
-            template_id=template_id,
-            version_id=version_id,
-            revision=revision,
-            item_count=len(definitions),
-            placement_count=len(placed),
-            **extra,
+        specs, new_items = _with_new_items(org, items)
+        return _draft_plan(
+            org, template, latest + 1, specs, new_items, placements, "TEMPLATE_DRAFT_SAVED"
         )
 
     intent = {"template_id": template_id, "items": items}
@@ -297,6 +328,8 @@ def save_template_draft(*, template_id, items, placements=None, base_revision=No
         intent["placements"] = placements
     if base_revision is not None:
         intent["base_revision"] = base_revision
+    if base_version_id is not drafts.UNSET:
+        intent["base_version_id"] = base_version_id
     return _execute(
         action="draft_edit_template",
         command_type="CHECKLIST_DRAFT_SAVE",
@@ -305,6 +338,104 @@ def save_template_draft(*, template_id, items, placements=None, base_revision=No
         # New items: an active item label must stay unique, and that rule spans the
         # organization, so take its lock first (docs/configuration-management.md, level 1).
         lock_organization=creates_items,
+        **context,
+    )
+
+
+def _version_and_template(org, version_id):
+    """A version and its editable, locked template."""
+    version = ChecklistVersion.objects.filter(organization_id=org, pk=version_id).first()
+    if version is None:
+        raise ChecklistValidationError(
+            f"checklist version {version_id} does not exist in the organization"
+        )
+    return version, _editable_template(org, version.template_id)
+
+
+def restore_template_version(*, version_id, token, **context):
+    """Copy an earlier revision into a new one, which becomes the working draft (CHK-2b).
+
+    token is the one its preview gave (drafts.restore_token). Anything that changed since, in
+    the checklist or in what the revision can still use, refuses the restore. No earlier
+    revision or publication changes.
+    """
+    canonical_id(version_id)
+    org = context["organization_id"]
+
+    def build(actor):
+        version, template = _version_and_template(org, version_id)
+        base = drafts.CHECKLISTS.base(template)
+        if drafts.CHECKLISTS.working_draft(template) == version:
+            raise ChecklistValidationError("that revision is the working draft already")
+        specs, placements, notes = drafts.restorable(org, template, version)
+        if drafts.restore_token(version, base, [specs, placements, notes]) != token:
+            raise ChecklistValidationError(
+                "the checklist was changed since this preview; preview the restore again"
+            )
+        if not specs:
+            raise ChecklistValidationError(
+                f"no item of revision {version.revision} can be used any more"
+            )
+        return _draft_plan(
+            org,
+            template,
+            base[0] + 1,
+            specs,
+            {},
+            placements or None,
+            "TEMPLATE_VERSION_RESTORED",
+            restored_version_id=version_id,
+            restored_revision=version.revision,
+            changed_content=[{"result": result, "id": pk} for result, pk in notes],
+        )
+
+    return _execute(
+        action="draft_edit_template",
+        command_type="CHECKLIST_DRAFT_RESTORE",
+        intent={"version_id": version_id, "token": token},
+        build=build,
+        **context,
+    )
+
+
+def discard_template_draft(*, version_id, **context):
+    """Discard the working draft; it stays in the history and can be restored (CHK-2c)."""
+    canonical_id(version_id)
+    org = context["organization_id"]
+
+    def build(actor):
+        version, template = _version_and_template(org, version_id)
+        if _is_published(checklist_version=version):
+            raise ChecklistValidationError("a published version cannot be discarded")
+        drafts.CHECKLISTS.require_working_draft(template, version, ChecklistValidationError)
+        discard_id = new_id()
+
+        def apply(receipt, current_actor):
+            ChecklistDraftDiscard.objects.create(
+                id=discard_id,
+                organization_id=org,
+                command=receipt,
+                recorded_at=receipt.recorded_at,
+                actor_user=current_actor.user,
+                actor_roles_at_time=list(current_actor.roles),
+                checklist_version=version,
+            )
+
+        return _plan(
+            org,
+            {"discard_id": discard_id, "version_id": version_id, "revision": version.revision},
+            apply,
+            action="TEMPLATE_DRAFT_DISCARDED",
+            template_id=str(template.pk),
+            version_id=version_id,
+            revision=version.revision,
+        )
+
+    return _execute(
+        action="draft_edit_template",
+        command_type="CHECKLIST_DRAFT_DISCARD",
+        intent={"version_id": version_id},
+        build=build,
         **context,
     )
 
@@ -440,6 +571,8 @@ def publish_template_version(*, version_id, effective_at=None, **context):
             raise ChecklistValidationError(
                 "a vehicle was bound to this template while it was being published; publish again"
             )
+        # SPEC 23.4.0 CHK-2a: an earlier or discarded save is history; restore it first.
+        drafts.CHECKLISTS.require_working_draft(template, version, ChecklistValidationError)
         placements = placements_of(version.pk)
         check_publishable(placements)
         publication_id = new_id()

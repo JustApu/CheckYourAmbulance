@@ -16,6 +16,7 @@ import logging
 from django.core.exceptions import ValidationError
 from django.http import Http404
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import slugify
 from django.views.decorators.cache import never_cache
@@ -23,23 +24,27 @@ from django.views.decorators.http import require_http_methods
 
 from cya.authorization.persistence import digest
 from cya.checklists import measurement_text
+from cya.checklists.drafts import restore_token
 from cya.checklists.measurement import MeasurementRuleError
 from cya.checklists.models import KINDS, ChecklistPublication, Item
 from cya.checklists.overlay import effective_template_version
 from cya.kits import admin_pages
 from cya.kits.definitions import (
     create_kit_definition,
+    discard_kit_definition_draft,
     duplicate_kit_definition,
     publish_kit_definition_version,
+    restore_kit_definition_version,
     save_kit_definition_draft,
     set_kit_definition_active,
 )
+from cya.kits.drafts import KIT_DEFINITIONS, restorable
+from cya.kits.drafts import version_contents as _contents
 from cya.kits.kit_lists import kit_list_effective_at
 from cya.kits.models import (
     KIT_KINDS,
     ChecklistKitPlacement,
     KitDefinition,
-    KitDefinitionItem,
     KitDefinitionPublication,
     KitDefinitionVersion,
     KitInstanceDefinition,
@@ -47,16 +52,16 @@ from cya.kits.models import (
     VehicleKitRequirement,
 )
 from cya.kits.views import _can
+from cya.operations import draft_pages
 from cya.operations.template_admin_views import (
     ITEM_CHOICES,
     KIND_LABELS,
     MAX_QUERY,
     MEASUREMENT_WORDS,
     OPTIONAL_OUTCOMES,
-    SCHEDULED_LIMIT,
-    VERSION_PAGE,
     PageError,
     _base_revision,
+    _base_version,
     _item_choices,
     _revision_param,
     _run,
@@ -72,22 +77,13 @@ ACTION = "manage_kit_definitions"
 DENIAL = "MANAGE_KIT_DEFINITIONS"
 USE_LIMIT = 25  # uses of each kind listed in the activity preview (SPEC NFR-6)
 KIT_FIELDS = (("label", ("label", "name")), ("version_id", ("version",)))
-CONTENT_FIELDS = (
-    "item_id",
-    "display_order",
-    "kind",
-    "instructions",
-    "expected_quantity",
-    "unit",
-    "allowed_outcomes",
-    "expiration_tracked",
-    "measurement_rules",
-)
 SAVED = {
     "create": "Kit definition created. Add its first content item to start a draft.",
     "content": "Draft saved. Publish it to put it in force.",
     "remove": "Content item removed from the draft.",
     "publish": "Version published.",
+    "restore": "Revision restored as the working draft. Nothing is published.",
+    "discard": "Working draft discarded. It stays in the history and can be restored.",
     "duplicate": "Kit definition duplicated. Its draft copies the chosen version.",
     "active": "Kit definition reactivated.",
     "inactive": "Kit definition deactivated. Kit instances keep it.",
@@ -114,30 +110,6 @@ def _definition_of(user, definition_id):
     return definition
 
 
-def _latest(definition):
-    return KitDefinitionVersion.objects.filter(definition=definition).order_by("-revision").first()
-
-
-def _is_draft(version):
-    return (
-        version is not None
-        and not KitDefinitionPublication.objects.filter(version=version).exists()
-    )
-
-
-def _contents(version):
-    """A version's contents as save_kit_definition_draft takes them, in display order."""
-    if version is None:
-        return []
-    rows = []
-    for row in KitDefinitionItem.objects.filter(version=version).order_by("display_order", "id"):
-        spec = {name: getattr(row, name) for name in CONTENT_FIELDS}
-        spec["item_id"] = str(spec["item_id"])
-        spec["allowed_outcomes"] = list(spec["allowed_outcomes"])
-        rows.append(spec)
-    return rows
-
-
 def _rows(version):
     specs = _contents(version)
     labels = {
@@ -150,31 +122,17 @@ def _rows(version):
         {
             **spec,
             "label": labels.get(spec["item_id"], ""),
-            "kind_label": KIND_LABELS.get(spec["kind"], spec["kind"]),
             "target": str(spec["expected_quantity"])
             if spec["kind"] == "QUANTITY"
             else (spec["unit"] or ""),
-            "outcomes_text": ", ".join(
-                o.replace("_", " ").lower() for o in spec["allowed_outcomes"]
-            ),
+            "kind": KIND_LABELS.get(spec["kind"], spec["kind"]),
+            # Shown only where they differ from the usual three, to keep the rows short.
+            "outcomes": ""
+            if set(spec["allowed_outcomes"]) == draft_pages.DEFAULT_OUTCOMES
+            else ", ".join(o.replace("_", " ").lower() for o in spec["allowed_outcomes"]),
         }
         for spec in specs
     ]
-
-
-def _versions(definition, before=None):
-    versions = KitDefinitionVersion.objects.filter(definition=definition)
-    if before is not None:
-        versions = versions.filter(revision__lt=before)
-    page = list(versions.order_by("-revision")[: VERSION_PAGE + 1])
-    more = len(page) > VERSION_PAGE
-    page = page[:VERSION_PAGE]
-    publications = {
-        p.version_id: p for p in KitDefinitionPublication.objects.filter(version__in=page)
-    }
-    return [{"version": v, "publication": publications.get(v.pk)} for v in page], (
-        page[-1].revision if more else None
-    )
 
 
 def definition_uses(org, definition, now=None):
@@ -274,7 +232,7 @@ def _list_page(request, user, *, status=200, errors=None, form=None):
     for definition in KitDefinition.objects.filter(organization_id=org).order_by(
         "-active", "label", "key"
     )[: admin_pages.LIST_LIMIT]:
-        latest = _latest(definition)
+        latest = KIT_DEFINITIONS.start(definition)
         in_force = (
             KitDefinitionPublication.objects.filter(
                 version__definition=definition, effective_at__lte=now
@@ -290,7 +248,9 @@ def _list_page(request, user, *, status=200, errors=None, form=None):
                 "scheduled": KitDefinitionPublication.objects.filter(
                     version__definition=definition, effective_at__gt=now
                 ).count(),
-                "draft": latest.revision if _is_draft(latest) else None,
+                "draft": latest.revision
+                if latest and not KIT_DEFINITIONS.is_published(latest)
+                else None,
             }
         )
     context = {
@@ -306,37 +266,59 @@ def _list_page(request, user, *, status=200, errors=None, form=None):
     return render(request, "kits/admin_definitions.html", context, status=status)
 
 
+def _review(definition, query):
+    """The comparison, restore preview or discard confirmation a link asks for, or {}."""
+
+    def found(name):
+        return draft_pages.one_version(KIT_DEFINITIONS, definition, query.get(name))
+
+    if "compare" in query:
+        old, new = found("compare"), found("with")
+        return {
+            "compare": {
+                "old": old,
+                "new": new,
+                "changes": draft_pages.differences(_contents(old), _contents(new)),
+            }
+        }
+    if "restore" in query:
+        version = found("restore")
+        contents, notes = restorable(str(definition.organization_id), version)
+        start = KIT_DEFINITIONS.start(definition)
+        return {
+            "restore": {
+                "version": version,
+                "start": start,
+                "start_is_draft": start is not None and not KIT_DEFINITIONS.is_published(start),
+                "notes": draft_pages.note_rows(notes),
+                "possible": bool(contents),
+                "token": restore_token(
+                    version, KIT_DEFINITIONS.base(definition), [contents, notes]
+                ),
+                "changes": draft_pages.differences(_contents(start), contents),
+            }
+        }
+    if "discard" in query:
+        return {"discard": KIT_DEFINITIONS.working_draft(definition)}
+    return {}
+
+
 def _page(request, user, definition, *, status=200, errors=None, publish=None, activity=None):
     roles = navigation.roles_for(user)
-    now = timezone.now()
-    latest = _latest(definition)
-    draft = latest if _is_draft(latest) else None
-    in_force = (
-        KitDefinitionPublication.objects.filter(
-            version__definition=definition, effective_at__lte=now
-        )
-        .order_by("-effective_at")
-        .select_related("version")
-        .first()
-    )
-    versions, older = _versions(definition, _revision_param(request.GET.get("before")))
+    query = request.GET
+    shown = draft_pages.state(KIT_DEFINITIONS, definition, query)
     context = {
         "title": f"Kit definition: {definition.label}",
         "definition": definition,
-        "in_force": in_force,
-        "in_force_rows": _rows(in_force.version) if in_force else [],
-        "scheduled": KitDefinitionPublication.objects.filter(
-            version__definition=definition, effective_at__gt=now
-        )
-        .select_related("version")
-        .order_by("effective_at")[:SCHEDULED_LIMIT],
-        "latest": latest,
-        "draft": draft,
-        "edit_rows": [{**row, "operation_id": _op()} for row in _rows(latest)],
-        "base_revision": latest.revision if latest else 0,
-        "versions": versions,
-        "older": older,
-        "paged": request.GET.get("before") is not None,
+        **shown,
+        **(_review(definition, query) if request.method == "GET" else {}),
+        "page_url": reverse("kit-definition", args=[definition.pk]),
+        "rows": [
+            {**row, "operation_id": _op()}
+            for row in _rows(shown["shown"]["version"] if shown["shown"] else None)
+        ],
+        "review_operation_id": _op(),
+        "can_change": definition.active,
         "can_publish": _can(user, roles, ACTION),
         "publish": publish,
         "activity": activity,
@@ -394,6 +376,8 @@ def definition(request, definition_id):
         return _remove(request, user, found, error_page)
     if stage in ("publish-preview", "publish"):
         return _publish(request, user, found, stage, error_page)
+    if stage in ("restore", "discard"):
+        return _restore_or_discard(request, user, found, stage, error_page)
     if stage in ("activity-preview", "activity"):
         return _activity(request, user, found, stage, error_page)
     return error_page(400, ["the request was not valid"])
@@ -402,6 +386,7 @@ def definition(request, definition_id):
 def _save(request, user, found, contents, error_page, stage):
     try:
         base_revision = _base_revision(request.POST)
+        base_version = _base_version(request.POST)
     except PageError as error:
         return error_page(400, [str(error)])
     if not contents:
@@ -410,7 +395,11 @@ def _save(request, user, found, contents, error_page, stage):
         request,
         user,
         lambda ids: save_kit_definition_draft(
-            definition_id=str(found.pk), contents=contents, base_revision=base_revision, **ids
+            definition_id=str(found.pk),
+            contents=contents,
+            base_revision=base_revision,
+            base_version_id=base_version,
+            **ids,
         ),
         error_page,
     )
@@ -419,21 +408,40 @@ def _save(request, user, found, contents, error_page, stage):
 
 def _remove(request, user, found, error_page):
     item_id = request.POST.get("item_id", "")
-    contents = _contents(_latest(found))
+    contents = _contents(KIT_DEFINITIONS.start(found))
     kept = [c for c in contents if c["item_id"] != item_id]
     if len(kept) == len(contents):
         return error_page(400, ["that item is not in the latest version; reload the page"])
     return _save(request, user, found, kept, error_page, "remove")
 
 
-def _draft_of(found, post):
+def _restore_or_discard(request, user, found, stage, error_page):
+    version = _posted_version(found, request.POST)
+    if version is None:
+        return error_page(400, ["choose a revision of this kit definition"])
+
+    def call(ids):
+        if stage == "discard":
+            return discard_kit_definition_draft(version_id=str(version.pk), **ids)
+        token = request.POST.get("token", "")
+        return restore_kit_definition_version(version_id=str(version.pk), token=token, **ids)
+
+    _result, refused = _run(request, user, call, error_page)
+    return refused or _saved("kit-definition", [found.pk], stage)
+
+
+def _posted_version(found, post):
     try:
-        version = KitDefinitionVersion.objects.filter(
+        return KitDefinitionVersion.objects.filter(
             definition=found, pk=post.get("version_id", "")
         ).first()
-    except (ValueError, ValidationError):
-        version = None
-    if not _is_draft(version):
+    except (ValueError, ValidationError):  # a malformed id
+        return None
+
+
+def _draft_of(found, post):
+    version = _posted_version(found, post)
+    if version is None or KIT_DEFINITIONS.working_draft(found) != version:
         raise PageError("choose this kit definition's draft to publish")
     return version
 
@@ -574,7 +582,7 @@ def definition_content(request, definition_id, item_id=None):
     user, _roles = allowed
     found = _definition_of(user, definition_id)
     org = str(user.organization_id)
-    latest = _latest(found)
+    latest = KIT_DEFINITIONS.start(found)
     contents = _contents(latest)
     item_id = str(item_id) if item_id is not None else None
     spec = next((c for c in contents if c["item_id"] == item_id), None)
@@ -595,7 +603,8 @@ def definition_content(request, definition_id, item_id=None):
             "item_id": item_id,
             "item_label": Item.objects.filter(pk=item_id).values_list("label", flat=True).first(),
             "latest": latest,
-            "base_revision": latest.revision if latest else 0,
+            "base_revision": KIT_DEFINITIONS.base(found)[0],
+            "base_version": str(latest.pk) if latest else "",
             "form": form,
             "kinds": [(k, KIND_LABELS[k]) for k in KINDS if k in KIT_KINDS],
             "optional_outcomes": OPTIONAL_OUTCOMES,
@@ -630,7 +639,8 @@ def duplicate(request, definition_id):
         return refused
     user, _roles = allowed
     found = _definition_of(user, definition_id)
-    versions, older = _versions(found)
+    recent = draft_pages.state(KIT_DEFINITIONS, found, {})
+    versions, older = recent["versions"], recent["older"]
     form = {
         "version_id": request.POST.get("version_id", ""),
         "revision": request.POST.get("revision", "").strip(),

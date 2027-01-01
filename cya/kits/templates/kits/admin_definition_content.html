@@ -19,6 +19,7 @@
   {% csrf_token %}
   <input type="hidden" name="operation_id" value="{{ operation_id }}">
   <input type="hidden" name="base_revision" value="{{ base_revision }}">
+  <input type="hidden" name="base_version" value="{{ base_version }}">
   {% if item_id %}<h2>{{ item_label }}</h2>{% else %}
   <fieldset{% if field_errors.item %} aria-describedby="item-error"{% endif %}><legend>Item</legend>
     {% if field_errors.item %}<span id="item-error" class="field-error">Error: {{ field_errors.item }}</span>{% endif %}

@@ -1,0 +1,27 @@
+{% load station_time %}
+<h2 id="history-heading">History</h2>
+{% if versions %}
+<form method="get" action="{{ page_url }}" class="draft-compare" aria-label="Compare two revisions">
+  <label for="compare-old">Compare revision</label> <input id="compare-old" name="compare" type="number" min="1" max="{{ newest.revision }}" size="6" required{% if compare %} value="{{ compare.old.revision }}"{% elif baseline %} value="{{ baseline.version.revision }}"{% endif %}>
+  <label for="compare-new">with revision</label> <input id="compare-new" name="with" type="number" min="1" max="{{ newest.revision }}" size="6" required value="{% if compare %}{{ compare.new.revision }}{% else %}{{ newest.revision }}{% endif %}">
+  <button type="submit" class="button">Compare</button>
+</form>
+<div class="table-scroll" role="region" aria-labelledby="history-heading" tabindex="0">
+<table aria-labelledby="history-heading">
+  <thead><tr><th scope="col">Revision</th><th scope="col">State</th><th scope="col">Saved</th><th scope="col">Takes effect</th><th scope="col">Actions</th></tr></thead>
+  <tbody>
+  {% for v in versions %}
+    <tr>
+      <td>{{ v.version.revision }}</td>
+      <td>{{ v.state_label }}{% if v.discard %}, {{ v.discard.recorded_at|station_time }} by {{ v.discard.actor_user.display_name }}{% endif %}</td>
+      <td>{{ v.version.created_at|station_time }}{% if v.version.saved_by %} by {{ v.version.saved_by.display_name }}{% endif %}</td>
+      <td>{% if v.publication %}{{ v.publication.effective_at|station_time }}, published by {{ v.publication.actor_user.display_name }}{% endif %}</td>
+      <td><a href="{{ page_url }}?view={{ v.version.revision }}" aria-label="View revision {{ v.version.revision }}">View</a>{% if start and v.version.pk != start.pk %} · <a href="{{ page_url }}?compare={{ v.version.revision }}&amp;with={{ start.revision }}" aria-label="Compare revision {{ v.version.revision }} with revision {{ start.revision }}">Compare</a>{% endif %}{% if can_change and v.state != "DRAFT" %} · <a href="{{ page_url }}?restore={{ v.version.revision }}" aria-label="Restore revision {{ v.version.revision }}">Restore</a>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p>Times are {{ zone }}.</p>
+{% if older or paged %}<p>{% if paged %}<a href="{{ page_url }}">Newest versions</a>{% endif %}{% if older and paged %} · {% endif %}{% if older %}<a href="{{ page_url }}?before={{ older }}">Older versions</a>{% endif %}</p>{% endif %}
+{% else %}<p>No versions yet.</p>{% endif %}

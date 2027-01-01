@@ -7,7 +7,7 @@
 
 <div class="kit-library">
 <p><a href="{% url 'kit-definitions' %}">All kit definitions</a> · {{ definition.label }}{% if not definition.active %} · Inactive{% endif %}</p>
-{% if latest %}<p><a href="{% url 'kit-definition-duplicate' definition.pk %}">Duplicate this kit definition</a></p>{% endif %}
+{% if newest %}<p><a href="{% url 'kit-definition-duplicate' definition.pk %}">Duplicate this kit definition</a></p>{% endif %}
 
 {% if activity %}
 <section aria-labelledby="activity-heading">
@@ -54,56 +54,22 @@
 </section>
 {% endif %}
 
-<h2 id="in-force-heading">In force</h2>
-{% if in_force %}
-<p>Revision {{ in_force.version.revision }}, in force since {{ in_force.effective_at|station_time }} ({{ zone }}).</p>
-<div class="table-scroll" role="region" aria-labelledby="in-force-heading" tabindex="0">
-<table aria-labelledby="in-force-heading">
-  <thead><tr><th scope="col">Order</th><th scope="col">Item</th><th scope="col">Check</th><th scope="col">Outcomes</th><th scope="col">Expiration</th></tr></thead>
-  <tbody>{% for row in in_force_rows %}<tr><td>{{ row.display_order }}</td><td>{{ row.label }}</td><td>{{ row.kind_label }}{% if row.target %}: {{ row.target }}{% endif %}</td><td>{{ row.outcomes_text }}</td><td>{% if row.expiration_tracked %}Tracked{% else %}Not tracked{% endif %}</td></tr>{% endfor %}</tbody>
-</table>
-</div>
-{% else %}<p>No version of this kit definition is in force.</p>{% endif %}
-{% if scheduled %}
-<h3>Scheduled</h3>
-<ul>{% for p in scheduled %}<li>Revision {{ p.version.revision }} takes effect {{ p.effective_at|station_time }} ({{ zone }}).</li>{% endfor %}</ul>
-{% endif %}
+{% include "operations/draft_review.html" %}
 
-<h2 id="edit-heading">{% if draft %}Draft revision {{ draft.revision }}{% else %}Edit{% endif %}</h2>
-{% if not definition.active %}
-<p>This kit definition is inactive. Reactivate it to edit or publish it.</p>
+<h2 id="list-heading">{% if not shown %}No items yet{% else %}{{ shown.state_label }}{% endif %}</h2>
+{% include "operations/draft_state.html" %}
+{% if not editable %}<p>You are looking at this revision only; nothing here can be changed.{% if can_change and shown.state != "DRAFT" %} <a href="{{ page_url }}?restore={{ shown.version.revision }}">Restore it as the working draft</a>{% endif %}</p>
+{% elif not can_change %}<p>This kit definition is inactive. Reactivate it to edit or publish it.</p>
 {% else %}
-{% if not latest %}<p>This kit definition has no versions yet. Add its first content item to start a draft.</p>
-{% elif not draft %}<p>Every version is published. A change starts a new draft from revision {{ latest.revision }}.</p>
-{% else %}<p>Each change saves a new draft revision; nothing is in force until it is published.</p>{% endif %}
-<p><a class="button" href="{% url 'kit-definition-content-new' definition.pk %}">Add a content item</a></p>
-{% if edit_rows %}
-<div class="table-scroll" role="region" aria-labelledby="edit-heading" tabindex="0">
-<table aria-labelledby="edit-heading">
-  <thead><tr><th scope="col">Order</th><th scope="col">Item</th><th scope="col">Check</th><th scope="col">Outcomes</th><th scope="col">Expiration</th><th scope="col">Change</th></tr></thead>
-  <tbody>
-  {% for row in edit_rows %}
-    <tr>
-      <td>{{ row.display_order }}</td><td>{{ row.label }}</td><td>{{ row.kind_label }}{% if row.target %}: {{ row.target }}{% endif %}</td><td>{{ row.outcomes_text }}</td><td>{% if row.expiration_tracked %}Tracked{% else %}Not tracked{% endif %}</td>
-      <td>
-        <a class="button" href="{% url 'kit-definition-content' definition.pk row.item_id %}" aria-label="Edit {{ row.label }}">Edit</a>
-        <form method="post" action="{% url 'kit-definition' definition.pk %}">
-          {% csrf_token %}
-          <input type="hidden" name="stage" value="remove">
-          <input type="hidden" name="item_id" value="{{ row.item_id }}">
-          <input type="hidden" name="base_revision" value="{{ base_revision }}">
-          <input type="hidden" name="operation_id" value="{{ row.operation_id }}">
-          <button type="submit" class="button" aria-label="Remove {{ row.label }}">Remove</button>
-        </form>
-      </td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
+<p>{% if not shown %}This kit definition has no working draft and no published version. Add its first content item to start a draft.{% elif draft %}Each change is saved in this draft. Nothing is in force until you publish it.{% else %}There is no working draft. A change starts one from this revision.{% endif %}</p>
+<p><a class="button" href="{% url 'kit-definition-content-new' definition.pk %}">Add a content item</a>{% if draft %} <a class="button" href="{{ page_url }}?discard=1">Discard the draft</a>{% endif %}</p>
 {% endif %}
+{% if placed_kits %}<p>Kits inspected by type: {{ placed_kits|join:", " }}.</p>{% endif %}
+{% with edit_url="kit-definition-content" owner_id=definition.pk %}
+{% if editable and can_change %}{% include "operations/draft_rows.html" with can_edit=True %}{% else %}{% include "operations/draft_rows.html" with can_edit=False %}{% endif %}
+{% endwith %}
 
-{% if draft and can_publish and not publish %}
+{% if draft and editable and can_change and can_publish and not publish %}
 <h2 id="publish-heading">Publish the draft</h2>
 <form method="post" action="{% url 'kit-definition' definition.pk %}" class="admin-form" aria-labelledby="publish-heading">
   {% csrf_token %}
@@ -119,7 +85,6 @@
   <p><button type="submit" class="button">Preview publication</button></p>
 </form>
 {% endif %}
-{% endif %}
 
 {% if not activity %}
 <h2 id="state-heading">{% if definition.active %}Deactivate{% else %}Reactivate{% endif %}</h2>
@@ -132,20 +97,6 @@
 </form>
 {% endif %}
 
-<h2 id="history-heading">Versions</h2>
-{% if versions %}
-<div class="table-scroll" role="region" aria-labelledby="history-heading" tabindex="0">
-<table aria-labelledby="history-heading">
-  <thead><tr><th scope="col">Revision</th><th scope="col">Saved</th><th scope="col">Published</th><th scope="col">Takes effect</th></tr></thead>
-  <tbody>
-  {% for v in versions %}
-    <tr><td>{{ v.version.revision }}</td><td>{{ v.version.created_at|station_time }}</td><td>{% if v.publication %}{{ v.publication.recorded_at|station_time }}{% else %}Draft{% endif %}</td><td>{% if v.publication %}{{ v.publication.effective_at|station_time }}{% endif %}</td></tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
-<p>Times are {{ zone }}.</p>
-{% if older or paged %}<p>{% if paged %}<a href="{% url 'kit-definition' definition.pk %}">Newest versions</a>{% endif %}{% if older and paged %} · {% endif %}{% if older %}<a href="{% url 'kit-definition' definition.pk %}?before={{ older }}">Older versions</a>{% endif %}</p>{% endif %}
-{% else %}<p>No versions yet.</p>{% endif %}
+{% include "operations/draft_history.html" %}
 </div>
 {% endblock %}

@@ -13,6 +13,7 @@ from django.utils import timezone
 from cya.accounts.fields import new_id
 from cya.authorization.backend import canonical_id
 from cya.authorization.persistence import digest
+from cya.checklists.drafts import SPEC_FIELDS, version_specs
 from cya.checklists.models import (
     ChecklistItemDef,
     ChecklistTemplate,
@@ -65,40 +66,13 @@ NEVER_COPIED = (
     "every history",
 )
 # The item definition fields a draft is saved with (cya.checklists.validation.FIELDS).
-DEFINITION_FIELDS = (
-    "item_id",
-    "display_order",
-    "kind",
-    "instructions",
-    "expected_quantity",
-    "unit",
-    "allowed_outcomes",
-    "expiration_tracked",
-    "measurement_rules",
-    "compartment_id",
-    "system_id",
-    "kit_id",
-)
+DEFINITION_FIELDS = SPEC_FIELDS
 
 assert MAX_NAME >= 200  # a template label fits the same bound
 
 
 class DuplicationError(VehicleError):
     """A duplication rule was violated; the command rolls back and is audited as failed."""
-
-
-def _specs(version):
-    """The source version's item definitions as draft specs, in display order."""
-    specs = []
-    for definition in ChecklistItemDef.objects.filter(checklist_version=version).order_by(
-        "display_order", "id"
-    ):
-        spec = {name: getattr(definition, name) for name in DEFINITION_FIELDS}
-        for name in ("item_id", "compartment_id", "system_id", "kit_id"):
-            spec[name] = str(spec[name]) if spec[name] is not None else None
-        spec["allowed_outcomes"] = list(spec["allowed_outcomes"])
-        specs.append(spec)
-    return specs
 
 
 def duplicate_template(*, source_version_id, label, key, **context):
@@ -127,7 +101,7 @@ def duplicate_template(*, source_version_id, label, key, **context):
             raise DuplicationError(f"checklist version {source_version_id} does not exist")
         if ChecklistTemplate.objects.filter(organization_id=org, key=key).exists():
             raise DuplicationError("another template has that key")
-        definitions = validate_definitions(org, _specs(source))
+        definitions = validate_definitions(org, version_specs(source))
         placed = validate_placements(
             org,
             [
@@ -137,7 +111,7 @@ def duplicate_template(*, source_version_id, label, key, **context):
         )
         template_id, version_id = new_id(), new_id()
 
-        def apply(receipt, _current):
+        def apply(receipt, current):
             ChecklistTemplate.objects.create(
                 id=template_id, organization_id=org, label=name, active=True, key=key
             )
@@ -147,6 +121,7 @@ def duplicate_template(*, source_version_id, label, key, **context):
                 template_id=template_id,
                 revision=1,
                 created_at=receipt.recorded_at,
+                saved_by=current.user,
             )
             ChecklistItemDef.objects.bulk_create(
                 ChecklistItemDef(
@@ -619,7 +594,12 @@ def _copy_checklists(org, plan, vehicle_id, row_for, by_slot, evidence):
         if version is None:
             continue
         draft = ChecklistVersion.objects.create(
-            id=new_id(), organization_id=org, template=copy, revision=1, created_at=at
+            id=new_id(),
+            organization_id=org,
+            template=copy,
+            revision=1,
+            created_at=at,
+            saved_by=evidence["actor_user"],
         )
         for definition in definitions:
             values = {name: getattr(definition, name) for name in DEFINITION_FIELDS}
