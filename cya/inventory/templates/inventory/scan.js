@@ -43,7 +43,11 @@
         if (codes.length && codes[0].rawValue) {
           input.value = codes[0].rawValue;
           stop("Code read. Looking it up.");
-          if (typeof form.requestSubmit === "function") form.requestSubmit(); else form.submit();
+          if (typeof form.requestSubmit === "function") form.requestSubmit();
+          else {
+            var submitter = form.querySelector('button[type="submit"], input[type="submit"]');
+            if (submitter) submitter.click();
+          }
         } else {
           look();
         }

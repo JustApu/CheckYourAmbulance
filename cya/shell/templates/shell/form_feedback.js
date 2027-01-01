@@ -1,0 +1,156 @@
+(function (root) {
+  "use strict";
+
+  // Native POST forms keep their ordinary browser submission and redirect. This adds a live
+  // pending message and blocks a second submit while the first request is unresolved. On a long
+  // request, retry is offered only when the form opts in and has an operation id, and it
+  // resubmits the unchanged, inert form through the same native route.
+  var TIMEOUT_MS = 15000;
+  var states = [];
+
+  function text(node) {
+    if (!node) { return ""; }
+    return (node.innerText || node.textContent || node.value || "").replace(/\s+/g, " ").trim();
+  }
+
+  function pendingLabel(form, submitter) {
+    var explicit = (submitter && submitter.getAttribute("data-pending-label")) ||
+      form.getAttribute("data-pending-label");
+    if (explicit) { return explicit; }
+    var label = text(submitter) || form.getAttribute("aria-label") || "request";
+    var match = label.match(/^([A-Za-z]+)(.*)$/);
+    var verbs = {
+      add: "Adding", approve: "Approving", archive: "Archiving", assign: "Assigning",
+      cancel: "Cancelling", change: "Changing", close: "Closing", confirm: "Confirming",
+      copy: "Copying", create: "Creating", decide: "Recording", delete: "Removing",
+      disable: "Disabling", enable: "Enabling", end: "Ending", export: "Exporting",
+      finalize: "Finalizing", import: "Importing", issue: "Issuing", mark: "Marking",
+      move: "Moving", publish: "Publishing", record: "Recording", remove: "Removing",
+      reopen: "Reopening", request: "Requesting", restore: "Restoring", retire: "Retiring",
+      save: "Saving", set: "Saving", sign: "Signing", start: "Starting",
+      submit: "Submitting", transfer: "Transferring", update: "Updating", withdraw: "Withdrawing"
+    };
+    if (match && verbs[match[1].toLowerCase()]) {
+      return verbs[match[1].toLowerCase()] + match[2] + "…";
+    }
+    return "Submitting: " + label + "…";
+  }
+
+  function makeState(form) {
+    if (form.__cyaFormFeedback) { return form.__cyaFormFeedback; }
+    var status = root.document.createElement("p");
+    status.className = "save-state save-state-pending";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    status.hidden = true;
+    var icon = root.document.createElement("span");
+    icon.className = "indicator-icon";
+    icon.setAttribute("aria-hidden", "true");
+    var message = root.document.createElement("span");
+    message.className = "save-state-text";
+    status.appendChild(icon);
+    status.appendChild(message);
+    form.parentNode.insertBefore(status, form.nextSibling);
+
+    var retry = root.document.createElement("button");
+    retry.type = "button";
+    retry.className = "button";
+    retry.textContent = "Retry same request";
+    retry.hidden = true;
+    status.parentNode.insertBefore(retry, status.nextSibling);
+
+    var state = {form: form, status: status, retry: retry, phase: "idle", timeout: null,
+      submitter: null, label: ""};
+    form.__cyaFormFeedback = state;
+    states.push(state);
+    retry.addEventListener("click", function () {
+      if (state.phase !== "unconfirmed" || !form.hasAttribute("data-retry-safe") ||
+          !form.querySelector('input[name="operation_id"]')) { return; }
+      clearTimeout(state.timeout);
+      state.timeout = null;
+      state.phase = "idle";
+      retry.hidden = true;
+      form.inert = false;
+      if (typeof form.requestSubmit === "function") {
+        if (state.submitter && state.submitter.form === form && !state.submitter.disabled) {
+          form.requestSubmit(state.submitter);
+        } else {
+          form.requestSubmit();
+        }
+      } else {
+        state.phase = "unconfirmed";
+        form.inert = true;
+        retry.hidden = true;
+        root.cyaShell.setSaveState(status, "unconfirmed", "This browser cannot safely replay the request. Check the page before continuing.");
+      }
+    });
+    return state;
+  }
+
+  function start(state, submitter) {
+    state.phase = "pending";
+    state.submitter = submitter || null;
+    state.label = pendingLabel(state.form, submitter);
+    state.form.inert = true;
+    state.form.setAttribute("aria-busy", "true");
+    state.retry.hidden = true;
+    state.status.hidden = false;
+    root.cyaShell.setSaveState(state.status, "pending", state.label);
+    clearTimeout(state.timeout);
+    state.timeout = setTimeout(function () {
+      if (state.phase !== "pending") { return; }
+      state.phase = "unconfirmed";
+      state.form.removeAttribute("aria-busy");
+      if (state.form.hasAttribute("data-retry-safe") &&
+          typeof state.form.requestSubmit === "function" &&
+          state.form.querySelector('input[name="operation_id"]')) {
+        root.cyaShell.setSaveState(state.status, "unconfirmed",
+          "No confirmation received. The request may have been recorded. Retry this unchanged request to safely check or replay it.");
+        state.retry.hidden = false;
+      } else {
+        root.cyaShell.setSaveState(state.status, "unconfirmed",
+          "No confirmation received. The request may have been recorded. Check the current state before trying another action.");
+      }
+    }, Number(state.form.getAttribute("data-pending-timeout")) || TIMEOUT_MS);
+  }
+
+  function onSubmit(event) {
+    var form = event.target;
+    if (!form || String(form.tagName).toLowerCase() !== "form" || event.defaultPrevented) { return; }
+    var submitter = event.submitter || null;
+    var method = (submitter && submitter.formMethod) || form.method || "get";
+    var target = (submitter && submitter.formTarget) || form.target || "";
+    if (String(method).toLowerCase() !== "post" || (target && target.toLowerCase() !== "_self")) { return; }
+    var state = form.__cyaFormFeedback || makeState(form);
+    if (state.phase !== "idle") {
+      event.preventDefault();
+      return;
+    }
+    start(state, submitter);
+  }
+
+  function reset() {
+    states.forEach(function (state) {
+      clearTimeout(state.timeout);
+      state.timeout = null;
+      state.phase = "idle";
+      state.submitter = null;
+      state.form.inert = false;
+      state.form.removeAttribute("aria-busy");
+      state.status.hidden = true;
+      state.retry.hidden = true;
+      root.cyaShell.setSaveState(state.status, "pending", "");
+    });
+  }
+
+  Array.prototype.forEach.call(root.document.querySelectorAll("form"), function (form) {
+    if (String(form.method || "get").toLowerCase() === "post") { makeState(form); }
+  });
+  root.addEventListener("submit", onSubmit);
+  // A native POST normally leaves this document. If the browser restores it from back/forward
+  // cache, its old pending marker is stale and the unchanged form is safe to use again.
+  root.addEventListener("pageshow", reset);
+  root.addEventListener("pagehide", function () {
+    states.forEach(function (state) { clearTimeout(state.timeout); state.timeout = null; });
+  });
+}(window));

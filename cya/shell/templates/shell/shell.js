@@ -290,12 +290,12 @@
     toast: showToast,
     alert: announceAlert,
     clearAlert: clearAlert,
-    setSaveState: function (el, state) {
+    setSaveState: function (el, state, text) {
       if (!labels[state]) { state = "failed"; }
       el.className = "save-state save-state-" + state;
       el.setAttribute("data-save-state", state);
       el.querySelector(".indicator-icon").textContent = labels[state][0];
-      el.querySelector(".save-state-text").textContent = labels[state][1];
+      el.querySelector(".save-state-text").textContent = text || labels[state][1];
     }
   };
 })();

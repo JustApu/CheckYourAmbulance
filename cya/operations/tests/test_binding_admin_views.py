@@ -102,6 +102,7 @@ class BindingPagesTests(AttentionCase):
         self.assertContains(page, "Bound since 2026-06-01")
         self.assertContains(page, "Unbind…")
         self.assertContains(page, 'class="admin-form"', count=1)
+        self.assertContains(page, 'data-pending-label="Assigning checklist…"')
 
     def test_binding_now_and_at_a_local_time(self):
         response = self.post(
