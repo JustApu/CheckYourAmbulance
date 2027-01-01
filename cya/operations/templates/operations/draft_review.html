@@ -32,7 +32,7 @@
 <section aria-labelledby="discard-heading">
 <h2 id="discard-heading">Discard the working draft?</h2>
 <p>Revision {{ discard.revision }} stays in the history and can be restored. {% if baseline %}The editor then shows revision {{ baseline.version.revision }} ({{ baseline.state_label|lower }}), which does not change.{% else %}Nothing was published yet, so the editor is then empty.{% endif %}</p>
-<form method="post" action="{{ page_url }}">
+<form method="post" action="{{ page_url }}" data-pending-label="Discarding the draft…">
   {% csrf_token %}
   <input type="hidden" name="stage" value="discard">
   <input type="hidden" name="version_id" value="{{ discard.pk }}">

@@ -432,6 +432,7 @@ class PageRules:
             "In force: revision 1",
             'aria-label="Edit Synthetic 7"',
             'aria-label="Remove Synthetic 7"',
+            'data-pending-label="Removing Synthetic 7…"',  # the button itself has no text
         ):
             self.assertIn(text, page)
         for revision, state in ((1, "In force"), (2, "Scheduled")):

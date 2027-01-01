@@ -8,7 +8,7 @@
       <span>{% if with_place %}{{ row.where }} · {% endif %}{{ row.kind }}{% if row.target %}: {{ row.target }}{% endif %} · order {{ row.display_order }}{% if row.expiration_tracked %} <span class="pill pill-neutral">Expiration</span>{% endif %}{% if row.outcomes %} <span class="pill pill-neutral">Only {{ row.outcomes }}</span>{% endif %}</span></div>
     {% if can_edit %}<div class="draft-actions">
       <a class="button" href="{% url edit_url owner_id row.item_id %}" aria-label="Edit {{ row.label }}" title="Edit">{% include "operations/draft_icon.html" with name="edit" %}</a>
-      <form method="post" action="{{ page_url }}">
+      <form method="post" action="{{ page_url }}" data-pending-label="Removing {{ row.label }}…">
         {% csrf_token %}
         <input type="hidden" name="stage" value="remove">
         <input type="hidden" name="item_id" value="{{ row.item_id }}">

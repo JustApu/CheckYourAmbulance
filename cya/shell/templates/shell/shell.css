@@ -192,12 +192,13 @@ h2 { font-size: 1.25rem; line-height: 1.3; }
 .draft-lists { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
 .draft-lists [aria-current] { border-color: var(--accent); font-weight: 800; }
 .draft-rows { margin: 0 0 1rem; padding: 0; list-style: none; background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
-.draft-rows li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .375rem .75rem; }
+.draft-rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .375rem .75rem; }
 .draft-rows li + li { border-top: 1px solid var(--line-soft); }
-.draft-row-text { min-width: 0; overflow-wrap: anywhere; }
+.draft-row-text { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
 .draft-row-text > span { display: block; color: var(--muted); }
 .draft-rows .pill { min-height: 24px; padding: 0 .5rem; font-size: .875rem; }
-.draft-actions { display: flex; flex: none; gap: .375rem; }
+/* A row's pending message goes under it, never beside it, so the item's name stays readable. */
+.draft-actions { display: flex; flex-wrap: wrap; flex: 0 1 auto; gap: .375rem; }
 .draft-actions form { margin: 0; }
 .draft-compare { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .75rem; }
 .draft-compare input { min-height: 48px; max-width: 6rem; }
