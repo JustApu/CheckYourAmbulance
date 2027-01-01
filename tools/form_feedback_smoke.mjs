@@ -11,7 +11,7 @@ const feedback = readFileSync(path.join(root, "cya/shell/templates/shell/form_fe
 const origin = "http://form-feedback.test";
 const pageMarkup = (extra = "", timeout = 15000) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Form feedback smoke</title></head><body>
   <main><h1>Checklist assignment</h1><form method="post" action="${origin}/submit" data-pending-label="Assigning checklist…" data-pending-timeout="${timeout}" data-retry-safe>
-  <input type="hidden" name="operation_id" value="op-synthetic-1"><label>Checklist <input name="template" value="version-a" required></label>
+  <input type="hidden" name="operation_id" value="op-synthetic-1"><label>Checklist <input name="template" required></label>
   <button type="submit">Assign</button></form>${extra}</main>
   <script>window.cyaShell = {setSaveState(node, state, text) { node.className = "save-state save-state-" + state; node.setAttribute("data-save-state", state); node.querySelector(".indicator-icon").textContent = state; node.querySelector(".save-state-text").textContent = text || state; }};</script>
   <script>${feedback}</script></body></html>`;
@@ -46,9 +46,9 @@ try {
     });
     await page.goto(origin, { waitUntil: "load" });
     await page.locator('input[name="template"]').fill("version-a");
-    await page.getByRole("button", { name: "Assign" }).click();
-    await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "pending");
     const duplicatePrevented = await page.locator("form").evaluate((form) => {
+      form.querySelector("button").click();
+      if (document.querySelector(".save-state").dataset.saveState !== "pending") { throw new Error("not pending"); }
       const event = new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: form.querySelector("button") });
       form.dispatchEvent(event);
       return event.defaultPrevented;
@@ -82,11 +82,17 @@ try {
     });
     await page.goto(origin, { waitUntil: "load" });
     await page.locator('input[name="template"]').fill("version-a");
-    await page.getByRole("button", { name: "Assign" }).click();
+    const retryShown = await page.evaluate(async () => {
+      document.querySelector("form button").click();
+      const status = document.querySelector(".save-state");
+      for (let n = 0; n < 200 && status.dataset.saveState !== "unconfirmed"; n++) { await new Promise((r) => setTimeout(r, 10)); }
+      const retry = [...document.querySelectorAll("button")].find((b) => b.textContent === "Retry same request");
+      const shown = status.dataset.saveState === "unconfirmed" && !retry.hidden;
+      setTimeout(() => retry.click(), 0);
+      return shown;
+    });
+    assert.equal(retryShown, true);
     await firstSeen;
-    await page.waitForFunction(() => document.querySelector(".save-state")?.dataset.saveState === "unconfirmed");
-    assert.equal(await page.getByRole("button", { name: "Retry same request" }).isVisible(), true);
-    await page.getByRole("button", { name: "Retry same request" }).click();
     await page.getByRole("heading", { name: "Server confirmed assignment" }).waitFor();
     assert.equal(bodies.length, 2, "retry sends one replay after the original request is unconfirmed");
     assert.equal(bodies[1], bodies[0], "retry preserves the exact operation ID and form values");
