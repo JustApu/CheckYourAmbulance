@@ -46,7 +46,8 @@
       unbind: "Unbinding", update: "Updating", void: "Voiding", withdraw: "Withdrawing"
     };
     if (match && verbs[match[1].toLowerCase()]) {
-      return verbs[match[1].toLowerCase()] + match[2] + "…";
+      var detail = match[2].replace(/(?:…|\.{3})+$/, "");
+      return verbs[match[1].toLowerCase()] + detail + "…";
     }
     return "Submitting: " + label + "…";
   }
