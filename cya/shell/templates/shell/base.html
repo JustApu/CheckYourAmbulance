@@ -70,6 +70,7 @@
     <dt><kbd>/</kbd></dt><dd>Go to the search or filter box on this page</dd>
     {% for tab in cya_nav.tabs %}{% if tab.shortcut %}<dt><kbd>G</kbd> then <kbd>{{ tab.shortcut|upper }}</kbd></dt><dd>Go to {{ tab.label }}</dd>{% endif %}{% endfor %}
     {% for item in cya_nav.more %}{% if item.shortcut %}<dt><kbd>G</kbd> then <kbd>{{ item.shortcut|upper }}</kbd></dt><dd>Go to {{ item.label }}</dd>{% endif %}{% endfor %}
+    {% for place in cya_nav.inner_places %}<dt><kbd>G</kbd> then <kbd>{{ place.shortcut|upper }}</kbd></dt><dd><a href="{{ place.url }}" data-shortcut-go="{{ place.shortcut }}">Go to {{ place.label }}</a></dd>{% endfor %}
     <dt><kbd>N</kbd></dt><dd>Next unchecked item, on a checklist</dd>
     <dt><kbd>S</kbd></dt><dd>Sections, on a checklist</dd>
   </dl>
@@ -81,7 +82,16 @@
   <span class="indicator-icon" aria-hidden="true">&#9888;</span>
   <strong>Connection lost.</strong> Changes are not being saved. An item marked Unconfirmed may have been recorded: use its Retry button, not a new tap.
 </div>
+{% if cya_nav.vehicles or cya_module_nav %}<div class="page-navs">
+{% if cya_nav.vehicles %}<nav class="module-nav" aria-label="Vehicles">
+  <ul class="module-nav-row">
+  {% for item in cya_nav.vehicles %}
+    <li><a href="{{ item.url }}"{% if item.exact %} aria-current="page"{% elif item.current %} aria-current="true"{% endif %}{% if item.shortcut %} aria-keyshortcuts="g {{ item.shortcut }}"{% endif %}>{{ item.label }}{% if item.shortcut %}<kbd class="shortcut-hint" aria-hidden="true">G {{ item.shortcut|upper }}</kbd>{% endif %}</a></li>
+  {% endfor %}
+  </ul>
+</nav>{% endif %}
 {% if cya_module_nav %}{% include "shell/module_nav.html" with nav=cya_module_nav %}{% endif %}
+</div>{% endif %}
 <main id="main" tabindex="-1"{% block main_class %}{% endblock %}>
   {% if cya_administration_back %}<p class="breadcrumb"><a href="{% url 'administration' %}">&larr; Administration</a></p>{% endif %}
   {% block page_heading %}<h1>{{ title }}</h1>{% endblock %}

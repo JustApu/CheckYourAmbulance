@@ -217,9 +217,64 @@ class MaintenancePageTests(GrantCase):
             ["home", "inventory", "inspect", "problems", "vehicles"],
         )
         self.assertEqual(
-            [item["label"] for item in nav["more"]][:2],
-            ["Vehicle maintenance", "Equipment maintenance"],
+            [(item["label"], item["shortcut"]) for item in nav["more"]][:2],
+            [("Equipment", "e"), ("Administration", "a")],
         )
+
+    def navigation_at(self, user, path, modules):
+        chosen = frozenset(modules)
+        with test_agency_modules(chosen), test_agency_modules(chosen, agency_id=str(self.org.pk)):
+            return navigation.app_navigation(user, path)
+
+    @requires_full_install
+    def test_vehicles_holds_status_readiness_and_maintenance(self):
+        """Issue #895: one Vehicles entry, whose pages follow what each person may open."""
+        nav = self.navigation_at(self.admin, "/vehicle-maintenance/work/", MODULE_KEYS)
+        self.assertEqual([tab["key"] for tab in nav["tabs"] if tab["current"]], ["vehicles"])
+        self.assertEqual(
+            [
+                (page["label"], page["url"], page["shortcut"], page["current"], page["exact"])
+                for page in nav["vehicles"]
+            ],
+            [
+                ("Status", "/status/", None, False, False),
+                ("Fleet readiness", "/fleet/readiness/", None, False, False),
+                ("Maintenance", "/vehicle-maintenance/", "t", True, False),
+            ],
+        )
+        # The row is only for the pages of Vehicles; the shortcut works everywhere.
+        nav = self.navigation_at(self.admin, "/problems/", MODULE_KEYS)
+        self.assertEqual(nav["vehicles"], [])
+        self.assertEqual(
+            nav["inner_places"],
+            [{"label": "Vehicle maintenance", "shortcut": "t", "url": "/vehicle-maintenance/"}],
+        )
+        # Someone without either permission has only Status, so no row and no shortcut.
+        nav = self.navigation_at(self.crew, "/status/", MODULE_KEYS)
+        self.assertEqual((nav["vehicles"], nav["inner_places"]), ([], []))
+        self.assertIn("vehicles", [tab["key"] for tab in nav["tabs"]])
+
+    def test_with_only_vehicle_maintenance_vehicles_opens_it(self):
+        nav = self.navigation_at(self.admin, "/vehicle-maintenance/", {VEHICLE_MAINTENANCE})
+        [tab] = [tab for tab in nav["tabs"] if tab["key"] == "vehicles"]
+        self.assertEqual((tab["url"], tab["current"]), ("/vehicle-maintenance/", True))
+        self.assertEqual(nav["vehicles"], [])
+        # Crew members start with no permission in the module.
+        nav = self.navigation_at(self.crew, "/", {VEHICLE_MAINTENANCE})
+        self.assertNotIn("vehicles", [tab["key"] for tab in nav["tabs"]])
+
+    def test_maintenance_has_its_shortcuts_on_every_page(self):
+        page = self.client_for("supervisor").get("/")
+        for letter, url, name in (
+            ("t", HOMES[VEHICLE_MAINTENANCE], "Vehicle maintenance"),
+            ("e", HOMES[EQUIPMENT_MAINTENANCE], "Equipment"),
+        ):
+            self.assertRegex(
+                page.content.decode(), rf'href="{url}"[^>]* data-shortcut-go="{letter}"'
+            )
+            self.assertContains(page, f"Go to {name}")
+        page = self.client_for("crew").get("/")
+        self.assertNotContains(page, 'data-shortcut-go="t"')
 
     @requires_full_install
     def test_pages_follow_every_combination_of_modules(self):

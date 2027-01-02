@@ -4,7 +4,8 @@ SECTIONS is the access table: each section page checks it on the server. TABS an
 what the navigation shows (issue #194): Home and subscribed module pages, Inspect, Problems,
 Vehicles and Inventory, with Administration under More for roles that may open it. "Problems" is
 the on-screen word for what the SPEC, code and records call deficiencies. Vehicles brings the
-vehicle status list and fleet readiness together.
+vehicle status list, fleet readiness and vehicle maintenance together (issue #895): VEHICLE_PAGES
+lists them, and each is shown only to people who may open it.
 
 Hiding a link is a convenience only: every page still enforces access on the
 server (SPEC 3.2). Roles come from an injected lookup, settings.CYA_ROLE_LOOKUP
@@ -78,12 +79,20 @@ TABS = (
     Tab("inventory", "Inventory", "inventory", "inventory-home", ("/inventory/",), ALL_ROLES),
     Tab("inspect", "Inspect", "inspect", "inspection", ("/inspection/",), ALL_ROLES),
     Tab("problems", "Problems", "problems", "deficiencies", ("/problems/",), ALL_ROLES),
-    Tab("vehicles", "Vehicles", "vehicles", "status", ("/status/", "/fleet/"), ALL_ROLES),
+    Tab(
+        "vehicles",
+        "Vehicles",
+        "vehicles",
+        "status",
+        ("/status/", "/fleet/", "/vehicle-maintenance/"),
+        ALL_ROLES,
+    ),
 )
 
 
 # The maintenance modules (SPEC 19.0.0 §11): shown to whoever may open the module's first page,
-# which needs view (MAZ-4), as tabs while the bar has room and otherwise under More.
+# which needs view (MAZ-4). Vehicle maintenance is a page of Vehicles (issue #895). Equipment is a
+# tab while the bar has room and otherwise under More.
 MAINTENANCE_TABS = (
     Tab(
         "vehicle_maintenance",
@@ -105,6 +114,55 @@ MAINTENANCE_TABS = (
     ),
 )
 MAX_TABS = 5
+
+
+@dataclass(frozen=True)
+class VehiclePage:
+    key: str
+    label: str
+    url_name: str
+    path: str
+    roles: frozenset
+
+
+# The pages of Vehicles besides maintenance, whose permission is the module's own (MAZ-4).
+VEHICLE_PAGES = (
+    VehiclePage("status", "Status", "status", "/status/", ALL_ROLES),
+    VehiclePage(
+        "readiness",
+        "Fleet readiness",
+        "fleet-readiness",
+        "/fleet/",
+        frozenset({SUPERVISOR, ADMINISTRATOR}),
+    ),
+)
+
+
+def vehicle_pages(roles, maintenance, path):
+    """The pages of Vehicles the person may open, in order.
+
+    ``maintenance`` is what ``maintenance_tabs`` returned for them.
+    """
+    found = [
+        (page.key, page.label, page.url_name, page.path)
+        for page in VEHICLE_PAGES
+        if page.roles & roles and route_available(page.url_name)
+    ]
+    found += [
+        (tab.key, tab.label, tab.url_name, tab.paths[0])
+        for tab in maintenance
+        if tab.key == "vehicle_maintenance"
+    ]
+    return [
+        {
+            "label": label,
+            "url": reverse(url_name),
+            "shortcut": SHORTCUTS.get(key),
+            "current": path.startswith(prefix),
+            "exact": path == reverse(url_name),
+        }
+        for key, label, url_name, prefix in found
+    ]
 
 
 def maintenance_tabs(user):
@@ -216,6 +274,8 @@ SHORTCUTS = {
     "problems": "p",
     "vehicles": "v",
     "inventory": "m",
+    "vehicle_maintenance": "t",
+    "equipment_maintenance": "e",
     "administration": "a",
 }
 
@@ -232,6 +292,13 @@ def app_navigation(user, path, *, administering=False):
         if inventory_tab not in tabs:
             tabs.append(inventory_tab)
     maintenance = maintenance_tabs(user) if user is not None else []
+    vehicles = vehicle_pages(roles, maintenance, path)
+    if vehicles and not any(tab.key == "vehicles" for tab in tabs):
+        # An agency with only Vehicle maintenance: Vehicles opens straight to it.
+        vehicles_tab = next(tab for tab in TABS if tab.key == "vehicles")
+        tabs.append(replace(vehicles_tab, url_name="vehicle-maintenance"))
+    vehicle_maintenance = [tab for tab in maintenance if tab.key == "vehicle_maintenance"]
+    maintenance = [tab for tab in maintenance if tab.key != "vehicle_maintenance"]
     room = max(0, MAX_TABS - len(tabs))
     tabs += maintenance[:room]
     overflow = maintenance[room:]
@@ -242,8 +309,8 @@ def app_navigation(user, path, *, administering=False):
     more = [
         {
             "key": tab.key,
-            "label": tab.title,
-            "shortcut": None,
+            "label": tab.label,
+            "shortcut": SHORTCUTS.get(tab.key),
             "icon": tab.icon,
             "url": reverse(tab.url_name),
             "current": not administering and _owns(tab.paths, path),
@@ -288,6 +355,15 @@ def app_navigation(user, path, *, administering=False):
         ],
         "more": more,
         "more_current": any(item["current"] for item in more),
+        # The row of pages inside Vehicles; one page needs no row.
+        "vehicles": vehicles
+        if len(vehicles) > 1 and not administering and any(page["current"] for page in vehicles)
+        else [],
+        # Places inside an entry that have a shortcut of their own, on every page.
+        "inner_places": [
+            {"label": tab.title, "shortcut": SHORTCUTS[tab.key], "url": reverse(tab.url_name)}
+            for tab in vehicle_maintenance
+        ],
     }
 
 
