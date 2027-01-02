@@ -6,7 +6,8 @@
 {% if error %}<p class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span> {{ error }}</p>{% endif %}
 
 <div class="kit-locations">
-<p>Find any active physical kit, including unassigned stock, and move it to stock or to a compartment of an active vehicle. A move from one vehicle to another is saved as one change and does not pass through stock. A kit in stock can name where it is stored, and can move from one storage place to another. <a href="{% url 'kit-instance-inventory' %}">Create physical kits</a> in the inventory first.</p>
+<p><a class="button primary" href="{% url 'kit-instance-inventory' %}">Create a physical kit</a></p>
+<p>Every vehicle's kits and the kits in stock are listed here. Find any active physical kit, including unassigned stock, and move it to stock or to a compartment of an active vehicle. A move from one vehicle to another is saved as one change and does not pass through stock. A kit in stock can name where it is stored, and can move from one storage place to another.</p>
 
 <form method="get" action="{% url 'kit-instance-locations' %}" role="search" class="admin-form kit-location-search" aria-label="Find physical kits">
   <p><label for="kit-location-search">Search by kit label, kit type, vehicle, compartment or storage place</label><br>
@@ -34,7 +35,8 @@
     <div class="kit-location-details">
       <h3 id="kit-name-{{ kit.id }}">{{ kit.label }}</h3>
       <p>Kit type: {{ kit.kit_type }}</p>
-      <p>Current location: {% if kit.vehicle %}{{ kit.vehicle }}{% if kit.vehicle_inactive %} (inactive vehicle){% endif %}, {{ kit.compartment }}{% if kit.compartment_retired %} (retired compartment){% endif %}{% else %}Unassigned stock{% if kit.storage_place %}, stored at {{ kit.storage_place }}{% endif %}{% endif %}</p>
+      <p>Current location: {% if kit.vehicle %}<a href="{% url 'vehicle-kit-instances' kit.vehicle_id %}">{{ kit.vehicle }}</a>{% if kit.vehicle_inactive %} (inactive vehicle){% endif %}, {{ kit.compartment }}{% if kit.compartment_retired %} (retired compartment){% endif %}{% else %}Unassigned stock{% if kit.storage_place %}, stored at {{ kit.storage_place }}{% endif %}{% endif %}</p>
+      {% if kit.sealable %}<p><span class="pill pill-info">Sealable</span></p>{% endif %}
       {% if kit.history %}<p><a href="{% url 'kit-instance-locations' %}{{ list_query }}#kit-{{ kit.id }}" aria-describedby="kit-name-{{ kit.id }}">Hide movement history</a></p>{% elif kit.movable %}<p><a href="{% url 'kit-instance-locations' %}{{ query_prefix }}history={{ kit.id }}#kit-history-{{ kit.id }}" aria-describedby="kit-name-{{ kit.id }}">Movement history</a></p>{% endif %}
     </div>
     {% if kit.editing %}

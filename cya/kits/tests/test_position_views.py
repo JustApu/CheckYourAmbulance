@@ -57,10 +57,12 @@ class PositionPagesTests(KitCase):
     def test_supervisors_reach_positions_from_administration_but_not_roles(self):
         landing = self.client_.get("/administration/")
         self.assertEqual(landing.status_code, 200)
-        self.assertContains(landing, f'href="{LIST}"')
+        self.assertContains(landing, 'href="/administration/vehicles/"')
         self.assertNotContains(landing, 'href="/administration/roles/"')
         self.assertEqual(self.client_.get("/administration/roles/").status_code, 403)
-        listing = self.client_.get(LIST)
+        # The old chooser's address leads to the list of vehicles (issue #894).
+        self.assertRedirects(self.client_.get(LIST), "/administration/vehicles/")
+        listing = self.client_.get("/administration/vehicles/")
         self.assertContains(listing, f'href="{self.url}"')
         page = self.client_.get(self.url)
         self.assertContains(page, self.cabinet.label)
@@ -229,7 +231,7 @@ class PositionPagesTests(KitCase):
         self.record_cutover()
         admin_client, _ = self.harness.sign_in("admin")
         page = admin_client.get(self.url)
-        self.assertContains(page, "You can set a missing key below.")
+        self.assertContains(page, "You can set a missing key under Edit.")
         self.assertContains(page, 'value="set-key"')
         self.assertContains(page, f'<label for="key-{self.slot}">Key for')
 
@@ -336,3 +338,86 @@ class PositionPagesTests(KitCase):
         self.assertTrue(self.rows()[-1][3], "retired")
         page = self.client_.get(self.url)
         self.assertNotContains(page, f'aria-label="Retire {self.cabinet.label}"')
+
+    def add(self, label, vehicle=None, kind="COMPARTMENT"):
+        return add_position(
+            vehicle_id=str((vehicle or self.vehicle).pk),
+            kind=kind,
+            label=label,
+            key=label.lower().replace(" ", "-"),
+            **self.context(),
+        ).body["stable_slot_id"]
+
+    def in_use(self, vehicle=None):
+        found = positions.positions(
+            str(self.org.pk), str((vehicle or self.vehicle).pk), "COMPARTMENT"
+        )
+        return [str(row.stable_slot_id) for row, _key in found if not row.retired]
+
+    def reorder(self, order, digest=None, **fields):
+        digest = (
+            digest
+            or positions.alphabetize_preview(
+                vehicle_id=str(self.vehicle.pk), organization_id=str(self.org.pk)
+            )["layout_digest"]
+        )
+        return self.post(
+            stage="reorder", kind="COMPARTMENT", order=order, layout_digest=digest, **fields
+        )
+
+    def test_an_arranged_order_is_saved_and_leaves_the_other_vehicle_alone(self):
+        self.add("Shelf 10")
+        self.add("Shelf 2")
+        other = self.in_use(self.vehicle_b)
+        page = self.client_.get(self.url).content.decode()
+        listed = re.findall(r'name="order" value="([^"]+)" form="reorder-compartment"', page)
+        self.assertEqual(listed, self.in_use())
+        self.assertLess(page.index("Shelf 2"), page.index("Shelf 10"), "natural order by default")
+
+        wanted = listed[::-1]
+        saved = self.reorder(wanted)
+        self.assertIn("saved=reorder", saved["Location"])
+        self.assertEqual(self.in_use(), wanted)
+        self.assertEqual(self.in_use(self.vehicle_b), other)
+        self.assertContains(self.client_.get(saved["Location"]), "Order saved")
+        self.assertIn("saved=reorder-unchanged", self.reorder(wanted)["Location"])
+
+    def test_an_order_from_an_old_page_is_refused_and_the_current_one_shown(self):
+        before = self.in_use()
+        digest = positions.alphabetize_preview(
+            vehicle_id=str(self.vehicle.pk), organization_id=str(self.org.pk)
+        )["layout_digest"]
+        self.add("Concurrent")
+        refused = self.reorder(before, digest=digest)
+        self.assertContains(refused, "changed since the page loaded", status_code=409)
+        self.assertContains(refused, "Concurrent", status_code=409)
+
+    def test_a_row_shows_its_settings_and_edits_on_demand(self):
+        page = self.client_.get(self.url).content.decode()
+        row = re.search(rf'<li class="position-row" data-slot="{self.slot}".*?</li>', page, re.S)
+        row = row.group(0)
+        self.assertIn('<details class="row-edit">', row)
+        self.assertIn(f'aria-label="Move up {self.cabinet.label}"', row)
+        self.assertIn("Not sealable", row)
+        # A refused edit opens its own row again with what was typed.
+        refused = self.post(
+            stage="revise", kind="COMPARTMENT", slot=self.slot, label="Typed", display_order="two"
+        )
+        self.assertContains(refused, '<details class="row-edit" open>', count=1, status_code=400)
+        self.assertContains(refused, 'value="Typed"', status_code=400)
+
+    def test_the_tabs_keep_the_vehicle(self):
+        page = self.client_.get(self.url).content.decode()
+        tabs = re.search(r'<nav class="vehicle-tabs".*?</nav>', page, re.S).group(0)
+        pk = self.vehicle.pk
+        self.assertEqual(
+            re.findall(r'href="([^"]+)"', tabs),
+            [
+                f"/administration/vehicles/{pk}/",
+                self.url,
+                f"/administration/kit-instances/{pk}/",
+                f"/administration/vehicles/{pk}/bindings/",
+                f"/administration/vehicle-files/?vehicle={pk}",
+            ],
+        )
+        self.assertEqual(tabs.count("aria-current"), 1)

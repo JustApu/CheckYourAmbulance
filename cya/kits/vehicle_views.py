@@ -8,6 +8,9 @@ Import works like the kit library page: stage=preview shows the plan with no wri
 carries the file back base64-encoded with the plan's base token and a fresh operation id;
 stage=confirm runs the audited, all-or-nothing import of exactly what was previewed (IMP-3). The
 server keeps no copy of the file between the two steps (IMP-4).
+
+With ?vehicle=<id> the page is that vehicle's Import and export tab (issue #894): it exports that
+vehicle, and refuses a file that describes any other, so an import there never creates a vehicle.
 """
 
 import base64
@@ -16,7 +19,7 @@ import logging
 import uuid
 from urllib.parse import urlencode
 
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -26,7 +29,7 @@ from cya.accounts.ratelimit import export_limited
 from cya.accounts.returns import sign_in_redirect
 from cya.checklists.models import Vehicle
 from cya.core.audit_commands import CommandDenied, OperationConflict
-from cya.kits import vehicle_files
+from cya.kits import admin_pages, vehicle_files
 from cya.kits.library_files import MAX_BYTES
 from cya.kits.library_import import EXPORT_ACTION, IMPORT_ACTION, ImportRefused
 from cya.kits.vehicle_import import (
@@ -42,24 +45,48 @@ from cya.shell.views import deny_section
 logger = logging.getLogger(__name__)
 
 LIST_LIMIT = 500
+OTHER_VEHICLE = (
+    "this file is not for this vehicle: its VIN is different. Import it from Vehicle files instead."
+)
 STALE = "the configuration changed since this file was previewed; preview it again"
 REUSED = "this confirmation was already used for a different file; preview it again"
 
 
-def _page(request, user, roles, *, status=200, plan=None, carried=None, errors=None):
-    vehicles = list(
-        Vehicle.objects.filter(organization_id=user.organization_id, active=True)
-        .order_by("display_name", "id")
-        .values("id", "display_name", "number", "key")[:LIST_LIMIT]
-    )
+def _url(vehicle, **params):
+    """This page's address, keeping the vehicle whose tab it is."""
+    if vehicle is not None:
+        params = {"vehicle": vehicle.pk, **params}
+    return reverse("vehicle-files") + ("?" + urlencode(params) if params else "")
+
+
+def _refuse_other_vehicle(vehicle, plan):
+    """On one vehicle's tab, a file for another vehicle (or a new one) is an error."""
+    if vehicle is None or plan.errors:
+        return
+    if plan.vehicle is None or str(plan.vehicle.pk) != str(vehicle.pk):
+        plan.errors.append(OTHER_VEHICLE)
+
+
+def _page(request, user, roles, *, vehicle=None, status=200, plan=None, carried=None, errors=None):
+    vehicles = []  # one vehicle's tab exports only that vehicle
+    if vehicle is None:
+        vehicles = list(
+            Vehicle.objects.filter(organization_id=user.organization_id, active=True)
+            .order_by("display_name", "id")
+            .values("id", "display_name", "number", "key")[:LIST_LIMIT]
+        )
     summary = plan.summary() if plan and not plan.errors else None
     if summary and summary["binding_slot"]:  # shown by its name; the file and receipt keep the key
         slot = summary["binding_slot"]
         summary["binding_slot"] = slot_names(user.organization_id, [slot])[slot]
     context = {
-        "title": "Vehicle files",
+        "title": f"Import and export: {vehicle.display_name}" if vehicle else "Vehicle files",
+        "vehicle": vehicle,
+        "workspace": admin_pages.workspace(user, vehicle, "files") if vehicle else None,
+        "page_url": _url(vehicle),
         "vehicles": vehicles,
         "list_limit": LIST_LIMIT,
+        "can_manage_vehicles": _can(user, roles, "manage_vehicles"),
         "can_import": _can(user, roles, IMPORT_ACTION),
         "formats": vehicle_files.FORMATS,
         "plan": plan,
@@ -83,12 +110,13 @@ def _upload(request):
     return uploaded.read(MAX_BYTES + 1), fmt
 
 
-def _preview(request, user, roles):
+def _preview(request, user, roles, vehicle):
     try:
         data, fmt = _upload(request)
     except ImportRefused as refused:
-        return _page(request, user, roles, status=400, errors=refused.errors)
+        return _page(request, user, roles, vehicle=vehicle, status=400, errors=refused.errors)
     plan = preview_vehicle_file(str(user.organization_id), data, fmt)
+    _refuse_other_vehicle(vehicle, plan)
     carried = None
     if not plan.errors:
         carried = {
@@ -101,6 +129,7 @@ def _preview(request, user, roles):
         request,
         user,
         roles,
+        vehicle=vehicle,
         status=400 if plan.errors else 200,
         plan=plan,
         carried=carried,
@@ -108,7 +137,7 @@ def _preview(request, user, roles):
     )
 
 
-def _confirm(request, user, roles):
+def _confirm(request, user, roles, vehicle):
     fmt, token = request.POST.get("format"), request.POST.get("base_token", "")
     try:
         data = base64.b64decode(request.POST.get("data", ""), validate=True)
@@ -118,9 +147,16 @@ def _confirm(request, user, roles):
             request,
             user,
             roles,
+            vehicle=vehicle,
             status=400,
             errors=["the confirmation was not valid; preview the file again"],
         )
+    if vehicle is not None:
+        # The VIN in a file never changes its meaning, so this answer holds for the import too.
+        plan = preview_vehicle_file(str(user.organization_id), data, fmt)
+        _refuse_other_vehicle(vehicle, plan)
+        if OTHER_VEHICLE in plan.errors:
+            return _page(request, user, roles, vehicle=vehicle, status=400, errors=[OTHER_VEHICLE])
     ids = {**_context_ids(user), "operation_id": operation_id}
     try:
         result = import_vehicle_file(data=data, fmt=fmt, base_token=token, **ids)
@@ -128,21 +164,33 @@ def _confirm(request, user, roles):
         return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
     except ImportRefused as refused:
         status = 409 if STALE in refused.errors else 400
-        return _page(request, user, roles, status=status, errors=refused.errors)
+        return _page(request, user, roles, vehicle=vehicle, status=status, errors=refused.errors)
     except OperationConflict:
-        return _page(request, user, roles, status=409, errors=[REUSED])
+        return _page(request, user, roles, vehicle=vehicle, status=409, errors=[REUSED])
     except UNAVAILABLE as error:
         logger.error("vehicle file import unavailable (%s)", type(error).__name__)
         return _page(
             request,
             user,
             roles,
+            vehicle=vehicle,
             status=503,
             errors=["the import could not be completed; nothing was changed. Try again."],
         )
     if result.operation_reused:
-        return _page(request, user, roles, status=409, errors=[REUSED])
-    return HttpResponseRedirect(reverse("vehicle-files") + "?" + urlencode({"imported": "1"}))
+        return _page(request, user, roles, vehicle=vehicle, status=409, errors=[REUSED])
+    return HttpResponseRedirect(_url(vehicle, imported="1"))
+
+
+def _tab_vehicle(request, user):
+    """The vehicle named by ?vehicle=, None without one, or 404 for anything else."""
+    value = request.GET.get("vehicle")
+    if value is None:
+        return None
+    try:
+        return admin_pages.vehicle_of(user, uuid.UUID(value))
+    except ValueError:
+        raise Http404("no such vehicle") from None
 
 
 @never_cache
@@ -154,16 +202,19 @@ def vehicle_files_page(request):
     roles = navigation.roles_for(user)
     if not _can(user, roles, EXPORT_ACTION):
         return deny_section(request, user, roles, "VIEW_VEHICLE_FILES")
+    vehicle = _tab_vehicle(request, user)
     if request.method == "GET":
-        return _page(request, user, roles)
+        return _page(request, user, roles, vehicle=vehicle)
     if not _can(user, roles, IMPORT_ACTION):
         return deny_section(request, user, roles, "IMPORT_CONFIGURATION")
     stage = request.POST.get("stage")
     if stage == "preview":
-        return _preview(request, user, roles)
+        return _preview(request, user, roles, vehicle)
     if stage == "confirm":
-        return _confirm(request, user, roles)
-    return _page(request, user, roles, status=400, errors=["the request was not valid"])
+        return _confirm(request, user, roles, vehicle)
+    return _page(
+        request, user, roles, vehicle=vehicle, status=400, errors=["the request was not valid"]
+    )
 
 
 @export_limited("vehicle-files-template")

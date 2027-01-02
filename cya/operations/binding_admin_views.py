@@ -175,6 +175,16 @@ def _page(request, user, vehicle, *, status=200, errors=None, form=None, preview
             else f"Checklist bindings: {vehicle.display_name}"
         ),
         "vehicle": vehicle,
+        "workspace": admin_pages.workspace(user, vehicle, "checklists"),
+        "checklists": list(
+            ChecklistTemplate.objects.filter(organization_id=org, vehicle_id=vehicle.pk).order_by(
+                "-active", "precedence", "label", "id"
+            )[: admin_pages.LIST_LIMIT]
+        )
+        if per_vehicle
+        else [],
+        "can_edit_checklists": admin_pages.can(user, roles, "draft_edit_template"),
+        "can_edit_requirements": admin_pages.can(user, roles, "publish_template"),
         "rows": _rows(org, str(vehicle.pk), now, per_vehicle),
         "templates": _templates(org, str(vehicle.pk) if per_vehicle else None),
         "slots": _slots(org),

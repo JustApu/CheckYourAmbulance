@@ -5,22 +5,40 @@
 {% if errors %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div></div>{% endif %}
 
 <div class="kit-library">
-<p><a href="{% url 'kit-instance-vehicles' %}">All vehicles</a> · {{ vehicle.display_name }}{% if vehicle.number %} ({{ vehicle.number }}){% endif %}{% if not vehicle.active %} · Inactive{% endif %}</p>
+{% include "kits/vehicle_workspace.html" %}
 
-<h2 id="kits-heading">Physical kits assigned to this vehicle</h2>
-<p>Each assigned physical kit is part of this vehicle's expected inventory until you return it to stock. Inspections check that physical unit's kit contents.</p>
+<h2 id="kits-heading">Physical kits on this vehicle</h2>
+<p>Each kit here is part of this vehicle's expected inventory until it moves. What a kit type contains is set for every vehicle in {% if can_manage_definitions %}<a href="{% url 'kit-definitions' %}">Kit definitions</a>{% else %}Kit definitions{% endif %}.</p>
+<details class="config-history">
+<summary>About sealable kits</summary>
 <p id="sealable-help"><strong>Sealable</strong> means crews may close this physical kit with a seal and verify that seal instead of checking its contents. It applies to this one kit, not to every kit of its type. The setting does not say that a seal is on it now: the seal's actual state is shown beside it. Turning the setting off stops a current seal from counting. After turning it on, the kit must be inspected in full and sealed before a seal counts.{% if not can_designate %} A Supervisor or an Administrator can change it.{% endif %}</p>
+</details>
 {% if kits %}
 <div class="table-scroll" role="region" aria-labelledby="kits-heading" tabindex="0">
 <table aria-labelledby="kits-heading" data-sortable data-filter-label="Filter kits on this vehicle">
-  <thead><tr><th scope="col">Physical kit label</th><th scope="col">Kit type</th><th scope="col">Current compartment</th><th scope="col">Seal</th><th scope="col" data-nosort>Change</th></tr></thead>
-  <tbody>{% for kit in kits %}<tr><td>{{ kit.label }}</td><td>{{ kit.definition|default:"(no kit type)" }}</td><td>{{ kit.compartment }}</td><td><p>{% if kit.sealable %}Sealable{% else %}Not sealable{% endif %}</p>{% if kit.sealable and kit.seal_state %}<p class="muted">{{ kit.seal_state }}</p>{% endif %}{% if can_designate %}<form method="post" action="{% url 'vehicle-kit-instances' vehicle.pk %}">{% csrf_token %}<input type="hidden" name="stage" value="sealable"><input type="hidden" name="kit_id" value="{{ kit.id }}"><input type="hidden" name="sealable" value="{% if kit.sealable %}false{% else %}true{% endif %}"><input type="hidden" name="operation_id" value="{{ kit.seal_operation_id }}"><button type="submit" class="button" aria-describedby="sealable-help">Make {{ kit.label }} {% if kit.sealable %}not sealable{% else %}sealable{% endif %}</button></form>{% endif %}</td><td><form method="post" action="{% url 'vehicle-kit-instances' vehicle.pk %}">{% csrf_token %}<input type="hidden" name="stage" value="stock"><input type="hidden" name="kit_id" value="{{ kit.id }}"><input type="hidden" name="operation_id" value="{{ kit.operation_id }}"><button type="submit" class="button">Return to stock</button></form></td></tr>{% endfor %}</tbody>
+  <thead><tr><th scope="col">Physical kit</th><th scope="col">Kit type</th><th scope="col">Compartment</th><th scope="col">Seal</th><th scope="col" data-nosort>Change</th></tr></thead>
+  <tbody>{% for kit in kits %}<tr><td>{{ kit.label }}</td><td>{{ kit.definition|default:"(no kit type)" }}</td><td>{{ kit.compartment }}</td>
+    <td><span class="home-chips"><span class="pill {% if kit.sealable %}pill-info{% else %}pill-neutral{% endif %}">{% if kit.sealable %}Sealable{% else %}Not sealable{% endif %}</span>{% if kit.sealable and kit.seal %} <span class="pill {{ kit.seal.tone }}">{{ kit.seal.text }}</span>{% endif %}</span></td>
+    <td><details class="row-edit"><summary class="button"><span aria-hidden="true">&#9998;</span> Edit<span class="visually-hidden">&nbsp;{{ kit.label }}</span></summary>
+      <div class="row-edit-panel">
+      {% if compartments and vehicle.active and kit.expected_event %}<form method="post" action="{% url 'vehicle-kit-instances' vehicle.pk %}" class="admin-form">
+        {% csrf_token %}<input type="hidden" name="stage" value="place"><input type="hidden" name="kit_id" value="{{ kit.id }}"><input type="hidden" name="expected_event" value="{{ kit.expected_event }}"><input type="hidden" name="operation_id" value="{{ kit.place_operation_id }}">
+        <p><label for="place-{{ kit.id }}">Move {{ kit.label }} to</label><br>
+        <select id="place-{{ kit.id }}" name="compartment_id" required><option value="">(choose another compartment)</option>{% for compartment in compartments %}{% if compartment.stable_slot_id|stringformat:"s" != kit.slot %}<option value="{{ compartment.pk }}">{{ compartment.label }}</option>{% endif %}{% endfor %}</select></p>
+        <p><button type="submit" class="button">Move</button></p>
+      </form>{% endif %}
+      <div class="config-actions">
+      {% if can_designate %}<form method="post" action="{% url 'vehicle-kit-instances' vehicle.pk %}">{% csrf_token %}<input type="hidden" name="stage" value="sealable"><input type="hidden" name="kit_id" value="{{ kit.id }}"><input type="hidden" name="sealable" value="{% if kit.sealable %}false{% else %}true{% endif %}"><input type="hidden" name="operation_id" value="{{ kit.seal_operation_id }}"><button type="submit" class="button" aria-describedby="sealable-help">Make<span class="visually-hidden">&nbsp;{{ kit.label }}</span> {% if kit.sealable %}not sealable{% else %}sealable{% endif %}</button></form>{% endif %}
+      <form method="post" action="{% url 'vehicle-kit-instances' vehicle.pk %}">{% csrf_token %}<input type="hidden" name="stage" value="stock"><input type="hidden" name="kit_id" value="{{ kit.id }}"><input type="hidden" name="operation_id" value="{{ kit.operation_id }}"><button type="submit" class="button" aria-label="Return {{ kit.label }} to stock">Return to stock</button></form>
+      </div>
+      <p><a href="{% url 'kit-instance-locations' %}?location={{ vehicle.pk }}&amp;edit={{ kit.id }}#kit-{{ kit.id }}">Move to another vehicle<span class="visually-hidden">: {{ kit.label }}</span></a></p>
+      </div></details></td></tr>{% endfor %}</tbody>
 </table>
 </div>
 {% else %}<p>No physical kits are assigned to this vehicle.</p>{% endif %}
 
 <h2 id="assign-heading">Assign a physical kit from stock</h2>
-<p>Creating a labeled physical kit and assigning it to a vehicle are separate steps. <a href="{% url 'kit-instance-inventory' %}">Create or view physical kits in stock</a>.</p>
+<p>Kits in stock can go to any vehicle. <a href="{% url 'kit-instance-inventory' %}">Create a physical kit in stock</a> if the one you need is not listed.</p>
 {% if stock_kits and compartments %}
 <form method="post" action="{% url 'vehicle-kit-instances' vehicle.pk %}" aria-labelledby="assign-heading" class="admin-form">
   {% csrf_token %}

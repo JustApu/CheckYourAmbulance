@@ -37,7 +37,7 @@ Once the organization has also moved to item requirements (`migrate_item_require
 
 ## Where
 
-**Administration → Vehicle files** (`/administration/vehicle-files/`).
+For one vehicle: **Administration → Vehicles**, the vehicle, then **Import and export** (`/administration/vehicle-files/?vehicle=<id>`). That tab refuses a file whose VIN is not that vehicle's. For a new vehicle, or to export several: **Vehicle files** (`/administration/vehicle-files/`), linked from the vehicles list.
 
 - **Supervisors and Administrators** (policy action `export_configuration`, PERM-43) see the active vehicles with their VINs, download blank templates, and export a vehicle that has a VIN.
 - **Administrators** (`import_configuration`, PERM-42) also import.

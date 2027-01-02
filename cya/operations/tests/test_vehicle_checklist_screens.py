@@ -163,6 +163,18 @@ class ChecklistScreenTests(KitCase):
         )
         self.assertEqual(assigned.status_code, 302)
         self.assertTrue(RequirementBinding.objects.filter(template=self.own).exists())
+        # Issue #894: the tab leads to this vehicle's checklists, and a new one is for it.
+        self.assertContains(page, f'href="{self.url}"')
+        self.assertNotContains(page, f'href="{LIST}{other.pk}/"')
+        create = f"{LIST}?vehicle={self.vehicles[0].pk}"
+        self.assertContains(page, f'href="{create}#create-heading"')
+        self.assertRegex(
+            self.client_.get(create).content.decode(),
+            rf'<option value="{self.vehicles[0].pk}"\s+selected',
+        )
+        editor = self.client_.get(self.url).content.decode()
+        tabs = re.search(r'<nav class="vehicle-tabs".*?</nav>', editor, re.S).group(0)
+        self.assertIn(f'href="{url}" aria-current="true"', tabs)
         refused = self.post(
             url, stage="bind", template_id=str(other.pk), slot="test-0600", when="now"
         )

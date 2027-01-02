@@ -33,6 +33,7 @@ from cya.operations import duplication
 from cya.operations import vehicles as vehicle_rules
 from cya.operations.models import VehicleStatusEvent
 from cya.schedules.names import slot_names
+from cya.shell import navigation
 
 logger = logging.getLogger(__name__)
 
@@ -55,13 +56,6 @@ SAVED_WITHOUT_CHECKS = {
     "reactivated": "Vehicle reactivated.",
 }
 EXPECTED = (vehicle_rules.VehicleError, KeyRuleError, ValueError)
-# The vehicle's other configuration pages, each shown only to those who may open it.
-CONFIGURATION_LINKS = (
-    ("vehicle-bindings", "Checklist assignments", "bind_unbind_template", True),
-    ("vehicle-positions", "Compartments and systems", "manage_vehicle_positions", True),
-    ("kit-instance-inventory", "Physical kit inventory", "manage_kit_assignment", False),
-    ("vehicle-kit-instances", "Assign physical kits", "manage_kit_assignment", True),
-)
 
 
 def _statuses(organization_id, vehicle_ids):
@@ -125,11 +119,27 @@ def _just_saved(user, request):
 
 def _list_page(request, user, *, status=200, errors=None, form=None):
     query = request.GET.get("q", "").strip()[:MAX_QUERY]
+    roles = navigation.roles_for(user)
+    # Issue #894: each row leads straight to any of that vehicle's settings.
+    tabs = [
+        (short, name)
+        for key, _label, short, name in admin_pages.workspace_tabs(user, roles)
+        if key != "details"
+    ]
+    listed = _listing(user, query)
+    for row in listed:
+        row["settings"] = [
+            {"label": short, "url": admin_pages.vehicle_tab_url(name, row["id"])}
+            for short, name in tabs
+        ]
     context = {
         "saved_name": None if errors else _just_saved(user, request),
         "title": "Vehicles",
         "query": query,
-        "vehicles": _listing(user, query),
+        "vehicles": listed,
+        "has_settings": bool(tabs),
+        "can_use_files": navigation.route_available("vehicle-files")
+        and _can(user, roles, "export_configuration"),
         "list_limit": admin_pages.LIST_LIMIT,
         "create_operation_id": admin_pages.new_operation_id(),
         "errors": errors or [],
@@ -223,14 +233,7 @@ def _vehicle_page(
         "edit": edit or {"display_name": vehicle.display_name, "number": vehicle.number or ""},
         "changing": changing,
         "can_duplicate": _can(user, roles, DUPLICATE_ACTION),
-        "links": [
-            {
-                "url": reverse(name, args=[vehicle.pk] if vehicle_scoped else None),
-                "label": label,
-            }
-            for name, label, action, vehicle_scoped in CONFIGURATION_LINKS
-            if _can(user, roles, action)
-        ],
+        "workspace": admin_pages.workspace(user, vehicle, "details"),
         "errors": errors or [],
         "checks": checks,
         "saved": (SAVED if checks else SAVED_WITHOUT_CHECKS).get(request.GET.get("saved", "")),

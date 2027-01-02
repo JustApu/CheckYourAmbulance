@@ -475,7 +475,8 @@ class NavigationTests(ShellTestCase):
         self.assertNotIn('aria-current="true"', nav)
 
     def test_administration_groups_its_pages_in_task_order(self):
-        # Issue #194: People, Vehicles, Kits, System, each a heading over its own cards.
+        # Issue #894: people, vehicles and kits, what they share, the rules, then the system.
+        # One vehicle's own settings are reached from that vehicle, not from cards of their own.
         html = (
             self.client_for(self.make_user(roles=["ADMINISTRATOR"]))
             .get("/administration/")
@@ -491,8 +492,9 @@ class NavigationTests(ShellTestCase):
             [(key, label) for key, label, _ in groups],
             [
                 ("people", "People"),
-                ("vehicles", "Vehicles"),
-                ("kits", "Kits"),
+                ("vehicles", "Vehicles and physical kits"),
+                ("definitions", "Shared definitions"),
+                ("rules", "Schedules and rules"),
                 ("system", "System"),
             ],
         )
@@ -502,39 +504,30 @@ class NavigationTests(ShellTestCase):
         }
         # Issue #365: accounts are added before roles are given.
         self.assertEqual(titles["people"], ["Accounts", "Role administration"])
+        self.assertEqual(titles["vehicles"], ["Vehicles", "Physical kits"])
         self.assertEqual(
-            titles["vehicles"],
-            [
-                "Vehicles",
-                "Compartments and systems",
-                "Checklist templates",
-                "Check schedules",
-                "Item alternate names",
-                "Vehicle files",
-            ],
-        )
-        self.assertEqual(
-            titles["kits"],
+            titles["definitions"],
             [
                 "Kit definitions",
-                "Physical kit inventory",
-                "Find and move physical kits",
-                "Assign physical kits",
-                "Kit library",
-                "Kit and cabinet audits",
+                "Kit definition files",
+                "Checklists",
+                "Item alternate names",
+                "Deficiency categories and severity",
             ],
         )
         self.assertEqual(
-            titles["system"],
+            titles["rules"],
             [
-                "Outgoing mail",
-                "Crew assignments",
-                "Inspection sessions",
+                "Check schedules",
+                "Kit and cabinet audits",
                 "Expiration warnings",
-                "Deficiency categories and severity",
-                "System administrator access",
+                "Inspection sessions",
+                "Crew assignments",
             ],
         )
+        self.assertEqual(titles["system"], ["Outgoing mail", "System administrator access"])
+        links = re.findall(r'<li><a href="(/administration/[^"]+)"', html)
+        self.assertEqual(len(links), len(set(links)), "no page has two cards")
 
     def test_only_administrators_see_the_inspection_session_settings(self):
         # Issue #256 Part E: the resume limit is set by an Administrator only (SPEC 3.3, SES-8).
@@ -552,8 +545,11 @@ class NavigationTests(ShellTestCase):
             .get("/administration/")
             .content.decode()
         )
-        self.assertEqual(re.findall(r'<h2 id="admin-group-\w+">([^<]+)</h2>', html), ["Kits"])
-        self.assertIn('href="/administration/kit-instances/"', html)
+        self.assertEqual(
+            re.findall(r'<h2 id="admin-group-\w+">([^<]+)</h2>', html),
+            ["Vehicles and physical kits"],
+        )
+        self.assertIn('href="/administration/kit-instances/locations/"', html)
 
     def test_hidden_sections_are_still_denied_by_the_server(self):
         client = self.client_for(self.make_user(roles=["CREW"]))

@@ -67,7 +67,15 @@ class VehiclePagesTests(KitCase):
         page = self.client_.get(self.url)
         self.assertContains(page, f'href="{self.duplicate_url}"')
         self.assertContains(page, f'href="/administration/positions/{self.vehicle.pk}/"')
-        self.assertContains(page, 'href="/administration/kit-instances/"')
+        # Issue #894: from the list, each of a vehicle's settings is one choice away.
+        for path in (
+            f"/administration/positions/{self.vehicle.pk}/",
+            f"/administration/kit-instances/{self.vehicle.pk}/",
+            f"/administration/vehicles/{self.vehicle.pk}/bindings/",
+            f"/administration/vehicle-files/?vehicle={self.vehicle.pk}",
+        ):
+            self.assertContains(listing, f'href="{path}"')
+            self.assertContains(page, f'href="{path}"')
         self.assertContains(page, f'href="/administration/kit-instances/{self.vehicle.pk}/"')
         self.assertEqual(self.client_.get(f"{LIST}{uuid.uuid4()}/").status_code, 404)
         # Text fields use the full-size admin form style (48 px), not the browser default

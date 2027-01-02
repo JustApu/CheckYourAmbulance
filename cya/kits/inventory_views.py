@@ -38,7 +38,14 @@ def _inventory(org):
             "kit_id", "definition__label"
         )
     )
-    return [{"label": kit.label, "definition": names.get(kit.pk, "(no kit type)")} for kit in kits]
+    return [
+        {
+            "id": str(kit.pk),
+            "label": kit.label,
+            "definition": names.get(kit.pk, "(no kit type)"),
+        }
+        for kit in kits
+    ]
 
 
 def _page(request, user, *, status=200, errors=None, form=None):
@@ -47,7 +54,7 @@ def _page(request, user, *, status=200, errors=None, form=None):
         request,
         "kits/kit_inventory.html",
         {
-            "title": "Physical kit inventory",
+            "title": "Create physical kits",
             "can_manage_definitions": permitted(
                 "manage_kit_definitions", str(user.pk), navigation.roles_for(user)
             ),

@@ -5,6 +5,8 @@ retire a vehicle's positions. Anyone else gets 403 and an audited denial. Every 
 form post with an operation id rendered into the form, so a resubmitted form replays rather
 than repeats. Retiring is two steps (CFG-6): the preview lists what still uses the position,
 which blocks it, or asks for confirmation; the command checks again under the vehicle lock.
+The order of the positions in use is arranged on the page and saved as one audited change
+(issue #894); the Order field of a row does the same without a script.
 Whether a compartment is sealable (CAB-1; issue #882) is set here too, through its own audited
 command and permission. An Administrator (set_configuration_keys) may also set a missing key once (issue #238 F1c),
 through the existing audited key command, which checks that permission itself.
@@ -27,7 +29,7 @@ from cya.kits import admin_pages, seal_settings
 from cya.kits import keys as key_rules
 from cya.kits import positions as position_rules
 from cya.kits.keys import KeyRuleError
-from cya.kits.positions import PositionError, StaleAlphabetizePreview
+from cya.kits.positions import PositionError, StaleLayout
 from cya.kits.sealable import SealableError, designate_compartment_sealable
 from cya.kits.views import UNAVAILABLE, _context_ids
 from cya.shell import navigation
@@ -45,6 +47,8 @@ SAVED = {
     "set-key": "Key set. It can't be changed later.",
     "sealable-on": "Compartment set as sealable. It counts as open until someone inspects it in full and seals it.",
     "sealable-off": "Compartment set as not sealable. Its contents are now checked one by one.",
+    "reorder": "Order saved.",
+    "reorder-unchanged": "That was already the saved order. Nothing needed changing.",
     "alphabetize": "Positions alphabetized. Their earlier order remains in history.",
     "alphabetize-unchanged": "The positions were already in alphabetic order. Nothing needed changing.",
 }
@@ -56,55 +60,69 @@ def vehicles(request):
     allowed, refused = admin_pages.allowed(request, ACTION, DENIAL)
     if refused:
         return refused
-    user, _roles = allowed
-    return admin_pages.vehicle_choice(
-        request,
-        user,
-        title="Compartments and systems",
-        intro="Choose a vehicle to add, rename, reorder or retire its compartments and systems.",
-        url_name="vehicle-positions",
-    )
+    # Issue #894: one vehicle list leads to every vehicle's settings. The same roles open both.
+    return HttpResponseRedirect(reverse("vehicle-admin-list"))
 
 
 def _sections(user, vehicle):
     sections = []
     states = seal_settings.seal_states(user, vehicle)
     for kind, heading in KINDS:
-        rows = position_rules.positions(str(user.organization_id), str(vehicle.pk), kind)
+        found = position_rules.positions(str(user.organization_id), str(vehicle.pk), kind)
+        rows = [
+            {
+                "slot": str(row.stable_slot_id),
+                "label": row.label,
+                "key": key,
+                "display_order": row.display_order,
+                "retired": row.retired,
+                "id": str(row.pk),
+                "sealable": getattr(row, "sealable", False),
+                "seal": seal_settings.UNAVAILABLE_CHIP
+                if states is None
+                else states.get(("slot", str(row.stable_slot_id))),
+                "seal_operation_id": admin_pages.new_operation_id(),
+                "operation_id": admin_pages.new_operation_id(),
+                "key_operation_id": admin_pages.new_operation_id(),
+            }
+            for row, key in found
+        ]
         sections.append(
             {
                 "kind": kind,
                 "heading": heading,
-                "rows": [
-                    {
-                        "slot": str(row.stable_slot_id),
-                        "label": row.label,
-                        "key": key,
-                        "display_order": row.display_order,
-                        "retired": row.retired,
-                        "id": str(row.pk),
-                        "sealable": getattr(row, "sealable", False),
-                        "seal_state": seal_settings.UNAVAILABLE_TEXT
-                        if states is None
-                        else states.get(("slot", str(row.stable_slot_id)), ""),
-                        "seal_operation_id": admin_pages.new_operation_id(),
-                        "operation_id": admin_pages.new_operation_id(),
-                        "key_operation_id": admin_pages.new_operation_id(),
-                    }
-                    for row, key in rows
-                ],
+                "rows": [row for row in rows if not row["retired"]],
+                "retired": [row for row in rows if row["retired"]],
+                "reorder_operation_id": admin_pages.new_operation_id(),
             }
         )
     return sections
 
 
 def _page(
-    request, user, vehicle, *, status=200, errors=None, retiring=None, alphabetizing=None, form=None
+    request,
+    user,
+    vehicle,
+    *,
+    status=200,
+    errors=None,
+    retiring=None,
+    alphabetizing=None,
+    form=None,
+    editing=None,
 ):
+    """editing is the refused row form, {"slot", "label", "display_order"}, shown open again."""
     organization_id = str(user.organization_id)
+    # Read before the rows, so a change in between makes a saved order stale, never silent.
+    layout = position_rules.alphabetize_preview(
+        vehicle_id=str(vehicle.pk), organization_id=organization_id
+    )
     context = {
         "title": f"Compartments and systems: {vehicle.display_name}",
         "vehicle": vehicle,
+        "workspace": admin_pages.workspace(user, vehicle, "positions"),
+        "layout": layout,
+        "editing": editing,
         "sections": _sections(user, vehicle),
         "kinds": KINDS,
         "add_operation_id": admin_pages.new_operation_id(),
@@ -141,7 +159,7 @@ def _retire_preview(request, user, vehicle):
             for s in _sections(user, vehicle)
             if s["kind"] == kind
             for r in s["rows"]
-            if r["slot"] == slot and not r["retired"]
+            if r["slot"] == slot
         ),
         None,
     )
@@ -215,6 +233,14 @@ def _command(request, user, vehicle, stage):
                 sealable=sealable,
                 **ids,
             )
+        elif stage == "reorder":
+            result = position_rules.reorder_positions(
+                vehicle_id=str(vehicle.pk),
+                kind=kind,
+                stable_slot_ids=request.POST.getlist("order"),
+                expected_layout_digest=request.POST.get("layout_digest", ""),
+                **ids,
+            )
         elif stage == "alphabetize":
             result = position_rules.alphabetize_positions(
                 vehicle_id=str(vehicle.pk),
@@ -231,11 +257,14 @@ def _command(request, user, vehicle, stage):
             )
     except OperationConflict:
         return _page(request, user, vehicle, status=409, errors=[admin_pages.REUSED])
-    except StaleAlphabetizePreview as error:
+    except StaleLayout as error:
         return _page(request, user, vehicle, status=409, errors=[str(error)])
     except (PositionError, KeyRuleError, SealableError, ValueError) as error:
         keep = form if stage == "add" else None
-        return _page(request, user, vehicle, status=400, errors=[str(error)], form=keep)
+        editing = {**form, "slot": request.POST.get("slot", "")} if stage == "revise" else None
+        return _page(
+            request, user, vehicle, status=400, errors=[str(error)], form=keep, editing=editing
+        )
     except CommandDenied:
         return render(request, "shell/forbidden.html", {"title": "Not permitted"}, status=403)
     except UNAVAILABLE as error:
@@ -251,8 +280,8 @@ def _command(request, user, vehicle, stage):
         return _page(request, user, vehicle, status=409, errors=[admin_pages.REUSED])
     url = reverse("vehicle-positions", args=[vehicle.pk])
     saved = stage
-    if stage == "alphabetize" and not result.body.get("changes"):
-        saved = "alphabetize-unchanged"
+    if stage in ("alphabetize", "reorder") and not result.body.get("changes"):
+        saved = f"{stage}-unchanged"
     if stage == "sealable":
         saved = "sealable-on" if sealable else "sealable-off"
     return HttpResponseRedirect(url + "?" + urlencode({"saved": saved}))
@@ -273,6 +302,6 @@ def vehicle_positions(request, vehicle_id):
         return _retire_preview(request, user, vehicle)
     if stage == "alphabetize-preview":
         return _alphabetize_preview(request, user, vehicle)
-    if stage in ("add", "revise", "retire", "set-key", "alphabetize", "sealable"):
+    if stage in ("add", "revise", "retire", "set-key", "alphabetize", "reorder", "sealable"):
         return _command(request, user, vehicle, stage)
     return _page(request, user, vehicle, status=400, errors=["the request was not valid"])

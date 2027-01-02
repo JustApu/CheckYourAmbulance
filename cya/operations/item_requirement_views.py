@@ -154,6 +154,7 @@ def _page(
     context = {
         "title": f"Item requirements: {vehicle.display_name}",
         "vehicle": vehicle,
+        "workspace": admin_pages.workspace(user, vehicle, "checklists", nested=True),
         "uses_requirements": rules.has_cutover(org),
         "rows": rows,
         "more": more,

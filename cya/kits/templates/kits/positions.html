@@ -6,12 +6,7 @@
 {% if errors %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div></div>{% endif %}
 
 <div class="kit-library">
-<p><a href="{% url 'position-vehicles' %}">All vehicles</a> · {{ vehicle.display_name }}{% if vehicle.number %} ({{ vehicle.number }}){% endif %}{% if not vehicle.active %} · Inactive{% endif %}</p>
-{# Issue #238 F1: what each kind is (SPEC 4.2), with an example of each. #}
-<div id="position-kinds-help" class="position-kinds-help">
-<p><strong>Compartments</strong> are physical storage places on the vehicle, such as &ldquo;Driver-side exterior compartment 1&rdquo;. A compartment holds checklist items and kits.</p>
-<p><strong>Systems</strong> are parts of the ambulance as a whole, such as &ldquo;Lights and sirens&rdquo;. A system holds checklist items only; a kit is always placed in a compartment.</p>
-</div>
+{% include "kits/vehicle_workspace.html" %}
 
 {% if retiring %}
 <section aria-labelledby="retire-heading">
@@ -34,11 +29,18 @@
 </section>
 {% endif %}
 
-{# F1c: what a key is for, and what "Not set" means. #}
-<p id="position-key-help">The <strong>key</strong> names a compartment or system in this vehicle's files, which export and import its setup{% if local_keys %}. It is this vehicle's own: the same key on another vehicle names an unrelated place{% endif %}. A key is set once and never changes. &ldquo;Not set&rdquo; matters only for vehicle files: the vehicle can't be exported until every compartment and system in use has a key. {% if can_set_keys and local_keys %}You can set a missing key below.{% elif local_keys %}An Administrator can set a missing key on this page.{% else %}An Administrator can set a missing key.{% endif %}</p>
-
+<details class="config-history position-help">
+<summary>About compartments, systems, keys and seals</summary>
+{# Issue #238 F1: what each kind is (SPEC 4.2), with an example of each. #}
+<div id="position-kinds-help">
+<p><strong>Compartments</strong> are physical storage places on the vehicle, such as &ldquo;Driver-side exterior compartment 1&rdquo;. A compartment holds checklist items and kits.</p>
+<p><strong>Systems</strong> are parts of the ambulance as a whole, such as &ldquo;Lights and sirens&rdquo;. A system holds checklist items only; a kit is always placed in a compartment.</p>
+</div>
+{# F1c: what a key is for, and what "No key" means. #}
+<p id="position-key-help">The <strong>key</strong> names a compartment or system in this vehicle's files, which export and import its setup{% if local_keys %}. It is this vehicle's own: the same key on another vehicle names an unrelated place{% endif %}. A key is set once and never changes. &ldquo;No key&rdquo; matters only for vehicle files: the vehicle can't be exported until every compartment and system in use has a key. {% if can_set_keys and local_keys %}You can set a missing key under Edit.{% elif local_keys %}An Administrator can set a missing key on this page.{% else %}An Administrator can set a missing key.{% endif %}</p>
 {# Issue #882: the setting (CAB-1) is not the seal's state. #}
 <p id="sealable-help"><strong>Sealable</strong> means crews may close a compartment with a seal and verify that seal instead of checking everything inside. The setting does not say that a seal is on it now: the seal's actual state is shown beside it. Turning the setting off stops a current seal from counting. After turning it on, the compartment must be inspected in full and sealed before a seal counts.{% if not can_designate and vehicle.active %} A Supervisor or an Administrator can change it.{% endif %}</p>
+</details>
 
 {% if alphabetizing %}
 <section aria-labelledby="alphabetize-heading">
@@ -62,76 +64,102 @@
 </form>
 {% else %}<p><a class="button" href="{% url 'vehicle-positions' vehicle.pk %}">Back to positions</a></p>{% endif %}
 </section>
-{% else %}
-<form method="post" action="{% url 'vehicle-positions' vehicle.pk %}">
-  {% csrf_token %}<input type="hidden" name="stage" value="alphabetize-preview">
-  <p><button type="submit" class="button">Preview alphabetize positions</button></p>
-</form>
 {% endif %}
 
 {% for section in sections %}
+<section aria-labelledby="heading-{{ section.kind|lower }}">
 <h2 id="heading-{{ section.kind|lower }}">{{ section.heading }}</h2>
 {% if section.rows %}
-<div class="table-scroll" role="region" aria-labelledby="heading-{{ section.kind|lower }}" tabindex="0">
-<table aria-labelledby="heading-{{ section.kind|lower }}">
-  <thead><tr><th scope="col">Name and order</th><th scope="col">Key</th><th scope="col">Status</th>{% if section.kind == "COMPARTMENT" %}<th scope="col">Seal</th>{% endif %}<th scope="col">Retire</th></tr></thead>
-  <tbody>
+<ol class="config-list position-list" id="order-{{ section.kind|lower }}" aria-labelledby="heading-{{ section.kind|lower }}">
   {% for row in section.rows %}
-    <tr>
-      <td>{% if row.retired %}{{ row.label }}{% else %}
+  <li class="position-row" data-slot="{{ row.slot }}" data-label="{{ row.label }}">
+    {% if not layout.has_future %}<input type="hidden" name="order" value="{{ row.slot }}" form="reorder-{{ section.kind|lower }}">{% endif %}
+    <span class="position-move" data-reorder-controls hidden>
+      <span class="config-handle" data-reorder-handle aria-hidden="true" title="Drag to reorder">&#8801;</span>
+      <button type="button" class="button position-icon" data-reorder-up aria-label="Move up {{ row.label }}" title="Move up"><span aria-hidden="true">&uarr;</span></button>
+      <button type="button" class="button position-icon" data-reorder-down aria-label="Move down {{ row.label }}" title="Move down"><span aria-hidden="true">&darr;</span></button>
+    </span>
+    <span class="position-name">{{ row.label }}</span>
+    <span class="home-chips">
+      {% if section.kind == "COMPARTMENT" %}<span class="pill {% if row.sealable %}pill-info{% else %}pill-neutral{% endif %}">{% if row.sealable %}Sealable{% else %}Not sealable{% endif %}</span>{% if row.sealable and row.seal %} <span class="pill {{ row.seal.tone }}">{{ row.seal.text }}</span>{% endif %}{% endif %}
+      {% if not row.key %}<span class="pill pill-wait">No key</span>{% endif %}
+    </span>
+    <details class="row-edit"{% if editing.slot == row.slot %} open{% endif %}>
+      <summary class="button"><span aria-hidden="true">&#9998;</span> Edit<span class="visually-hidden">&nbsp;{{ row.label }}</span></summary>
+      <div class="row-edit-panel">
         <form method="post" action="{% url 'vehicle-positions' vehicle.pk %}" class="admin-form">
           {% csrf_token %}
           <input type="hidden" name="stage" value="revise">
           <input type="hidden" name="kind" value="{{ section.kind }}">
           <input type="hidden" name="slot" value="{{ row.slot }}">
           <input type="hidden" name="operation_id" value="{{ row.operation_id }}">
-          <label for="label-{{ row.slot }}">Name</label>
-          <input id="label-{{ row.slot }}" name="label" value="{{ row.label }}" maxlength="200" required>
-          <label for="order-{{ row.slot }}">Order</label>
-          <input id="order-{{ row.slot }}" name="display_order" value="{{ row.display_order|default_if_none:'' }}" inputmode="numeric" pattern="[0-9]*" size="4">
-          <button type="submit" class="button">Save</button>
-        </form>{% endif %}</td>
-      <td>{% if row.key %}{{ row.key }}{% elif can_set_keys and local_keys and not row.retired %}
+          <p><label for="label-{{ row.slot }}">Name</label><br>
+          <input id="label-{{ row.slot }}" name="label" value="{% if editing.slot == row.slot %}{{ editing.label }}{% else %}{{ row.label }}{% endif %}" maxlength="200" required></p>
+          <p><label for="order-{{ row.slot }}">Order (blank sorts by name)</label><br>
+          <input id="order-{{ row.slot }}" name="display_order" value="{% if editing.slot == row.slot %}{{ editing.display_order }}{% else %}{{ row.display_order|default_if_none:'' }}{% endif %}" inputmode="numeric" pattern="[0-9]*" size="4"></p>
+          <p><button type="submit" class="button">Save</button></p>
+        </form>
+        {% if row.key %}<p>Key: {{ row.key }}</p>{% elif can_set_keys and local_keys %}
         <form method="post" action="{% url 'vehicle-positions' vehicle.pk %}" class="admin-form position-key-form">
           {% csrf_token %}
           <input type="hidden" name="stage" value="set-key">
           <input type="hidden" name="kind" value="{{ section.kind }}">
           <input type="hidden" name="slot" value="{{ row.slot }}">
           <input type="hidden" name="operation_id" value="{{ row.key_operation_id }}">
-          <span>Not set</span>
-          <label for="key-{{ row.slot }}">Key for {{ row.label }}</label>
-          <input id="key-{{ row.slot }}" name="key" maxlength="100" required aria-describedby="position-key-help key-format-help">
-          <button type="submit" class="button">Set key</button>
-        </form>{% else %}Not set{% endif %}</td>
-      <td>{% if row.retired %}Retired{% else %}In use{% endif %}</td>
-      {% if section.kind == "COMPARTMENT" %}<td>{% if not row.retired %}
-        <p>{% if row.sealable %}Sealable{% else %}Not sealable{% endif %}</p>
-        {% if row.sealable and row.seal_state %}<p class="muted">{{ row.seal_state }}</p>{% endif %}
-        {% if can_designate %}<form method="post" action="{% url 'vehicle-positions' vehicle.pk %}">
+          <p><label for="key-{{ row.slot }}">Key for {{ row.label }}</label><br>
+          <input id="key-{{ row.slot }}" name="key" maxlength="100" required aria-describedby="position-key-help key-format-help"></p>
+          <p><button type="submit" class="button">Set key</button></p>
+        </form>{% else %}<p>Key: Not set</p>{% endif %}
+        <div class="config-actions">
+        {% if section.kind == "COMPARTMENT" and can_designate %}<form method="post" action="{% url 'vehicle-positions' vehicle.pk %}">
           {% csrf_token %}
           <input type="hidden" name="stage" value="sealable">
           <input type="hidden" name="compartment_id" value="{{ row.id }}">
           <input type="hidden" name="sealable" value="{% if row.sealable %}false{% else %}true{% endif %}">
           <input type="hidden" name="operation_id" value="{{ row.seal_operation_id }}">
-          <button type="submit" class="button" aria-describedby="sealable-help">Make {{ row.label }} {% if row.sealable %}not sealable{% else %}sealable{% endif %}</button>
-        </form>{% endif %}{% endif %}</td>{% endif %}
-      <td>{% if not row.retired %}
+          <button type="submit" class="button" aria-describedby="sealable-help">Make<span class="visually-hidden">&nbsp;{{ row.label }}</span> {% if row.sealable %}not sealable{% else %}sealable{% endif %}</button>
+        </form>{% endif %}
         <form method="post" action="{% url 'vehicle-positions' vehicle.pk %}">
           {% csrf_token %}
           <input type="hidden" name="stage" value="retire-preview">
           <input type="hidden" name="kind" value="{{ section.kind }}">
           <input type="hidden" name="slot" value="{{ row.slot }}">
-          <button type="submit" class="button" aria-label="Retire {{ row.label }}">Retire…</button>
-        </form>{% endif %}</td>
-    </tr>
+          <button type="submit" class="button danger" aria-label="Retire {{ row.label }}…">Retire…</button>
+        </form>
+        </div>
+      </div>
+    </details>
+  </li>
   {% endfor %}
-  </tbody>
-</table>
-</div>
+</ol>
+{% if layout.has_future %}<p class="muted">The order can't be changed here while a later change to a compartment or system is scheduled.</p>
+{% else %}<form method="post" action="{% url 'vehicle-positions' vehicle.pk %}" id="reorder-{{ section.kind|lower }}" data-reorder-list="order-{{ section.kind|lower }}" data-pending-label="Saving order…" hidden>
+  {% csrf_token %}
+  <input type="hidden" name="stage" value="reorder">
+  <input type="hidden" name="kind" value="{{ section.kind }}">
+  <input type="hidden" name="layout_digest" value="{{ layout.layout_digest }}">
+  <input type="hidden" name="operation_id" value="{{ section.reorder_operation_id }}">
+  <p class="muted" role="status" tabindex="-1" data-reorder-status></p>
+  <p class="config-actions" data-reorder-actions hidden><button type="submit" class="button primary">Save order</button> <button type="button" class="button" data-reorder-reset>Undo changes</button></p>
+</form>{% endif %}
 {% else %}
-<p>None yet.</p>
+<p>None in use yet.</p>
 {% endif %}
+{% if section.retired %}
+<details class="config-history">
+<summary>Retired {{ section.heading|lower }} ({{ section.retired|length }})</summary>
+<ul class="config-list">{% for row in section.retired %}<li class="position-row"><span class="position-name">{{ row.label }}</span> <span class="home-chips"><span class="pill pill-neutral">Retired</span></span>{% if row.key %} <span class="muted">Key: {{ row.key }}</span>{% endif %}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+</section>
 {% endfor %}
+
+{% if not alphabetizing and sections.0.rows or not alphabetizing and sections.1.rows %}
+<form method="post" action="{% url 'vehicle-positions' vehicle.pk %}">
+  {% csrf_token %}<input type="hidden" name="stage" value="alphabetize-preview">
+  <p><button type="submit" class="button">Preview alphabetize positions</button></p>
+</form>
+{% endif %}
 
 <h2 id="add-heading">Add a compartment or system</h2>
 <form method="post" action="{% url 'vehicle-positions' vehicle.pk %}" aria-labelledby="add-heading" class="admin-form">
@@ -151,3 +179,4 @@
 </form>
 </div>
 {% endblock %}
+{% block scripts %}<script>{% include "shell/reorder.js" %}{% include "kits/positions.js" %}</script>{% endblock %}
