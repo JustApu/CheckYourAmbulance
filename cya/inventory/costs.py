@@ -37,7 +37,8 @@ it was entered with; its current cost is the latest correction, wherever its sto
 **Valuation (CST-4).** A value states the quantity whose cost is unknown and is complete only when
 there is none. ``valuation`` shows only groups at locations where the user has *financial view*;
 others are absent (IAZ-5). It reads the history of many stock identities at a time and replays each
-with the same code as a single group, so its queries do not grow with each group (issue #897).
+with the same code as a single group, so its queries grow only with each part read, not with each
+group (issue #897).
 """
 
 import decimal
