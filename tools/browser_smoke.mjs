@@ -447,7 +447,20 @@ async function testSeals(viewport) {
     assert.equal(await page.locator("#seal-message").textContent(), "Seal verified.");
     assert.equal(await page.evaluate(() => document.activeElement.id), "toggle-kit:kit-one", `${viewport.name}: focus did not return to the kit`);
     await page.getByRole("button", { name: "Inspect and seal: Cab" }).click();
-    await page.getByLabel("Fresh count (target 2)").fill("2");
+    const conditionResult = page.getByLabel("Condition result");
+    assert.equal(await conditionResult.inputValue(), "", `${viewport.name}: condition requires an explicit result`);
+    assert.match(await page.locator("#seal-form").innerText(), /Choose Passed or Failed after checking the item's condition/);
+    const observedCount = page.getByLabel("Fresh observed count (target 2)");
+    const quantityRow = observedCount.locator("xpath=ancestor::fieldset[1]");
+    await observedCount.fill("1");
+    assert.match(await page.locator("#seal-form").innerText(), /Count 1 does not match target 2.*Expected result: Failed/);
+    assert.equal(await quantityRow.locator("details").evaluate(node => node.open), true,
+      `${viewport.name}: a mismatching count opens its required problem report`);
+    await observedCount.fill("2");
+    assert.match(await page.locator("#seal-form").innerText(), /Count matches target 2.*Count-based result: Passed.*not recorded until you record the inspection and seal/);
+    await observedCount.focus(); await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.labels[0].textContent.trim()), "Fresh expiration date",
+      `${viewport.name}: keyboard order moves from count to its expiration evidence`);
     await page.getByLabel("Fresh expiration date").fill("2027-06-30");
     assert.match(await page.locator("#seal-form").innerText(), /Write this earliest expiration on the seal: 2027-06-30/);
     await noOverflow("the full inspection form");
