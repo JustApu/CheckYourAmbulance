@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
 from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from cya.core.audit_commands import CommandDenied
@@ -364,6 +365,78 @@ class CostCorrectionTests(CostCase):
             [self.group(self.cabinet).location_id],
         )
         self.assertEqual(total.rounded, Decimal("3.00"))
+
+    def assert_valued_as_each_group(self, user=None):
+        """The bulk valuation agrees with the single-group replay, for every group."""
+        total = costs.valuation(user or self.admin)
+        self.assertTrue(total.groups)
+        for balance, value in total.groups:
+            alone = costs.group_value(StockBalance.objects.get(pk=balance.pk))
+            self.assertEqual(
+                (value.known, value.known_quantity, value.unknown_quantity),
+                (alone.known, alone.known_quantity, alone.unknown_quantity),
+            )
+        return total
+
+    def test_valuation_agrees_with_each_group_after_moves_and_corrections(self):
+        other = self.create_item(internal_id="GLV-9", name="Synthetic other glove")
+        first = self.post("RECEIPT", [self.line(self.shelf, 10, unit_cost="2.50")])
+        self.post("RECEIPT", [self.line(self.shelf, 5)])
+        self.post("RECEIPT", [self.line(self.shelf, 6, lot="l1", unit_cost="7")])
+        self.post("RECEIPT", [self.line(self.shelf, 4, item_id=other, unit_cost="0")])
+        # All of this stock leaves the shelf: an emptied group is still part of the history.
+        self.post("TRANSFER", [self.line(self.shelf, 15, destination_location_id=self.cabinet)])
+        self.post("WITHDRAWAL", [self.line(self.cabinet, 3)])
+        [layer] = self.layers(first)
+        self.correct(layer, "9")
+        self.correct(layer, "3")
+        total = self.assert_valued_as_each_group()
+        self.assertEqual(
+            (total.rounded, total.known_quantity, total.unknown_quantity),
+            (Decimal("63.00"), 17, 5),
+        )
+        # The latest correction may make the cost unknown again.
+        self.correct(layer, None)
+        total = self.assert_valued_as_each_group()
+        self.assertEqual((total.rounded, total.unknown_quantity), (Decimal("42.00"), 12))
+
+    def test_valuation_is_the_same_when_read_in_parts(self):
+        for number in range(3):
+            item = self.create_item(internal_id=f"PART-{number}", name=f"Synthetic {number}")
+            self.post("RECEIPT", [self.line(self.shelf, 2, item_id=item, unit_cost="1")])
+            self.post("RECEIPT", [self.line(self.cabinet, 1, item_id=item, unit_cost="4")])
+        whole = costs.valuation(self.admin)
+        with mock.patch.object(costs, "GROUPS_PER_READ", 1):
+            parts = self.assert_valued_as_each_group()
+        self.assertEqual(whole.rounded, Decimal("18.00"))
+        self.assertEqual(
+            [(balance.pk, value.known) for balance, value in parts.groups],
+            [(balance.pk, value.known) for balance, value in whole.groups],
+        )
+
+    def test_more_stock_does_not_mean_more_valuation_queries(self):
+        def stock(number):
+            item = self.create_item(internal_id=f"MANY-{number}", name=f"Synthetic {number}")
+            posted = self.post(
+                "RECEIPT",
+                [
+                    self.line(place, 5, item_id=item, unit_cost="2")
+                    for place in (self.shelf, self.cabinet)
+                ],
+            )
+            self.post("WITHDRAWAL", [self.line(self.shelf, 1, item_id=item)])
+            self.correct(self.layers(posted)[0], "3")
+
+        def queries():
+            with CaptureQueriesContext(connection) as captured:
+                costs.valuation(self.admin)
+            return len(captured)
+
+        stock(0)
+        before = queries()
+        for number in range(1, 5):
+            stock(number)
+        self.assertEqual(queries(), before)
 
 
 class CostDatabaseTests(CostCase):

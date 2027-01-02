@@ -108,6 +108,22 @@ class QuantityCase(CostCase):
 
 
 class QuantityCommandTests(QuantityCase):
+    def test_valuation_follows_stock_through_several_assignments(self):
+        first = self.assign_quantity(8)["assignment_id"]
+        second = self.assign_quantity(6)["assignment_id"]
+        self.issue(first, quantity=3)
+        self.give_back(first, quantity=6, location_id=self.cabinet)
+        self.give_back(second, quantity=2, location_id=self.shelf)
+        total = costs.valuation(self.admin)
+        self.assertEqual(len(total.groups), 2)
+        for balance, value in total.groups:
+            alone = costs.group_value(StockBalance.objects.get(pk=balance.pk))
+            self.assertEqual(
+                (value.known, value.known_quantity, value.unknown_quantity),
+                (alone.known, alone.known_quantity, alone.unknown_quantity),
+            )
+        self.assertEqual((total.known_quantity, total.unknown_quantity), (16, 0))
+
     def test_an_assignment_takes_the_first_layers_and_posts_them_out_to_it(self):
         body = self.assign_quantity(15)
         assignment_id = body["assignment_id"]
