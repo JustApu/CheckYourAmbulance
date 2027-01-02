@@ -434,7 +434,10 @@
         row.deficiency = deficiencyFields(group);
         function updateOutcome() {
           if (row.outcome.value === "FAILED") {
-            row.outcomeHint.textContent = "Failed for another reason. Complete the problem report before recording this inspection.";
+            row.outcomeHint.textContent = row.count || row.limited ?
+              "Failed for another reason. Complete the problem report before recording this inspection." :
+              "Failed is your explicit " + (row.measurement ? "measurement result" : "condition decision") +
+              ". Complete the problem report before recording this inspection.";
             row.deficiency.details.open = true;
           } else if (row.count) {
             row.outcomeHint.textContent = countOutcomeText(row.count.value, Number(item.expected_quantity), false, "count");

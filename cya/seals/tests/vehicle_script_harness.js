@@ -178,7 +178,7 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
     outcome.value = "PASSED"; outcome.fire("change");
     assert.match(hint.textContent, /explicit condition decision.*not recorded until you record the inspection and seal/);
     outcome.value = "FAILED"; outcome.fire("change");
-    assert.match(hint.textContent, /Failed for another reason.*Complete the problem report/);
+    assert.match(hint.textContent, /Failed is your explicit condition decision.*Complete the problem report/);
     assert.equal(find(form, n => n.tag === "details").open, true);
     outcome.value = "PASSED"; outcome.fire("change");
     find(form, n => n.tag === "input" && n.type === "date").value = "2026-01-01";
@@ -243,6 +243,8 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
     assert.equal(outcome.children[0].textContent, "Choose measurement result");
     assert.equal(outcome.required, true);
     assert.match(hint.textContent, /Choose Passed or Failed for this measurement/);
+    outcome.value = "FAILED"; outcome.fire("change");
+    assert.match(hint.textContent, /Failed is your explicit measurement result.*Complete the problem report/);
     outcome.value = "PASSED"; outcome.fire("change");
     assert.match(hint.textContent, /explicit measurement result.*not recorded until you record the inspection and seal/);
   }
