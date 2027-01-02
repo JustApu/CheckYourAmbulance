@@ -36,7 +36,9 @@ it was entered with; its current cost is the latest correction, wherever its sto
 
 **Valuation (CST-4).** A value states the quantity whose cost is unknown and is complete only when
 there is none. ``valuation`` shows only groups at locations where the user has *financial view*;
-others are absent (IAZ-5).
+others are absent (IAZ-5). It reads the history of many stock identities at a time and replays each
+with the same code as a single group, so its queries grow only with each part read, not with each
+group (issue #897).
 """
 
 import decimal
@@ -244,21 +246,40 @@ class Walk:
 
 def assignment_walk(assignment_id):
     """The steps of a returnable quantity assignment, from its events and ledger lines."""
-    lines = (
+    return _assignment_walks([assignment_id])[str(assignment_id)]
+
+
+def _assignment_walks(assignment_ids):
+    """``assignment_walk`` of several assignments, read together: {assignment id: Walk}."""
+    lines = {str(assignment_id): [] for assignment_id in assignment_ids}
+    events = {assignment_id: [] for assignment_id in lines}
+    if not lines:
+        return {}
+    for line in (
         LedgerLine.objects.filter(
-            property_assignment_id=assignment_id, ledger_transaction__recorded_at__isnull=False
+            property_assignment_id__in=list(lines), ledger_transaction__recorded_at__isnull=False
         )
         .select_related("ledger_transaction")
         .order_by("ledger_transaction__recorded_at", "ledger_transaction_id", "line_number")
-    )
+    ):
+        lines[str(line.property_assignment_id)].append(line)
+    for event in PropertyAssignmentEvent.objects.filter(assignment_id__in=list(lines)).order_by(
+        "sequence"
+    ):
+        events[str(event.assignment_id)].append(event)
+    return {
+        assignment_id: _walk_of(lines[assignment_id], events[assignment_id])
+        for assignment_id in lines
+    }
+
+
+def _walk_of(lines, events):
     by_command = {}
     for line in lines:
         by_command.setdefault(line.ledger_transaction.command_id, []).append(line)
     walk = Walk()
     issued_before = 0
-    for event in PropertyAssignmentEvent.objects.filter(assignment_id=assignment_id).order_by(
-        "sequence"
-    ):
+    for event in events:
         if event.outstanding_quantity is None:
             return walk  # an asset's assignment
         moved = by_command.get(event.command_id, [])
@@ -318,19 +339,73 @@ REPLAY_ORDER = (
 )
 
 
-def _replay_all(
-    organization_id,
-    item_id,
-    variant_id,
-    lot,
-    expiry,
-    *,
-    include_taken=False,
-    limit=None,
-    budget=None,
-):
-    """``_replay``'s groups, and what each returnable quantity assignment holds of this identity:
-    {assignment id: {OUTSTANDING: [Held], ISSUED: [Held]}} (CST-2)."""
+@dataclass
+class History:
+    """What the replay of one stock identity reads: its ledger lines in ``REPLAY_ORDER``, the
+    layer each incoming line brought by line id, and the walks of its returnable assignments."""
+
+    lines: list
+    layers: dict
+    walks: dict = field(default_factory=dict)
+
+
+# How many stock groups' histories are read in one query. An identity is never split.
+GROUPS_PER_READ = 500
+
+
+def _with_current_costs(layers, corrections):
+    """Keep each layer's current cost (CST-3) on it, so ``unit_cost`` does not ask per layer."""
+    latest = dict(corrections.order_by("sequence").values_list("layer_id", "unit_cost"))
+    for layer in layers:
+        layer.current_unit_cost = latest.get(layer.pk, layer.unit_cost)
+    return {layer.ledger_line_id: layer for layer in layers}
+
+
+def _histories(organization_id, identities):
+    """Yield {identity: History} for ``identities`` (as ``identity`` gives them), part by part."""
+    wanted = {key: [] for key in identities}
+    for balance in StockBalance.objects.filter(
+        organization_id=organization_id, item_id__in={key[0] for key in wanted}
+    ).only("id", "item_id", "variant_id", "lot", "expiry"):
+        # Also groups now empty: their lines are part of the identity's history.
+        if identity(balance) in wanted:
+            wanted[identity(balance)].append(balance.pk)
+    part = {}
+    for key, balance_ids in wanted.items():
+        part[key] = balance_ids
+        if sum(map(len, part.values())) >= GROUPS_PER_READ:
+            yield _read_histories(organization_id, part)
+            part = {}
+    if part:
+        yield _read_histories(organization_id, part)
+
+
+def _read_histories(organization_id, part):
+    balance_ids = [pk for group in part.values() for pk in group]
+    lines = {key: [] for key in part}
+    assignments = set()
+    for line in (
+        LedgerLine.objects.filter(
+            organization_id=organization_id,
+            balance_id__in=balance_ids,
+            ledger_transaction__recorded_at__isnull=False,
+        )
+        .order_by(*REPLAY_ORDER)
+        .select_related("ledger_transaction")
+    ):
+        lines[identity(line)].append(line)
+        if line.property_assignment_id:
+            assignments.add(str(line.property_assignment_id))
+    layers = _with_current_costs(
+        list(CostLayer.objects.filter(balance_id__in=balance_ids)),
+        CostCorrection.objects.filter(layer__balance_id__in=balance_ids),
+    )
+    walks = _assignment_walks(assignments)
+    return {key: History(lines[key], layers, walks) for key in part}
+
+
+def _read_history(organization_id, item_id, variant_id, lot, expiry, *, limit=None, budget=None):
+    """One identity's History, refused when it would exceed ``limit`` or ``budget``."""
     lines = LedgerLine.objects.filter(
         organization_id=organization_id,
         item_id=item_id,
@@ -353,10 +428,32 @@ def _replay_all(
         lines = list(lines)
     if budget is not None:
         budget.consume(len(lines))
-    layers = {
-        layer.ledger_line_id: layer
-        for layer in CostLayer.objects.filter(ledger_line__in=[line.pk for line in lines])
-    }
+    found = list(CostLayer.objects.filter(ledger_line__in=[line.pk for line in lines]))
+    corrections = CostCorrection.objects.filter(layer__in=[layer.pk for layer in found])
+    return History(lines, _with_current_costs(found, corrections))
+
+
+def _replay_all(
+    organization_id,
+    item_id,
+    variant_id,
+    lot,
+    expiry,
+    *,
+    include_taken=False,
+    limit=None,
+    budget=None,
+    history=None,
+):
+    """``_replay``'s groups, and what each returnable quantity assignment holds of this identity:
+    {assignment id: {OUTSTANDING: [Held], ISSUED: [Held]}} (CST-2).
+
+    ``history`` is what ``_histories`` read for this identity; without it, it is read here."""
+    if history is None:
+        history = _read_history(
+            organization_id, item_id, variant_id, lot, expiry, limit=limit, budget=budget
+        )
+    lines, layers = history.lines, history.layers
     queues = {}
     # Per line (#596): the layers each incoming line brought in, and what each outgoing line took
     # and has not been brought back by a correction yet.
@@ -369,7 +466,8 @@ def _replay_all(
 
     def steps_of(assignment_id, key):
         if assignment_id not in pending:
-            pending[assignment_id] = deque(assignment_walk(assignment_id).steps.get(key, ()))
+            walk = history.walks.get(assignment_id) or assignment_walk(assignment_id)
+            pending[assignment_id] = deque(walk.steps.get(key, ()))
             pools[assignment_id] = {OUTSTANDING: deque(), ISSUED: deque()}
         return pending[assignment_id], pools[assignment_id]
 
@@ -545,6 +643,8 @@ def unit_cost(layer):
     """A layer's current cost per base unit, or None when unknown (CST-1, CST-3)."""
     if layer is None:
         return None
+    if hasattr(layer, "current_unit_cost"):  # read with the layer, in a replay
+        return layer.current_unit_cost
     corrected = CostCorrection.objects.filter(layer=layer).order_by("-sequence").first()
     return corrected.unit_cost if corrected else layer.unit_cost
 
@@ -637,22 +737,37 @@ def valuation(user, *, item_id=None, location_id=None):
 
     Returns a Value whose ``groups`` lists (balance, Value) for each group with stock.
     """
+    from cya.inventory.receiving import Access
+
     rows = StockBalance.objects.filter(organization_id=user.organization_id, quantity__gt=0)
     if item_id is not None:
         rows = rows.filter(item_id=item_id)
     if location_id is not None:
         rows = rows.filter(location_id=location_id)
+    # One read of the user's grants and the locations decides every group.
+    access = Access(user)
+    rows = rows.filter(
+        location_id__in=[pk for pk in access.parents if access.may("financial_view", pk)]
+    )
+    balances = list(
+        rows.select_related("item", "variant", "location").order_by(
+            "item__name", "location__name", "expiry", "lot", "id"
+        )
+    )
+    by_identity = {}
+    for balance in balances:
+        by_identity.setdefault(identity(balance), []).append(balance)
+    values = {}
+    for part in _histories(user.organization_id, by_identity):
+        for key, history in part.items():
+            groups = _replay_all(user.organization_id, *key, history=history)[0]
+            for balance in by_identity[key]:
+                entries = [entry for entry in groups.get(balance.pk, []) if entry.quantity > 0]
+                values[balance.pk] = _value_of(entries)
     total = Value()
-    cache = {}
-    replays = {}
-    for balance in rows.select_related("item", "variant", "location").order_by(
-        "item__name", "location__name", "expiry", "lot", "id"
-    ):
-        if not may_view_costs(user, balance.location_id, cache):
-            continue
-        value = group_value(balance, replays)
-        total.add(value)
-        total.groups.append((balance, value))
+    for balance in balances:
+        total.add(values[balance.pk])
+        total.groups.append((balance, values[balance.pk]))
     return total
 
 

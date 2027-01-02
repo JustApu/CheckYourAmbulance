@@ -16,6 +16,23 @@ Figures are read on each request under the same visibility rules as the linked p
 
 The recent-activity widget is available only to users who may run the Inventory `user_activity` report. Its link opens the human-readable activity feed, which uses the same existing report permission while applying the event-specific visibility checks described above.
 
+## Speed (issue #897)
+
+`cya/inventory/tests/dashboard_benchmark.py` times the page and each widget on synthetic stock; its docstring has the command. It is not part of the test suite. It hides Stock value with the saved layout, as a person would, and a hidden widget is never read (`test_a_hidden_widget_is_not_read`).
+
+It showed that Stock value was the slow part: before the change, its queries grew with the stock, while the other widgets each took under 30 ms. The valuation now reads history in bulk (see [inventory costs](inventory-costs.md)); `test_more_stock_does_not_mean_more_valuation_queries` keeps it so. Nothing is cached, so every figure is current on each load. Stock value stays shown by default to users with financial view.
+
+Server time in one process on one test host, the median of seven repeats, with queries:
+
+| Stocked items (groups, ledger lines) | Before, shown | Before, hidden | After, shown | After, hidden |
+|---|---|---|---|---|
+| 30 (120, 540) | 573 ms, 771 | 109 ms, 120 | 146 ms, 130 | 118 ms, 120 |
+| 120 (480, 2160) | 1805 ms, 2661 | 129 ms, 120 | 206 ms, 130 | 126 ms, 120 |
+
+The queries no longer grow with the stock. Replaying the history still takes time in proportion to its length: Stock value alone took 25 ms with 30 items and 71 ms with 120.
+
+These are times for building the page only. They leave out the network, the browser and other work on the server.
+
 ## Saved layout
 
 Each user's order and hidden-widget choices are stored in an organization-scoped `inventory_dashboard_preference` row. The row is written through the audited `SAVE_INVENTORY_DASHBOARD` command, attributed to that user, with the prior and new layouts in the audit snapshots. Repeated submissions with the same operation ID replay the original result. Reusing an operation ID for different layout details is reported as a conflict and does not say that the new layout was saved. The form preserves the attempted positions and hidden choices and issues a fresh operation ID for the next submission. Concurrent first saves are serialized on the user row.
