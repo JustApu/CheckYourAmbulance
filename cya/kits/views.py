@@ -79,7 +79,7 @@ def _definitions(organization_id):
 
 def _page(request, user, roles, *, status=200, plan=None, carried=None, errors=None):
     context = {
-        "title": "Kit library",
+        "title": "Kit definition files",
         "definitions": _definitions(user.organization_id),
         "list_limit": LIST_LIMIT,
         "can_import": _can(user, roles, IMPORT_ACTION),
