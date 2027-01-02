@@ -50,6 +50,8 @@ A guided ledger correction (#596) moves quantities rather than costs: when the l
 
 `valuation(user)` values the stock groups at locations where the user has **financial view**; groups elsewhere are absent (IAZ-5).
 
+It reads the ledger lines, layers, current costs and assignments of many groups at once (up to about 500 groups in a read, never splitting a stock identity), then replays each identity with the same code as a single group. Nothing is cached between requests, so a posting or a cost correction shows on the next load (issue #897).
+
 A value gives:
 - the known value and the quantity it covers;
 - the quantity of unknown cost.
