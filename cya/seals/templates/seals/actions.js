@@ -65,7 +65,12 @@
       if (signIn) { withSignIn(errorBox, text); } else { errorBox.textContent = text; }
       errorBox.hidden = false;
     }
-    function refusal(code) {
+    function refusal(code, action) {
+      if (code === "INVALID_SEAL_REQUEST" && action === "reseal") {
+        return paper ?
+          "The reseal was not recorded. Check every count, measurement, expiration and attestation against the paper section. An item already expired at the time written on the sheet cannot be included in the new seal." :
+          "The inspection and seal were not recorded. Check every fresh count, measurement, expiration, problem report and attestation. An item already expired at inspection time must be replaced before resealing.";
+      }
       if (paper && PAPER_MESSAGES[code]) { return PAPER_MESSAGES[code]; }
       if (MESSAGES[code]) { return MESSAGES[code]; }
       return paper ? "The record was not saved (" + code + "). Check the seal and what you copied from the sheet, then try again." :
@@ -140,7 +145,7 @@
         }
         if (answer.body.status === "REJECTED" && answer.status < 500) {
           pending = null; removeRetry();
-          var refused = refusal(answer.body.code);
+          var refused = refusal(answer.body.code, request.action);
           fail(refused, [], answer.body.code === "AUTHENTICATION_REQUIRED");
           // The error summary is only unhidden, not focused, so it is not reliably announced
           // (issue #317): a refusal from the server is said once through the shell's alert region.
@@ -200,7 +205,7 @@
       formArea.appendChild(button("Request audit", function () { send("audit", subjectFields(subject)); }));
     }
     function deficiencyFields(parent) {
-      var details = element("details"), summary = element("summary", "Report a problem if this item failed");
+      var details = element("details"), summary = element("summary", "Problem report (required for failed evidence)");
       details.appendChild(summary); parent.appendChild(details);
       var categories = [{value: "", label: "Choose a category"}].concat(config.report_options.categories.map(function (c) {
         return {value: c.id, label: c.label};
@@ -208,8 +213,19 @@
       var severities = [{value: "", label: "Choose a severity"}].concat(config.report_options.severities.map(function (s) {
         return {value: s.code, label: s.label + ": " + s.description};
       }));
-      return {category: select(details, "Category", categories), severity: select(details, "Severity", severities),
+      return {details: details, category: select(details, "Category", categories), severity: select(details, "Severity", severities),
         summary: field(details, "Summary", "text", false), description: field(details, "Description", "text", false)};
+    }
+    function countOutcomeText(value, target, saved, noun) {
+      if (value === "") { return "Enter a fresh " + noun + ". The expected result is based on whether it matches target " + target + "."; }
+      var count = Number(value);
+      if (!Number.isSafeInteger(count) || count < 0) { return "Enter a nonnegative whole-number " + noun + "."; }
+      if (count === target) {
+        return (saved ? "Expected result from this " + noun + ": Passed. " : "Count matches target " + target + ". Count-based result: Passed. ") +
+          (saved ? "This evidence is not recorded until you use the count-recording action below." : "This item evidence is not recorded until you record the inspection and seal.");
+      }
+      return noun.charAt(0).toUpperCase() + noun.slice(1) + " " + count + " does not match target " + target +
+        ". Expected result: Failed. A problem report is required before this evidence can be recorded.";
     }
     function scopeUrl(subject) {
       var url = config.scope_url.replace("KIND", encodeURIComponent(subject.kind)).replace("SUBJECT", encodeURIComponent(subject.id));
@@ -243,12 +259,39 @@
     }
     function inspectionForm(subject, data, startId) {
       var form = element("form"), fields = [], nested = {}, counts = {}, presenceChecks = {};
+      var nestedSubjects = subject.kind === "slot" && !paper ? o.subjects().filter(function (kit) {
+        return kit.kind === "kit" && kit.slot_id === subject.id && kit.state === "SEALED";
+      }) : [];
+      var progress = element("p"); progress.setAttribute("role", "status"); progress.setAttribute("aria-live", "polite");
+      function updateProgress() {
+        var separateTotal = data.kit_lines.length + data.kit_presence.length;
+        var separateRecorded = Object.keys(counts).length + Object.keys(presenceChecks).length;
+        progress.textContent = separateTotal ? "Separate kit checks recorded: " + separateRecorded + " of " + separateTotal + ". " :
+          "No separate kit count or presence checks are needed. ";
+        if (nestedSubjects.length) {
+          progress.textContent += "Nested kit seals verified: " + Object.keys(nested).length + " of " + nestedSubjects.length + ". ";
+        }
+        progress.textContent += "Item observations and the new seal are not recorded until the final action succeeds.";
+      }
+      updateProgress(); form.appendChild(progress);
+      form.appendChild(element("p", paper ?
+        "Use fresh evidence from this paper reseal section. Item observations and the new seal are recorded together only when you save the reseal. Required kit counts and presence checks are recorded separately below." :
+        "Enter fresh evidence for every listed item. Earlier checks are not reused. Item observations and the new seal are recorded together only when you record the inspection and seal. Required kit counts and presence checks are recorded separately below."));
       data.kit_lines.forEach(function (line) {
         var group = element("fieldset"), legend = element("legend", "Count kits: " + line.label);
         group.appendChild(legend); form.appendChild(group);
-        var count = field(group, (paper ? "Kit count from the sheet" : "Fresh kit count") + " (target " + line.required_count + ")", "number", false);
+        var count = field(group, (paper ? "Kit count from the sheet" : "Fresh observed kit count") + " (target " + line.required_count + ")", "number", false);
         count.min = "0"; count.step = "1";
         var deficiency = deficiencyFields(group), status = element("p"); group.appendChild(status);
+        status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
+        function updateCount() {
+          status.textContent = countOutcomeText(count.value, line.required_count, true, "kit count");
+          if (count.value !== "" && Number.isSafeInteger(Number(count.value)) && Number(count.value) >= 0 &&
+              Number(count.value) !== line.required_count) {
+            deficiency.details.open = true;
+          }
+        }
+        count.addEventListener("input", updateCount); count.addEventListener("change", updateCount); updateCount();
         var record = button(paper ? "Save kit count from the sheet" : "Record kit count", function () {
           if (count.value === "" || !Number.isSafeInteger(Number(count.value)) || Number(count.value) < 0) {
             fail("Enter a fresh, nonnegative whole kit count.", [count]); return;
@@ -256,6 +299,7 @@
           var quantity = Number(count.value), payload = checkFields({item_id: line.item_id,
             kit_requirement_id: line.line_id, purpose: "ROUTINE", quantity: quantity}, line.checklist_version_id, startId);
           if (quantity !== line.required_count) {
+            deficiency.details.open = true;
             if (!deficiency.category.value || !deficiency.severity.value || !deficiency.summary.value.trim() ||
                 !deficiency.description.value.trim()) { fail("Complete the problem details for the kit count.", missing(deficiency)); return; }
             payload.deficiency = {create: {category_id: deficiency.category.value, severity: deficiency.severity.value,
@@ -264,6 +308,7 @@
           function committed(result) {
             counts[line.line_id] = result.check_id; count.disabled = true; record.disabled = true;
             status.textContent = "Kit count recorded.";
+            updateProgress();
           }
           function conflict(result) {
             var newest = result.newest_check;
@@ -280,9 +325,19 @@
       data.kit_presence.forEach(function (kit) {
         var group = element("fieldset"), legend = element("legend", "Confirm kit present: " + kit.kit_label);
         group.appendChild(legend); form.appendChild(group);
-        var count = field(group, (paper ? "Count from the sheet" : "Fresh count") + " (target 1)", "number", false);
+        var count = field(group, (paper ? "Presence count from the sheet" : "Fresh observed presence count") + " (target 1)", "number", false);
         count.min = "0"; count.max = "1"; count.step = "1";
         var deficiency = deficiencyFields(group), status = element("p"); group.appendChild(status);
+        status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
+        function updatePresence() {
+          status.textContent = count.value !== "" && count.value !== "0" && count.value !== "1" ?
+            "Enter 1 if the assigned kit is present, or 0 if it is missing." :
+            countOutcomeText(count.value, 1, true, "presence count");
+          if (count.value === "0") {
+            deficiency.details.open = true;
+          }
+        }
+        count.addEventListener("input", updatePresence); count.addEventListener("change", updatePresence); updatePresence();
         var record = button(paper ? "Save presence from the sheet" : "Record presence", function () {
           if (count.value !== "0" && count.value !== "1") {
             fail("Enter 1 if the assigned kit is present, or 0 if it is missing.", [count]); return;
@@ -290,6 +345,7 @@
           var quantity = Number(count.value), payload = checkFields({item_id: kit.item_id, kit_id: kit.kit_id,
             kit_presence: true, purpose: "ROUTINE", quantity: quantity}, kit.checklist_version_id, null);
           if (quantity !== 1) {
+            deficiency.details.open = true;
             if (!deficiency.category.value || !deficiency.severity.value || !deficiency.summary.value.trim() ||
                 !deficiency.description.value.trim()) { fail("Complete the problem details for the missing kit.", missing(deficiency)); return; }
             payload.deficiency = {create: {category_id: deficiency.category.value, severity: deficiency.severity.value,
@@ -298,6 +354,7 @@
           function committed(result) {
             presenceChecks[kit.kit_id] = result.check_id; count.disabled = true; record.disabled = true;
             status.textContent = "Kit presence recorded.";
+            updateProgress();
           }
           function conflict(result) {
             var newest = result.newest_check;
@@ -312,10 +369,8 @@
         group.appendChild(record);
       });
       // A paper cabinet reseal inspects every covered kit's items; it takes no nested verification.
-      if (subject.kind === "slot" && !paper) {
-        o.subjects().filter(function (kit) {
-          return kit.kind === "kit" && kit.slot_id === subject.id && kit.state === "SEALED";
-        }).forEach(function (kit) {
+      if (nestedSubjects.length) {
+        nestedSubjects.forEach(function (kit) {
           var group = element("fieldset"), label = element("legend", "Verify nested kit: " + kit.label);
           group.appendChild(label);
           var marking = field(group, "Crew ID written on the kit seal", "text", false);
@@ -338,6 +393,7 @@
               });
               marking.disabled = true; intact.disabled = true; verifyButton.disabled = true;
               status.textContent = "Kit seal verified."; updateExpiration();
+              updateProgress();
             });
           });
           group.appendChild(verifyButton); form.appendChild(group);
@@ -347,14 +403,15 @@
         var group = element("fieldset"), legend = element("legend", item.label + (item.kit_label ? " — " + item.kit_label : ""));
         group.appendChild(legend); var row = {item: item, group: group};
         if (item.kind === "QUANTITY") {
-          row.count = field(group, (paper ? "Count from the sheet" : "Fresh count") + " (target " + item.expected_quantity + ")", "number", true);
+          row.count = field(group, (paper ? "Count observed on the sheet" : "Fresh observed count") + " (target " + item.expected_quantity + ")", "number", true);
           row.count.min = "0"; row.count.step = "1";
         }
         if (item.kind === "MEASUREMENT") {
           var rules = item.measurement_rules || {};
+          var measurementLabel = (paper ? "Measurement from the sheet (" : "Fresh measurement (") + item.unit + ")";
           row.measurement = rules.choices ?
-            select(group, "Measurement (" + item.unit + ")", [{value: "", label: "Choose a value"}].concat(rules.choices)) :
-            field(group, "Measurement (" + item.unit + ")", "text", true);
+            select(group, measurementLabel, [{value: "", label: "Choose a value"}].concat(rules.choices)) :
+            field(group, measurementLabel, "text", true);
           row.measurement.required = true;
           row.limited = observation.hasLimits(item.measurement_rules);
           var limits = observation.rulesText(item.measurement_rules, item.unit);
@@ -362,13 +419,58 @@
         }
         if (item.expiration_tracked) {
           row.expiration = field(group, paper ? "Expiration date from the sheet" : "Fresh expiration date", "date", true);
+          group.appendChild(element("p", "An item already expired at the time of inspection cannot be accepted into a new seal and must be replaced."));
         }
-        row.outcome = select(group, "Result", item.kind === "QUANTITY" ?
-          [{value: "", label: "Use count"}, {value: "FAILED", label: "Failed for another reason"}] : row.limited ?
-          [{value: "", label: "Use the measurement"}, {value: "FAILED", label: "Failed for another reason"}] :
-          [{value: "", label: "Choose result"}, {value: "PASSED", label: "Passed"}, {value: "FAILED", label: "Failed"}]);
+        row.outcome = select(group, item.kind === "QUANTITY" ? "Count outcome" :
+          item.kind === "MEASUREMENT" ? "Measurement result" : "Condition result",
+          item.kind === "QUANTITY" ?
+            [{value: "", label: "Determine result from count"}, {value: "FAILED", label: "Failed for another reason"}] : row.limited ?
+            [{value: "", label: "Determine result from measurement"}, {value: "FAILED", label: "Failed for another reason"}] :
+            [{value: "", label: item.kind === "MEASUREMENT" ? "Choose measurement result" : "Choose condition result"},
+              {value: "PASSED", label: "Passed"}, {value: "FAILED", label: "Failed"}]);
         if (item.kind !== "QUANTITY" && !row.limited) { row.outcome.required = true; }
-        row.deficiency = deficiencyFields(group); fields.push(row); form.appendChild(group);
+        row.outcomeHint = element("p"); row.outcomeHint.setAttribute("role", "status"); row.outcomeHint.setAttribute("aria-live", "polite");
+        group.appendChild(row.outcomeHint);
+        row.deficiency = deficiencyFields(group);
+        function updateOutcome() {
+          if (row.outcome.value === "FAILED") {
+            row.outcomeHint.textContent = "Failed for another reason. Complete the problem report before recording this inspection.";
+            row.deficiency.details.open = true;
+          } else if (row.count) {
+            row.outcomeHint.textContent = countOutcomeText(row.count.value, Number(item.expected_quantity), false, "count");
+            if (row.count.value !== "" && Number.isSafeInteger(Number(row.count.value)) && Number(row.count.value) >= 0 &&
+                Number(row.count.value) !== Number(item.expected_quantity)) {
+              row.deficiency.details.open = true;
+            }
+            if (row.expiration) { row.outcomeHint.textContent += " A fresh expiration is also required; an expired item still fails and cannot be included in the new seal."; }
+          } else if (row.limited) {
+            var typed = row.measurement.value.trim();
+            if (!typed) { row.outcomeHint.textContent = "Enter a fresh measurement. Its listed limits determine the expected result."; }
+            else if (!observation.isNumber(typed)) { row.outcomeHint.textContent = "Enter the measurement as a number."; }
+            else if (!observation.accepts(item.measurement_rules, typed)) { row.outcomeHint.textContent = "This measurement is not on the item's allowed steps. Correct it before recording."; }
+            else if (!observation.within(item.measurement_rules, typed)) {
+              row.outcomeHint.textContent = "Expected result from this measurement: Failed. Complete the problem report before recording this inspection.";
+              row.deficiency.details.open = true;
+            } else {
+              row.outcomeHint.textContent = "Expected measurement result: Passed. This item evidence is not recorded until you record the inspection and seal.";
+              if (row.expiration) { row.outcomeHint.textContent += " A fresh expiration is also required; an expired item still fails and cannot be included in the new seal."; }
+            }
+          } else if (row.measurement) {
+            row.outcomeHint.textContent = row.outcome.value === "PASSED" ?
+              "Passed is your explicit measurement result. It is not recorded until you record the inspection and seal." :
+              "Choose Passed or Failed for this measurement after checking the item. A failed result needs a problem report.";
+            if (row.expiration) { row.outcomeHint.textContent += " The fresh expiration is checked separately; an expired item still fails and cannot be included in the new seal."; }
+          } else if (row.outcome.value === "PASSED") {
+            row.outcomeHint.textContent = "Passed is your explicit condition decision. It is not recorded until you record the inspection and seal.";
+            if (row.expiration) { row.outcomeHint.textContent += " The fresh expiration is checked separately; an expired item still fails and cannot be included in the new seal."; }
+          } else {
+            row.outcomeHint.textContent = "Choose Passed or Failed after checking the item's condition. A failed result needs a problem report.";
+          }
+        }
+        [row.count, row.measurement, row.outcome].forEach(function (input) {
+          if (input) { input.addEventListener("input", updateOutcome); input.addEventListener("change", updateOutcome); }
+        });
+        updateOutcome(); fields.push(row); form.appendChild(group);
       });
       var expiry = element("p");
       var marking = field(form, paper ? "Crew ID written on the new seal, as on the sheet" : "Crew ID to write on seal", "text", true);
@@ -415,6 +517,7 @@
             measurement: row.measurement ? {value: row.measurement.value.trim(), unit: row.item.unit} : null};
           if (failed) {
             var d = row.deficiency;
+            d.details.open = true;
             if (!d.category.value || !d.severity.value || !d.summary.value.trim() || !d.description.value.trim()) {
               invalid = true; incomplete = incomplete.concat(missing(d));
             }

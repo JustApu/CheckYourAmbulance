@@ -139,9 +139,62 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
     const quantity = find(form, n => n.tag === "input" && n.type === "number");
     const expiration = find(form, n => n.tag === "input" && n.type === "date");
     assert.equal(quantity.value, ""); assert.equal(expiration.value, "");
+    const outcome = find(form, n => n.tag === "select");
+    const outcomeHint = find(form, n => n.attributes["aria-live"] === "polite" && /Enter a fresh count/.test(n.textContent));
+    const progress = find(form, n => /Item observations and the new seal are not recorded/.test(n.textContent));
+    assert.match(progress.textContent, /No separate kit count or presence checks are needed/);
+    assert.equal(outcome.parentNode.textContent.trim(), "Count outcome");
+    assert.equal(outcome.children[0].textContent, "Determine result from count");
+    assert.match(outcomeHint.textContent, /Enter a fresh count.*target 2/);
+    quantity.value = "1"; quantity.fire("input");
+    assert.match(outcomeHint.textContent, /Count 1 does not match target 2.*Expected result: Failed.*problem report is required/);
+    assert.equal(find(form, n => n.tag === "details").open, true, "a mismatching count opens the problem report");
+    quantity.value = "2"; quantity.fire("input");
+    assert.match(outcomeHint.textContent, /Count matches target 2.*Count-based result: Passed.*not recorded until you record the inspection and seal/);
+    assert.ok(find(form, n => /already expired at the time of inspection cannot be accepted/.test(n.textContent)));
     assert.ok(find(form, n => /Enter every tracked expiration/.test(n.textContent)));
     expiration.value = "2026-12-31"; expiration.fire("change");
     assert.ok(find(form, n => /2026-12-31/.test(n.textContent)));
+  }
+  {
+    // A condition check remains an explicit Pass/Fail decision, and a reseal refusal is reported
+    // without claiming that the new seal was recorded.
+    const p = page({kind: "kit", id: "kit", label: "Sample", state: "OPEN", tip_id: null});
+    await tick(); await tick();
+    find(p.elements["seal-subjects"], n => n.textContent === "Inspect and reseal").fire("click");
+    p.requests[1].resolve({status: 200, json: async () => ({status: "COMMITTED", result: {start_operation_id: "start"}})});
+    await tick(); await tick();
+    p.requests[2].resolve({ok: true, json: async () => ({kit_lines: [], kit_presence: [], items: [{item_id: "item", kit_id: "kit",
+      label: "Condition supply", kit_label: "Sample", kind: "PRESENCE_CONDITION", expected_quantity: null,
+      expiration_tracked: true, unit: null}]})});
+    await tick(); await tick();
+    const form = find(p.elements["seal-form"], n => n.tag === "form");
+    const outcome = find(form, n => n.tag === "select");
+    const hint = find(form, n => n.attributes["aria-live"] === "polite" && /Choose Passed or Failed/.test(n.textContent));
+    assert.equal(outcome.parentNode.textContent.trim(), "Condition result");
+    assert.equal(outcome.children[0].textContent, "Choose condition result");
+    assert.equal(outcome.required, true);
+    assert.match(hint.textContent, /Choose Passed or Failed after checking the item's condition/);
+    outcome.value = "PASSED"; outcome.fire("change");
+    assert.match(hint.textContent, /explicit condition decision.*not recorded until you record the inspection and seal/);
+    outcome.value = "FAILED"; outcome.fire("change");
+    assert.match(hint.textContent, /Failed for another reason.*Complete the problem report/);
+    assert.equal(find(form, n => n.tag === "details").open, true);
+    outcome.value = "PASSED"; outcome.fire("change");
+    find(form, n => n.tag === "input" && n.type === "date").value = "2026-01-01";
+    const textInputs = [];
+    (function collect(node) { if (node.tag === "input" && node.type === "text") textInputs.push(node); node.children.forEach(collect); })(form);
+    const marking = textInputs.find(input => input.parentNode.textContent.trim() === "Crew ID to write on seal");
+    assert.ok(marking, "the new seal marking remains required evidence");
+    marking.value = "sample-seal";
+    const checks = [];
+    (function collect(node) { if (node.tag === "input" && node.type === "checkbox") checks.push(node); node.children.forEach(collect); })(form);
+    checks.forEach(input => { input.checked = true; });
+    form.fire("submit");
+    assert.equal(p.requests.length, 4);
+    p.requests[3].resolve({status: 422, json: async () => ({status: "REJECTED", code: "INVALID_SEAL_REQUEST"})});
+    await tick(); await tick();
+    assert.match(p.elements["seal-message"].textContent, /inspection and seal were not recorded.*expired at inspection time must be replaced/);
   }
   {
     // Issue #880: a measurement with limits decides its own result; a value off its steps is refused.
@@ -157,11 +210,41 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
     const form = find(p.elements["seal-form"], n => n.tag === "form");
     assert.ok(find(form, n => n.textContent === "At least 500 psi. Steps of 50 psi"));
     const value = find(form, n => n.tag === "input" && n.type === "text");
+    assert.equal(value.parentNode.textContent.trim(), "Fresh measurement (psi)");
+    const outcomeHint = find(form, n => n.attributes["aria-live"] === "polite" && /Enter a fresh measurement/.test(n.textContent));
+    assert.match(outcomeHint.textContent, /Enter a fresh measurement.*listed limits determine the expected result/);
     value.value = "525"; form.fire("submit"); assert.equal(p.requests.length, 3, "off-step sends nothing");
-    value.value = "450"; form.fire("submit"); assert.equal(p.requests.length, 3, "outside the limits needs a problem report");
-    value.value = "500"; form.fire("submit");
+    value.value = "450"; value.fire("input");
+    assert.match(outcomeHint.textContent, /Expected result from this measurement: Failed.*problem report/);
+    form.fire("submit"); assert.equal(p.requests.length, 3, "outside the limits needs a problem report");
+    value.value = "500"; value.fire("input"); form.fire("submit");
+    assert.match(outcomeHint.textContent, /Expected measurement result: Passed.*not recorded until you record the inspection and seal/);
     const sent = JSON.parse(p.requests[3].options.body).observations[0];
     assert.equal(sent.outcome, null, "the server decides"); assert.deepEqual(sent.measurement, {value: "500", unit: "psi"});
+  }
+  {
+    // A measurement without outcome limits still names its evidence separately and needs an
+    // explicit result, rather than being mislabeled as a condition check.
+    const p = page({kind: "kit", id: "kit", label: "Sample", state: "OPEN", tip_id: null});
+    await tick(); await tick();
+    find(p.elements["seal-subjects"], n => n.textContent === "Inspect and reseal").fire("click");
+    p.requests[1].resolve({status: 200, json: async () => ({status: "COMMITTED", result: {start_operation_id: "start"}})});
+    await tick(); await tick();
+    p.requests[2].resolve({ok: true, json: async () => ({kit_lines: [], kit_presence: [], items: [{item_id: "item", kit_id: "kit",
+      label: "Reading", kit_label: "Sample", kind: "MEASUREMENT", expected_quantity: null,
+      expiration_tracked: false, unit: "psi", measurement_rules: {}}]})});
+    await tick(); await tick();
+    const form = find(p.elements["seal-form"], n => n.tag === "form");
+    const measurement = find(form, n => n.tag === "input" && n.type === "text");
+    const outcome = find(form, n => n.tag === "select");
+    const hint = find(form, n => n.attributes["aria-live"] === "polite" && /Choose Passed or Failed for this measurement/.test(n.textContent));
+    assert.equal(measurement.parentNode.textContent.trim(), "Fresh measurement (psi)");
+    assert.equal(outcome.parentNode.textContent.trim(), "Measurement result");
+    assert.equal(outcome.children[0].textContent, "Choose measurement result");
+    assert.equal(outcome.required, true);
+    assert.match(hint.textContent, /Choose Passed or Failed for this measurement/);
+    outcome.value = "PASSED"; outcome.fire("change");
+    assert.match(hint.textContent, /explicit measurement result.*not recorded until you record the inspection and seal/);
   }
   {
     const p = page([
@@ -179,6 +262,8 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
       expiration_tracked: true, unit: null}]})});
     await tick(); await tick();
     const form = find(p.elements["seal-form"], n => n.tag === "form");
+    const progress = find(form, n => /Nested kit seals verified/.test(n.textContent));
+    assert.match(progress.textContent, /Nested kit seals verified: 0 of 1/);
     const nested = find(form, n => n.tag === "fieldset" && n.children.some(c => c.textContent === "Verify nested kit: Nested"));
     find(nested, n => n.tag === "input" && n.type === "text").value = "nested-id";
     find(nested, n => n.tag === "input" && n.type === "checkbox").checked = true;
@@ -188,6 +273,7 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
     await tick(); await tick();
     const item = find(form, n => n.tag === "fieldset" && n.children.some(c => c.textContent === "Supply — Nested"));
     assert.equal(item.hidden, true, "verified nested contents no longer require fresh item entry");
+    assert.match(progress.textContent, /Nested kit seals verified: 1 of 1/);
     assert.ok(find(form, n => /2026-12-15/.test(n.textContent)), "nested seal expiration contributes to the cabinet seal");
   }
   {
@@ -201,7 +287,10 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
       label: "Kit", item_id: "presence", required_count: 1, checklist_version_id: "version"}]})});
     await tick(); await tick();
     const form = find(p.elements["seal-form"], n => n.tag === "form");
-    find(form, n => n.tag === "input" && n.type === "number").value = "1";
+    const progress = find(form, n => /Separate kit checks recorded/.test(n.textContent));
+    assert.match(progress.textContent, /Separate kit checks recorded: 0 of 1/);
+    const count = find(form, n => n.tag === "input" && n.type === "number");
+    count.value = "1"; count.fire("input");
     find(form, n => n.textContent === "Record kit count").fire("click");
     assert.equal(p.requests[3].url, "/checks");
     assert.equal(JSON.parse(p.requests[3].options.body).kit_requirement_id, "line");
@@ -211,10 +300,52 @@ function page(subject, deferSubjects = false, canRequestAudit = false, paper = n
     assert.equal(JSON.parse(p.requests[4].options.body).acknowledges_check_id, "newer");
     p.requests[4].resolve({status: 200, json: async () => ({status: "COMMITTED", result: {check_id: "count-check"}})});
     await tick(); await tick();
+    assert.match(progress.textContent, /Separate kit checks recorded: 1 of 1/);
     find(form, n => n.tag === "input" && n.type === "text").value = "cabinet-id";
     form.fire("submit");
     const seal = JSON.parse(p.requests[5].options.body);
     assert.deepEqual(seal.kit_count_checks, [{line_id: "line", check_id: "count-check"}]);
+  }
+  {
+    // A missing assigned kit is a Failed presence check, not a successful zero count. The
+    // cabinet reseal stays blocked until its problem report and fresh presence evidence are saved.
+    const p = page({kind: "slot", id: "slot", label: "Cabinet", state: "OPEN", tip_id: null});
+    await tick(); await tick();
+    find(p.elements["seal-subjects"], n => n.textContent === "Inspect and reseal").fire("click");
+    p.requests[1].resolve({status: 200, json: async () => ({status: "COMMITTED", result: {start_operation_id: "start"}})});
+    await tick(); await tick();
+    p.requests[2].resolve({ok: true, json: async () => ({items: [], kit_lines: [], kit_presence: [{kit_id: "kit",
+      kit_label: "Airway kit", item_id: "presence-item", checklist_version_id: "version"}]})});
+    await tick(); await tick();
+    const form = find(p.elements["seal-form"], n => n.tag === "form");
+    const count = find(form, n => n.tag === "input" && n.type === "number");
+    const progress = find(form, n => /Separate kit checks recorded/.test(n.textContent));
+    assert.match(count.parentNode.textContent.trim(), /Fresh observed presence count \(target 1\)/);
+    count.value = "0"; count.fire("input");
+    assert.match(find(form, n => n.attributes["aria-live"] === "polite" && /Expected result: Failed/.test(n.textContent)).textContent,
+      /problem report is required/);
+    assert.equal(find(form, n => n.tag === "details").open, true);
+    find(form, n => n.textContent === "Record presence").fire("click");
+    assert.equal(p.requests.length, 3, "missing-kit evidence is refused until its problem report is complete");
+    const details = find(form, n => n.tag === "details");
+    const selects = [];
+    const textInputs = [];
+    (function collect(node) {
+      if (node.tag === "select") selects.push(node);
+      if (node.tag === "input" && node.type === "text") textInputs.push(node);
+      node.children.forEach(collect);
+    })(details);
+    selects[0].value = "category"; selects[1].value = "HIGH";
+    textInputs[0].value = "Missing kit"; textInputs[1].value = "The assigned kit is absent.";
+    find(form, n => n.textContent === "Record presence").fire("click");
+    assert.equal(p.requests[3].url, "/checks");
+    const check = JSON.parse(p.requests[3].options.body);
+    assert.equal(check.kit_presence, true); assert.equal(check.quantity, 0);
+    assert.equal(check.deficiency.create.summary, "Missing kit");
+    p.requests[3].resolve({status: 200, json: async () => ({status: "COMMITTED", result: {check_id: "presence-check"}})});
+    await tick(); await tick();
+    assert.match(progress.textContent, /Separate kit checks recorded: 1 of 1/);
+    assert.equal(find(form, n => n.textContent === "Kit presence recorded.") !== null, true);
   }
   {
     const p = page({kind: "slot", id: "slot", label: "Cabinet", state: "OPEN", tip_id: null});
