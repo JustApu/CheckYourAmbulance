@@ -132,6 +132,7 @@ a.button { display: inline-flex; align-items: center; text-decoration: none; }
 /* A module's navigation (issue #789): workspaces, then the current one's pages. The rows wrap on a
    wide screen. On a phone each scrolls sideways inside itself. */
 .module-nav { min-width: 0; padding: 0 1rem; background: var(--bg); border-bottom: 1px solid var(--line-soft); }
+.page-navs { min-width: 0; }
 .module-nav-row { display: flex; flex-wrap: wrap; gap: 0 .25rem; list-style: none; margin: 0; padding: 0; }
 .module-nav-row a { display: flex; align-items: center; min-height: 48px; padding: 0 .75rem; color: var(--fg); font-weight: 600; white-space: nowrap; text-decoration: none; border-bottom: 3px solid transparent; }
 .module-nav-row a:hover { background: var(--info-bg); }
@@ -388,7 +389,8 @@ th[aria-sort="descending"] .sort-button::after { content: "\25BC" / ""; color: v
   /* PR #253 CI: the rail's own z-index lifts its pop-out More panel above positioned page content
      (such as a vehicle card), which otherwise painted over the panel and took its taps. */
   .has-app-nav > .banner { grid-column: 2; grid-row: 2; }
-  .has-app-nav > .module-nav { grid-column: 2; grid-row: 3; padding: 0 2rem; }
+  .has-app-nav > .module-nav, .has-app-nav > .page-navs { grid-column: 2; grid-row: 3; }
+  .has-app-nav .module-nav { padding: 0 2rem; }
   .has-app-nav > main { grid-column: 2; grid-row: 4; width: 100%; }
   .app-nav-tabs { grid-auto-flow: row; grid-auto-columns: auto; padding: .5rem 0; }
   .app-nav-link { min-height: 64px; border-top: 0; border-left: 4px solid transparent; }
@@ -444,6 +446,7 @@ kbd { display: inline-block; min-width: 1.4em; padding: .05rem .35rem; font: inh
 }
 @media (min-width: 64rem) and (hover: hover) and (pointer: fine) {
   .app-nav-link .shortcut-hint, .app-nav-more-list .shortcut-hint { display: inline-block; margin-left: auto; }
+  .module-nav-row .shortcut-hint { display: inline-block; margin-left: .5rem; }
 }
 .shortcuts-off .shortcut-hint { display: none !important; }
 .shortcuts-dialog { width: min(calc(100vw - 2rem), 32rem); padding: 1.25rem 1.5rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-card); }
