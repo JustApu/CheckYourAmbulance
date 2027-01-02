@@ -76,7 +76,7 @@
 {% if not preview %}
 <h2 id="bind-heading">Assign a checklist</h2>
 {% if templates and slots %}
-<form method="post" action="{% url 'vehicle-bindings' vehicle.pk %}" class="admin-form" aria-labelledby="bind-heading">
+<form method="post" action="{% url 'vehicle-bindings' vehicle.pk %}" class="admin-form" aria-labelledby="bind-heading" data-pending-label="Assigning checklist…" data-retry-safe>
   {% csrf_token %}
   <input type="hidden" name="stage" value="bind">
   <input type="hidden" name="operation_id" value="{{ bind_operation_id }}">
