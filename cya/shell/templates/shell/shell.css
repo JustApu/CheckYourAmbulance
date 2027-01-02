@@ -568,7 +568,10 @@ main, .banner { padding-left: max(1rem, env(safe-area-inset-left)); padding-righ
 .position-name { flex: 1 1 10rem; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .row-edit > summary { display: inline-flex; align-items: center; gap: .375rem; list-style: none; }
 .row-edit > summary::-webkit-details-marker { display: none; }
+.position-row > .row-edit { margin-left: auto; }
+.config-actions[hidden] { display: none; }
 .position-row > .row-edit[open] { flex: 1 0 100%; }
+tr:has(.row-edit[open]) > td { vertical-align: top; }
 .row-edit-panel { margin-top: .5rem; padding: .75rem; border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
 .row-edit-panel p { margin: 0 0 .75rem; }
 .config-history { margin-top: .5rem; }

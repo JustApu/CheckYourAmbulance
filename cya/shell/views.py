@@ -170,7 +170,7 @@ ADMINISTRATION_GROUPS = (
     (
         "definitions",
         "Shared definitions",
-        "What is set once and used on many vehicles.",
+        "What kits, checklists and problem reports contain, for every vehicle.",
         (
             "kit-definitions",
             "kit-library",
