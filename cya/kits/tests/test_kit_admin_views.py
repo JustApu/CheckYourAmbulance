@@ -234,8 +234,13 @@ class KitInstancePageTests(KitAdminCase):
         self.assertContains(page, 'name="stage" value="place"', count=2)
         self.assertContains(page, f'name="expected_event" value="{seen}"')
         fields = {"stage": "place", "kit_id": str(first.pk), "compartment_id": str(shelf.pk)}
-        moved = self.post(self.client_, self.url, expected_event=seen, **fields)
-        self.assertEqual(moved["Location"], f"{self.url}?saved=place")
+        operation = str(uuid.uuid4())
+        for _attempt in ("saved", "the same form resubmitted"):
+            moved = self.post(
+                self.client_, self.url, expected_event=seen, operation_id=operation, **fields
+            )
+            self.assertEqual(moved.status_code, 302)
+            self.assertEqual(moved["Location"], f"{self.url}?saved=place")
         first.refresh_from_db()
         second.refresh_from_db()
         self.assertEqual(first.compartment_id, shelf.pk)

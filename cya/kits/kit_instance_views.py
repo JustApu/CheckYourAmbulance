@@ -24,6 +24,7 @@ from cya.authorization.backend import canonical_id
 from cya.authorization.policy import permitted
 from cya.checklists.models import Compartment, KitInstance
 from cya.core.audit_commands import CommandDenied, OperationConflict
+from cya.core.models import CommandReceipt
 from cya.kits import admin_pages, seal_settings
 from cya.kits import positions as position_rules
 from cya.kits.commands import KitChanged, KitError, record_kit_assignment
@@ -218,7 +219,11 @@ def _place(request, user, vehicle):
         )
     if not target:
         return _page(request, user, vehicle, status=400, errors=["choose a compartment"])
-    if _is_there(user, vehicle, kit_id, target):
+    # A resubmitted form finds the kit where it put it; the command answers that as a replay.
+    recorded = CommandReceipt.objects.filter(
+        organization_id=user.organization_id, operation_id=operation_id
+    ).exists()
+    if not recorded and _is_there(user, vehicle, kit_id, target):
         return _page(
             request, user, vehicle, status=400, errors=["this kit is already in that compartment"]
         )

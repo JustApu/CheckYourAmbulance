@@ -22,8 +22,9 @@ from cya.core.admin_pages import (  # noqa: F401  the shared helpers keep their 
 )
 from cya.shell import navigation
 
-# One vehicle's configuration, in task order (issue #894): what each tab is called, its
-# short name in the vehicle list, the page that owns it and the action that page checks. A tab is shown only to those who may open it.
+# One vehicle's configuration, in task order (issue #894): what each tab is called, its short name
+# in the vehicle list, the page that owns it and the action that page checks. A tab is shown only
+# to those who may open it.
 WORKSPACE_TABS = (
     ("details", "Details", "Details", "vehicle-admin", "manage_vehicles"),
     (
