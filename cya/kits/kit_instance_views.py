@@ -20,9 +20,10 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods
 
+from cya.authorization.backend import canonical_id
 from cya.authorization.policy import permitted
 from cya.checklists.models import Compartment, KitInstance
-from cya.core.audit_commands import CommandDenied, OperationConflict, canonical_id
+from cya.core.audit_commands import CommandDenied, OperationConflict
 from cya.kits import admin_pages, seal_settings
 from cya.kits import positions as position_rules
 from cya.kits.commands import KitChanged, KitError, record_kit_assignment
