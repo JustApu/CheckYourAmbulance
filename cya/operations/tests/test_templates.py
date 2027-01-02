@@ -2,6 +2,9 @@
 
 from datetime import timedelta
 from unittest import mock
+from zoneinfo import ZoneInfo
+
+from django.utils import timezone
 
 from cya.checklists import commands
 from cya.checklists.models import (
@@ -172,7 +175,9 @@ class ImpactTests(KitCase):
             effective_at=self.clock.now + timedelta(days=2),
             **self.context(),
         )
-        impact = self.impact(self.draft())
+        # A page test run earlier in this process leaves its station zone active (issue #892).
+        with timezone.override(ZoneInfo("UTC")):
+            impact = self.impact(self.draft())
         notes = {str(v.vehicle.pk): v.notes for v in impact.vehicles}[str(self.vehicle_b.pk)]
         self.assertEqual(len(notes), 1)
         self.assertIn("override (revision 1, taking effect 2026-06-03 00:00)", notes[0])
