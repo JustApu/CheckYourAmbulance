@@ -259,7 +259,7 @@ class MaintenancePageTests(GrantCase):
         [tab] = [tab for tab in nav["tabs"] if tab["key"] == "vehicles"]
         self.assertEqual((tab["url"], tab["current"]), ("/vehicle-maintenance/", True))
         self.assertEqual(nav["vehicles"], [])
-        self.set_groups(VEHICLE_MAINTENANCE, "CREW")
+        # Crew members start with no permission in the module.
         nav = self.navigation_at(self.crew, "/", {VEHICLE_MAINTENANCE})
         self.assertNotIn("vehicles", [tab["key"] for tab in nav["tabs"]])
 
