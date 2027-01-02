@@ -58,6 +58,11 @@ class KitLocationTests(KitAdminCase):
             **fields,
         )
 
+    def current_location(self, vehicle):
+        # The vehicle's name leads to that vehicle's own kits (issue #894).
+        url = f"/administration/kit-instances/{vehicle.pk}/"
+        return f'Current location: <a href="{url}">{vehicle.display_name}</a>'
+
     def labels(self, response):
         return re.findall(r"<h3[^>]*>([^<]+)</h3>", response.content.decode())
 
@@ -73,7 +78,7 @@ class KitLocationTests(KitAdminCase):
         )
         body = page.content.decode()
         self.assertIn("Kit type: Synthetic jump kit", body)
-        self.assertIn(f"Current location: {self.vehicle.display_name}", html.unescape(body))
+        self.assertIn(self.current_location(self.vehicle), html.unescape(body))
         self.assertIn("Current location: Unassigned stock", body)
         self.assertIn("3 active physical kits.", body)
 
@@ -353,7 +358,7 @@ class KitLocationTests(KitAdminCase):
         # Vehicles sort "Synthetic A", "Synthetic B"; a limit of 1 leaves B off every list.
         with mock.patch("cya.kits.location_views.VEHICLE_LIMIT", 1):
             page = self.client_.get(URL, {"q": "kit on B"})
-        self.assertContains(page, f"Current location: {self.vehicle_b.display_name}")
+        self.assertContains(page, self.current_location(self.vehicle_b))
         self.assertContains(page, self.cabinet_b.label)
         self.assertNotContains(page, "(retired compartment)")
         self.assertContains(page, "The location list shows the first 1 vehicles.")
