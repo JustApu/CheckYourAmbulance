@@ -555,7 +555,7 @@ main, .banner { padding-left: max(1rem, env(safe-area-inset-left)); padding-righ
 .config-actions .button { min-height: 48px; }
 .config-actions [hidden] { display: none; }
 .config-pills { margin: 0; }
-/* One vehicle's settings (issue #894): its tabs, and compact rows that open to edit. */
+/* A vehicle workspace (issue #894): its tabs, and compact rows that open to edit. */
 .vehicle-workspace-back { margin: 0 0 .5rem; }
 .vehicle-tabs { margin: 0 0 1rem; border-bottom: 1px solid var(--line-soft); }
 .vehicle-settings a { display: inline-flex; align-items: center; min-height: 44px; margin-right: .75rem; }
