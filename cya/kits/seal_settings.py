@@ -22,7 +22,10 @@ STATES = {
     "AUDIT_PENDING": "Full audit pending",
     "RESEAL_REQUIRED": "Needs a full inspection and a new seal",
 }
+# The chip's tint; the words carry the meaning.
+TONES = {"OPEN": "pill-wait", "SEALED": "pill-ok"}
 UNAVAILABLE_TEXT = "Seal state unavailable"
+UNAVAILABLE_CHIP = {"text": UNAVAILABLE_TEXT, "tone": "pill-neutral"}
 
 
 def may_designate(user):
@@ -41,7 +44,7 @@ def state_text(subject):
 
 
 def seal_states(user, vehicle):
-    """{("slot" or "kit", id): words} for the vehicle's sealable cabinets and kits.
+    """{("slot" or "kit", id): {"text", "tone"}} for the vehicle's sealable cabinets and kits.
 
     None when the states cannot be read, so a page never shows an unread seal as open. An
     inactive vehicle has no seal handling and answers {}.
@@ -55,7 +58,13 @@ def seal_states(user, vehicle):
     except (DatabaseError, ValueError) as error:
         logger.error("seal states unavailable (%s)", type(error).__name__)
         return None
-    return {(row["kind"], row["id"]): state_text(row) for row in found}
+    return {
+        (row["kind"], row["id"]): {
+            "text": state_text(row),
+            "tone": TONES.get(row["state"], "pill-bad"),
+        }
+        for row in found
+    }
 
 
 def wanted(value):

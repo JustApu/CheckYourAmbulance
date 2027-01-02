@@ -72,7 +72,7 @@ it is stored, and any move may carry a note.
 - **Obligations.** A storage-only move names no vehicle: no vehicle is locked or reconciled,
   and obligation generation, which reads only the events' vehicle and compartment (TIME-1a),
   is unchanged. `kit_movement` is never read by obligation generation.
-- **Screen.** On *Find and move physical kits* a move to unassigned stock can name a storage
+- **Screen.** On *Physical kits* a move to unassigned stock can name a storage
   place (ignored when the kit moves onto a vehicle) and a note. The list shows "Unassigned
   stock, stored at …", search matches the storage place, and each row opens its movement
   history (newest first, at most 50 entries) from the append-only records.

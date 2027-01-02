@@ -6,7 +6,14 @@
 {% if errors %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was changed.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div></div>{% endif %}
 
 <div class="kit-library">
-<p><a href="{% url 'vehicle-admin' vehicle.pk %}">{{ vehicle.display_name }}</a> · Checklist assignments</p>
+{% include "kits/vehicle_workspace.html" %}
+{% if not preview %}
+<h2 id="checklists-heading">This vehicle's checklists</h2>
+{% if checklists %}
+<ul class="config-list" aria-labelledby="checklists-heading">{% for c in checklists %}<li class="position-row"><span class="position-name">{% if can_edit_checklists %}<a href="{% url 'checklist-template' c.pk %}">{{ c.label }}</a>{% else %}{{ c.label }}{% endif %}</span>{% if not c.active %} <span class="pill pill-neutral">Inactive</span>{% endif %}</li>{% endfor %}</ul>
+{% else %}<p>This vehicle has no checklist yet.</p>{% endif %}
+<p class="config-actions">{% if can_edit_checklists %}<a class="button" href="{% url 'checklist-templates' %}?vehicle={{ vehicle.pk }}#create-heading">Create a checklist</a>{% endif %}{% if can_edit_requirements %} <a class="button" href="{% url 'vehicle-item-requirements' vehicle.pk %}">Item requirements</a>{% endif %}</p>
+{% endif %}
 <p>An assignment makes the vehicle follow one of its own checklists on a shared schedule slot. A checklist may be assigned to several slots, and a slot may have several of the vehicle's checklists. Times are {{ zone }}.</p>
 {% if not vehicle.active %}<p id="inactive-note">This vehicle is inactive. An assignment recorded now owes no inspection until the vehicle is activated.</p>{% endif %}
 
@@ -98,7 +105,7 @@
   <p><button type="submit" class="button">Assign</button></p>
 </form>
 {% if templates|length >= list_limit or slots|length >= list_limit %}<p>Only the first {{ list_limit }} checklists and slots are offered.</p>{% endif %}
-{% elif not templates %}<p>This vehicle has no active checklist. <a href="{% url 'checklist-templates' %}">Create one</a> first.</p>
+{% elif not templates %}<p>This vehicle has no active checklist. {% if can_edit_checklists %}<a href="{% url 'checklist-templates' %}?vehicle={{ vehicle.pk }}#create-heading">Create one</a> first.{% else %}Create one first.{% endif %}</p>
 {% else %}<p>No schedule slot has been published. A slot must exist before a checklist can be assigned.{% if can_configure_schedules %} <a href="{% url 'check-schedules' %}">Create one in Check schedules</a>.{% endif %}</p>{% endif %}
 {% endif %}
 </div>

@@ -55,6 +55,7 @@ ACTION = "manage_vehicle_positions"
 ADD_COMMAND = "POSITION_ADD"
 REVISE_COMMAND = "POSITION_REVISE"
 ALPHABETIZE_COMMAND = "POSITION_ALPHABETIZE"
+REORDER_COMMAND = "POSITION_REORDER"
 SLOT_MODELS = {"COMPARTMENT": Compartment, "SYSTEM": VehicleSystem}
 ITEM_FIELD = {"COMPARTMENT": "compartment", "SYSTEM": "system"}
 MAX_LABEL = 200
@@ -65,7 +66,11 @@ class PositionError(ValueError):
     """A rule was violated; the command rolls back and is audited as failed."""
 
 
-class StaleAlphabetizePreview(PositionError):
+class StaleLayout(PositionError):
+    """The vehicle's positions changed after the page that proposed an order was read."""
+
+
+class StaleAlphabetizePreview(StaleLayout):
     """The vehicle layout changed after its alphabetize preview."""
 
 
@@ -675,6 +680,101 @@ def alphabetize_preview(*, vehicle_id, organization_id, at=None):
     }
 
 
+def _order_changes(kind, rows):
+    """The revisions that give `rows` consecutive explicit orders; rows already there are left."""
+    return [
+        {
+            "kind": kind,
+            "slot": str(row.stable_slot_id),
+            "revision": row.revision + 1,
+            "row_id": new_id(),
+            "label": row.label,
+            "display_order": order,
+            "sealable": bool(getattr(row, "sealable", False)),
+        }
+        for order, row in enumerate(rows, start=1)
+        if row.display_order != order
+    ]
+
+
+def _append_order_changes(organization_id, vehicle_id, writes, recorded_at):
+    for change in writes:
+        fields = {"sealable": change["sealable"]} if change["kind"] == "COMPARTMENT" else {}
+        SLOT_MODELS[change["kind"]].objects.create(
+            id=change["row_id"],
+            organization_id=organization_id,
+            vehicle_id=vehicle_id,
+            stable_slot_id=change["slot"],
+            revision=change["revision"],
+            label=change["label"],
+            effective_at=recorded_at,
+            display_order=change["display_order"],
+            retired=False,
+            **fields,
+        )
+
+
+def reorder_positions(*, vehicle_id, kind, stable_slot_ids, expected_layout_digest, **context):
+    """Save one arranged order of a vehicle's active positions of one kind (CFG-2, issue #894).
+
+    stable_slot_ids names every active position of the kind once, in the wanted order. The
+    command appends a revision only for a position whose explicit order changes, so labels,
+    identity, sealable designations, placements and history stay as they are. It is refused
+    when the layout changed since it was read or a later revision of any position is scheduled.
+    """
+    canonical_id(vehicle_id)
+    kind = _kind(kind)
+    if not isinstance(stable_slot_ids, (list, tuple)) or not stable_slot_ids:
+        raise PositionError("arrange at least one position")
+    wanted = [canonical_id(slot) for slot in stable_slot_ids]
+    if len(set(wanted)) != len(wanted):
+        raise PositionError("each position can appear only once in the order")
+    if not isinstance(expected_layout_digest, str) or not re.fullmatch(
+        r"[0-9a-f]{64}", expected_layout_digest
+    ):
+        raise PositionError("reload the page before changing the order")
+    organization_id = context["organization_id"]
+
+    def build(_actor):
+        _locked_vehicle(organization_id, vehicle_id)
+        state = _alphabetize_state(organization_id, vehicle_id, timezone.now())
+        if state["layout_digest"] != expected_layout_digest:
+            raise StaleLayout(
+                "the compartments or systems changed since the page loaded; "
+                "arrange them again from the current order"
+            )
+        if state["has_future"]:
+            raise PositionError("a later revision of a compartment or system is already scheduled")
+        active = {
+            str(row.stable_slot_id): row
+            for row, _key in positions(organization_id, vehicle_id, kind, state["as_of"])
+            if not row.retired
+        }
+        if set(wanted) != set(active):
+            raise PositionError("the order must name every position in use exactly once")
+        writes = _order_changes(kind, [active[slot] for slot in wanted])
+
+        def apply(receipt, _current):
+            _append_order_changes(organization_id, vehicle_id, writes, receipt.recorded_at)
+
+        body = {
+            "code": REORDER_COMMAND,
+            "vehicle_id": vehicle_id,
+            "kind": kind,
+            "layout_digest": expected_layout_digest,
+            "changes": writes,
+        }
+        return _plan(organization_id, body, apply)
+
+    request = {
+        "vehicle_id": vehicle_id,
+        "kind": kind,
+        "stable_slot_ids": wanted,
+        "layout_digest": expected_layout_digest,
+    }
+    return _run(context, REORDER_COMMAND, request, build)
+
+
 def alphabetize_positions(*, vehicle_id, expected_layout_digest, **context):
     """Append one atomic, audited revision set that alphabetizes a vehicle's active positions."""
     canonical_id(vehicle_id)
@@ -709,37 +809,10 @@ def alphabetize_positions(*, vehicle_id, expected_layout_digest, **context):
                 ),
                 key=natural_position_sort_key,
             )
-            for order, row in enumerate(rows, start=1):
-                if row.display_order == order:
-                    continue
-                writes.append(
-                    {
-                        "kind": section["kind"],
-                        "slot": str(row.stable_slot_id),
-                        "revision": row.revision + 1,
-                        "row_id": new_id(),
-                        "label": row.label,
-                        "display_order": order,
-                        "sealable": bool(getattr(row, "sealable", False)),
-                    }
-                )
+            writes.extend(_order_changes(section["kind"], rows))
 
         def apply(receipt, _current):
-            for change in writes:
-                model = SLOT_MODELS[change["kind"]]
-                fields = {"sealable": change["sealable"]} if change["kind"] == "COMPARTMENT" else {}
-                model.objects.create(
-                    id=change["row_id"],
-                    organization_id=organization_id,
-                    vehicle_id=vehicle_id,
-                    stable_slot_id=change["slot"],
-                    revision=change["revision"],
-                    label=change["label"],
-                    effective_at=receipt.recorded_at,
-                    display_order=change["display_order"],
-                    retired=False,
-                    **fields,
-                )
+            _append_order_changes(organization_id, vehicle_id, writes, receipt.recorded_at)
 
         body = {
             "code": ALPHABETIZE_COMMAND,

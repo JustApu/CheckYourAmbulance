@@ -21,7 +21,9 @@ from cya.testing.role_http import real_collaborator_settings
 
 
 def text(response):
-    return html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", response.content.decode())))
+    """The page's words; hidden name parts start with a no-break space, read here as a space."""
+    words = html.unescape(re.sub(r"<[^>]+>", " ", response.content.decode()))
+    return re.sub(r"\s+", " ", words)
 
 
 class SealSettingCase(KitAdminCase):

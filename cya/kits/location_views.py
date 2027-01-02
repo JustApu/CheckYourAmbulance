@@ -50,6 +50,7 @@ from cya.kits.models import (
     KitMovement,
 )
 from cya.kits.positions import natural_position_sort_key
+from cya.kits.sealable import kit_sealable
 from cya.kits.views import UNAVAILABLE, _context_ids
 
 logger = logging.getLogger(__name__)
@@ -327,6 +328,9 @@ def _page(
     kits = list(page.object_list)
     current_rows = _current_rows(org, kits)
     rows = [_row(kit, current_rows, row_message, pending, editing, history) for kit in kits]
+    sealable = kit_sealable(org, [kit.pk for kit in kits], timezone.now())
+    for row in rows:
+        row["sealable"] = row["id"] in sealable
     for row in rows:
         if row["history"]:
             row["history"] = _history(org, row["id"])
@@ -351,7 +355,7 @@ def _page(
             )
     page_message = row_message if row_message and not any(r["message"] for r in rows) else None
     searched = bool(filters["q"] or filters["location"])
-    title = "Find and move physical kits"
+    title = "Physical kits"
     if searched:
         title = f"{title} ({paginator.count} matching)"
     context = {

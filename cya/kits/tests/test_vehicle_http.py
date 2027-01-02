@@ -168,3 +168,38 @@ class VehicleFilesHttpTests(VehicleImportCase):
         # Issue #176: the file field and format choice use the full-size admin field style.
         page = self.admin_client.get(URL)
         self.assertContains(page, 'enctype="multipart/form-data" class="admin-form"')
+
+    def test_a_vehicles_tab_exports_it_and_refuses_another_vehicles_file(self):
+        # Issue #894: the tab keeps its vehicle and never creates or changes another one.
+        self.assertEqual(
+            self.confirm(self.confirm_fields(self.preview(self.file()))).status_code, 302
+        )
+        own, other = Vehicle.objects.get(key=VIN), self.vehicles[0]
+        tab = f"{URL}?vehicle={own.pk}"
+        page = self.admin_client.get(tab)
+        self.assertContains(page, f'href="{URL}{own.pk}/export.json"')
+        self.assertNotContains(page, f"{URL}{other.pk}/export.")
+        self.assertContains(page, f'action="{tab}"')
+        self.assertEqual(self.admin_client.get(f"{URL}?vehicle=nope").status_code, 404)
+
+        def send(url, **fields):
+            token = self.token(self.admin_client)
+            return self.admin_client.post(url, {"csrfmiddlewaretoken": token, **fields})
+
+        def upload(data):
+            return SimpleUploadedFile("vehicle.json", data)
+
+        renamed = self.file(display_name="Synthetic renamed")
+        fits = send(tab, stage="preview", format="json", vehicle=upload(renamed))
+        self.assertEqual(fits.status_code, 200)
+        fields = self.confirm_fields(fits)
+        wrong = f"{URL}?vehicle={other.pk}"
+        refused = send(wrong, stage="preview", format="json", vehicle=upload(renamed))
+        self.assertContains(refused, "not for this vehicle", status_code=400)
+        self.assertNotContains(refused, 'value="confirm"', status_code=400)
+        moved = send(wrong, stage="confirm", **fields)
+        self.assertContains(moved, "not for this vehicle", status_code=400)
+        own.refresh_from_db()
+        self.assertNotEqual(own.display_name, "Synthetic renamed")
+        done = send(tab, stage="confirm", **fields)
+        self.assertEqual(done["Location"], f"{tab}&imported=1")

@@ -5,7 +5,9 @@
 {% if errors %}<div class="banner banner-error" role="alert"><span class="indicator-icon" aria-hidden="true">&#9888;</span><div><p>Nothing was imported.</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div></div>{% endif %}
 
 <div class="kit-library">
-<h2>Files</h2>
+{% if vehicle %}{% include "kits/vehicle_workspace.html" %}
+{% else %}<p>Files for any vehicle, and for adding a new one. {% if can_manage_vehicles %}For one vehicle, open it from <a href="{% url 'vehicle-admin-list' %}">Vehicles</a>.{% endif %}</p>
+{% endif %}<h2>Files</h2>
 <p>A vehicle file describes one vehicle: its VIN, compartments and systems, items outside kits, checklists and schedule assignments. Its compatibility kit-count rows can provision missing physical kits; imported units are assigned to the vehicle, and assignments define the expected kits. A file never removes anything it leaves out, and checklist changes are saved as drafts for separate publication.</p>
 <ul>
 {% for fmt in formats %}
@@ -32,18 +34,18 @@
 <h3>Limits that stay</h3>
 <ul id="import-kept-rules">{% for note in plan.kept_rules %}<li>{{ note }}</li>{% endfor %}</ul>
 {% endif %}
-<form method="post" action="{% url 'vehicle-files' %}">
+<form method="post" action="{{ page_url }}">
   {% csrf_token %}
   <input type="hidden" name="stage" value="confirm">
   <input type="hidden" name="format" value="{{ carried.format }}">
   <input type="hidden" name="base_token" value="{{ carried.base_token }}">
   <input type="hidden" name="operation_id" value="{{ carried.operation_id }}">
   <input type="hidden" name="data" value="{{ carried.data }}">
-  <p><button type="submit" class="button">Import</button> <a class="button" href="{% url 'vehicle-files' %}">Cancel</a></p>
+  <p><button type="submit" class="button">Import</button> <a class="button" href="{{ page_url }}">Cancel</a></p>
 </form>
 {% else %}
-<h2>Import a file</h2>
-<form method="post" action="{% url 'vehicle-files' %}" enctype="multipart/form-data" class="admin-form">
+<h2>Import a file{% if vehicle %} for {{ vehicle.display_name }}{% endif %}</h2>
+<form method="post" action="{{ page_url }}" enctype="multipart/form-data" class="admin-form">
   {% csrf_token %}
   <input type="hidden" name="stage" value="preview">
   <p><label for="vehicle-file">Vehicle file</label><br><input id="vehicle-file" type="file" name="vehicle" accept=".json,.csv,application/json,text/csv" required></p>
@@ -55,6 +57,10 @@
 {% endif %}
 {% endif %}
 
+{% if vehicle %}
+<h2>Export {{ vehicle.display_name }}</h2>
+{% if vehicle.key %}<p class="config-actions">{% for fmt in formats %}<a class="button" href="{% url 'vehicle-file-export' vehicle.pk fmt %}">Export {{ fmt|upper }}</a> {% endfor %}</p>{% else %}<p>Set the VIN first. A vehicle without one cannot be exported.</p>{% endif %}
+{% else %}
 <h2>Vehicles</h2>
 {% if vehicles %}
 <div class="table-scroll" role="region" aria-label="Vehicles" tabindex="0">
@@ -70,6 +76,7 @@
 {% if vehicles|length == list_limit %}<p>Showing the first {{ list_limit }} vehicles.</p>{% endif %}
 {% else %}
 <p>No vehicles yet.</p>
+{% endif %}
 {% endif %}
 </div>
 {% endblock %}

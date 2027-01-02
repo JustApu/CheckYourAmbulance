@@ -44,9 +44,7 @@ class HistoricalImportPaths(SimpleTestCase):
 
     def test_vehicle_helpers_stay_in_kits(self):
         self.assertTrue(callable(kit_admin_pages.vehicle_of))
-        self.assertTrue(callable(kit_admin_pages.vehicle_choice))
         self.assertFalse(hasattr(admin_pages, "vehicle_of"))
-        self.assertFalse(hasattr(admin_pages, "vehicle_choice"))
 
     def test_csv_safety(self):
         self.assertIs(library_files._neutralize, csv_safety.neutralize)

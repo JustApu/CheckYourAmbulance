@@ -1,0 +1,9 @@
+{# One vehicle's settings (issue #894): which vehicle this is, and the pages of its workspace. #}
+<p class="vehicle-workspace-back"><a href="{{ workspace.back.url }}">{{ workspace.back.label }}</a> · {{ workspace.vehicle.display_name }}{% if workspace.vehicle.number %} ({{ workspace.vehicle.number }}){% endif %}{% if not workspace.vehicle.active %} · Inactive{% endif %}</p>
+<nav class="vehicle-tabs" aria-label="Settings of {{ workspace.vehicle.display_name }}">
+  <ul class="module-nav-row">
+  {% for tab in workspace.tabs %}
+    <li><a href="{{ tab.url }}"{% if tab.current %} aria-current="{% if tab.nested %}true{% else %}page{% endif %}"{% endif %}>{{ tab.label }}</a></li>
+  {% endfor %}
+  </ul>
+</nav>

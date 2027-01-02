@@ -73,13 +73,13 @@ ADMINISTRATION_LINKS = (
     (
         "vehicle-admin-list",
         "Vehicles",
-        "add, search, rename, deactivate, reactivate and duplicate vehicles.",
+        "add or find a vehicle, then set up its compartments, kits, checklists and files.",
         "manage_vehicles",
     ),
     (
         "kit-library",
-        "Kit library",
-        "kit definitions, templates, export and import.",
+        "Kit definition files",
+        "export or import kit definitions, and download blank templates.",
         "export_configuration",
     ),
     (
@@ -125,27 +125,15 @@ ADMINISTRATION_LINKS = (
         "configure_schedules_thresholds_notifications",
     ),
     (
-        "vehicle-files",
-        "Vehicle files",
-        "export and import one vehicle's VIN, compartments, items and kit list.",
-        "export_configuration",
-    ),
-    (
         "kit-definitions",
         "Kit definitions",
-        "Define what each kit type contains; create, edit, duplicate, publish and deactivate it.",
+        "define what each kit type contains, for every kit of that type.",
         "manage_kit_definitions",
     ),
     (
-        "kit-instance-inventory",
-        "Physical kit inventory",
-        "Create and label individual physical kits before assigning them to a vehicle.",
-        "manage_kit_assignment",
-    ),
-    (
         "kit-instance-locations",
-        "Find and move physical kits",
-        "Search every physical kit and move it to stock or another vehicle in one step.",
+        "Physical kits",
+        "create kits, find any kit, and place it on a vehicle or in stock.",
         "manage_kit_assignment",
     ),
     (
@@ -155,28 +143,17 @@ ADMINISTRATION_LINKS = (
         "manage_kit_audit_programs",
     ),
     (
-        "kit-instance-vehicles",
-        "Assign physical kits",
-        "Assign an existing physical kit from stock to a vehicle and compartment.",
-        "manage_kit_assignment",
-    ),
-    (
         "checklist-templates",
-        "Checklist templates",
-        "create, edit, duplicate and publish checklist templates.",
+        "Checklists",
+        "find, create, edit and publish checklists across all vehicles.",
         "draft_edit_template",
-    ),
-    (
-        "position-vehicles",
-        "Compartments and systems",
-        "add, rename, reorder and retire a vehicle's positions.",
-        "manage_vehicle_positions",
     ),
 )
 
 
-# The landing page's groups, in order, and each group's pages in task order (issue #194):
-# people, then a vehicle's setup, then kits, then settings for the whole system.
+# The landing page's groups in the order an agency sets itself up (issue #894): its people, its
+# vehicles and kits, the definitions they share, the rules for checking them, then the system.
+# One vehicle's own settings are on that vehicle's page, and only there.
 ADMINISTRATION_GROUPS = (
     (
         "people",
@@ -186,42 +163,39 @@ ADMINISTRATION_GROUPS = (
     ),
     (
         "vehicles",
-        "Vehicles",
-        "Vehicles, their compartments and systems, and their checklists.",
+        "Vehicles and physical kits",
+        "The actual vehicles and kits. Open a vehicle for its own compartments, kits and checklists.",
+        ("vehicle-admin-list", "kit-instance-locations"),
+    ),
+    (
+        "definitions",
+        "Shared definitions",
+        "What kits, checklists and problem reports contain, for every vehicle.",
         (
-            "vehicle-admin-list",
-            "position-vehicles",
+            "kit-definitions",
+            "kit-library",
             "checklist-templates",
-            "check-schedules",
             "item-alternate-names",
-            "vehicle-files",
+            "deficiency-configuration",
         ),
     ),
     (
-        "kits",
-        "Kits",
-        "Define kit contents, create physical units, assign them to vehicles, then use the shared library.",
+        "rules",
+        "Schedules and rules",
+        "When checks are due, and the limits that apply to every vehicle.",
         (
-            "kit-definitions",
-            "kit-instance-inventory",
-            "kit-instance-locations",
-            "kit-instance-vehicles",
-            "kit-library",
+            "check-schedules",
             "seal-audit-programs",
+            "expiry-warning-settings",
+            "inspection-session-settings",
+            "crew-assignment-settings",
         ),
     ),
     (
         "system",
         "System",
-        "Settings for the whole system.",
-        (
-            "mail-relay",
-            "crew-assignment-settings",
-            "inspection-session-settings",
-            "expiry-warning-settings",
-            "deficiency-configuration",
-            "system-administrator-access",
-        ),
+        "Email, and access by the system's administrators.",
+        ("mail-relay", "system-administrator-access"),
     ),
 )
 

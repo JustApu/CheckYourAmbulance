@@ -529,6 +529,9 @@ def _template_page(
         "placed_kits": _placed_kits(shown["shown"]),
         "review_operation_id": admin_pages.new_operation_id(),
         "can_publish": _can(user, roles, "publish_template"),
+        "workspace": admin_pages.workspace(user, template.vehicle, "checklists", nested=True)
+        if template.vehicle_id
+        else None,
         # SPEC 5.0.0: a vehicle checklist has no overrides (CHK-6) and is not duplicated on
         # its own (CFG-3 withdrawn); a legacy template is read-only after the cutover.
         "vehicle_checklist": template.vehicle_id is not None,
@@ -612,7 +615,8 @@ def templates(request):
         return refused
     user, _roles = allowed
     if request.method == "GET":
-        return _list_page(request, user)
+        # A vehicle's Checklists tab names the vehicle the new checklist is for (issue #894).
+        return _list_page(request, user, form={"vehicle_id": request.GET.get("vehicle", "")})
     if request.POST.get("stage") != "create":
         return _list_page(request, user, status=400, errors=["the request was not valid"])
     form = {

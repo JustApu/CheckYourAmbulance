@@ -555,6 +555,25 @@ main, .banner { padding-left: max(1rem, env(safe-area-inset-left)); padding-righ
 .config-actions .button { min-height: 48px; }
 .config-actions [hidden] { display: none; }
 .config-pills { margin: 0; }
+/* A vehicle workspace (issue #894): its tabs, and compact rows that open to edit. */
+.vehicle-workspace-back { margin: 0 0 .5rem; }
+.vehicle-tabs { margin: 0 0 1rem; border-bottom: 1px solid var(--line-soft); }
+.vehicle-settings a { display: inline-flex; align-items: center; min-height: 44px; margin-right: .75rem; }
+.position-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; min-width: 0; padding: .375rem 0; border-bottom: 1px solid var(--line-soft); }
+.position-row.is-dragging { opacity: .6; }
+.position-row form, .row-edit form { margin: 0; }
+.position-move { display: inline-flex; align-items: center; gap: .25rem; }
+.position-move[hidden] { display: none; }
+.position-icon { padding: .25rem; }
+.position-name { flex: 1 1 10rem; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.row-edit > summary { display: inline-flex; align-items: center; gap: .375rem; list-style: none; }
+.row-edit > summary::-webkit-details-marker { display: none; }
+.position-row > .row-edit { margin-left: auto; }
+.config-actions[hidden] { display: none; }
+.position-row > .row-edit[open] { flex: 1 0 100%; }
+tr:has(.row-edit[open]) > td { vertical-align: top; }
+.row-edit-panel { margin-top: .5rem; padding: .75rem; border: 1px solid var(--line-soft); border-radius: var(--radius-card); }
+.row-edit-panel p { margin: 0 0 .75rem; }
 .config-history { margin-top: .5rem; }
 .config-history summary { min-height: 44px; box-sizing: border-box; padding: .6rem 0; cursor: pointer; color: var(--accent); font-weight: 600; }
 .config-history-table { border-collapse: collapse; min-width: 44rem; width: 100%; }

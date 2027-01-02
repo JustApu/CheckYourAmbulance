@@ -5,7 +5,7 @@ import uuid
 
 from django.test import override_settings
 
-from cya.checklists.models import KitInstance, Vehicle
+from cya.checklists.models import Compartment, KitInstance, Vehicle
 from cya.kits.commands import add_kit_instance
 from cya.kits.definitions import (
     create_kit_definition,
@@ -18,6 +18,7 @@ from cya.kits.models import (
     KitDefinition,
     KitInstanceDefinition,
 )
+from cya.kits.positions import add_position
 from cya.kits.tests.support import KitCase
 from cya.testing.role_http import RoleHttpHarness, real_collaborator_settings
 
@@ -191,11 +192,100 @@ class KitInstancePageTests(KitAdminCase):
                 self.assertEqual(response.status_code, 400)
         self.assertFalse(KitInstance.objects.filter(label="Synthetic jump kit 2").exists())
 
-    def test_assignment_starts_with_a_vehicle_choice(self):
+    def test_the_old_vehicle_chooser_leads_to_every_physical_kit(self):
+        # Issue #894: one list of kits; each kit's vehicle links to that vehicle's own kits.
         chooser = self.client_.get("/administration/kit-instances/vehicles/")
-        self.assertEqual(chooser.status_code, 200)
-        self.assertContains(chooser, f'href="{self.url}"')
-        self.assertContains(chooser, self.vehicle.display_name)
+        self.assertRedirects(chooser, "/administration/kit-instances/locations/")
+        kit = self.placed("Synthetic kit A")
+        listing = self.client_.get(chooser["Location"])
+        self.assertContains(listing, kit.label)
+        self.assertContains(listing, f'href="{self.url}"')
+        self.assertContains(listing, f'href="{self.inventory_url}"')
+
+    def placed(self, label, compartment=None):
+        return KitInstance.objects.get(
+            pk=add_kit_instance(
+                label=label,
+                definition_id=self.definition,
+                vehicle_id=str(self.vehicle.pk),
+                compartment_id=str((compartment or self.cabinet).pk),
+                **self.context(self.supervisor),
+            ).body["kit_id"]
+        )
+
+    def shelf(self):
+        slot = add_position(
+            vehicle_id=str(self.vehicle.pk),
+            kind="COMPARTMENT",
+            label="Synthetic shelf",
+            key="synthetic-shelf",
+            **self.context(self.supervisor),
+        ).body["stable_slot_id"]
+        return Compartment.objects.get(vehicle=self.vehicle, stable_slot_id=slot)
+
+    def latest(self, kit):
+        return KitAssignmentEvent.objects.filter(kit=kit).order_by("-sequence").first()
+
+    def test_a_kit_moves_within_its_vehicle_without_touching_others_of_its_type(self):
+        first, second = self.placed("Synthetic kit A"), self.placed("Synthetic kit B")
+        shelf = self.shelf()
+        seen = str(self.latest(first).pk)
+        page = self.client_.get(self.url)
+        self.assertContains(page, 'name="stage" value="place"', count=2)
+        self.assertContains(page, f'name="expected_event" value="{seen}"')
+        fields = {"stage": "place", "kit_id": str(first.pk), "compartment_id": str(shelf.pk)}
+        operation = str(uuid.uuid4())
+        for _attempt in ("saved", "the same form resubmitted"):
+            moved = self.post(
+                self.client_, self.url, expected_event=seen, operation_id=operation, **fields
+            )
+            self.assertEqual(moved.status_code, 302)
+            self.assertEqual(moved["Location"], f"{self.url}?saved=place")
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(first.compartment_id, shelf.pk)
+        self.assertEqual(second.compartment_id, self.cabinet.pk)
+        self.assertEqual(KitAssignmentEvent.objects.filter(kit=first).count(), 2)
+
+        # The same form again, seen from before the move, is refused; so is a move to where it is.
+        stale = self.post(
+            self.client_,
+            self.url,
+            expected_event=seen,
+            **{**fields, "compartment_id": str(self.cabinet.pk)},
+        )
+        self.assertContains(stale, "was moved since the page loaded", status_code=409)
+        same = self.post(
+            self.client_, self.url, expected_event=str(self.latest(first).pk), **fields
+        )
+        self.assertContains(same, "already in that compartment", status_code=400)
+        self.assertEqual(KitAssignmentEvent.objects.filter(kit=first).count(), 2)
+
+    def test_a_kit_does_not_move_to_another_vehicles_compartment_or_by_crew(self):
+        kit = self.placed("Synthetic kit A")
+        fields = {
+            "stage": "place",
+            "kit_id": str(kit.pk),
+            "expected_event": str(self.latest(kit).pk),
+        }
+        other = self.compartment_of(self.vehicle_b)
+        refused = self.post(self.client_, self.url, compartment_id=str(other.pk), **fields)
+        self.assertEqual(refused.status_code, 400)
+        crew, _ = self.harness.sign_in("crew")
+        token = self.csrf(self.client_, self.url)
+        denied = crew.post(
+            self.url, {"csrfmiddlewaretoken": token, "compartment_id": str(other.pk), **fields}
+        )
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(KitAssignmentEvent.objects.filter(kit=kit).count(), 1)
+
+    def test_a_supply_officers_workspace_has_only_the_kits_tab(self):
+        page = self.client_.get(self.url).content.decode()
+        tabs = re.search(r'<nav class="vehicle-tabs".*?</nav>', page, re.S).group(0)
+        self.assertEqual(re.findall(r'href="([^"]+)"', tabs), [self.url])
+        self.assertIn('aria-current="page"', tabs)
+        self.assertIn('href="/administration/kit-instances/locations/"', page)
+        self.assertNotIn('href="/administration/vehicles/"', page)
 
 
 @override_settings(**real_collaborator_settings())
@@ -358,19 +448,13 @@ class AdministrationLandingTests(KitAdminCase):
         return set(re.findall(r'<li><a href="(/administration/[^"]+)"', html))
 
     def test_each_role_sees_only_the_pages_it_may_open(self):
-        self.assertEqual(
-            self.links("officer"),
-            {
-                "/administration/kit-instances/",
-                "/administration/kit-instances/locations/",
-                "/administration/kit-instances/vehicles/",
-            },
-        )
+        self.assertEqual(self.links("officer"), {"/administration/kit-instances/locations/"})
         self.assertNotIn("/administration/kit-instances/locations/", self.links("crew"))
         supervisor = self.links("supervisor")
-        self.assertNotIn("/administration/kit-lists/", supervisor)
-        self.assertIn("/administration/kit-instances/vehicles/", supervisor)
-        self.assertIn("/administration/kit-instances/", supervisor)
-        self.assertIn("/administration/positions/", supervisor)
+        self.assertIn("/administration/vehicles/", supervisor)
+        self.assertIn("/administration/kit-instances/locations/", supervisor)
+        # One vehicle's settings are on that vehicle's page (issue #894).
+        for path in ("kit-lists", "positions", "vehicle-files", "kit-instances/vehicles"):
+            self.assertNotIn(f"/administration/{path}/", supervisor)
         self.assertNotIn("/administration/roles/", supervisor)
         self.assertIn("/administration/roles/", self.links("admin"))

@@ -107,6 +107,7 @@ MANIFEST = {
             "cya/inspections/templates/inspections/paper_entry.js": (
                 "cya/inspections/tests/paper_entry_script_harness.js"
             ),
+            "cya/kits/templates/kits/positions.js": "cya/kits/tests/positions_script_harness.js",
             "cya/operations/templates/operations/status.js": (
                 "cya/operations/tests/status_script_harness.js"
             ),

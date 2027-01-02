@@ -4,7 +4,7 @@
 
 ## Where
 
-**Administration → Kit library** (`/administration/kits/`).
+**Administration → Kit definition files** (`/administration/kits/`).
 
 - **Supervisors and Administrators** (policy action `export_configuration`, PERM-43) see the definitions and download blank templates and the current library.
 - **Administrators** (`import_configuration`, PERM-42) also import.

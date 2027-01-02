@@ -1,6 +1,7 @@
 """Positions: add, revise, retire, and the writers that refuse a retired one (SPEC 4.8 CFG-2)."""
 
 import threading
+import uuid
 from datetime import timedelta
 from unittest import mock
 
@@ -243,6 +244,74 @@ class AddAndReviseTests(PositionCase):
                 before[kind]
                 + sum(1 for change in result.body["changes"] if change["kind"] == kind),
             )
+
+    def digest(self):
+        return positions.alphabetize_preview(
+            vehicle_id=str(self.vehicle.pk), organization_id=str(self.org.pk)
+        )["layout_digest"]
+
+    def compartment_rows(self):
+        found = positions.positions(str(self.org.pk), str(self.vehicle.pk), "COMPARTMENT")
+        return [row for row, _key in found if not row.retired]
+
+    def reorder(self, slots, **fields):
+        return positions.reorder_positions(
+            **{
+                "vehicle_id": str(self.vehicle.pk),
+                "kind": "COMPARTMENT",
+                "stable_slot_ids": slots,
+                "expected_layout_digest": self.digest(),
+                **self.context(),
+                **fields,
+            }
+        )
+
+    def test_reorder_appends_only_what_moved_and_keeps_every_other_fact(self):
+        for name in ("One", "Two", "Three"):
+            self.add(key=f"reorder-{name.lower()}", label=f"Reorder {name}")
+        rows = self.compartment_rows()
+        first = self.reorder([str(row.stable_slot_id) for row in rows])
+        self.assertEqual(len(first.body["changes"]), len(rows), "unordered rows get an order")
+        rows = self.compartment_rows()
+        wanted = [str(row.stable_slot_id) for row in rows]
+        wanted[0], wanted[1] = wanted[1], wanted[0]
+        facts = {str(r.stable_slot_id): (r.label, r.sealable, r.retired) for r in rows}
+        count = Compartment.objects.filter(vehicle=self.vehicle).count()
+        context = self.context()
+        digest = self.digest()
+        saved = self.reorder(wanted, expected_layout_digest=digest, **context)
+        self.assertEqual(len(saved.body["changes"]), 2)
+        self.assertEqual(Compartment.objects.filter(vehicle=self.vehicle).count(), count + 2)
+        rows = self.compartment_rows()
+        self.assertEqual([str(row.stable_slot_id) for row in rows], wanted)
+        self.assertEqual(
+            {str(r.stable_slot_id): (r.label, r.sealable, r.retired) for r in rows}, facts
+        )
+        again = self.reorder(wanted, expected_layout_digest=digest, **context)
+        self.assertTrue(again.replayed)
+        self.assertEqual(self.reorder(wanted).body["changes"], [])
+        self.assertEqual(Compartment.objects.filter(vehicle=self.vehicle).count(), count + 2)
+
+    def test_reorder_refuses_an_order_that_is_not_every_position_in_use_once(self):
+        self.add(key="reorder-extra", label="Reorder extra")
+        slots = [str(row.stable_slot_id) for row in self.compartment_rows()]
+        count = Compartment.objects.count()
+        for bad in (
+            [],
+            slots[:-1],
+            slots + [slots[0]],
+            slots[:-1] + [str(uuid.uuid4())],
+            ["not-a-uuid"],
+        ):
+            with self.subTest(order=len(bad)), self.assertRaises(ValueError):
+                self.reorder(bad)
+        with self.assertRaises(positions.PositionError):
+            self.reorder(slots, kind="SHELF")
+        digest = self.digest()
+        self.add(key="reorder-later", label="Reorder later")
+        with self.assertRaises(positions.StaleLayout):
+            self.reorder(slots, expected_layout_digest=digest)
+        self.assertEqual(Compartment.objects.count(), count + 1)
 
     def test_alphabetize_refuses_a_stale_preview_and_future_scheduled_revision(self):
         preview = positions.alphabetize_preview(
